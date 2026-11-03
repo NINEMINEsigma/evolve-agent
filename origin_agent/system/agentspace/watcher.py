@@ -23,6 +23,7 @@ from entity.puretype import (
 )
 from entity.error import LifecycleFailure
 from entity.constant.timeouts import RESOURCE_CLEANUP_POLL_SECONDS
+from util.atomic_io import read_bytes_shared_delete
 from .event_hub import AgentspaceEventHub
 
 logger = logging.getLogger(__name__)
@@ -122,7 +123,7 @@ class AgentspaceWatcher:
         if is_directory:
             return None
         try:
-            raw = Path(raw_path).read_bytes()
+            raw = read_bytes_shared_delete(raw_path)
             try:
                 content = raw.decode("utf-8", errors="strict")
                 content = content.replace("\r\n", "\n").replace("\r", "\n")
@@ -131,6 +132,16 @@ class AgentspaceWatcher:
                 pass
             return hashlib.sha256(raw).hexdigest()
         except OSError:
+            return None
+        except BaseExceptionGroup as failures:
+            _, remaining = failures.split(OSError)
+            if remaining is not None:
+                raise
+            logger.error(
+                "Watcher version read failed with multiple I/O errors | path=%s",
+                raw_path,
+                exc_info=True,
+            )
             return None
 
     def _classification(self, relative: str) -> str:

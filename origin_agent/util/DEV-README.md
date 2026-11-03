@@ -1,5 +1,15 @@
 # util/ — 前置辅助模块
 
+## 兼容原子替换的只读接口（2026-11-03，当前约定）
+
+`atomic_io.read_bytes_shared_delete(path: _PathT) -> bytes`提供物理路径字节读取。非Windows沿`Path.read_bytes`；Windows在既有kernel32条件绑定中增加CreateFileW/CloseHandle，完整声明ABI，以GENERIC_READ、FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE、OPEN_EXISTING和FILE_ATTRIBUTE_NORMAL打开。不创建、截断、写入或请求删除权限，不回退普通open、不重试、不绕过其他独占句柄；路径正规化与既有原子替换一致，不提供新长路径保证。
+
+句柄只属于调用局部：open_osfhandle成功前由函数持有HANDLE，失败只尝试CloseHandle一次并核对返回值；成功后由函数统一持有CRT fd，流通过`os.fdopen(..., closefd=False)`借用。流构造失败仍由函数关闭fd；成功则先关流再关fd，流关闭失败仍继续尝试关闭fd，各资源至多一次关闭，不因EBADF重试。msvcrt仅在读取函数通过非Windows早退后局部导入，ctypes也在该处显式局部导入，避免静态分析把函数外平台条件绑定判断为可能未绑定；无新增包依赖、业务依赖、后台资源或util包入口导出。
+
+原操作及必要释放均成功才返回bytes；单失败原样抛出，多失败按发生顺序组成标准BaseExceptionGroup。CloseHandle失败立即取得WinError，释放失败记录阶段、路径和原异常，不含文件内容；失败不宣称已释放，也不安排后台重试。直接调用方必须处理真实异常；watcher单独保留非权威版本观察的OSError→None，并对纯I/O异常组记录后作相同投影，混合组仍完整传播。共享删除许可仅避免本读者阻挡替换，不是事务快照、权限提升或外部占用修复。
+
+既有写入/移动函数、重试次数与策略不变；仅源码与只读差异审阅，未运行实际导入、测试、校验、构建或应用。Windows ABI、部分流构造及释放失败人工验收见任务`2026-11-03_2_profile-save-sharing-violation.md`的V06—V10/V18及R1扩展。
+
 ## History版本读取（2026-11-01）
 
 新增history_storage.py：select_history_key显式v2优先/legacy v1回退，仅无v2时允许v1，未知key拒绝；load_history_file逐key contains后load；normalize_loaded_history核对正式对象并对v1仅在内存置旧输入processed=true、清空新mod字段，不解析正文重建加载记录。无Application、System、Loop依赖，无写盘或配对清理。
@@ -39,7 +49,7 @@
 | `file_metadata.py` | 同级元数据文本解析；抛出统一 `MetaFormatError` | `entity.error` |
 | `local_fonts.py` | 字体路径/MIME校验；抛出统一 `LocalFontAccessError` | `entity.constant`、`entity.error` |
 | `pkgmgr.py` | 包管理器探测，Windows 返回显式 `.cmd` 名称 | 无 |
-| `atomic_io.py` | 跨平台原子替换、独占创建及无覆盖文件/目录操作 | 无 |
+| `atomic_io.py` | 跨平台原子替换、独占创建、无覆盖文件/目录操作及允许删除共享的字节读取 | 无 |
 
 `pathutils.py` 与迁移前处于相同目录深度；`get_agent_dir()` 仍指当前代码副本根，模板仍位于其 `templates/`。路径查询和模板/字体文件读取发生于函数调用，不在包导入时扫描模板或启动服务。需要模板目录的调用方直接从 `util.pathutils` 导入 `get_templates_dir`，不通过模板读取模块间接取得。
 

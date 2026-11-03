@@ -22,7 +22,8 @@ AGENTSPACE_SSE_HEARTBEAT_SECONDS: float = 15.0
 AGENTSPACE_WS_SEND_TIMEOUT_SECONDS: float = 20.0
 AGENTSPACE_WS_COALESCE_LOG_WINDOW_SECONDS: float = 60.0
 
-# 编辑器原子写临时文件与恢复冲突命名
+# 工作空间内部原子写事务的共享忽略标记；监听器按文件名包含关系过滤，嵌套备份可继承。
 AGENTSPACE_ATOMIC_TMP_SUFFIX: str = ".agentspace.tmp"
+# 编辑器恢复冲突命名
 AGENTSPACE_RESTORE_SUFFIX: str = ".restored"
 AGENTSPACE_RECOVERED_PREFIX: str = "recovered-"

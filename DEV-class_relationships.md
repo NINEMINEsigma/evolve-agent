@@ -1,5 +1,15 @@
 # Agent Loop 类关系图
 
+## Profile保存与共享读取的局部所有权（2026-11-03，当前约定）
+
+`AgentspaceService`仍唯一持有`AgentspaceWatcher`，`LLMProfileStore`仍唯一持有配置根图和共享RLock；无新增System、锁、Application字段、Agent Loop字段或跨类私有访问。Profile外层临时文件复用已有`AGENTSPACE_ATOMIC_TMP_SUFFIX`，内层easysave事务名称自然继承，分类器及移动投影不变。
+
+新`util.atomic_io.read_bytes_shared_delete`为无业务依赖的调用级辅助函数；Windows条件分支复用kernel32 DLL，新增CreateFileW/CloseHandle完整ABI绑定及msvcrt。HANDLE在转换成功前属于函数，open_osfhandle成功后由函数持有的CRT fd负责关闭；fdopen(closefd=False)创建借用流，先关流再关fd，不因流部分构造失败重复关闭底层资源。每阶段释放仅尝试一次，失败不宣称已释放，无后台回收登记或持久化状态。
+
+`AgentspaceWatcher._version`是唯一新调用点，保持文本正规化与哈希。辅助函数的局部错误列表保留原操作及释放失败，单失败原样、多失败标准异常组；仅watcher非权威观察将单OSError或全OSError叶子组映射None（组完整记录），混合组原样传播。释放失败日志只含阶段、路径及异常，不输出配置正文。
+
+`LLMProfileStore._save_unlocked`新增的primary_error仅为本次调用局部；外层路径missing_ok清理不覆盖主保存失败，双失败保留标准异常组。mkstemp初始fd关闭保持原边界。候选保存成功后提交原图的顺序、BaseModel身份、持久化字段、typeref和v2.1/冻结v2均不变。Windows共享删除不提升访问权限、不保证最新快照或解除外部独占；未确认本次日志占用者。仅源码与只读差异审阅，未运行实际导入、测试、校验、构建或应用，用户验收见任务2026-11-03_2及R1扩展。
+
 ## Read 媒体策略的字段与对象归属（2026-11-03，当前约定）
 
 `entity.puretype.llm.LLMProfile`新增 `force_read_media_as_user: StrictBool` 默认false，HTTP `LLMProfilePayload`同名必需StrictBool；两者仍为无方法纯类型。唯一LLMProfileStore持有原根图，候选model_copy保留标量并按原逻辑重连三个配置引用和各全局用途引用；create/to_payload/_apply_profile_fields显式传递新值，提交不替换原配置身份。新增静态字段检查只校验profiles必要容器和该bool，不是全量根图验证器。

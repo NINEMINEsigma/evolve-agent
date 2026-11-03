@@ -1,5 +1,15 @@
 # system/ — 基础设施与异步生命周期
 
+## Profile保存与监听器文件占用缓解（2026-11-03，当前约定）
+
+`LLMProfileStore._save_unlocked`的外层同目录随机临时文件复用`AGENTSPACE_ATOMIC_TMP_SUFFIX`（`.agentspace.tmp`）。easysave内层备份、备份临时文件和写临时文件继承该标记，由原`AgentspaceWatcher._classification`在读取和安排去抖前按文件名包含关系忽略；不增加针对全部`.tmp`/`.bak`/`.es`的过滤。ignored→normal仍发布CREATED，normal→ignored仍发布DELETED，正式配置及普通用户文件事件保持。
+
+`AgentspaceWatcher._version`统一调用`util.atomic_io.read_bytes_shared_delete`：Windows只请求只读数据访问，允许其他句柄读、写、删除或原子替换；非Windows沿原字节读取。UTF-8的CRLF与裸CR归一为LF、非UTF-8原bytes和SHA-256保持。读取中的旧句柄可能对应已被替换的旧对象，不承诺最新路径快照，也不能解除其他进程独占。普通OSError继续返回None；纯OSError异常组记录完整ERROR后返回None；含非I/O原因的异常组原样传播。辅助函数的释放失败另记录阶段与路径，不输出配置正文；观察性None不适用于保存或候选提交。
+
+外层临时路径清理使用`unlink(missing_ok=True)`；主保存失败且清理成功时原异常传播，双失败通过标准BaseExceptionGroup同时保留。仍只清理本次外层路径，不扫描、删除或恢复相邻备份，不重放保存。mkstemp返回后的初始fd关闭保持原边界，不纳入新增异常聚合保证。共享RLock、外层隔离及先保存后提交原实例、直接BaseModel和v2.1/冻结v2均不变，HTTP未知错误仍失败。
+
+用户提供的WinError32日志未记录占用者身份；本改动消除项目可控制的竞争来源，不宣称监听器是该次唯一根因。无新System、锁、持久化字段、接口或前端改动；third只读，外部持续独占仍可能失败。由用户配套部署后端及可能运行/提升/修复的版本并重启；已有fast普通重启不自动更新origin源码，不因本次单独重建前端。开发助手AI不操作运行时副本或真实配置；仅源码、文档和只读差异审阅，未运行测试、实际导入、校验、构建或应用，人工验收见`.tasks/2026-11-03_2_profile-save-sharing-violation.md`的V01—V19及R1扩展。
+
 ## Read 媒体配置与 Profile v2.1（2026-11-03，当前约定）
 
 `LLMProfile.force_read_media_as_user` 为默认 false 的 StrictBool，控制新 Read 的图片、音频、视频交付策略，不代表实测能力。`LLMProfilePayload` 要求调用方显式提供该布尔值；Store的创建、原地赋值和扁平输出均显式传递，候选图复制、共享引用及先保存后提交原实例的机制不变。

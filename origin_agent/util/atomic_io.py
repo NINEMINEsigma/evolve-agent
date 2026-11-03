@@ -13,7 +13,7 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Union
+from typing import BinaryIO, Union
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,18 @@ if sys.platform == "win32":
         wintypes.DWORD,
     ]
     _kernel32.MoveFileExW.restype = wintypes.BOOL
+    _kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    _kernel32.CreateFileW.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
 
     _MOVEFILE_REPLACE_EXISTING = 0x00000001
     _MOVEFILE_WRITE_THROUGH = 0x00000008
@@ -43,6 +55,89 @@ if sys.platform == "win32":
         ):
             err = ctypes.get_last_error()
             raise ctypes.WinError(err)
+
+
+def read_bytes_shared_delete(path: _PathT) -> bytes:
+    """Read bytes without preventing Windows rename, replacement, or deletion."""
+    target = Path(path)
+    if sys.platform != "win32":
+        return target.read_bytes()
+
+    import ctypes
+    import msvcrt
+
+    # 本函数私有的Win32 ABI参数：只读、共享读/写/删除、仅打开既有普通文件。
+    generic_read = 0x80000000
+    share_mode = 0x00000001 | 0x00000002 | 0x00000004
+    open_existing = 3
+    file_attribute_normal = 0x00000080
+    invalid_handle_value = ctypes.c_void_p(-1).value
+    handle = _kernel32.CreateFileW(
+        str(target.resolve()),
+        generic_read,
+        share_mode,
+        None,
+        open_existing,
+        file_attribute_normal,
+        None,
+    )
+    if handle == invalid_handle_value:
+        error_code = ctypes.get_last_error()
+        raise ctypes.WinError(error_code)
+
+    fd: int | None = None
+    stream: BinaryIO | None = None
+    errors: list[BaseException] = []
+    data = b""
+    try:
+        # 转换成功后仅fd拥有原HANDLE；流借用fd，部分构造失败也不能关掉它。
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        stream = os.fdopen(fd, "rb", closefd=False)
+        data = stream.read()
+    except BaseException as exc:
+        errors.append(exc)
+    finally:
+        if stream is not None:
+            try:
+                stream.close()
+            except BaseException as exc:
+                errors.append(exc)
+                logger.error(
+                    "Shared file read cleanup failed | stage=stream.close path=%s",
+                    target,
+                    exc_info=True,
+                )
+        if fd is not None:
+            try:
+                os.close(fd)
+            except BaseException as exc:
+                errors.append(exc)
+                logger.error(
+                    "Shared file read cleanup failed | stage=os.close path=%s",
+                    target,
+                    exc_info=True,
+                )
+        else:
+            try:
+                if not _kernel32.CloseHandle(handle):
+                    error_code = ctypes.get_last_error()
+                    raise ctypes.WinError(error_code)
+            except BaseException as exc:
+                errors.append(exc)
+                logger.error(
+                    "Shared file read cleanup failed | stage=CloseHandle path=%s",
+                    target,
+                    exc_info=True,
+                )
+
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise BaseExceptionGroup(
+            "Shared file read and resource cleanup failed",
+            errors,
+        )
+    return data
 
 
 def replace_atomic(src: _PathT, dst: _PathT) -> None:

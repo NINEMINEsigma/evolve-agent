@@ -17,6 +17,7 @@ from framework import AsyncSystem
 from entity.typeref import make_config
 
 from entity.constant import (
+    AGENTSPACE_ATOMIC_TMP_SUFFIX,
     LLM_PROFILES_ES_FILENAME,
     LLM_PROFILES_ES_KEY,
     LEGACY_LLM_PROFILES_ES_KEY,
@@ -616,12 +617,13 @@ class LLMProfileStore(ILLMProfileStore):
 
         fd, temp_name = tempfile.mkstemp(
             prefix=f"{path.name}.",
-            suffix=".tmp",
+            suffix=AGENTSPACE_ATOMIC_TMP_SUFFIX,
             dir=str(agentspace_dir),
             text=True,
         )
         os.close(fd)
         temp_path = Path(temp_name)
+        primary_error: BaseException | None = None
         try:
             temp_path.write_text(
                 json.dumps(original, ensure_ascii=False, indent=4),
@@ -631,6 +633,16 @@ class LLMProfileStore(ILLMProfileStore):
             # 外层临时文件 + 原子替换避免 easysave 提交后清理错误导致真实目标半提交。
             save(LLM_PROFILES_ES_KEY, make_config(temp_path), target)
             replace_atomic(temp_path, path)
+        except BaseException as exc:
+            primary_error = exc
+            raise
         finally:
-            if temp_path.exists():
-                temp_path.unlink()
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                if primary_error is not None:
+                    raise BaseExceptionGroup(
+                        "LLM profile save and temporary cleanup failed",
+                        [primary_error, cleanup_error],
+                    ) from None
+                raise
