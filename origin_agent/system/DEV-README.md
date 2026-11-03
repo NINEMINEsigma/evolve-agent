@@ -1,5 +1,13 @@
 # system/ — 基础设施与异步生命周期
 
+## 常驻任务委派原则（2026-11-03）
+
+`templates/base.txt`新增简短任务委派原则，使主Agent在加载委派工具集前即可评估独立调查、专业工作、并行执行及独立复核的收益。适用前提是当前scope允许委派；普通子Agent、临时Agent及缺少启动工具的参与者不得据此递归启动或切换模式绕过限制。一次性safe工具任务与普通角色的授权写入、多轮交流明确区分，简单或高度耦合任务仍直接处理。
+
+常驻块仅规定决策、充分交接、继续独立工作及主Agent核对整合责任；详细分类和流程通过现有mod目录按需读取，不硬编码可选扩展名称。等待反馈只约束依赖结果的工作和再次交流，不要求主Agent停止其他独立任务。用户授权、工具加载、scope、审批和沙盒仍是执行权威，prompt不构成权限。
+
+本次不改`build_system_prompt`装配、Loop、异步结果投递、System、持久化或前端。已有运行副本不会随origin源码自动更新，须用户配套部署模板与工具集说明；本次无需单独重建前端。仅完成文本修改与只读差异审阅，未运行模型行为验收、测试、校验、构建或应用，不宣称实际委派率已经改善。
+
 ## Profile保存与监听器文件占用缓解（2026-11-03，当前约定）
 
 `LLMProfileStore._save_unlocked`的外层同目录随机临时文件复用`AGENTSPACE_ATOMIC_TMP_SUFFIX`（`.agentspace.tmp`）。easysave内层备份、备份临时文件和写临时文件继承该标记，由原`AgentspaceWatcher._classification`在读取和安排去抖前按文件名包含关系忽略；不增加针对全部`.tmp`/`.bak`/`.es`的过滤。ignored→normal仍发布CREATED，normal→ignored仍发布DELETED，正式配置及普通用户文件事件保持。

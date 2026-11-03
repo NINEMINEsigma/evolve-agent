@@ -89,13 +89,13 @@ Multimodal Read conventions:
     ),
     BaseToolSet(
         name="multiagent",
-        description="Register, run, chat with, stop, and manage sub-agents; enter and exit multi-agent mode.",
+        description="Delegate independent work to ordinary sub-Agents or one-shot safe temporary Agents; discover and manage roles; enter and exit multi-Agent mode.",
         usage_guide="""Sub-agent conventions:
 - After launching a sub-agent with RunSubAgent, you MUST wait for the [subagent-result] message before interacting with it again.
 - Do NOT call ChatSubAgent to check whether the sub-agent is alive, to ask "are you there", or to urge it to respond faster. The system will reject such calls while the sub-agent is still generating its current response.
 - Use ChatSubAgent only to reply to the sub-agent's questions, add missing context, or correct its direction AFTER you have received its latest response.
 - Do NOT call ChatSubAgent just to send the initial prompt; put all initial context into the initial_prompt parameter of RunSubAgent.
-- Within the same parent session, only one instance of a given sub-agent name can be active or queued at a time. If you need to restart a sub-agent, stop it first with StopSubAgent.
+- Within the same parent session, only one instance of a given sub-Agent name can be active or starting at a time. Reuse a suitable existing instance after its response; stop it first only if a restart is needed.
 
 Task-agent conventions:
 - Use RunTaskAgent to launch a one-shot task agent with a single prompt. It inherits a snapshot of the parent main session's active LLM Profile at call time; RunTaskAgent does not accept separate model or temperature parameters.
@@ -105,11 +105,13 @@ Task-agent conventions:
 - Use StopTaskAgent with the session_id if a task agent must be terminated early.
 - Task agents are fire-and-forget: no history is saved, no persistent session.
 
-Task agent dispatch conventions:
-- When a task is stateless, does not require extensive context or memory, only needs read access, and returns a text result, prefer dispatching it to a task agent via RunTaskAgent rather than executing it in the main agent loop.
-- Delegating such tasks frees the main agent's context window and avoids polluting conversation history with intermediate tool outputs.
-- Put all necessary context into the prompt parameter — the task agent receives only that single message and has no access to the main agent's conversation history.
-- Do not delegate tasks that require write access, multi-round interaction, or persistent memory — handle those in the main agent loop directly.""",
+Delegation choices:
+- Proactively delegate substantial, bounded research, specialist work, or independent review when it improves quality, context use, or parallel progress; do not wait for an explicit user request to delegate.
+- Prefer RunTaskAgent for self-contained, one-shot work that needs only available safe tools and a text result. Put all necessary context into prompt; it has no inherited main conversation History or system prompt.
+- For authorized writes, specialist roles, continuing interaction, or explicitly saved History, consider RunSubAgent with a suitable runnable character instead. These requirements exclude a temporary Agent, not delegation itself.
+- Handle small or tightly coupled work directly when handoff costs outweigh the benefit. Read relevant delegation guidance from the mod catalog for classification and coordination details.
+- After dispatch, continue independent work; waiting for feedback before another exchange does not require stopping all main-Agent work. Do not poll, duplicate assigned work, or write concurrently to the same files or shared state.
+- Process pending approvals, check returned evidence and limitations, and integrate the result before claiming completion. Tool loading and delegation never expand authorization.""",
     ),
     BaseToolSet(
         name="extools",

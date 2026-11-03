@@ -1,5 +1,5 @@
 [description]
-Delegate to ordinary sub-Agents and manage communication, approval, and saved History.
+Choose between main-Agent work, temporary Agents, and ordinary sub-Agents; delegate bounded tasks, coordinate parallel work, and review results.
 
 [related]
 CharacterProfiles
@@ -13,3 +13,10 @@ ChatSubAgent
 StopSubAgent
 ListSubAgents
 子会话
+任务委派
+任务分工
+并行调研
+并行任务
+独立复核
+subagent
+SubAgent
