@@ -1,5 +1,13 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## Profile媒体策略的必需布尔字段（2026-11-03，当前约定）
+
+既有 `GET/POST/PUT /api/llm/profiles` 扁平DTO新增 `force_read_media_as_user`，必须是真正bool。POST/PUT明确要求该字段，省略、null、字符串、0/1、数组、对象由FastAPI标准422拒绝，不进入Store；GET与成功保存回执始终显式输出bool。HTTP不自动补false，避免旧页面编辑其他字段时悄悄重置策略；用户须加载配套新前端。
+
+Create/Update端点签名、Store事务锁、引用/指针更新、广播与错误捕获不变，无新路由、错误族、WebSocket事件或重试。Store只写v2.1，并仅在新key缺失时兼容读取v2；缺字段false仅是旧持久化配置的兼容默认，不等于接受旧写请求。此节覆盖下文v2-only根对象的旧描述，迁移/类型名与失败策略见system文档。
+
+仅源码/文档与只读审阅，未运行请求测试、类型检查、导入、校验、构建或应用；用户按任务2026-11-02_4_read-media-force-user-profile V04–V08及配套部署场景验收，开发助手AI不操作运行时配置。
+
 ## 视觉HEAD两阶段协议（2026-11-03，当前约定）
 
 原`/files/{namespace}/{file_path:path}`的HEAD/GET保持。`visual_probe=entry`仅调用入口内容签名，`visual_probe=1`保持完整资源版本；缺失/空/0沿普通文件请求，其余模式400。visual_raw仍只接受1。两种探测均使用原沙盒校验、单层源.meta重定向、raw最终源目标核对与no-store；307必须携带同一模式，最终200同时包含`X-Session-Visual-Probe`（entry或1）及`X-Session-Visual-Version`，版本不得跨模式比较。

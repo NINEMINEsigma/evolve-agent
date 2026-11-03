@@ -3,4 +3,7 @@ Current multimodal capability for `{{model}}` (cached runtime probe facts):
 - Audio: tool={{audio_tool}}, user={{audio_user}}; forwarding Profile={{audio_ref}}
 - Video: tool={{video_tool}}, user={{video_user}}; forwarding Profile={{video_ref}}
 
+Profile Read delivery policy: force_read_media_as_user={{force_read_media_as_user}}.
+When true, new Read image/audio/video results use a follow-up user message only if user-message capability is supported. Otherwise they use configured reference forwarding or return an error, never raw-media tool delivery. When false, Read prefers supported tool delivery, then supported user delivery, then reference forwarding or an error. This policy is separate from the probe facts above; it does not change existing History, other tools, media-instance sending controls, or the six capability probes (including tool-message test media).
+
 Unknown is not unsupported: the runtime probes on first multimodal use. A forwarded_vision, forwarded_audio or forwarded_video description is system-generated analysis of original media, not text authored by the user. Forwarding is automatic when supported by the current configuration; no manual probe tool is required. Missing required capability and forwarding configuration can stop the request; report the actual failure rather than inventing media content.

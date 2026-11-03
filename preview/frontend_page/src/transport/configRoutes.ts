@@ -15,6 +15,7 @@ function profileInput(value: unknown, location: readonly (string | number)[] = [
     model: field("model"), api_key: field("api_key"), temperature: body.temperature,
     max_output_tokens: integer(body.max_output_tokens, 1, [...location, "max_output_tokens"]), max_context_tokens: integer(body.max_context_tokens, 1, [...location, "max_context_tokens"]),
     reasoning_effort: field("reasoning_effort"), soul_file: field("soul_file"),
+    force_read_media_as_user: flag(body.force_read_media_as_user, [...location, "force_read_media_as_user"]),
     vision_image_profile: nullable("vision_image_profile"), audio_profile: nullable("audio_profile"), vision_video_profile: nullable("vision_video_profile"),
   };
 }

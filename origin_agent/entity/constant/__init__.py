@@ -293,6 +293,7 @@ from .llm import (
     LLM_EMPTY_RESPONSE_MAX_ATTEMPTS,
     LLM_PROFILES_ES_FILENAME,
     LLM_PROFILES_ES_KEY,
+    LEGACY_LLM_PROFILES_ES_KEY,
     SESSION_LLM_PROFILE_FILENAME,
     GLOBAL_LLM_PROFILE_FILENAME,
     LOADED_TOOLSETS_FILENAME,
@@ -369,6 +370,7 @@ from .colloquy import (
 from .versions import (
     History_Type_Version, ModTextBlock_Type_Version,
     LLMProfileData_Type_Version,
+    LEGACY_LLM_PROFILE_DATA_TYPE_VERSION,
     AgentConfig_Type_Version,
     SessionApprovalModeState_Type_Version,
     SessionFileChanges_Type_Version,
@@ -621,6 +623,7 @@ __all__ = [
     "LLM_EMPTY_RESPONSE_MAX_ATTEMPTS",
     "LLM_PROFILES_ES_FILENAME",
     "LLM_PROFILES_ES_KEY",
+    "LEGACY_LLM_PROFILES_ES_KEY",
     "SESSION_LLM_PROFILE_FILENAME",
     "GLOBAL_LLM_PROFILE_FILENAME",
     "LOADED_TOOLSETS_FILENAME",
@@ -682,6 +685,7 @@ __all__ = [
     "TOOL_CHAIN_COMPRESS_MIN_CHARS",
     "History_Type_Version",
     "LLMProfileData_Type_Version",
+    "LEGACY_LLM_PROFILE_DATA_TYPE_VERSION",
     "AgentConfig_Type_Version",
     "SessionApprovalModeState_Type_Version",
 ]

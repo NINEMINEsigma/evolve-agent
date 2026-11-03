@@ -1,5 +1,13 @@
 # subagent/ — 子代理与多代理系统
 
+## Read 媒体策略的启动时传递（2026-11-03，当前约定）
+
+`SubRuntimeContext.force_read_media_as_user`是默认false的StrictBool运行值，不持久化。`build_subagent_context`从角色档案引用的LLMProfile复制该标量，`SubAgentLoop._build_llm_client`在原标量重建分支显式传入新LLMProfile，再由原ToolContext交给Read。普通子Agent启动后不热跟随根配置，编辑后重新启动才取得新值；不因此设置完整共享Profile引用，不改变temperature覆盖或其他既有标量适配。
+
+`build_taskagent_context`同时复制标量并继续携带调用时完整Profile深快照；非空 `ctx.llm_profile` 分支仍直接使用快照作为权威，后续配置编辑不影响已启动临时Agent。Task无system、safe权限和无持久化保持。多Agent参与者已有完整 `AgentProfile.llm_profile` 连接不变，不增加AgentConfig持久化字段或角色档案格式。
+
+开启后Read在user支持时走原follow-up，不支持时按原运行值转发/报错，绝不回tool；普通子Agent既有其他Profile字段未完整复制的差异不在本次扩大修复，不能宣称所有活动引用均已恢复。子会话工具结果媒体与user follow-up的展示边界、History提交、审批和停止保持，无新实时推送协议。配套部署后端与前端；仅源码/文档及只读审阅，未运行校验、导入、测试、构建或应用，用户按任务2026-11-02_4_read-media-force-user-profile V15/V16及其他适用场景验收。
+
 ## 共享审批业务包（2026-11-02）
 
 普通子Agent的策略、白名单与审批公共入口改从`system.approval`及其子模块导入，保留原函数内加载。仍使用父主会话模式：手动模式需审批调用由父Agent处理，脱手模式走审批模型，YOLO免审批；临时Agent保持`TASKAGENT ∩ safe`，不进入审批。完整共享规范见[审批系统开发文档](../system/approval/DEV-README.md)。本次只更新模块来源，不改变等待/中断、工具权限、History或反馈生命周期，未运行校验、实际导入、测试、构建或应用。

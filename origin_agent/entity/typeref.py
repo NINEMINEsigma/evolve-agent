@@ -17,6 +17,7 @@ from easysave import EasySaveConfig
 from entity.constant import (
     History_Type_Version, ModTextBlock_Type_Version, LEGACY_HISTORY_VERSION,
     LLMProfileData_Type_Version,
+    LEGACY_LLM_PROFILE_DATA_TYPE_VERSION,
     AgentConfig_Type_Version,
     SessionApprovalModeState_Type_Version,
     SessionFileChanges_Type_Version,
@@ -56,6 +57,7 @@ namespace: dict[str, Type] = {
     f"{SessionFileChanges_Type_Version}::SessionFileChangeActor": SessionFileChangeActor,
     f"{History_Type_Version}::{History.__name__}": History,
     f"{LLMProfileData_Type_Version}::{LLMProfileData.__name__}": LLMProfileData,
+    f"{LEGACY_LLM_PROFILE_DATA_TYPE_VERSION}::LLMProfileData": LLMProfileData,
     f"{AgentConfig_Type_Version}::{AgentConfig.__name__}": AgentConfig,
     f"{SessionApprovalModeState_Type_Version}::{SessionApprovalModeState.__name__}": (
         SessionApprovalModeState

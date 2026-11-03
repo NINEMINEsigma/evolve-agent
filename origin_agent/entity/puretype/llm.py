@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from entity.constant import LLM_DEFAULT_REASONING_EFFORT
 from typing import Any
 
@@ -152,6 +152,8 @@ class LLMProfile(BaseModel):
     max_output_tokens: int = 4096
     reasoning_effort: str = LLM_DEFAULT_REASONING_EFFORT
     max_context_tokens: int = 128000
+    # 只约束新 Read 的媒体交付，不改变真实能力缓存或已有历史。
+    force_read_media_as_user: StrictBool = False
     # 多模态分工直接引用根对象中的 LLMProfile 实例。
     vision_image_profile: LLMProfile | None = None
     audio_profile: LLMProfile | None = None
@@ -189,6 +191,7 @@ class LLMProfilePayload(BaseModel):
     max_output_tokens: int
     reasoning_effort: str
     max_context_tokens: int
+    force_read_media_as_user: StrictBool
     vision_image_profile: str | None
     audio_profile: str | None
     vision_video_profile: str | None

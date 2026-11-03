@@ -1,4 +1,4 @@
-"""LLM Profile v2 根对象存储。"""
+"""LLM Profile v2.1 根对象存储，兼容只读 v2。"""
 
 from __future__ import annotations
 
@@ -12,13 +12,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from easysave import load, save
+from easysave import contains, load, save
 from framework import AsyncSystem
 from entity.typeref import make_config
 
 from entity.constant import (
     LLM_PROFILES_ES_FILENAME,
     LLM_PROFILES_ES_KEY,
+    LEGACY_LLM_PROFILES_ES_KEY,
 )
 from entity.puretype.llm import (
     LLMProfile,
@@ -54,7 +55,7 @@ class LLMProfileStore(ILLMProfileStore):
         self._data: LLMProfileData | None = None
 
     async def virtual_awake(self) -> None:
-        """取得 RuntimeContext，确定 agentspace 路径并加载 v2 根对象。"""
+        """取得 RuntimeContext，确定 agentspace 路径并按新版本优先加载根对象。"""
         ctx: RuntimeContext = self.runtime.context
         self._agentspace_dir = ctx.agentspace
         self._path = self._agentspace_dir / LLM_PROFILES_ES_FILENAME
@@ -269,6 +270,7 @@ class LLMProfileStore(ILLMProfileStore):
                 max_output_tokens=profile.max_output_tokens,
                 reasoning_effort=profile.reasoning_effort,
                 max_context_tokens=profile.max_context_tokens,
+                force_read_media_as_user=profile.force_read_media_as_user,
                 vision_image_profile=(
                     profile.vision_image_profile.name
                     if profile.vision_image_profile is not None else None
@@ -303,6 +305,7 @@ class LLMProfileStore(ILLMProfileStore):
                 max_output_tokens=payload.max_output_tokens,
                 reasoning_effort=payload.reasoning_effort,
                 max_context_tokens=payload.max_context_tokens,
+                force_read_media_as_user=payload.force_read_media_as_user,
                 vision_image_profile=self._resolve_profile_reference(
                     payload.vision_image_profile,
                 ),
@@ -470,18 +473,38 @@ class LLMProfileStore(ILLMProfileStore):
     # 加载
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _validate_read_media_flags(data: LLMProfileData) -> None:
+        """easysave 重建不校验字段赋值，显式确认新增策略为真正 bool。"""
+        if not isinstance(data.profiles, list):
+            raise TypeError("LLMProfileData.profiles must be a list")
+        for index, profile in enumerate(data.profiles):
+            if not isinstance(profile, LLMProfile):
+                raise TypeError(f"LLMProfileData.profiles[{index}] must be an LLMProfile")
+            if type(profile.force_read_media_as_user) is not bool:
+                raise TypeError(
+                    f"LLMProfileData.profiles[{index}].force_read_media_as_user must be a boolean"
+                )
+
     def _load_unlocked(self) -> LLMProfileData:
-        # 文件不存在时允许初始化空根；已有文件缺 v2 key 让 load 失败。
+        # 缺文件才初始化；新 key 存在时的任何读取错误都不得降级到旧快照。
         path = self.path
         if not path.exists():
             return LLMProfileData()
 
-        return load(
-            LLM_PROFILES_ES_KEY,
-            make_config(path),
-            LLMProfileData,
-            ignore_missing_fields=True,
-        )
+        config = make_config(path)
+        if contains(LLM_PROFILES_ES_KEY, config):
+            key = LLM_PROFILES_ES_KEY
+        elif contains(LEGACY_LLM_PROFILES_ES_KEY, config):
+            key = LEGACY_LLM_PROFILES_ES_KEY
+        else:
+            raise ValueError(
+                "LLM profile storage has no supported version key "
+                f"({LLM_PROFILES_ES_KEY!r} or {LEGACY_LLM_PROFILES_ES_KEY!r})"
+            )
+        data = load(key, config, LLMProfileData, ignore_missing_fields=False)
+        self._validate_read_media_flags(data)
+        return data
 
     def _copy_root_graph(self) -> LLMProfileData:
         """先复制全部 Profile，再按身份重连引用，避免循环图被递归展开。"""
@@ -568,16 +591,18 @@ class LLMProfileStore(ILLMProfileStore):
         profile.max_output_tokens = payload.max_output_tokens
         profile.reasoning_effort = payload.reasoning_effort
         profile.max_context_tokens = payload.max_context_tokens
+        profile.force_read_media_as_user = payload.force_read_media_as_user
         profile.vision_image_profile = vision_image_profile
         profile.audio_profile = audio_profile
         profile.vision_video_profile = vision_video_profile
         profile.soul_file = payload.soul_file
 
     # ------------------------------------------------------------------
-    # v2 写入
+    # v2.1 写入（保留已有 v2 key 为冻结快照）
     # ------------------------------------------------------------------
 
     def _save_unlocked(self, target: LLMProfileData) -> None:
+        self._validate_read_media_flags(target)
         agentspace_dir = self.agentspace_dir
         path = self.path
         agentspace_dir.mkdir(parents=True, exist_ok=True)

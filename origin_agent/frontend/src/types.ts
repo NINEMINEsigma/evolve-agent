@@ -690,6 +690,7 @@ export interface LlmProfile {
   max_output_tokens: number;
   reasoning_effort: string;
   max_context_tokens: number;
+  force_read_media_as_user: boolean;
   vision_image_profile: string | null;
   audio_profile: string | null;
   vision_video_profile: string | null;

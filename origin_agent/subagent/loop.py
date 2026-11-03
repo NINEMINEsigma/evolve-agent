@@ -200,6 +200,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                     ctx.max_context_tokens or defaults.max_context_tokens
                 ),
                 llm_client_name=ctx.client_type,
+                force_read_media_as_user=ctx.force_read_media_as_user,
             )
         self._llm_profile = profile
         return create_llm_client(

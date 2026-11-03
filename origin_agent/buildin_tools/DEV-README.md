@@ -1,5 +1,23 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## Read 媒体强制 user 路径（2026-11-03，当前约定）
+
+Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取得单配置策略，媒体分支在首次await前固定本次bool。`filesystem.py::_select_read_media_route`为三种媒体共用的无I/O纯函数，显式访问六种能力字段，不改能力或Profile。真值规则如下：
+
+| 开关 | tool能力 | user能力 | 出口 |
+|---|---|---|---|
+| false | true | 任意bool | 原 `_blocks` |
+| false | false | true | 原 `_user_blocks` |
+| false | false | false | 原单跳转发/无引用错误 |
+| true | 任意bool | true | 原 `_user_blocks` |
+| true | 任意bool | false | 原单跳转发/无引用错误，绝不回tool |
+
+每个媒体分支先调用现有ensure获得完整能力，完整缓存命中不调用模型；缺失/不完整缓存沿既有六路探测，不再因单项已知跳过完整性检查。未知不是不支持，非bool状态快速失败。开关不改变model+base_url缓存、探针请求或六个实测值，因此开启后仍可能有tool探针媒体。
+
+强制user且无user能力、无活动/全局引用时准确说明策略下不可交付，不谎称tool能力也不支持。转发仍是活动对应引用优先、为空才取全局引用，失败不切换其他引用；user日志记录force_user而不输出载荷。原大小限制、MIME、编码、meta、权限、配对、可用范围和同批接收保持。没有新增Read参数，模型不能覆盖开关。
+
+仅新Read改变出口，旧History、其他工具、媒体实例发送开关与 `_user_blocks` 的Role.USER/system角色/受众及批次追加时机保持。user路径媒体不复制到tool卡片，也不扩展子会话实时follow-up展示。提示词描述与能力事实分开，子Agent取值时点见subagent文档。仅源码与文档实施、只读审阅，未运行测试、校验、构建、导入或应用；用户按任务2026-11-02_4_read-media-force-user-profile V01–V23及R1的24组路由自行验收。
+
 ## 功能指导读取（2026-11-01，当前约定）
 
 `tools/mods.py`以标准TOOLSET声明RecallMod（core/safe/EVERY、同步handler）。省略names列名称/简介/关联/关键词，非空数组批量读取当前全文及机械递归关联；显式重复读取不依赖会话已加载状态。参数精确校验、同次去重、允许关联环；不调用LoadToolset、不扩权、无专属after副作用。

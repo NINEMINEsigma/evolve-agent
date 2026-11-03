@@ -49,9 +49,11 @@ LLM_RETRY_COUNT: int = 3
 LLM_EMPTY_RESPONSE_MAX_ATTEMPTS: int = 3
 
 # LLM Profile 根对象持久化（存放于 agentspace 下，easysave 序列化）
-# v2 是唯一受支持格式，直接保存 LLMProfileData。
+# v2.1 保存含 Read 媒体路由策略的根对象；仅缺新 key 时读取 v2 作为兼容。
 LLM_PROFILES_ES_FILENAME: str = "llm_profiles.es"
-LLM_PROFILES_ES_KEY: str = "v2"
+LLM_PROFILES_ES_KEY: str = "v2.1"
+# 旧配置只读兼容 key，保存时保留其冻结快照，不同步更新。
+LEGACY_LLM_PROFILES_ES_KEY: str = "v2"
 
 # 会话级最近使用 Profile 名称指针文件名（存于会话目录下）
 SESSION_LLM_PROFILE_FILENAME: str = "llm_profile.json"

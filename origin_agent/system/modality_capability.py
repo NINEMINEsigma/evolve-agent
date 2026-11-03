@@ -941,6 +941,7 @@ def _build_modality_prompt_block(
     video_ref = system.resolve_effective_modality_reference_profile(profile, "video")
     replacements = {
         "{{model}}": profile.model,
+        "{{force_read_media_as_user}}": "true" if profile.force_read_media_as_user else "false",
         "{{image_tool}}": image_tool,
         "{{image_user}}": image_user,
         "{{audio_tool}}": audio_tool,

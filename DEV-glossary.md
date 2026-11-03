@@ -221,7 +221,8 @@
 | MCP 桥接 | `component/mcp_tools.py` 将外部 MCP server 工具注册进工具注册表 |
 | 工具集加载意图 | 会话曾经调用 `LoadToolset` 加载过的工具集名称集合，持久化在 SessionStore（`loaded_toolsets.json`） | loaded toolsets |
 | 有效工具集合 | 按"已加载工具集 + 当前 Loop 可见性（`ToolAvailability`）+ `check_fn` 可用性"动态计算的实际工具列表 | effective tools |
-| LLM Profile 根对象 | `LLMProfileData`（英文锚点：`LLM Profile root`）；`llm_profiles.es` v2 中唯一的持久化根，持有全部 Profile 及实例引用关系 |
+| LLM Profile 根对象 | `LLMProfileData`（英文锚点：`LLM Profile root`）；`llm_profiles.es` v2.1 中唯一的持久化根，持有全部 Profile 及实例引用关系；仅缺 v2.1 key 时兼容读取 v2，旧配置新增字段默认 false，后续只写 v2.1并保留 v2冻结快照 |
+| Read 媒体强制 user 路径 | 英文锚点：force Read media via user messages。单个 `LLMProfile.force_read_media_as_user` 布尔策略，默认 false；开启后新 Read 的图片、音频、视频在 user 能力支持时通过 Role.USER消息交付，否则按原配置转发文字描述或返回错误，绝不退回 tool。历史、其他工具和六路能力探测保持；普通子Agent在启动时复制该标量，临时Agent沿用调用时深快照 |
 | 全局元数据 Profile | `LLMProfileData.metadata_profile`（英文锚点：`global metadata Profile`）；项目级元数据生成 Profile，统一服务所有会话的自动标题、自动标签和摘要；未配置时按目标会话活动 Profile 回退 |
 | 会话待用 Profile 选择 | 浏览器按主会话保存的 Profile 名称，供下一条发送给主会话的消息或重新生成提交使用；选择操作本身不更新后端，可能与后端已保存的名称不同（英文锚点：`pending session Profile selection`） |
 | 抽屉分页按钮 | 模型配置 Tab顶部切换“模型配置”和“全局配置引用”的按钮组；不称作左侧导航栏（英文锚点：`drawer tabs`） |

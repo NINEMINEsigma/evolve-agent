@@ -34,6 +34,7 @@ function isLlmProfile(value: unknown): value is LlmProfile {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const data = value as Record<string, unknown>;
   return ["name", "llm_client_name", "base_url", "model", "api_key", "reasoning_effort", "soul_file"].every((key) => typeof data[key] === "string")
+    && typeof data.force_read_media_as_user === "boolean"
     && typeof data.temperature === "number" && Number.isFinite(data.temperature)
     && ["max_output_tokens", "max_context_tokens"].every((key) => Number.isSafeInteger(data[key]))
     && ["vision_image_profile", "audio_profile", "vision_video_profile"].every((key) => data[key] === null || typeof data[key] === "string");

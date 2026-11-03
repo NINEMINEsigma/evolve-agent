@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from system.context import RuntimeContext
 
 from entity.puretype import CharacterProfile, LLMProfile
@@ -36,6 +36,9 @@ class SubRuntimeContext(BaseModel):
 
     client_type: str = "openai_client"
     """LLM客户端模块名；普通子Agent来自角色档案引用的Profile，临时Agent来自活动Profile快照。"""
+
+    force_read_media_as_user: StrictBool = False
+    """启动时复制的 Read 媒体路由策略；不持久化，也不热跟随根配置。"""
 
     llm_profile: LLMProfile | None = None
     """临时Agent的非持久化 LLM Profile快照；注册子Agent为 None。"""
@@ -78,6 +81,7 @@ async def build_subagent_context(
         max_output_tokens=llm_profile.max_output_tokens,
         max_context_tokens=llm_profile.max_context_tokens,
         client_type=llm_profile.llm_client_name,
+        force_read_media_as_user=llm_profile.force_read_media_as_user,
         system_prompts=prompts,
     )
 
@@ -104,6 +108,7 @@ async def build_taskagent_context(
         max_output_tokens=profile.max_output_tokens,
         max_context_tokens=profile.max_context_tokens,
         client_type=profile.llm_client_name,
+        force_read_media_as_user=profile.force_read_media_as_user,
         llm_profile=profile,
         system_prompts=[],
         tool_timeout=parent_ctx.tool_timeout,

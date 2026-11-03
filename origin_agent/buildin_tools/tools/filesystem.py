@@ -30,12 +30,12 @@ import json
 import logging
 import mimetypes
 import re
-from typing import Any, Dict, TYPE_CHECKING
+from typing import Any, Dict, Literal, TYPE_CHECKING
 
 from abstract.tools.tool import (
     BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result,
 )
-from entity.puretype import ToolDangerLevel, SessionFileChangeOperation
+from entity.puretype import ModalityCapability, ModalityType, ToolDangerLevel, SessionFileChangeOperation
 from ._file_changes import FileChangeRecorder
 from entity.constant import (
     EDIT_FILE_MAX_CHARS,
@@ -274,6 +274,32 @@ def _try_attach_lsp_diagnostics(logical_path: str, content: str) -> list[dict] |
 # 工具 handler
 # ---------------------------------------------------------------------------
 
+def _select_read_media_route(
+    capability: ModalityCapability,
+    media_type: ModalityType,
+    *,
+    force_user: bool,
+) -> Literal["tool", "user", "forward"]:
+    """把实测能力与单配置策略分开，仅选择当前 Read 的媒体出口。"""
+    if media_type == "image":
+        tool_support, user_support = capability.vision, capability.user_vision
+    elif media_type == "audio":
+        tool_support, user_support = capability.audio, capability.user_audio
+    elif media_type == "video":
+        tool_support, user_support = capability.video, capability.user_video
+    else:
+        raise ValueError(f"Unsupported Read media type: {media_type!r}")
+    if type(force_user) is not bool:
+        raise TypeError("Read force_user must be a boolean")
+    if type(tool_support) is not bool or type(user_support) is not bool:
+        raise TypeError(f"Read {media_type} capability must contain complete boolean support values")
+    if not force_user and tool_support:
+        return "tool"
+    if user_support:
+        return "user"
+    return "forward"
+
+
 async def _handle_read(args: dict[str, Any], context: ToolContext | None = None) -> dict:
     path: str = str(args.get("path", "")).strip()
     if not path:
@@ -336,26 +362,18 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
         mime_type = _guess_mime(str(resolved.real))
         if mime_type in _SUPPORTED_MIMES:
             # vision 预检
-            model_name, base_url, _profile = resolve_active_model_base_url(context)
+            model_name, _, _profile = resolve_active_model_base_url(context)
             if not model_name:
                 return tool_error(
                     "No LLM model configured; cannot determine vision capability.",
                     path=path,
                 )
-            tool_vision = _mcs().get_cached_vision_support(model_name, base_url)
-            if tool_vision is None:
-                # 缓存未命中 → 自动探查
-                capability = await _mcs().ensure_modality_capability(context)
-                tool_vision = capability.vision
-            if tool_vision is False:
-                # tool 消息不支持，检查 user 消息是否支持
-                user_vision = _mcs().get_cached_user_vision_support(model_name, base_url)
-                if user_vision is None:
-                    # 缓存未命中（ensure_modality_capability 已探查，但可能只写了部分）
-                    capability = await _mcs().ensure_modality_capability(context)
-                    user_vision = capability.user_vision
-                if user_vision is False:
-                    # tool 和 user 都不支持 → 检查是否配置了引用字段
+            force_user = _profile.force_read_media_as_user if _profile is not None else False
+            capability = await _mcs().ensure_modality_capability(context)
+            route = _select_read_media_route(capability, "image", force_user=force_user)
+            if route != "tool":
+                if route == "forward":
+                    # 当前可用路径均不支持 → 检查是否配置了引用字段
                     active_profile = _profile
                     forward_profile = (
                         _mcs().resolve_effective_modality_reference_profile(
@@ -409,6 +427,12 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                             "count": None,
                             **_read_meta_fields(path, is_directory=False, context=context),
                         }
+                    if force_user:
+                        return tool_error(
+                            "force_read_media_as_user is enabled; the model does not support images "
+                            "in user messages; no active or global image reference Profile is configured.",
+                            path=path, model=model_name,
+                        )
                     return tool_error(
                         f"This provider does not support images inside either tool messages or user messages, "
                         f"and no active or global image reference profile is configured, "
@@ -432,8 +456,8 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     return tool_error(f"Failed to read image: {exc}", path=path)
                 width, height = _parse_size(raw_bytes, mime_type)
                 logger.info(
-                    "read_image | path=%s mime=%s size=%d w=%s h=%s (user-message fallback)",
-                    path, mime_type, file_size, width, height,
+                    "read_image | path=%s mime=%s size=%d w=%s h=%s (user-message route, force_user=%s)",
+                    path, mime_type, file_size, width, height, force_user,
                 )
                 return {
                     "type": "image",
@@ -458,7 +482,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     "count": None,
                     **_read_meta_fields(path, is_directory=False, context=context),
                 }
-            # tool_vision is True → 现有行为
+            # route 为 tool → 返回 _blocks 载荷
             # 大小检查
             file_size = resolved.real.stat().st_size
             if file_size > _MAX_IMAGE_SIZE:
@@ -503,26 +527,18 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
             }
         # --- 音频分支（MIME 自动检测）---
         if mime_type in _SUPPORTED_AUDIO_MIMES:
-            model_name, base_url, _profile = resolve_active_model_base_url(context)
+            model_name, _, _profile = resolve_active_model_base_url(context)
             if not model_name:
                 return tool_error(
                     "No LLM model configured; cannot determine audio capability.",
                     path=path,
                 )
-            tool_audio = _mcs().get_cached_audio_support(model_name, base_url)
-            if tool_audio is None:
-                # 缓存未命中 → 自动探查
-                capability = await _mcs().ensure_modality_capability(context)
-                tool_audio = capability.audio
-            if tool_audio is False:
-                # tool 消息不支持，检查 user 消息是否支持
-                user_audio = _mcs().get_cached_user_audio_support(model_name, base_url)
-                if user_audio is None:
-                    # 缓存未命中（ensure_modality_capability 已探查，但可能只写了部分）
-                    capability = await _mcs().ensure_modality_capability(context)
-                    user_audio = capability.user_audio
-                if user_audio is False:
-                    # tool 和 user 都不支持 → 检查是否配置了引用字段
+            force_user = _profile.force_read_media_as_user if _profile is not None else False
+            capability = await _mcs().ensure_modality_capability(context)
+            route = _select_read_media_route(capability, "audio", force_user=force_user)
+            if route != "tool":
+                if route == "forward":
+                    # 当前可用路径均不支持 → 检查是否配置了引用字段
                     active_profile = _profile
                     forward_profile = (
                         _mcs().resolve_effective_modality_reference_profile(
@@ -573,6 +589,12 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                             "count": None,
                             **_read_meta_fields(path, is_directory=False, context=context),
                         }
+                    if force_user:
+                        return tool_error(
+                            "force_read_media_as_user is enabled; the model does not support audio "
+                            "in user messages; no active or global audio reference Profile is configured.",
+                            path=path, model=model_name,
+                        )
                     return tool_error(
                         f"This provider does not support audio inside either tool messages or user messages, "
                         f"and no active or global audio reference profile is configured, "
@@ -595,8 +617,8 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     return tool_error(f"Failed to read audio: {exc}", path=path)
                 audio_format: str = _AUDIO_FORMAT_MAP.get(mime_type, "wav")
                 logger.info(
-                    "read_audio | path=%s mime=%s size=%d format=%s (user-message fallback)",
-                    path, mime_type, file_size, audio_format,
+                    "read_audio | path=%s mime=%s size=%d format=%s (user-message route, force_user=%s)",
+                    path, mime_type, file_size, audio_format, force_user,
                 )
                 return {
                     "type": "audio",
@@ -618,7 +640,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     "count": None,
                     **_read_meta_fields(path, is_directory=False, context=context),
                 }
-            # tool_audio is True → 现有行为
+            # route 为 tool → 返回 _blocks 载荷
             file_size = resolved.real.stat().st_size
             if file_size > _MAX_AUDIO_SIZE:
                 return tool_error(
@@ -657,25 +679,18 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
             }
         # --- 视频分支（MIME 自动检测）---
         if mime_type in _SUPPORTED_VIDEO_MIMES:
-            model_name, base_url, _profile = resolve_active_model_base_url(context)
+            model_name, _, _profile = resolve_active_model_base_url(context)
             if not model_name:
                 return tool_error(
                     "No LLM model configured; cannot determine video capability.",
                     path=path,
                 )
-            tool_video = _mcs().get_cached_video_support(model_name, base_url)
-            if tool_video is None:
-                # 缓存未命中 → 自动探查
-                capability = await _mcs().ensure_modality_capability(context)
-                tool_video = capability.video
-            if tool_video is False:
-                # tool 消息不支持，检查 user 消息是否支持
-                user_video = _mcs().get_cached_user_video_support(model_name, base_url)
-                if user_video is None:
-                    capability = await _mcs().ensure_modality_capability(context)
-                    user_video = capability.user_video
-                if user_video is False:
-                    # tool 和 user 都不支持 → 检查是否配置了引用字段
+            force_user = _profile.force_read_media_as_user if _profile is not None else False
+            capability = await _mcs().ensure_modality_capability(context)
+            route = _select_read_media_route(capability, "video", force_user=force_user)
+            if route != "tool":
+                if route == "forward":
+                    # 当前可用路径均不支持 → 检查是否配置了引用字段
                     active_profile = _profile
                     forward_profile = (
                         _mcs().resolve_effective_modality_reference_profile(
@@ -722,13 +737,19 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                             "count": None,
                             **_read_meta_fields(path, is_directory=False, context=context),
                         }
+                    if force_user:
+                        return tool_error(
+                            "force_read_media_as_user is enabled; the model does not support video "
+                            "in user messages; no active or global vision_video reference Profile is configured.",
+                            path=path, model=model_name,
+                        )
                     return tool_error(
                         f"Video not supported by model '{model_name}' in either tool or user messages, "
                         f"and no active or global vision_video reference profile is configured.",
                         path=path, model=model_name,
                     )
-                if user_video is True:
-                    # 仅 user 消息支持 → _user_blocks 载荷
+                if route == "user":
+                    # user 能力支持且策略选择该路径 → _user_blocks 载荷
                     file_size = resolved.real.stat().st_size
                     if file_size > _MAX_VIDEO_SIZE:
                         return tool_error(
@@ -741,8 +762,8 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     except Exception as exc:
                         return tool_error(f"Failed to read video: {exc}", path=path)
                     logger.info(
-                        "read_video | path=%s mime=%s size=%d (user-message fallback)",
-                        path, mime_type, file_size,
+                        "read_video | path=%s mime=%s size=%d (user-message route, force_user=%s)",
+                        path, mime_type, file_size, force_user,
                     )
                     return {
                         "type": "video",
@@ -764,7 +785,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                         "count": None,
                         **_read_meta_fields(path, is_directory=False, context=context),
                     }
-            # tool_video is True → 直接返回 _blocks 载荷
+            # route 为 tool → 返回 _blocks 载荷
             file_size = resolved.real.stat().st_size
             if file_size > _MAX_VIDEO_SIZE:
                 return tool_error(
@@ -1283,12 +1304,12 @@ _READ_SCHEMA = {
         #
         # ## 图片/音频/视频分支（MIME 自动检测）
         # 当文件 MIME 类型命中图片白名单（PNG/JPEG/WebP/GIF/BMP/TIFF/SVG）、音频白名单（WAV/MP3）或视频白名单（MP4）时自动走对应分支。
-        # 多模态能力自动探测：首次读图/音频/视频时自动探测并缓存，无需手动探查。探测结果分三态：
-        # - tool 消息支持 → 直接返回 _blocks（多模态块在 tool 消息中传递）
-        # - 仅 user 消息支持 → 返回 _user_blocks，多模态内容在当前轮工具调用完成后
-        #   通过 follow_up 用户消息注入上下文，返回文本提醒模型不要再调用工具
-        # - 都不支持但配了引用字段 → 返回 description（转发给被引用模型取描述文本）
-        # - 都不支持且未配引用字段 → 返回错误，不读取文件
+        # 多模态能力自动探测：首次读图/音频/视频时六路探测并缓存，无需手动探查。
+        # 默认策略：tool 支持返回 _blocks；否则 user 支持返回 _user_blocks。
+        # Profile.force_read_media_as_user 开启时跳过真实媒体的 tool 交付，仍尊重 user 能力。
+        # _user_blocks 在当前批次工具调用完成后通过 follow_up 用户消息注入上下文。
+        # 可用路径均不支持时按活动引用优先、全局回退次之转发描述，无引用则返回错误、不读媒体。
+        # 开关只影响新 Read，不修改历史、其他工具或六路能力缓存。
         # 支持最大图片 20MB、音频 25MB、视频 50MB。
         # _blocks 载荷由 tool_result_to_content 提取并构造为 ImageBlock/AudioBlock/VideoBlock + TextBlock（元数据）。
         # _user_blocks 载荷由 tool_result_to_follow_up 提取并构造为 CharacterConversationMessage
@@ -1307,9 +1328,9 @@ _READ_SCHEMA = {
         # 每行正文以 Python str 的 Unicode 码点计数；孤立 CR、空格和制表符均计入，LF/CRLF 行尾除外。
         # **目录分支**：返回条目名称列表，目录条目以 "/" 后缀标识。
         # offset/limit 在目录分支中被忽略（固定填充为 0）。
-        # **图片分支**：按 MIME 自动检测。若 tool 消息支持 → 返回 _blocks（多模态块在 tool 消息中传递）；
-        # 若仅 user 消息支持 → 返回 _user_blocks，多模态内容在当前轮工具调用完成后通过用户消息注入，
-        # 返回文本提醒模型不要再调用工具；都不支持但配了引用字段 → 转发取描述文本；都不支持且未配 → 返回错误。
+        # **图片分支**：按 MIME 自动检测。默认 tool 支持时返回 _blocks，否则 user 支持则返回 _user_blocks。
+        # force_read_media_as_user 开启时不走 tool，user 支持才返回 _user_blocks。
+        # 当前策略下无可用路径则按活动/全局引用转发描述，无引用返回错误；批次交付时机不变。
         # **音频分支**：与图片分支对称。
         # **视频分支**：与图片分支对称，使用 _blocks/_user_blocks/vision_video_profile。
         # offset/limit 在图片/音频/视频分支中被忽略（固定填充为 0）。
@@ -1336,16 +1357,16 @@ _READ_SCHEMA = {
         # - 查看完整长行时保持 offset/limit 并显式提高有限的 max_line_chars；没有字符偏移续读。
         # - offset < 0 或 limit < 1 返回错误；max_line_chars 非正整数（含 bool/float/字符串/null）返回错误。
         # - 文件不存在或沙箱拒绝访问返回描述性错误。
-        # - 图片/音频/视频分支：未探测或 tool/user 消息都不支持且未配引用字段时返回错误，不读取文件。
-        # - tool/user 消息都不支持但配了引用字段时，转发给被引用模型取描述文本，返回 description 字段。
-        # - 仅 user 消息支持时，返回 _user_blocks 而非 _blocks，
-        #   多模态内容将在当前轮工具调用完成后通过用户消息注入，返回文本提醒不要再调用工具。
+        # - 图片/音频/视频无可用交付路径且无引用时返回错误，不读取目标媒体载荷。
+        # - 当前策略下无可用交付路径但有活动/全局引用时，单跳转发并返回 description 字段。
+        # - user 能力支持且默认回退或强制策略选择 user 时，返回 _user_blocks 而非 _blocks；
+        #   媒体仍在当前批次工具完成后注入，六路探测和旧历史不因开关改变。
         "description": """Read file text with per-line truncation (preserving original line endings), list directory entries, or read an image/audio/video file (auto-detected by MIME type). Returns total lines and absolute path separately. Supports namespace prefixes: ws:, fork:, fix:, skills:, and read-only namespaces.
 
 ## Prerequisites
 - The path must exist (file or directory).
 - The path must use a namespace prefix.
-- Image/audio branches automatically probe multimodal capability on first access and cache the result. No manual probe needed.
+- Image/audio/video branches automatically probe all six modality/message-path combinations on first access and cache the results. No manual probe is needed. Unknown capability is not unsupported.
 
 ## Effect
 **File branch**: Select original lines via offset (0-indexed start) and limit (max lines), then apply max_line_chars to each line's body. The default is 1000 Unicode code points per line; any positive integer is allowed, with no disable value. Overlong lines retain their first N code points followed by the literal marker ` ... [truncated]` (including its leading space), followed by the original line ending. Line endings and the marker do not count toward N. Lines at or below N remain verbatim.
@@ -1353,11 +1374,13 @@ Only LF separates lines. CRLF, LF, and trailing newlines are preserved; a lone C
 Text results also include max_line_chars (effective value), truncated (whether any body line was shortened), and truncated_lines (absolute 0-indexed original-file line indices, consistent with offset). No truncation means false and an empty list, even if the original text contains the marker. total_lines and remaining are based on the original lines: remaining=0 can coexist with truncated=true. Empty files and offsets at/beyond EOF return empty content, false, and an empty list.
 max_line_chars is validated before any target/metadata read or media probe for ALL branches. A valid value is only applied to text content, not directory entries, media payloads/descriptions, or automatically attached metadata; those branches do not gain the three text truncation fields.
 **Directory branch**: Returns entry names; directory entries suffixed with '/'. Files ending in `.meta` (case-insensitive) are hidden; directories with that suffix remain visible. `count` is the filtered entry count. offset and limit are ignored for directories (filled as 0).
-**Image branch**: Auto-detected by MIME type (PNG, JPEG, WebP, GIF, BMP, TIFF, SVG; max 20 MB). Delivery path depends on probe results:
-- `vision_capable=true` → image is delivered directly in the tool message as a `_blocks` payload (multimodal content block).
-- `vision_capable=false` but `user_vision_capable=true` → image is delivered via a follow-up user message after the current tool round completes. The tool result contains `_user_blocks` and a text note advising you NOT to call any more tools — respond directly to receive the image.
-- Both false but `vision_image_profile` is set → image is forwarded to the referenced profile's model, which returns a detailed text description. The tool result contains a `description` field (no multimodal blocks) with the forwarded analysis.
-- Both false and no reference configured → error, file is not read.
+**Image branch**: Auto-detected by MIME type (PNG, JPEG, WebP, GIF, BMP, TIFF, SVG; max 20 MB). With the default Profile policy:
+- Tool-message support is true: deliver directly in the tool message as a `_blocks` payload.
+- Tool-message support is false but user-message support is true: deliver via a follow-up user message after the current tool round completes. The tool result uses `_user_blocks` and a note advising you NOT to call any more tools; the media is appended after the current tool batch.
+- Neither path is supported: forward to the active `vision_image_profile`, or the global image reference when the active reference is unset, and return a `description` without raw media blocks. An explicitly configured active reference never falls back to the global reference on failure.
+- Neither path is supported and no reference is configured: return an error without reading the target media payload.
+
+When the active Profile has `force_read_media_as_user=true`, new Read calls never deliver raw media in tool messages, even when tool-message support is true. User-message support must still be true to use `_user_blocks`; otherwise use the same reference-forwarding or error path, never fall back to tool delivery. This policy applies to images, audio and video. It does not change existing History, other tools, media-instance sending controls, or the six capability probes (which may still send tool-message test media). The policy is not a Read argument.
 offset and limit are ignored for images (filled as 0).
 
 **Audio branch**: Auto-detected by MIME type (WAV, MP3; max 25 MB). Same four-state delivery as the image branch, using `_blocks` / `_user_blocks` / `description` (forwarded) / error. offset and limit are ignored for audio (filled as 0).
@@ -1421,8 +1444,8 @@ Video branch (user-message fallback path):
 - Per-line truncation is not a total output limit or a bound on full-file reading/decoding memory usage.
 - Non-existent or unsupported paths return a descriptive error.
 - For directories, images, and audio, offset/limit are ignored and filled as 0.
-- Image/audio branch: returns an error if support has not been probed or both tool and user messages are unsupported; the file is not read in this case.
-- User-message fallback: when only user-message multimodal is supported, the tool result text includes a note advising you to stop calling tools and respond directly — the image/audio will arrive as a user message after the current tool round.""",
+- Image/audio/video branches return an error when no delivery path allowed by the active Profile policy is supported and no reference Profile is configured; the target media payload is not read.
+- User-message delivery: when user-message capability is supported and either the default fallback or force_read_media_as_user policy selects it, the media arrives as a follow-up user message after the current tool batch. Existing tool-call pairing and batch timing remain unchanged.""",
         "parameters": {
             "type": "object",
             "properties": {

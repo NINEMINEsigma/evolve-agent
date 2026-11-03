@@ -1,5 +1,19 @@
 # Evolve Agent — 开发者文档
 
+## Read 媒体强制 user 路径与 Profile v2.1（2026-11-03，当前约定）
+
+每个LLMProfile新增默认false的 `force_read_media_as_user`。模型配置Tab提供编辑开关与只读状态；新Read的图片、音频、视频共用纯路由判定：关闭仍tool优先；开启则user支持时走原Role.USER/system角色follow-up，不支持时按原活动/全局引用转发描述或报错，绝不回到tool。只作用于新Read，旧History、其他工具、媒体实例发送开关、工具配对与批次交付时机不变。六路能力探测和共享缓存仍是真实事实，开启也不禁止tool探针请求。
+
+Read在首次await前固定本次开关，根配置持有者下次Read采新值；普通子Agent经SubRuntimeContext复制启动时标量，重启才取得新值；临时Agent继续使用调用时完整深快照。普通子Agent其他既有Profile字段适配差异不借此修复，不新增热更新或全字段跨await快照保证。具体实现见buildin_tools、system、subagent和frontend文档。
+
+`llm_profiles.es`新写key为v2.1、根稳定名为v2.1::LLMProfileData；contains确认新key，仅不存在时contains并读取v2，保留旧稳定名别名，旧配置缺字段默认false。加载本身不写盘，新key损坏、未知字段、类型错误或已有文件缺两key均明确失败，不回退旧版或伪空。load后及写盘前显式检查新bool，保存直接保留BaseModel与引用图、原子替换，v2作为冻结快照保留、不双写。此节覆盖下文v2-only和直接load缺key的历史说明。
+
+HTTP扁平Profile DTO要求显式bool；旧页面缺字段或传字符串/数字/null返回422，须刷新到配套前端。独立预览仅同步种子和字段输入，不调用真实模型。无新System、接口、端点、WS事件、依赖或History版本。
+
+用户应停机备份配置并保护本地进化内容，完整部署后端、前端以及所有可能运行、提升或修复的fast/slow/fallback版本，在既有运行时前端目录自行构建并刷新页面。已存在的fast仓库普通重启不会自动覆盖origin源码。首次后续保存才产生v2.1，旧包只能读冻结v2，禁止新旧版本交替写；回滚须配套恢复程序与事先备份，不能把v2冻结值当最新配置。开发助手AI不操作运行时副本或真实配置。
+
+本次仅源码/文档实施与只读差异审阅，未运行校验、测试、实际导入、构建或应用。用户按 `.tasks/2026-11-02_4_read-media-force-user-profile.md` V01–V23及R1的24组路由自行验收；源码完成不等于运行通过。
+
 ## 会话视觉入口与目录检测解耦（2026-11-03，当前约定）
 
 会话网页、Agent舞台层和聊天区自定义样式共用两模式HEAD协议：`visual_probe=entry`只校验并哈希入口，成功即可确认可用；site/chat_style随后以原`visual_probe=1`取得独立完整目录签名，stage不做目录检测。最终响应回显`X-Session-Visual-Probe`及版本头，307保持模式。目录超预算仍明确失败，不提供部分签名，但不再撤销已确认入口，也不把错误伪装成未部署。

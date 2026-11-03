@@ -5,6 +5,7 @@ import type { LlmProfileDraft } from "../../types/llmProfileUi";
 import type { LlmProfileManager } from "../../hooks/useLlmProfiles";
 import type { LlmProfileEditorController } from "../../hooks/useLlmProfileEditor";
 import { LLM_REASONING_EFFORT_OPTIONS } from "../../constants/llmProfile";
+import readMediaLabels from "./readMediaLabels.json";
 
 interface LlmProfileDetailsProps {
   profile: LlmProfile | null;
@@ -22,7 +23,7 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
   const editing = state.kind !== "view";
   const draft = state.draft;
   const disabled = state.busy || state.saveOutcome === "uncertain";
-  const field = (key: keyof LlmProfileDraft, label: string, options?: {
+  const field = (key: Exclude<keyof LlmProfileDraft, "force_read_media_as_user">, label: string, options?: {
     type?: string; full?: boolean; placeholder?: string; choices?: { value: string; label: string }[];
   }) => {
     if (!draft) return null;
@@ -94,6 +95,14 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
         {field("max_context_tokens", "上下文窗口大小")}
       </div></section>
       <section className="llm-section"><h4>多模态分工</h4><div className="llm-field-grid">
+        <div className="llm-field llm-field--full llm-read-media-toggle">
+          <label className="llm-read-media-toggle__control" htmlFor={`${id}-force-read-media-as-user`}>
+            <input id={`${id}-force-read-media-as-user`} type="checkbox"
+              checked={draft.force_read_media_as_user} disabled={disabled}
+              onChange={(event) => editor.updateField("force_read_media_as_user", event.target.checked)} />
+            <span>{readMediaLabels.label}</span>
+          </label>
+        </div>
         {referenceField("vision_image_profile", "视觉（读图）配置")}
         {referenceField("audio_profile", "听觉配置")}
         {referenceField("vision_video_profile", "视觉（读视频）配置")}
@@ -115,7 +124,11 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
           <ReadValue label="上下文窗口大小">{profile.max_context_tokens.toLocaleString()}</ReadValue></dl>
       </section>
       <section className="llm-section"><h4>多模态分工</h4>
-        <dl className="llm-value-grid"><ReadValue label="视觉（读图）">{profile.vision_image_profile || "不引用"}</ReadValue>
+        <dl className="llm-value-grid">
+          <ReadValue label={readMediaLabels.label}>
+            {profile.force_read_media_as_user ? readMediaLabels.enabled : readMediaLabels.disabled}
+          </ReadValue>
+          <ReadValue label="视觉（读图）">{profile.vision_image_profile || "不引用"}</ReadValue>
           <ReadValue label="听觉">{profile.audio_profile || "不引用"}</ReadValue>
           <ReadValue label="视觉（读视频）">{profile.vision_video_profile || "不引用"}</ReadValue></dl>
       </section>

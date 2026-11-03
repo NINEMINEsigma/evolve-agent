@@ -4,6 +4,7 @@ import type { LlmProfile } from "../types";
 export const EMPTY_LLM_PROFILE: Readonly<LlmProfile> = {
   name: "", llm_client_name: "openai_client", base_url: "", model: "", api_key: "",
   temperature: 0.7, max_output_tokens: 4096, reasoning_effort: "none", max_context_tokens: 128000,
+  force_read_media_as_user: false,
   vision_image_profile: null, audio_profile: null, vision_video_profile: null, soul_file: "SOUL.md",
 };
 

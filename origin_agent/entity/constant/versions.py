@@ -10,7 +10,8 @@
 
 History_Type_Version = "v2"
 ModTextBlock_Type_Version = "v1"  # 含正文和加载来源的正式消息块。
-LLMProfileData_Type_Version = "v2"
+LLMProfileData_Type_Version = "v2.1"  # 含 Read 媒体路由策略的 Profile 根稳定名版本。
+LEGACY_LLM_PROFILE_DATA_TYPE_VERSION = "v2"  # 旧 Profile 根稳定名，只读兼容。
 AgentConfig_Type_Version = "v1"
 SessionApprovalModeState_Type_Version = "v1"
 AgentLoopSettings_Type_Version = "v1"  # 全局工具循环配置根对象的稳定类型版本。

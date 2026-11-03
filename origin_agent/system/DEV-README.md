@@ -1,5 +1,15 @@
 # system/ — 基础设施与异步生命周期
 
+## Read 媒体配置与 Profile v2.1（2026-11-03，当前约定）
+
+`LLMProfile.force_read_media_as_user` 为默认 false 的 StrictBool，控制新 Read 的图片、音频、视频交付策略，不代表实测能力。`LLMProfilePayload` 要求调用方显式提供该布尔值；Store的创建、原地赋值和扁平输出均显式传递，候选图复制、共享引用及先保存后提交原实例的机制不变。
+
+`llm_profiles.es` 只写 `v2.1`，根稳定名为 `v2.1::LLMProfileData`。读取先 contains 新key，存在则只读新key；仅不存在时 contains并读取v2，namespace保留 `v2::LLMProfileData` 别名，旧配置缺字段由模型补false。加载本身不写盘；保存保留原v2冻结快照，不同步旧版。缺文件可初始化空根，已有文件缺两个key、未知字段、根类型错误、损坏或I/O错误明确失败，不降级或伪空。
+
+两版均不跳过未知存储字段；`_validate_read_media_flags`在load后和任何save写盘前检查profiles列表、模型项及真正bool，弥补easysave重建不做赋值校验的边界。该检查不是全量引用图/旧字段验证器；不递归重建或model_dump降级。原外层临时文件和原子替换保持。
+
+`_build_modality_prompt_block`和模板把该Profile策略单独显示，六项探测事实仍原样展示；能力缓存、六路探针、单跳描述、TaskOwner和关闭协议不变，无新增System或接口。此节覆盖下文v2-only/跳过未知字段的旧描述。用户应配套部署所有运行/提升/修复版本并备份配置；旧包只能读取冻结v2，不能交替写入。仅源码与文档实施、只读审阅，未运行校验、测试、实际导入、构建或应用，人工验收见任务2026-11-02_4_read-media-force-user-profile的V01–V23及R1。
+
 ## 视觉入口与资源版本分离（2026-11-03，当前约定）
 
 `SessionVisualResourceService.get_entry_version(state)`只校验并分块哈希入口，摘要包括有效逻辑路径、物理路径身份和完整入口内容；不扫描兄弟文件。`get_version(state)`对stage委托该方法，对site/chat_style保留排序后的完整普通文件元数据签名和10000条/0.2秒软预算。目录遍历先计数/检查预算，再按名称跳过.git，发生在stat、resolve_read和入栈之前；Windows大小写折叠，其他平台精确比较。其他隐藏目录、依赖和构建资源保持参与；符号链接/junction/reparse仍不跟随。

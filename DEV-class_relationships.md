@@ -1,5 +1,17 @@
 # Agent Loop 类关系图
 
+## Read 媒体策略的字段与对象归属（2026-11-03，当前约定）
+
+`entity.puretype.llm.LLMProfile`新增 `force_read_media_as_user: StrictBool` 默认false，HTTP `LLMProfilePayload`同名必需StrictBool；两者仍为无方法纯类型。唯一LLMProfileStore持有原根图，候选model_copy保留标量并按原逻辑重连三个配置引用和各全局用途引用；create/to_payload/_apply_profile_fields显式传递新值，提交不替换原配置身份。新增静态字段检查只校验profiles必要容器和该bool，不是全量根图验证器。
+
+`SubRuntimeContext`新增同名默认false运行标量，不进入easysave。普通子Agent在build_subagent_context复制，_build_llm_client标量重建时传入；已启动实例保持自己的值。临时Agent保留snapshot_profile完整深快照与非空ctx.llm_profile优先，标量只保持上下文一致。多Agent原AgentProfile.llm_profile、ToolContext公开字段和所有权不变，无新增protected字段或跨类私有访问、AgentConfig持久化字段。
+
+`filesystem._select_read_media_route`为无I/O纯函数，三类媒体基于完整能力与局部固定bool选择原_blocks/_user_blocks/转发出口；不改变共享能力事实、History/媒体类型和follow-up消费路径。系统提示词只单独显示策略，不触动探针/缓存。无新System、接口、依赖边或Application成员。
+
+根对象easysave写key与稳定名升级v2.1，仅无新key才兼容v2；typeref同时映射两版根稳定名。旧字段默认false由模型构造提供，加载后/写盘前显式检查防止赋值绕过严格类型。保留v2冻结快照，不同步旧值，新key坏时不降级；此节覆盖下文v2-only描述，History等版本不变。
+
+用户配套部署后端和前端及所有可能运行/提升/修复的版本；旧包只见冻结v2，不能交替写入。仅源码/文档与只读审阅，未运行校验、实际导入、测试、构建或应用；验收见任务2026-11-02_4_read-media-force-user-profile V01–V23及R1。
+
 ## 会话视觉两阶段请求所有权（2026-11-03，当前约定）
 
 `AgentspaceService`继续唯一持有`SessionVisualResourceService`。新增`get_entry_version`复用入口内容哈希，原`get_version`承担site/chat_style有界目录签名并在递归前跳过.git；stage委托入口方法。`ServeWorkspaceFileAPI`通过显式`SessionVisualProbeMode`解析entry/1，在原/files路由返回最终模式回显与版本头，不新增接口槽位、System、缓存、watcher或持久化模型。SessionVisualProbeMode为不持久化枚举，公开导出；原会话status模型保持。

@@ -1,5 +1,15 @@
 # frontend/ — Web 前端
 
+## 模型配置的 Read 媒体策略（2026-11-03，当前约定）
+
+每个 `LlmProfile`新增必需boolean `force_read_media_as_user`，新建默认false、复制保留源值。模型配置Tab的“多模态分工”首项为原生checkbox，使用checked及布尔事件修改原草稿，仍通过已有保存按钮提交；保存中和结果uncertain时禁用。只读详情用明确开启/关闭文本，false不作为空值占位。label/input关联、44px点击区、18pxcheckbox和窄屏折行由局部 `llm-read-media-toggle` 样式承担。界面仅保留开关名称与控件，不常驻展示开发行为说明，也不以tooltip或隐藏说明替代。
+
+新增文案集中于正式JSON资源 `components/llm/readMediaLabels.json`，不新增国际化框架或依赖；文本/select helper排除布尔key。草稿类型、spread复制、dirty、外部冲突和不确定保存确认继续复用现有全字段机制。`useLlmProfiles.isLlmProfile`要求响应含真正bool，不转换字符串或静默补缺失值。
+
+后端DTO要求POST/PUT显式传该字段，缺失/null/字符串/数字等标准422；旧页面应刷新加载配套新前端，不能继续以旧请求编辑。服务端存储v2.1仅缺新key时兼容v2，旧配置默认false，这是持久化兼容而非HTTP默认。独立预览种子与输入适配同步同一协议，仍只在内存模拟。
+
+开启只约束新Read三类媒体的真实交付：user支持则user，否则转发描述/报错、不回tool；旧历史、其他来源及六路探测保持。普通子Agent在启动时复制该值，临时Agent取调用时快照。user消息显示与媒体输入Tab发送控制继续原边界，不要求媒体展示在tool卡片。用户须配套部署后端、在既有运行时前端目录自行构建并刷新；仅源码/文档与只读审阅，未运行类型检查、Lint、测试、构建或应用，人工验收见任务2026-11-02_4_read-media-force-user-profile V01–V23及R1。
+
 ## 视觉入口独立探测与失败隔离（2026-11-03，当前约定）
 
 `services/sessionVisualApi.ts`是无状态HEAD适配：构建稳定源URL、跟随307、剥离探测参数并保留visual_raw；最终200须模式头与非空版本头匹配，否则明确失败，不猜测兼容。`useSessionVisualResource`先请求entry，成功立即发布入口ready与最终URL；site/chat_style随后独立请求mode=1目录版本，stage只请求entry。入口version不与目录version比较。目录失败保留入口与已加载网页/CSS，只设置updateStatus/updateError；入口404/403清空可用状态，其他失败可保留当前会话旧快照并明确error，error不再折为missing。

@@ -78,6 +78,15 @@
 .llm-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
 .llm-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; color: var(--text-secondary); font-size: 12px; }
 .llm-field--full { grid-column: 1 / -1; }
+.llm-read-media-toggle { grid-column: 1 / -1; }
+.llm-read-media-toggle__control {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; min-width: 0; cursor: pointer;
+}
+.llm-read-media-toggle__control span { min-width: 0; overflow-wrap: anywhere; }
+.llm-read-media-toggle input[type="checkbox"] {
+  width: 18px; height: 18px; min-width: 18px; min-height: 18px; padding: 0;
+  flex: 0 0 18px; accent-color: var(--accent);
+}
 .llm-field-error { font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
 .llm-value-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; margin: 0; }
 .llm-value { min-width: 0; }
