@@ -176,13 +176,13 @@ Output: feat(auth): implement JWT-based authentication
 
 对每个测试用例，在同一回合生成两个子代理——一个带技能，一个不带。这一点很重要：不要先启动带技能的运行，再回头启动基线。一次全部启动，让它们大约同时完成。
 
-`RunSubAgent` 使用动态角色档案，无需注册或注销。先参考 `character-management` 技能，在 `ws:characters/task/<角色名>/` 写入 `profile.md` 与 `profile.md.meta`；后者的 `[llm_profile]` 引用用户已有的 LLM Profile 名称，可用 `[profile]` 按行声明多个附加系统提示词路径。按需加载 `multiagent` 工具集，再用 `ListSubAgents` 确认每个角色的 `profile_available=true` 且 `error=null`。
+`RunSubAgent` 使用动态角色档案，无需注册或注销。先用 `RecallMod(names=["CharacterManagement"])` 读取角色管理指导，在 `ws:characters/task/<角色名>` 写入 `profile.md` 与 `profile.md.meta`；后者的 `[llm_profile]` 引用用户已有的 LLM Profile 名称，可用 `[profile]` 按行声明多个附加系统提示词路径。按需加载 `multiagent` 工具集，再用 `ListSubAgents` 确认每个角色的 `profile_available=true` 且 `error=null`。
 >
-> 同一主会话下同名角色不能同时存在活跃或排队实例，因此**每个并发运行**都需要独立且全局唯一的角色名，包含用例、配置和运行编号，例如 `eval-0-with-skill-run-1`、`eval-0-without-skill-run-1`、`eval-1-with-skill-run-1`。角色档案使用相同的中性评测系统提示词，并引用同一个 LLM Profile；技能差异只通过各自的任务消息传入，避免污染基线。创建前检查名称是否已被其他角色使用，不覆盖无关档案。
+> 同一主会话下同名角色不能同时存在多个活跃实例，因此**每个并发运行**都需要独立且全局唯一的角色名，包含用例、配置和运行编号，例如 `eval-0-with-skill-run-1`、`eval-0-without-skill-run-1`、`eval-1-with-skill-run-1`。角色档案使用相同的中性评测系统提示词，并引用同一个 LLM Profile；技能差异只通过各自的任务消息传入，避免污染基线。创建前检查名称是否已被其他角色使用，不覆盖无关档案。
 >
-> `RunSubAgent` 的参数为 `name`（角色目录名）、`initial_prompt`（任务文本，即下方模板）、`user_name`（实际发送者名）、`message_type`（填 `"direct"`）。评估时省略 `history_path`，确保每次从空历史开始。返回 `{success, session_id, waiting}`——子Agent**异步**运行，结果以 `[subagent-result]` 消息注入本会话；工具返回成功不代表评估完成，`waiting=true` 表示仍在排队。输出文件靠子Agent按任务指示自行写入独立的 `ws:` 目录。
+> `RunSubAgent` 的参数为 `name`（角色目录名）、`initial_prompt`（任务文本，即下方模板）、`user_name`（实际发送者名）、`message_type`（填 `"direct"`）。评估时省略 `history_path`，确保每次从空历史开始。返回 `{success, session_id}`——子Agent**异步**运行，结果以 `[subagent-result]` 消息注入本会话；工具返回成功不代表评估完成。输出文件靠子Agent按任务指示自行写入独立的 `ws:` 目录。
 >
-> 普通子Agent回复后仍可继续对话，不会自动释放运行槽位。确认产出完成后调用 `StopSubAgent(session_id=...)`；实际停止结果中的 `session_path` 指向临时 `.es` 历史，是否长期保留由用户决定。下次复用角色仍应省略 `history_path`。需要写产物的评估不能直接替换为只有 safe 工具权限的 `RunTaskAgent`。
+> 普通子Agent回复后仍可继续对话，不会自动停止。确认产出完成后调用 `StopSubAgent(session_id=...)`；实际停止结果中的 `session_path` 指向临时 `.es` 历史，是否长期保留由用户决定。下次复用角色仍应省略 `history_path`。需要写产物的评估不能直接替换为只有 safe 工具权限的 `RunTaskAgent`。
 
 **带技能运行**（`RunSubAgent`，任务文本放入 `initial_prompt`）：
 

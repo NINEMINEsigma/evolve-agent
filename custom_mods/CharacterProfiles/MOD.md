@@ -28,3 +28,5 @@ Use file tools to create or edit character files. Preserve unrelated metadata wh
 The character profiles Tab is a read-only view of profiles, errors, and prompt text. Editing files changes subsequent discovery; do not assume it rewrites the context of an already running role or participant snapshot.
 
 For launching and communicating with an ordinary sub-Agent, see SubAgent mod. For shared-history participation, see MultiAgent mod. For model registry structure, see LlmProfiles mod.
+
+For role-writing guidance, the create/update workflow, and reusable character templates, see CharacterManagement mod.

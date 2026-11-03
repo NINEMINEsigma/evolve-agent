@@ -1,6 +1,18 @@
 # Sub-Agent Prompt Template Library
 
-A collection of 44 professional sub-agent prompt templates across 16 domains. Each role is a standalone Markdown file that can be used directly as a system prompt or trimmed and embedded into a multi-agent orchestration framework.
+A collection of 45 professional sub-Agent prompt templates across 16 domains. Each role is a standalone Markdown file that can be used directly as a system prompt or trimmed and embedded into a multi-Agent orchestration framework.
+
+## Resource location
+
+The library root is `custom_mods:CharacterManagement/templates/subagent-templates`. Read this index first, then read only the selected template using its exact domain and filename with the `.md` extension. For example, the backend implementation template is `custom_mods:CharacterManagement/templates/subagent-templates/Backend/03-BackendDeveloper.md`.
+
+These are resources of CharacterManagement, not separate mods. `RecallMod` loads the authoring guide and its related guides, not all template bodies. Read CharacterProfiles for the profile format and SubAgent when the task requires launching or managing an ordinary sub-Agent.
+
+For a new role, inspect both `ws:characters/roleplay` and `ws:characters/task` for name conflicts and existing files, then use `Copy` to the exact destination `ws:characters/task/<name>/profile.md`, or `Read` followed by `Write` to adapt the prompt. File copying can overwrite an existing file; preserve existing profiles unless replacing them is explicitly intended. Create the separate `profile.md.meta` with an existing LLM Profile name in `[llm_profile]`; a copied prompt alone is not a runnable character. Keep credentials and copied model configuration out of the character directory.
+
+The library is read-only through standard sandbox file tools. Copying a selected file to an authorized writable destination is supported; moving it out, modifying it in place, or bypassing read-only access with Shell is not. A role may instead list the readable template's complete logical path in `[profile]` as an additional system message; avoid duplicating the same content in both the primary and additional prompts. Copy to `ws:` before customizing shared content.
+
+Template workflows guide project Agent roles; they do not change the tools available to a role or bypass runtime approval. Updated character files affect later discovery and new launches, not the prompts of an already running sub-Agent or an existing multi-Agent participant snapshot. A `task` character is an ordinary character, not a temporary Agent.
 
 ## Two Role Styles
 
@@ -78,8 +90,8 @@ General/   01-ProjectManager · 02-CodeReviewer · 03-Localizer · 04-Documentar
 
 ## Usage Notes
 
-1. **Standalone use**: Use the whole file directly as a sub-agent system prompt.
+1. **Standalone use**: Use the whole file directly as a sub-Agent system prompt.
 2. **Pipeline orchestration**: Pass structured outputs between upstream and downstream roles (e.g., design tokens from Aesthetic become the input-checklist for FrontendDeveloper). The "Deliverables" and "Pre-flight Input Check" sections are already aligned for this.
 3. **Trimming**: Each template is self-contained and can be shortened as needed — but keep the "Boundary (what I do not do)" section, which is the key to preventing role overlap.
-4. **Grill Me owner**: The "owner" in Grill Me templates refers to the orchestrator (you or the main agent). The multi-turn question mode is suitable for interactive use; for fully automated pipelines, change the interrogation stage to "state default assumptions and label them".
+4. **Grill Me owner**: The "owner" in Grill Me templates refers to the parent Agent or the actual decision-maker. The multi-turn question mode is suitable for interactive use; for fully automated pipelines, change the interrogation stage to "state default assumptions and label them".
 5. **Decision-state tags**: `[OPEN]` / `[RESOLVED]` / `[DEFERRED]` / `[RISKY]` run through all Grill Me roles, making it easy to aggregate project status across roles.
