@@ -16,7 +16,6 @@ async def request_user_confirm(
     args: dict,
     reason: str,
     content: str,
-    extra_context: str | None = None
     ) -> ApprovalResult:
     """按会话模式分流到审批 Profile 或前端人工审批。"""
     from system.approval.handsfree import _handsfree_confirm, is_handsfree_mode
@@ -26,7 +25,6 @@ async def request_user_confirm(
             tool_name,
             args,
             reason,
-            extra_context=extra_context,
         )
 
     from system.application import Application

@@ -53,7 +53,6 @@ async def execute_with_approval(
     session_id: str,
     *,
     sink: "IAgentSink",
-    hooks_context: str = ""
     ) -> ApprovalOutcome:
     """统一的工具审批流程。
 
@@ -65,7 +64,6 @@ async def execute_with_approval(
         args: 工具参数 dict（审批通过后会原地修改，加入 _pre_approved / _approval_action）。
         session_id: 会话 ID。
         sink: IAgentSink 实例，用于手动模式通过前端请求审批。
-        hooks_context: 脱手模式下注入审批请求的 hooks 上下文。
 
     Returns:
         ApprovalOutcome:
@@ -108,7 +106,6 @@ async def execute_with_approval(
             session_id, tool_name, approval_args,
             reason=str(args.get("reason", "")),
             content=_build_approval_content(tool_name, approval_args),
-            extra_context=hooks_context if hooks_context else None,
         )
     else:
         # 正常模式 或 critical 级别：通过 IAgentSink 请求前端用户审批

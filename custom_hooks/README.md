@@ -1,6 +1,6 @@
 # Custom Hooks — 上下文扩展
 
-`custom_hooks/` 是 Evolve Agent 的上下文扩展点。放在这里的 Python 脚本会在启动时被自动加载，并在每一轮最新 `UserMessage` 的末尾附加上下文扩展块。
+`custom_hooks/` 是 Evolve Agent 的上下文扩展点。Loop首次需要收集上下文时加载合法Python钩子并按实例缓存；在既定消息构造或重新生成入口执行收集，将结果附加到对应用户消息末尾，不是在每次模型请求前自动刷新。
 
 本文只描述钩子接口、调用机制与通用约定，不登记当前目录中的具体钩子或其专属内容。下列文件名和内容均为独立教学示例，不代表已安装扩展。
 
@@ -38,7 +38,7 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
 
 ## 后续如何运行
 
-- 启动时，`origin_agent/entry/agent_support/messages.py` 会自动扫描 `custom_hooks/*.py` 并加载所有合法 hook。
+- Loop首次收集时，`origin_agent/entry/agent_support/messages.py` 扫描 `custom_hooks/*.py` 并加载合法hook，结果按Loop实例缓存。
 - 新增、修改或删除 hook 后，需要**重启**进程才能生效（加载结果按 loop 实例缓存在进程内存中）。
 - 不需要手动注册，也不需要修改核心源码。
 - 加载失败以 ERROR 级别记录文件名；单轮收集失败以 WARNING 级别记录对应 tag。
@@ -70,12 +70,28 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
 
 旧的两参数签名 `def hook_message(session_id, workspace)` 仍然兼容：当关键字调用失败时，调用方会自动回退到位置调用。
 
+### 收集时机与压缩、继承摘要
+
+主会话前端输入被消费为独立顶层用户消息时，以及显式重新生成时，会执行收集；工具结果嵌入输入不经过该入口。恢复执行、读取历史和工具循环续轮不因为旧消息存在而重新执行钩子。
+
+2026-11-04起，主会话的自动滑动窗口压缩、`CompressHistory`、超限旋转、终结后单源继承及多源继承，新建顶层Role.USER摘要时都收集一次。统一通过 `BaseAgentLoop.extend_summary_message_context` 返回保留原角色、正文和可见性的副本，仅设置两类后缀。原 `build_compression_summary_message` 保留签名并委托一次：自动路径在摘要生成成功后、工具路径在链摘要准备及原中断检查成功后，均在首次修改History之前执行。
+
+旋转和单源/多源继承在新会话索引与变量/Profile等初始化材料就绪后、初始History保存前，用**新会话ID**收集，保存成功后才沿原流程归档父会话。多源继承的唯一摘要不逐父调用；旋转通过来源Loop绑定方法作为必需强类型回调，不提前切换来源身份或创建目标运行Loop。初始化中的构造/保存失败继续原清理及传播，不提前归档。仅创建继承时不调用mod准备或模型，下一请求仍只匹配原正文。
+
+不对辅助摘要模型输入、Role.TOOL工具链摘要或其他非目标输入新增扩展，不覆盖其他消息后缀，不回填已存在摘要。
+
+一次指每条实际新建摘要调用一次收集器，不是强制每个hook返回全文。钩子自身的首次加载标记、计时或其他外部状态保持，不提供重置或强制重载；状态与History不构成跨文件事务，保存失败不自动重试或回滚钩子副作用。原单hook异常日志跳过行为保持，新增摘要构造本身不添加捕获或重试。
+
+自动滑窗原有截断方向及实时历史失效问题未在本次修复；在备份后的可丢弃会话验收，自动路径通过重新加载History核对后缀。具体边界见 `origin_agent/entry/DEV-README.md` 和任务 `.tasks/2026-11-04_1_compression-summary-context.md`。本次没有修改具体hook，也未运行测试、校验、导入、构建或应用。
+
 ### `hook_message` 与 `hook_fixator` 的区别
 
-| 函数 | 是否发送给 LLM | 是否持久化到历史 |
-|---|---|---|
-| `hook_message` | 是 | 否，只在最新一轮生效 |
-| `hook_fixator` | 是 | 是，追加到磁盘 JSONL 和内存历史，后续轮次仍保留 |
+| 函数 | 消息字段 | 发送给LLM的条件 | 保存约定 |
+|---|---|---|---|
+| `hook_message` | `dynamic_message_suffix` | 仅该消息被识别为最后用户消息时附加 | 沿现有消息保存管线，不承诺物理磁盘排除 |
+| `hook_fixator` | `message_suffix` | 随可见消息附加，后续轮次仍保留 | 作为正式History固定后缀保存 |
+
+压缩摘要通常插入历史头部，因而其动态结果通常不会发送；新会话仅有继承摘要时可满足最后用户消息条件，后续新增输入或旋转移动触发消息后该条件可改变。多Agent请求的既有动态发送缺口未修复。固定结果仍随可见摘要发送；收集器不会把动态结果固化、转移到其他用户消息或在后续请求中重收集。
 
 `hook_fixator` 的标签格式为 `<|im_{tag}_fixator_start|>` / `<|im_{tag}_fixator_end|>`。
 

@@ -354,7 +354,6 @@ class ToolExecutor:
                 return prepare_early({"error": str(exc)})
 
         # 审批流程
-        _hooks_ctx = self._loop.loop.get_hooks_context(session_id)
         if activity_id is not None:
             self._loop.loop.set_main_session_activity_phase(
                 activity_id,
@@ -371,7 +370,6 @@ class ToolExecutor:
                     args=args,
                     session_id=session_id,
                     sink=self._loop.loop.get_sink(),
-                    hooks_context=_hooks_ctx,
                 ),
                 "approval",
             )

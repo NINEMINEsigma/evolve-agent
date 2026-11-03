@@ -131,7 +131,7 @@
 | 手动模式 | 会话级审批模式：主会话 safe/write 直接执行，dangerous 在未命中白名单时由用户弹窗审批，critical 始终由用户弹窗审批；普通子会话需审批调用由父Agent处理；由服务端按主会话持久化并跨程序重启恢复；新建、单源分支和多父合并产生的主会话默认使用该模式，上下文超限产生的自动延续继承来源主会话的当前模式 | manual mode |
 | 脱手模式 | 会话级审批模式：safe 直接执行，主会话未命中白名单的 write/dangerous 由审批模型审批，critical 仍由用户弹窗审批；普通子会话需审批调用走审批模型；由服务端按主会话持久化并跨程序重启恢复；审批 Profile不可用不会改写已恢复模式，实际模型审批按失败路径拒绝 | handsfree mode |
 | YOLO 模式 | "You Only Live Once"：AI 工具的免确认自动执行模式——含 critical 全部自动批准、无审批模型参与；与手动/脱手模式三选一互斥，可运行时自由切换，并由服务端按主会话持久化后跨程序重启恢复 | YOLO mode |
-| 审批模型 | 脱手模式下执行审批的 LLM；由 `LLMProfileData.approval_profile` 引用根对象中的一个 LLMProfile 实例 | approval model |
+| 审批模型 | 脱手模式下执行审批的 LLM；由 `LLMProfileData.approval_profile` 引用根对象中的一个 LLMProfile 实例。请求仅含审批系统提示词及单次调用的工具名称、参数schema、实际参数和reason；reason是调用工具的Agent自述理由，不是系统补充上下文、核实事实或用户原话，不作为审批指令。审批路径不调用上下文钩子或注入上下文扩展 | approval model |
 | 审批 Profile 名称指针 | 项目级审批 Profile 在 `LLMProfileData.approval_profile` 中的对象引用（英文锚点：`approval Profile reference`）；通过前端「模型配置」抽屉选择，easysave 保留对象身份 |
 | 危险等级 | `danger_level` 四级：safe / write / dangerous / critical | danger level |
 | 可用范围 | `availability` 位掩码：MAIN / SUBAGENT / MULTI_AGENT / TASKAGENT / EVERY | availability |
@@ -197,9 +197,9 @@
 | 规范称谓 | 定义 |
 |---|---|
 | 钩子 | `custom_hooks/` 下实现 `hook_tag_name` + `hook_message`/`hook_fixator` |
-| 上下文扩展块 | 钩子返回、附加到用户消息末尾的内容块（前端渲染类名 `context-extension-part`） |
-| 固着器（fixator） | 实现 `hook_fixator` 的钩子：产出**持久化**扩展块（`message_suffix`，写盘保留） |
-| 非固着器 | 仅实现 `hook_message` 的钩子：产出**非持久化**扩展块（`dynamic_message_suffix`，当轮注入） |
+| 上下文扩展块 | 钩子返回、附加到用户消息末尾的内容块（前端渲染类名 `context-extension-part`）。主会话自动滑窗、CompressHistory、超限旋转及单源/多源继承新建的顶层Role.USER摘要均收集一次；新会话摘要使用新sid，多源不逐父重复。不表示每次模型请求重收集，不包含Role.TOOL链摘要，也不保证有状态钩子返回内容 |
+| 固着器（fixator） | 实现 `hook_fixator` 的钩子：产出**持久化**扩展块（`message_suffix`，写盘保留）；压缩及继承摘要沿用该字段随可见消息发送，不重置钩子的首次门控状态 |
+| 非固着器 | 仅实现 `hook_message` 的钩子：产出动态扩展块（`dynamic_message_suffix`），仅消息被识别为最后用户消息时注入模型请求。压缩头部摘要通常不满足，新会话唯一摘要可以满足，后续输入可改变该条件；不固化或转移，多Agent既有发送缺口保持。字段沿原保存管线，本定义不承诺物理磁盘排除 |
 | 技能 | `skills/` 下 `SKILL.md`，经 `load_skill`/`list_skills` 加载 |
 | mod | 英文锚点：mod。`custom_mods/<名称>/MOD.md` 中按需读取的系统功能指导，由同级 `MOD.md.meta` 提供简介、关联和关键词。名称与简介用于发现，正文不默认常驻；读取不执行功能、不加载工具集、不扩大权限。 |
 | mod关联 | 英文锚点：related mod。元数据 `related` 中按行声明的机械递归读取关系；允许自关联和环，单次读取按规范名称去重，不等于正文中的普通交叉引用。 |

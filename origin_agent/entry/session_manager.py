@@ -19,7 +19,7 @@ from interface.shell_manager import IShellManager
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Callable, TYPE_CHECKING
 
 from entity.messages import History, CharacterConversationMessage
 from entity.puretype import (
@@ -248,6 +248,7 @@ class LoopSessionManager:
                 session_store=self._loop.session_store,
                 session_manager=sm,
                 metadata_service=self._loop.app.get_system(ISessionMetadataService),
+                summary_context_extender=self._loop.extend_summary_message_context,
                 loop_meta=loop_meta,
                 current_character_agent=self._loop.current_character_agent,
             )
@@ -421,6 +422,7 @@ async def terminate_and_rotate_session(
     session_store: SessionStore | None,
     session_manager: ISessionManager,
     metadata_service: ISessionMetadataService,
+    summary_context_extender: Callable[[CharacterConversationMessage, str], CharacterConversationMessage],
     loop_meta: LoopMeta | None = None,
     current_character_agent: str = ""
     ) -> str:
@@ -489,14 +491,15 @@ async def terminate_and_rotate_session(
             session_store.copy_active_profile_name(old_sid, new_sid)
             session_store.copy_loaded_toolsets(old_sid, new_sid)
             summary_history = History()
-            summary_history.add_message(CharacterConversationMessage(
+            summary_message = CharacterConversationMessage(
                 role=Role.USER,
                 character_name=USER_CHARACTER_NAME,
                 content=context,
                 visible_characters=(
                     [current_character_agent] if current_character_agent else None
                 ),
-            ))
+            )
+            summary_history.add_message(summary_context_extender(summary_message, new_sid))
             session_store.write_history(new_sid, summary_history)
             for sid in (old_sid, new_sid):
                 if not session_manager.exists(sid) or session_manager.is_session_deleting(sid):

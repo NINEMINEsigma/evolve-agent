@@ -1,5 +1,19 @@
 # entry/ — Agent 主循环
 
+## 摘要上下文扩展（2026-11-04，含旋转与继承补充）
+
+`BaseAgentLoop.extend_summary_message_context(message: CharacterConversationMessage, session_id: str) -> CharacterConversationMessage` 为新构造的主会话Role.USER摘要收集一次两类钩子，通过model_copy仅设置已有message_suffix/dynamic_message_suffix；保留原role、character_name、正文、可见性、响应角色和mod字段，不修改原对象、History、token或钩子外部状态，不保存、不发送事件。空结果用None，有自身首次门控的钩子仍可返回空，不保证恢复旧全文。
+
+原 `build_compression_summary_message(summary: str, *, session_id: str)` 保留签名，先构造system角色、当前Agent可见的摘要，再委托上述方法一次。自动滑窗在摘要生成成功、离开原except后且首次截断前调用；CompressHistory在链摘要准备和中断检查成功后、首次History变更前调用。旧两处调用没有重复收集。
+
+单源和多源继承共用 `merge_sessions`：new_sid创建、变量安装及Profile复制后，使用new_sid扩展唯一system角色初始摘要，再写入新History；不逐父调用、不提前创建目标运行Loop。超限旋转的 `terminate_and_rotate_session` 新增必需 `summary_context_extender: Callable[[CharacterConversationMessage, str], CharacterConversationMessage]` 参数，普通LoopSessionManager和MultiAgentLoop分别传入来源Loop的公开绑定方法。函数在原初始摘要构造后、保存前以new_sid调用，保留原USER_CHARACTER_NAME及可见性；来源Loop的session_id/History不提前切换，初始化成功后才归档父会话并沿原顺序迁移资源。
+
+固定后缀随可见摘要发送；动态后缀仍只在该摘要是最后用户消息时发送。新会话只有摘要时可满足该条件，后续输入或旋转移动触发消息会改变最后用户消息，不固化或转移。多Agent既有动态后缀发送缺口未修复。mod仍在实际请求前仅匹配原正文，创建继承时不运行mod准备或模型。Role.TOOL链摘要、其他输入、旧摘要加载不新增收集，显式重新生成维持原刷新行为。
+
+沿用原字段、保存管线、History v2 key和type token，不回填旧摘要，不承诺动态字段物理不落盘。新增逻辑不捕获错误或重试，原单hook日志跳过保持；初始化try和变量安装内的构造/保存失败继续原清理与传播，父归档不提前，钩子外部状态与History不构成跨文件事务。
+
+自动滑窗既有truncate_to方向及本函数不直接发history_updated的边界未修改，验收须用备份后的可丢弃会话。用户应配套部署最终五个后端文件（base_agent_loop、session_manager、multi_agent_loop、colloquy_loop及compress_history）并重启，无前端变更；仅源码/文档实施与只读审阅，未运行测试、校验、导入、构建或应用。人工验收见 `.tasks/2026-11-04_1_compression-summary-context.md` V01—V30及R2.1覆盖说明。
+
 ## 请求内媒体描述并发（2026-11-02，当前约定）
 
 `prepare_main_multimodal_request` 保留首个 await 前的媒体开关/消息快照和必要能力探测，再通过请求级 `asyncio.TaskGroup` 一次登记所有可见消息的媒体处理任务。图片、音频、视频跨消息并发，无固定并发上限；支持直传或命中可信描述的项不额外请求模型。任务结果按原消息/块位置组装，原 `messages/full_messages` 与最后用户消息副本关联保持，普通主会话、随意聊聊和多Agent参与者共用；独立子会话与临时子会话不在本次范围。
@@ -220,7 +234,7 @@ Gateway在创建后台任务前的多目标接收与ready准备已由 S21 完成
 - `get_tool_stats()`：返回工具调用统计。
 - 审批或 dispatch 等待与主会话取消事件竞速；handler task 取消只等待正式清理窗口，超时 task 由 `_cancel_cleanup_tasks` 强引用并在最终结束时观察异常，禁止无限阻塞主轮次。
 - 工具 handler 的真实执行归 `get_system(IToolRegistry)`：异步请求由注册表的 TaskOwner.run_request 持有；异步 handler 内的同步历史扫描、磁盘读取或 CPU 密集计算必须改为同步 handler 并交给 ToolRegistry 的专用线程池，不能仅因声明为 async 就在事件循环线程执行阻塞逻辑。同步线程由注册表登记原生 Future。ToolExecutor 只持有本次审批/分发等待包装及中断清理；取消包装不表示底层线程已经退出。`cancel_tool_wait` 由主/子Agent共用，一秒窗口仅用于及时结束调用方等待，超出后保留包装 Future，真实取消期限由所属 System 的 TaskOwner 管理；不能在内层十秒清理期限尚未到达时误报失败。取消请求只发一次，迟到回调使用预先取得的 Runtime 引用；停止拒绝及预期取消不报告失败。停止、生命周期与 History 持久化失败（包括异常组）继续传播，取消收尾失败报告 Runtime；普通工具错误保持既有结果协议。
-- 通过 `IMainSessionLoop.loop` 访问 loop 内部字段（`cancel_event`、`get_sink()`、`get_hooks_context()` 等）。
+- 通过 `IMainSessionLoop.loop` 访问 `cancel_event`、`get_sink()` 等公开接口。审批路径不再调用上下文钩子或传递上下文扩展；仅供该路径使用的 `BaseAgentLoop.get_hooks_context()` 已删除，用户消息与重新生成使用的 `_collect_hooks_context()` 保留（2026-11-03）。
 
 > 由 `ParentAgentLoop` 和 `MultiAgentWorker` 分别持有独立实例。
 

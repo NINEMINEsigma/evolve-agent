@@ -1,5 +1,15 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## CompressHistory摘要上下文扩展（2026-11-04，当前约定）
+
+`CompressHistoryTool.after_handle` 在保留区链摘要全部准备成功、通过原中断检查且计算完移除调用ID后、第一次History替换/截断之前，调用公开 `loop.build_compression_summary_message(state.summary, session_id=session_id)` 构造唯一Role.USER会话摘要。构造时收集一次 `custom_hooks`，返回原system角色、原正文和原可见范围，并设置已有固定/动态后缀；不在handle、辅助摘要模型输入或各链摘要上执行钩子。构造后保持原逆序链替换、truncate_from、头部插入、保存、历史变更标记、token重置及公共后处理通知顺序。
+
+业务拒绝、链摘要失败或现有提交前中断检查命中时不执行这次收集。固定后缀随可见摘要发送，动态后缀仍仅在该摘要是最后用户消息时发送，不强制固化或转移；有自身首次门控的钩子仍可返回空，不重置状态。后续模型请求不重新收集，mod仍只检查摘要原正文。`CompressToolChains`和内部Role.TOOL链摘要不收集，其他输入及工具权限、schema、MAIN范围不变。
+
+`build_compression_summary_message` 的签名和上述调用时机保持，内部改为委托公开 `extend_summary_message_context` 一次，避免重复收集。该公共方法还用于超限旋转和单源/多源继承的Role.USER初始摘要：钩子收到新会话ID，保留各路径原角色名及可见性，每个新会话摘要只收集一次，不按父数量重复。新会话的唯一摘要可按原最后用户消息规则发送动态内容，后续输入会改变该条件；多Agent既有动态发送缺口保持。
+
+无新History字段/key/type token、API、前端或依赖；既有hook异常政策、保存失败传播、输入配对和工具结果回填保持。用户需配套部署最终五个后端文件（BaseAgentLoop、LoopSessionManager模块、MultiAgentLoop、ColloquyLoop及CompressHistory）并重启，无需因本次单独重建前端。自动滑窗截断方向及实时失效的既有边界未修复，详见entry文档和任务 `.tasks/2026-11-04_1_compression-summary-context.md` V01—V30及R2.1；仅源码/文档实施与只读审阅，未运行测试、校验、导入、构建或应用。
+
 ## Read 媒体强制 user 路径（2026-11-03，当前约定）
 
 Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取得单配置策略，媒体分支在首次await前固定本次bool。`filesystem.py::_select_read_media_route`为三种媒体共用的无I/O纯函数，显式访问六种能力字段，不改能力或Profile。真值规则如下：

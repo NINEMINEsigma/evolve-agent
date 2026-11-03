@@ -240,6 +240,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             session_store=self._session_store,
             session_manager=sm,
             metadata_service=self.app.get_system(ISessionMetadataService),
+            summary_context_extender=self.extend_summary_message_context,
             loop_meta=LoopMeta(
                 loopType=Loop.multi,
                 agents=list(self._agents.keys()),

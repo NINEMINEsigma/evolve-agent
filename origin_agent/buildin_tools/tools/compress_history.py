@@ -33,10 +33,8 @@ from entity.constant import (
     COMPRESS_HISTORY_MAX_KEEP_ROUNDS,
     COMPRESS_HISTORY_MIN_KEEP_ROUNDS,
     COMPRESS_HISTORY_MIN_MESSAGES,
-    SYSTEM_CHARACTER_NAME,
 )
-from entity.messages import CharacterConversationMessage
-from entity.puretype import Role, ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolAvailability, ToolDangerLevel
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +178,7 @@ class CompressHistoryTool(BaseTool):
         )
 
     async def after_handle(self, execution: ToolExecution) -> ToolPostprocessEffect:
-        state = execution.state
+        state: _PendingHistoryCompression|None = execution.state
         # handle 返回业务错误时没有调用态材料：空 after，不扫描、不调用模型、不保存。
         if state is None:
             return ToolPostprocessEffect()
@@ -218,6 +216,11 @@ class CompressHistoryTool(BaseTool):
             + [(0, state.keep_start_idx)],
         )
 
+        # 变更历史前构造摘要并收集一次扩展，避免构造失败发生在截断之后。
+        summary_message = loop.build_compression_summary_message(
+            state.summary, session_id=session_id,
+        )
+
         # 应用链重打包（从后往前，避免索引位移）；链完全位于保留区内。
         for replacement in reversed(replacements):
             history.replace_range(replacement.start, replacement.end, replacement.messages)
@@ -226,13 +229,7 @@ class CompressHistoryTool(BaseTool):
         # 因此不需要额外的未配对清理。
         history.truncate_from(state.keep_start_idx)
 
-        # 插入摘要消息到头部。
-        summary_message = CharacterConversationMessage(
-            role=Role.USER,
-            character_name=SYSTEM_CHARACTER_NAME,
-            content=state.summary,
-            visible_characters=[loop.current_character_agent],
-        )
+        # 插入已经完成上下文扩展收集的摘要消息到头部。
         history.insert_message(summary_message, 0)
 
         # 保存成功后重置 token 计数并通知完成；任一步失败直接传播。

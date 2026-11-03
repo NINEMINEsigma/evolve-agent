@@ -1729,12 +1729,15 @@ class BaseAgentLoop(ABC):
             with variable_service.install_inheritance(inheritance, new_sid):
                 self._session_store.copy_active_profile_name(sources[0], new_sid)
                 summary_history = History()
-                summary_history.add_message(CharacterConversationMessage(
+                summary_message = CharacterConversationMessage(
                     role=Role.USER,
                     character_name=SYSTEM_CHARACTER_NAME,
                     content=context,
                     visible_characters=[self.current_character_agent],
-                ))
+                )
+                summary_history.add_message(
+                    self.extend_summary_message_context(summary_message, new_sid)
+                )
                 self._session_store.write_history(new_sid, summary_history)
                 for sid in [*sources, new_sid]:
                     if not sm.exists(sid) or sm.is_session_deleting(sid):
@@ -1807,13 +1810,35 @@ class BaseAgentLoop(ABC):
             runtime_ctx=self.app.get_system(IRuntimeSystem).context,
         )
 
-    def get_hooks_context(self, session_id: str) -> str:
-        """返回 custom_hooks 的实时上下文（非持久化注入）。
+    def extend_summary_message_context(
+        self,
+        message: CharacterConversationMessage,
+        session_id: str,
+    ) -> CharacterConversationMessage:
+        """为新摘要收集一次扩展，保留原消息身份且不修改原对象。"""
+        hooks_context, fixator_context = self._collect_hooks_context(session_id=session_id)
+        return message.model_copy(update={
+            "message_suffix": fixator_context or None,
+            "dynamic_message_suffix": hooks_context or None,
+        })
 
-        是 ``get_hooks_context`` 的便捷封装，只返回 hooks_context 部分。
+    def build_compression_summary_message(
+        self,
+        summary: str,
+        *,
+        session_id: str,
+    ) -> CharacterConversationMessage:
+        """构造压缩摘要时收集一次钩子，不修改或保存 History。
+
+        动态后缀仍仅在摘要是最后用户消息时发送，不强制重置钩子自身状态。
         """
-        hooks_context, _ = self._collect_hooks_context(session_id=session_id)
-        return hooks_context
+        message = CharacterConversationMessage(
+            role=Role.USER,
+            character_name=SYSTEM_CHARACTER_NAME,
+            content=summary,
+            visible_characters=[self.current_character_agent],
+        )
+        return self.extend_summary_message_context(message, session_id)
 
     def _set_dynamic_suffix(
         self,

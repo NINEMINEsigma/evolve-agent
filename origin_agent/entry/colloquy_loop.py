@@ -14,16 +14,12 @@ from interface.tool_registry import IToolRegistry
 import logging
 from typing import Any
 
-from entity.puretype import Role, ToolAvailability, SessionTerminationResult
+from entity.puretype import ToolAvailability, SessionTerminationResult
 from entity.constant import (
     COLLOQUY_COMPRESS_RATIO,
     COLLOQUY_TOOLSET_WHITELIST,
-    SYSTEM_CHARACTER_NAME,
 )
-from entity.messages import (
-    CharacterConversationMessage,
-    History,
-)
+from entity.messages import History
 from entry.parent_agent_loop import ParentAgentLoop
 
 logger = logging.getLogger(__name__)
@@ -129,18 +125,13 @@ class ColloquyLoop(ParentAgentLoop):
             )
             return
 
+        # 摘要生成成功后、变更历史前收集一次扩展；不落入摘要模型的异常处理。
+        summary_message = self.build_compression_summary_message(summary, session_id=sid)
+
         # 6. 替换：truncate → remove_unpaired → insert 摘要
         self._history.truncate_to(compress_count)
         self._history.remove_unpaired_tool_calls()
-        self._history.insert_message(
-            CharacterConversationMessage(
-                role=Role.USER,
-                character_name=SYSTEM_CHARACTER_NAME,
-                content=summary,
-                visible_characters=[self.current_character_agent],
-            ),
-            0,
-        )
+        self._history.insert_message(summary_message, 0)
         self.save_history(sid)
         self._token_record.prompt_tokens = 0
 

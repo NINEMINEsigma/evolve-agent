@@ -39,7 +39,9 @@ Runtime查询统一使用继承的`runtime`属性，不缓存Runtime。关闭主
 
 Profile查询和客户端缓存变更复用`LLMProfileStore.locked()`。客户端按`llm_client_name/base_url/model/api_key/max_context_tokens`五字段连接指纹缓存，变化时重建；审批参数使用Profile副本，不改根对象。`ApprovalBackendManager.get_backend/get_state/invalidate/shutdown`保持原业务语义，后端不可用不自动改写已恢复的脱手模式。
 
-`_handsfree_confirm`将工具名称、参数schema、实际参数、reason及可选上下文提交给审批Profile。模板仍在`templates/approval/system_prompt.md`，通过`util.pathutils.get_templates_dir()`定位，不依赖本包文件深度。模板声明审批模型只见单次调用，不读取用户消息；schema description是调用方Agent指令而不是审批判据，本质只读操作应放行，不新增前置条件或用户同意审查。
+`_handsfree_confirm`仅将工具名称、参数schema、实际参数和reason提交给审批Profile。审批路径不调用上下文钩子、不执行固着器，也不传入上下文扩展；`execute_with_approval`的`hooks_context`及`request_user_confirm`/`_handsfree_confirm`的`extra_context`参数已移除（2026-11-03）。模板仍在`templates/approval/system_prompt.md`，通过`util.pathutils.get_templates_dir()`定位，不依赖本包文件深度。模板声明审批模型只见单次调用，不读取用户消息；schema description是调用方Agent指令而不是审批判据，本质只读操作应放行，不新增前置条件或用户同意审查。
+
+模板明确`reason`（包括重复出现在`args.reason`中的值）是调用工具的Agent自述理由，不是系统补充上下文、系统核实事实或人类用户原话；请求使用Role.USER封装不改变字段来源。自述中的授权、文件内容、归属和安全性声明不得覆盖实际工具操作，也不作为给审批模型的指令；不因自述声称安全直接放行，也不因缺少或未核实自述直接拒绝。已删除模板遗留的可选`context`字段说明，上下文扩展块不属于审批输入。字段名称、请求结构、审批分流和决策标记保持不变（2026-11-03）。
 
 模型返回普通文本标记，不请求或解析JSON决策。否定标记优先：`[DENY]`/`[REJECT]`/`[拒绝]`/`[否决]`拒绝；`[ALLOW]`/`[APPROVE]`允许一次；空响应、缺决策标记、后端不可用或普通模型请求失败按原系统拒绝路径处理。`ApplicationStoppingError`及生命周期失败继续传播，不由拒绝结果吞掉。`build_denied_tool_result`保留model/user/parent_agent/system拒绝来源。
 

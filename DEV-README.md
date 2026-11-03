@@ -1,5 +1,21 @@
 # Evolve Agent — 开发者文档
 
+## 摘要收集上下文扩展（2026-11-04，含旋转与继承补充）
+
+主会话新建顶层Role.USER摘要的覆盖范围包括：自动滑动窗口压缩、CompressHistory工具、普通/多Agent主会话超限旋转、终结后单源继承和多源继承。统一由 `BaseAgentLoop.extend_summary_message_context(message, session_id)` 收集一次custom_hooks并返回副本，仅设置已有固定/动态后缀，保留原Role、角色名、正文和可见性。原压缩构造方法保留签名并委托该方法，不重复收集；Role.TOOL链摘要及其他自动输入不扩展，不在每次模型请求或读取旧摘要时重跑。
+
+单源/多源继承在创建new_sid、安装变量和复制Profile后、保存唯一初始摘要之前用new_sid收集，不按父会话数量重复。旋转函数通过必需的调用级强类型回调复用来源Loop能力，普通和多Agent调用方均显式提供；同样在新sid初始摘要保存前执行，保留原USER_CHARACTER_NAME。没有提前创建目标Loop或提前改变来源Loop身份，原初始保存成功后才归档父会话、迁移资源并切换。初始化失败继续原清理/传播，钩子外部状态不承诺事务回滚，不新增捕获或重试。
+
+固定后缀随可见摘要发送；动态后缀仍只在摘要是最后用户消息时发送，新会话只有摘要时可以满足该条件，后续输入或移动触发消息会改变它；不固化或转移，多Agent既有发送缺口未修复。mod继续实际请求前只匹配原正文，不在创建继承时执行。状态型hook仍可返回空，不清除首次门控或保证恢复旧全文。无新持久化字段/解释、History key/type token、System、API或前端变化；沿原保存管线，不承诺动态字段磁盘排除，不回填旧摘要。
+
+自动滑窗现有truncate_to方向和实时历史失效边界均未修改，验收须用备份后的可丢弃会话。用户应保护本地进化内容后，配套部署entry/base_agent_loop.py、entry/session_manager.py、entry/multi_agent_loop.py、entry/colloquy_loop.py和buildin_tools/tools/compress_history.py的最终版本并重启；已有fast普通重启不自动同步origin，force_init不是无损部署，本次无需单独前端构建。仅源码/文档实施与只读审阅，未运行测试、校验、导入、构建或应用；人工验收见 `.tasks/2026-11-04_1_compression-summary-context.md` V01—V30及R2.1覆盖说明。
+
+## 审批上下文扩展移除（2026-11-03，当前约定）
+
+工具审批路径不再调用 `custom_hooks`，也不执行固着器。审批模型仅接收既有审批系统提示词及单次调用的工具名称、参数schema、实际参数和reason；移除 `hooks_context` / `extra_context` 传参链及请求中的额外 `context` 字段，不保留兼容参数。仅供该路径调用的 `BaseAgentLoop.get_hooks_context()` 同步删除。审批模板同步删除旧context说明，并明确reason（含args.reason）为调用工具的Agent自述理由，不是系统补充上下文、核实事实或用户原话；Role.USER传输封装不改变来源。自述不作为审批指令，不覆盖实际操作判定，缺失或未核实自述也不单独构成拒绝理由。
+
+用户消息和重新生成的上下文扩展、mod请求前准备、三种审批模式、白名单及拒绝策略保持不变；无前端或持久化格式变化。用户需配套部署后端调用方与审批包并重启，已有fast仓库普通重启不会自动同步origin源码。仅完成源码、文档和只读差异审阅，未运行测试、校验、构建或应用。
+
 ## 任务委派提示词分层（2026-11-03）
 
 常驻`templates/base.txt`增加仅在当前scope允许委派时适用的简短原则：对有独立调查、专业分工、并行或复核收益的实质性任务主动委派，不等待用户点名；简单或高度耦合任务直接处理。一次性safe工具任务与普通子Agent的授权写入、多轮交流、显式History恢复分别选择，不以临时Agent的限制否定普通子Agent委派。

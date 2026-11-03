@@ -1,5 +1,19 @@
 # Agent Loop 类关系图
 
+## 摘要扩展与旋转回调归属（2026-11-04，含继承补充）
+
+`BaseAgentLoop.extend_summary_message_context(self, message: CharacterConversationMessage, session_id: str) -> CharacterConversationMessage` 为调用方新构造的摘要同步收集一次hooks，通过model_copy只设置已有message_suffix/dynamic_message_suffix，保留原角色名、正文、可见性及mod字段，不修改原对象、History或Loop身份，也不保存/通知/重置钩子状态。原 `build_compression_summary_message(self, summary: str, *, session_id: str)` 保留签名，构造原system摘要后委托该方法一次；自动滑窗和CompressHistory调用点不重复收集。
+
+`BaseAgentLoop.merge_sessions`在new_sid初始化try及变量安装上下文中调用公开扩展方法，单源/多源继承的唯一system摘要均以new_sid收集一次。`terminate_and_rotate_session`新增必需 `summary_context_extender: Callable[[CharacterConversationMessage, str], CharacterConversationMessage]` 参数，由LoopSessionManager传来源Loop绑定方法、MultiAgentLoop传自身绑定方法；回调只属于本次调用，不存入System/Loop或持久化。旋转在原USER_CHARACTER_NAME摘要构造后、初始History保存前以new_sid调用；不提前创建目标Loop或切换来源session_id/History。保存、父归档、迁移、运行时切换及失败清理责任保持原归属。
+
+无新protected字段、跨类私有访问、Application成员、System、模型类型、持久化字段/key/type token或反向依赖；工具通过公开Loop方法复用，原审批专用get_hooks_context删除保持。固定/动态后缀仍按原可见性及最后用户消息身份发送，mod请求前准备保持；多Agent动态发送缺口不修复。钩子外部状态不重置、不承诺与History事务一致，原单hook跳过及失败传播保持。自动滑窗截断方向和实时历史失效边界未修改，详见entry文档。仅源码/文档实施与只读审阅，未运行校验、测试、导入、构建或应用；用户验收见任务2026-11-04_1及R2/R2.1。
+
+## 审批与上下文钩子解耦（2026-11-03，当前约定）
+
+`ToolExecutor.execute` 移除审批前的 `get_hooks_context` 调用；`execute_with_approval → request_user_confirm → _handsfree_confirm` 移除 `hooks_context` / `extra_context` 参数与传递，审批模型请求不再附加 `context` 字段。删除无其他调用方的 `BaseAgentLoop.get_hooks_context()`，保留用户消息及重新生成使用的 `_collect_hooks_context()` 与原钩子缓存。审批不再执行动态钩子或固着器，不改变模式分流、白名单、拒绝结果或子会话审批策略。
+
+无新增字段、System、持久化类型或存储key变化；下文历史图中的 `_get_hooks_context` 记载不再代表现行接口。仅源码与文档修改、只读差异审阅，未运行校验、测试、构建或应用。
+
 ## Profile保存与共享读取的局部所有权（2026-11-03，当前约定）
 
 `AgentspaceService`仍唯一持有`AgentspaceWatcher`，`LLMProfileStore`仍唯一持有配置根图和共享RLock；无新增System、锁、Application字段、Agent Loop字段或跨类私有访问。Profile外层临时文件复用已有`AGENTSPACE_ATOMIC_TMP_SUFFIX`，内层easysave事务名称自然继承，分类器及移动投影不变。
@@ -1044,7 +1058,7 @@ classDiagram
 | `MultiAgentLoop._run_single_agent` | `cancel_event` / `history` / `persist_history` / `session_id` | `BaseAgentLoop` (via `IMainSessionLoop.loop`) | `entry/multi_agent_loop.py` | 通过 `self._loop.loop._xxx` 访问 loop 内部 |
 | `MultiAgentWorker.__init__` | `_cancel_event` | `BaseAgentLoop` (via `IMainSessionLoop.loop`) | `entry/multi_agent_worker.py` | 通过 `self._loop.loop.cancel_event` 读取 |
 | `MultiAgentWorker.run` | `_history` / `persist_history()` | `MultiAgentLoop` (via `IMainSessionLoop.loop`) | `entry/multi_agent_worker.py` | 通过 `self._loop.loop.history` / `persist_history` 访问 |
-| `ToolExecutor.execute` | `cancel_event` / `get_sink()` / `get_hooks_context()` / `session_id` | `BaseAgentLoop` (via `IMainSessionLoop.loop`) | `entry/tool_executor.py` | 通过 `self._loop.loop._xxx` 访问 loop 内部 |
+| `ToolExecutor.execute` | `cancel_event` / `get_sink()` / `session_id` | `BaseAgentLoop` (via `IMainSessionLoop.loop`) | `entry/tool_executor.py` | 通过公开接口访问；审批不再收集 hooks |
 | `ToolExecutor.execute` | `is_interrupted()` / `current_character_agent` | `IMainSessionLoop` / `BaseAgentLoop` | `entry/tool_executor.py` | 访问 loop 状态 |
 | `ParentAgentSink.request_approval` | `_parent_session_id`, `_pending_approvals`, `_paused_event`, `_emit()` | `SubAgentLoop` | `entry/agent_sink.py` | 直接访问子 agent 内部字段/方法 |
 | `ParentAgentSink.emit_*` | `_emit()` / `_parent_session_id` | `SubAgentLoop` | `entry/agent_sink.py` | 转发事件时读取子 agent 内部 |
