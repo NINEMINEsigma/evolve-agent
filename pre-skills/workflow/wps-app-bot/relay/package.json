@@ -1,0 +1,17 @@
+{
+  "name": "wps-app-bot-relay",
+  "version": "2.0.0",
+  "description": "WPS 协作应用机器人 relay:长连接收消息 → 动态端点投递(全双工、防吞)→ 本地控制面回话",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "probe": "node tools/probe.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "open-event-sdk": "^1.0.2"
+  }
+}
