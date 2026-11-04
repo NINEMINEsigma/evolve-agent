@@ -19,7 +19,7 @@ The original puretype.py module is split by responsibility:
                   LLMProfileUpdateRequest, LLMProfileDeleteRequest, LLMProfileMutationResponse,
                   LLMProfileDeleteResult, ModalityCapability
     skills      : SkillPayload, SkillInfo
-    session     : Loop, SessionStatus, LoopMeta, SessionInfo, SessionRuntimeStatus,
+    session     : Loop, SessionStatus, LoopMeta, SessionInfo, SessionView, SessionListResponse, SessionRuntimeStatus,
                   SessionTabCapabilities, SessionTerminationResult,
                   SessionTagsUpdateRequest, SessionTitleUpdateRequest, SessionMessageEditRequest,
                   SessionRegenerateRequest, SessionMergeRequest,
@@ -178,6 +178,8 @@ from .session import (
     SessionTabCapabilities,
     LoopMeta,
     SessionInfo,
+    SessionView,
+    SessionListResponse,
     SessionTerminationResult,
     SessionTagsUpdateRequest,
     SessionTitleUpdateRequest,
@@ -411,6 +413,8 @@ __all__ = [
     "SessionTabCapabilities",
     "LoopMeta",
     "SessionInfo",
+    "SessionView",
+    "SessionListResponse",
     "SessionTerminationResult",
     "SessionTagsUpdateRequest",
     "SessionTitleUpdateRequest",

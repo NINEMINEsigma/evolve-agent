@@ -138,10 +138,10 @@ class LoopMeta(BaseModel):
 # ---------------------------------------------------------------------------
 
 class SessionInfo(BaseModel):
-    """会话元数据，用于 SessionManager._sessions 的内部存储与对外输出。
+    """会话内部元数据；父子关系只以 parents 为持久化事实。
 
-    `parent` 是 `parents[0]` 的冗余字段，供前端直接消费；
-    磁盘持久化时由 `_write_index` 的 `clean.pop("parent")` 剔除，不冗余存储。
+    `parent` 是 `parents[0]` 的冗余字段；索引写入时剔除。
+    完整对外关系使用独立的 SessionView，不在内部保存反向列表。
     """
 
     id: str
@@ -162,9 +162,6 @@ class SessionInfo(BaseModel):
     parent: str | None = None
     """parents[0] if parents else None — 冗余字段，供前端直接消费。"""
 
-    continuation: str | None = None
-    """后续会话 ID（归档时指向继承者）。"""
-
     pinned: bool = False
     """是否置顶。"""
 
@@ -179,6 +176,19 @@ class SessionInfo(BaseModel):
 
     agents: list[str] | None = None
     """multi loop 时指定的 agents 列表。"""
+
+
+class SessionView(SessionInfo):
+    """调用局部的会话关系投影，不作为内部状态或持久化模型使用。"""
+
+    continuations: list[str]
+    """全部现存延续会话 ID，按创建时间和 ID 升序。"""
+
+
+class SessionListResponse(BaseModel):
+    """普通会话列表响应，显式包含每项的完整延续关系。"""
+
+    sessions: list[SessionView]
 
 
 class SessionHistoryRowKind(str, Enum):

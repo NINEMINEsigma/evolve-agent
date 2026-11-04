@@ -4,10 +4,11 @@
 在每轮用户消息中，通过 hook_message 注入：
 1. 当前会话标题 + 完整会话 ID + tags
 2. 当前审批模式（manual / handsfree / yolo）
-3. 父子会话簇（主链遍历 + 多父合并标注，每个会话保留标题与完整 ID）
+3. 父子会话簇（主父祖先及全部后代分支，完整标注多父关系、标题与 ID）
 4. 跨会话导航追踪（吸收原 session_track_hook 逻辑）
 
-所有数据通过 Application.current().get_system(ISessionManager).get(sid) 获取 SessionInfo。
+关系通过公开 get_session_views(include_colloquy=True) 取得调用局部投影；
+标题等元数据通过 get(sid) 获取内部 SessionInfo，不维护反向关系。
 Application 只注册接口槽位（ISessionManager / IAgentspaceService），
 用具体实现类查询会抛 RuntimeError，因此这里一律按接口取系统。
 """
@@ -49,21 +50,21 @@ def _format_session_identity(sid: str, sm: ISessionManager) -> str:
 def _collect_merge_sources(
     info: SessionInfo | None,
     sm: ISessionManager,
-    visited: set[str],
+    *,
+    tree_parent_id: str | None,
 ) -> str:
-    """收集 parents[1:] 的额外父会话标题与完整 ID，返回内联标注文本。
-
-    多父合并场景下，parents[0] 是主父系（已在主链中），
-    parents[1:] 是合并来源，以 '(also from: title (id: ...), ...)' 标注。
-    """
-    if not info or len(info.parents) <= 1:
+    """标注树行实际父会话之外的所有现存父会话，不消耗遍历状态。"""
+    if info is None:
         return ""
     extras: list[str] = []
-    for ep_sid in info.parents[1:]:
-        if ep_sid in visited:
+    seen: set[str] = set()
+    for parent_sid in info.parents:
+        if parent_sid == tree_parent_id or parent_sid in seen:
             continue
-        visited.add(ep_sid)
-        extras.append(_format_session_identity(ep_sid, sm))
+        seen.add(parent_sid)
+        if sm.get(parent_sid) is None:
+            continue
+        extras.append(_format_session_identity(parent_sid, sm))
     if not extras:
         return ""
     return f" (also from: {', '.join(extras)})"
@@ -74,74 +75,46 @@ def _build_cluster_tree(
     sm: ISessionManager,
     visited: set[str] | None = None,
 ) -> list[tuple[str, int, bool]]:
-    """
-    构建会话簇树，返回 [(identity, indent_level, is_current), ...] 的扁平列表。
-    identity 保留会话标题与完整 ID，并可附加合并来源标注。
+    """从主父系最远祖先展开全部后代，实体去重但完整标注父边。
 
-    主链：沿 parents[0] 向上 → 当前 → 沿 continuation 向下。
-    多父合并：对主链中每个节点，额外父会话以 '(also from: ...)' 内联标注。
-    visited 全程共享，防止循环引用。
+    关系只读公开投影；树行记录实际展示父，避免非主父先到时丢失主父。
+    迭代遍历允许历史中的汇聚或环，且不修改或修复原始关系。
     """
     if visited is None:
         visited = set()
     if session_id in visited:
         return []
-    visited.add(session_id)
-
-    info = sm.get(session_id)
-    if info is None:
+    views = {view.id: view for view in sm.get_session_views(include_colloquy=True)}
+    if session_id not in views:
         return []
 
-    # ── 向上：沿 parents[0] 收集主祖先链 ──
-    ancestor_stack: list[str] = []
-    current_info = info
-    while current_info and current_info.parents:
-        parent_sid = current_info.parents[0]
-        if parent_sid in visited or parent_sid == session_id:
+    # 祖先查找与实体渲染使用不同集合，不能提前屏蔽祖先或合并节点。
+    root_sid = session_id
+    ancestors = {session_id}
+    while views[root_sid].parents:
+        parent_sid = views[root_sid].parents[0]
+        if parent_sid in ancestors or parent_sid not in views:
             break
-        parent_info = sm.get(parent_sid)
-        if parent_info is None:
-            break
-        visited.add(parent_sid)
-        ancestor_stack.append(parent_sid)
-        current_info = parent_info
+        ancestors.add(parent_sid)
+        root_sid = parent_sid
 
-    # ── 向下：沿 continuation 收集后代链 ──
-    descendant_chain: list[str] = []
-    cont_sid = info.continuation
-    while cont_sid and cont_sid not in visited and cont_sid != session_id:
-        cont_info = sm.get(cont_sid)
-        if cont_info is None:
-            break
-        visited.add(cont_sid)
-        descendant_chain.append(cont_sid)
-        cont_sid = cont_info.continuation
-
-    # ── 构建扁平列表：祖先（远→近）→ 当前 → 后代 ──
     result: list[tuple[str, int, bool]] = []
-
-    # 祖先：从最远到最近，缩进递增
-    for i, anc_sid in enumerate(reversed(ancestor_stack)):
-        level = i
-        anc_info = sm.get(anc_sid)
-        merge_note = _collect_merge_sources(anc_info, sm, visited)
-        title = _format_session_identity(anc_sid, sm) + merge_note
-        result.append((title, level, False))
-
-    # 当前会话
-    current_level = len(ancestor_stack)
-    merge_note = _collect_merge_sources(info, sm, visited)
-    current_title = _format_session_identity(session_id, sm) + merge_note
-    result.append((current_title, current_level, True))
-
-    # 后代：缩进递增
-    for i, desc_sid in enumerate(descendant_chain):
-        level = current_level + 1 + i
-        desc_info = sm.get(desc_sid)
-        merge_note = _collect_merge_sources(desc_info, sm, visited)
-        title = _format_session_identity(desc_sid, sm) + merge_note
-        result.append((title, level, False))
-
+    stack: list[tuple[str, int, str | None]] = [(root_sid, 0, None)]
+    while stack or session_id not in visited:
+        if not stack:
+            # 外部 visited 或异常历史可能屏蔽祖先路径，当前会话仍需展示。
+            stack.append((session_id, 0, None))
+        sid, level, tree_parent_id = stack.pop()
+        if sid in visited:
+            continue
+        visited.add(sid)
+        info = views[sid]
+        merge_note = _collect_merge_sources(info, sm, tree_parent_id=tree_parent_id)
+        identity = _format_session_identity(sid, sm) + merge_note
+        result.append((identity, level, sid == session_id))
+        for child_sid in reversed(info.continuations):
+            if child_sid not in visited:
+                stack.append((child_sid, level + 1, sid))
     return result
 
 

@@ -1,5 +1,13 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 会话关系投影与索引边界（2026-11-05，当前约定）
+
+`chat.SessionManager`仅保存SessionInfo及parents事实；移除单值continuation、启动双向修复循环及Fixed日志。load_from_disk构造局部完整记录表后替换_sessions，旧记录不跨重载残留。旧continuation读取时忽略、不补入parents；原parent→parents内存兼容、备份恢复与目录重建保持。正常_write_index复制条目后剔除parent/continuation/continuations，实际JSON编码、写入、替换错误直接传播，内层备份copy失败仍警告继续。无重试/全局回滚，上层已有业务错误边界保持。
+
+新增 `session_projection.project_session_views(sessions: Sequence[SessionInfo]) -> list[SessionView]` 纯函数，对所有可见parents建边、去重，延续按created_at及ID升序，顶层输入顺序保持，显式复制可变字段。`get_session_views(*, include_colloquy=False)` 默认使用普通会话列表，先过滤再投影；True为所有内部会话生成视图。上层SessionManager经公开方法委托，get/get_all继续返回内部元数据。投影不缓存或落盘、不新增System/锁/后台任务。父ID缺失不补写；删除只移除目标，其他会话保留历史父ID。
+
+GET /api/sessions显式返回SessionListResponse，SessionView必含continuations，不输出旧单值。archive(sid)只归档，接口及主/多Loop调用同步去掉continuation_sid。前后端、预览及依赖该关系的宿主扩展须配套部署，不提供旧字段兼容。无History/Profile/easysave版本或路由数量变化。用户保护进化内容并备份后自行部署/构建/重启/刷新；仅源码与文档实施，未运行测试、校验、导入、构建或应用。人工验收见任务2026-11-04_2 V01—V26及R1/R2，后续启动性能不在本任务范围。
+
 ## Profile媒体策略的必需布尔字段（2026-11-03，当前约定）
 
 既有 `GET/POST/PUT /api/llm/profiles` 扁平DTO新增 `force_read_media_as_user`，必须是真正bool。POST/PUT明确要求该字段，省略、null、字符串、0/1、数组、对象由FastAPI标准422拒绝，不进入Store；GET与成功保存回执始终显式输出bool。HTTP不自动补false，避免旧页面编辑其他字段时悄悄重置策略；用户须加载配套新前端。

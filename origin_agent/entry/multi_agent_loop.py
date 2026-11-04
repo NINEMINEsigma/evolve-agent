@@ -412,7 +412,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             )
             warnings.append(f"标签生成失败：{exc}")
 
-        self.session_manager.archive(self.session_id, continuation_sid=None)
+        self.session_manager.archive(self.session_id)
         try:
             await self.app.get_system(IShellManager).stop_session(self.session_id)
         except Exception as exc:

@@ -10,6 +10,7 @@ from entity.puretype import (
     LLMProfile,
     Role,
     SessionInfo,
+    SessionView,
     ShutdownInputReport,
     SubAgentFeedbackDelivery,
 )
@@ -61,6 +62,11 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
+        """Project current visible metadata with all derived continuations."""
+        ...
+
+    @abstractmethod
     def create_with_context(
         self,
         context: str,
@@ -73,12 +79,8 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def archive(
-        self,
-        session_id: str,
-        continuation_sid: str | None = None
-        ) -> None:
-        """Archive one session and optionally link its continuation."""
+    def archive(self, session_id: str) -> None:
+        """Archive one session without maintaining reverse relationship state."""
         ...
 
     @abstractmethod

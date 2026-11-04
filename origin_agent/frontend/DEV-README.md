@@ -1,5 +1,13 @@
 # frontend/ — Web 前端
 
+## 全部延续关系展示（2026-11-05，当前约定）
+
+SessionInfo响应类型以必需 `continuations: string[]` 替代旧单值continuation。useSessionStore.refreshSessions严格检查新数组，缺失/null/字符串/非字符串元素按原invalidResponse报错，保留已确认列表及原请求代际、通知归属、15秒截止；不默认空、不读取旧字段。会话簇仅以parents建无向边，列表原筛选/排序/展开保持。
+
+新增utils/sessionRelations.getRelatedSessions统一按响应ID顺序解析父/延续列表，过滤不存在目标并去重，不额外生成权威图。Sidebar的会话簇与搜索平铺两种入口均展示全部延续，高亮使用数组包含判定，父子key带角色前缀。延续顺序由后端按创建时间/ID固定，不因活跃度变化；原tooltip、普通/Ctrl/中键操作和布局保持，无数量截断。删除父会话后只过滤失效导航，历史parents不清理。独立预览同步必需字段，但其内部元数据不常驻反向列表。
+
+这是一次不兼容协议切换，前后端及宿主消费者必须配套升级，不恢复单值兼容。用户自行在既有运行时前端目录构建并刷新；开发助手AI未运行类型检查、Lint、测试、构建或应用。人工验收见任务2026-11-04_2 V01—V26及R1/R2；本任务无新依赖、CSS或路由。
+
 ## 模型配置的 Read 媒体策略（2026-11-03，当前约定）
 
 每个 `LlmProfile`新增必需boolean `force_read_media_as_user`，新建默认false、复制保留源值。模型配置Tab的“多模态分工”首项为原生checkbox，使用checked及布尔事件修改原草稿，仍通过已有保存按钮提交；保存中和结果uncertain时禁用。只读详情用明确开启/关闭文本，false不作为空值占位。label/input关联、44px点击区、18pxcheckbox和窄屏折行由局部 `llm-read-media-toggle` 样式承担。界面仅保留开关名称与控件，不常驻展示开发行为说明，也不以tooltip或隐藏说明替代。

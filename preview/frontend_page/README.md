@@ -1,5 +1,11 @@
 # Evolve Agent 独立前端预览
 
+## 会话关系列表协议（2026-11-05）
+
+预览内部PreviewSessionInfo为正式SessionInfo去掉continuations的类型，不保存反向列表；种子只保留parents来源关系，旧continuation删除。PreviewStore.listSessions在可见会话中按全部parents派生延续、去重并按创建时间/ID升序，深拷贝响应且必含continuations，供原正式导航栏展示全部分支。新建/多源合并只存父ID，删除目标后下一响应自然更新，未改其他模拟端点或回执。
+
+预览与正式前端的新协议配套，不对旧字段降级或自动补空；全部材料仍只在页面内存中，不读写真实会话文件或调用后端。用户自行构建/刷新，开发助手AI未运行安装、类型检查、测试、构建或应用。关系展示人工验收见COVERAGE及任务2026-11-04_2；既有媒体ID限制不在本次修复范围。
+
 ## Read 媒体配置协议同步（2026-11-03）
 
 预览模型种子新增 `force_read_media_as_user: false`，模型配置 Tab 直接复用正式 checkbox 与只读状态。预览 POST/PUT 通过既有 `flag` 校验必需 bool，缺失、null、字符串和数字沿原标准422错误返回；复制、保存与刷新只改变当前页面内存，不调用真实模型、后端或宿主文件。

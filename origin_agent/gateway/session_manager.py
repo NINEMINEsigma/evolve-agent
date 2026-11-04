@@ -25,7 +25,7 @@ from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
 from interface.tool_registry import IToolRegistry
 from entity.puretype import (
-    Loop, LoopMeta, Role, SessionInfo, ClientInfo, ShutdownInputReport,
+    Loop, LoopMeta, Role, SessionInfo, SessionView, ClientInfo, ShutdownInputReport,
     QueuedMessage, SubAgentFeedbackDelivery, LLMProfile,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -128,6 +128,9 @@ class SessionManager(ISessionManager):
     def get_all(self) -> list[SessionInfo]:
         return self._chat_sm.get_all()
 
+    def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
+        return self._chat_sm.get_session_views(include_colloquy=include_colloquy)
+
     def create_with_context(
         self,
         context: str,
@@ -143,13 +146,9 @@ class SessionManager(ISessionManager):
         self._app.get_system(IApprovalSystem).mode_store.initialize_session(session_id)
         return session_id
 
-    def archive(
-        self,
-        session_id: str,
-        continuation_sid: str | None = None
-        ) -> None:
-        logger.info("Archive session | session=%s continuation=%s", session_id, continuation_sid)
-        self._chat_sm.archive(session_id, continuation_sid=continuation_sid)
+    def archive(self, session_id: str) -> None:
+        logger.info("Archive session | session=%s", session_id)
+        self._chat_sm.archive(session_id)
 
     def set_session_tags(
         self,

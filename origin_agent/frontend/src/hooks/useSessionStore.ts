@@ -329,7 +329,8 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
     const failureMessage = options.failureMessage;
     void requestSessionJson("/api/sessions").then((data) => {
       if (sessionsRequestGenerationRef.current !== generation) return;
-      if (!Array.isArray(data.sessions) || !data.sessions.every((item) => item && typeof item === "object" && typeof item.id === "string")) {
+      if (!Array.isArray(data.sessions) || !data.sessions.every((item) =>
+        item && typeof item === "object" && typeof item.id === "string" && stringList(item.continuations))) {
         throw new Error(errorLabels.invalidResponse);
       }
       setSessions(data.sessions as SessionInfo[]);
@@ -669,11 +670,6 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
         adjacency.get(item.id)!.add(parent);
         if (!adjacency.has(parent)) adjacency.set(parent, new Set());
         adjacency.get(parent)!.add(item.id);
-      }
-      if (item.continuation && byId.has(item.continuation)) {
-        adjacency.get(item.id)!.add(item.continuation);
-        if (!adjacency.has(item.continuation)) adjacency.set(item.continuation, new Set());
-        adjacency.get(item.continuation)!.add(item.id);
       }
     }
     const visited = new Set<string>();

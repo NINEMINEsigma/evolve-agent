@@ -1,5 +1,11 @@
 # entry/ — Agent 主循环
 
+## 归档只更新状态（2026-11-05，当前约定）
+
+BaseAgentLoop.merge_sessions、LoopSessionManager.terminate_session、terminate_and_rotate_session及MultiAgentLoop.terminate_session统一调用不带continuation_sid的archive(session_id)。延续关系只由新会话创建时的parents表达；同一父的多次分支/合并不相互覆盖，完整延续列表由公开会话关系投影提供。
+
+本次只更新四处归档调用，保留以new_sid扩展摘要、Profile/变量/History初始化、初始保存成功后归档来源、资源迁移及运行Loop切换的原顺序；失败清理/取消、元数据警告和Shell收尾不变。不新增Loop字段、关系缓存或跨文件事务；索引实际写失败从存储层传播，现有上层捕获边界保持。用户须配套部署接口/manager/Loop与前端及宿主消费者，保护进化内容并备份；未运行测试、校验、导入、构建或应用，验收见任务2026-11-04_2 V14/V15及完整矩阵。
+
 ## 摘要上下文扩展（2026-11-04，含旋转与继承补充）
 
 `BaseAgentLoop.extend_summary_message_context(message: CharacterConversationMessage, session_id: str) -> CharacterConversationMessage` 为新构造的主会话Role.USER摘要收集一次两类钩子，通过model_copy仅设置已有message_suffix/dynamic_message_suffix；保留原role、character_name、正文、可见性、响应角色和mod字段，不修改原对象、History、token或钩子外部状态，不保存、不发送事件。空结果用None，有自身首次门控的钩子仍可返回空，不保证恢复旧全文。

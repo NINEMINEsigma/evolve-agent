@@ -185,8 +185,9 @@
 | 摘要 | 会话级总结文本（`summary.txt`，终结/旋转时生成） |
 | 旋转（rotation） | 上下文超限时自动终结当前会话并产生子会话的机制 |
 | 延续（continuation） | **动作**：继承已终结父会话产生子会话——手动（一个或多个父会话，含合并）或旋转自动触发 |
-| 延续会话 | 延续动作产生的子会话（`SessionInfo.continuation` 指向者） |
-| 父会话 | `SessionInfo.parents` 指向的会话（支持多父） |
+| 延续会话 | 延续动作产生的子会话；同一父会话可有多个，完整列表由子会话的 `parents` 派生为 `SessionView.continuations` |
+| 父会话 | `SessionInfo.parents` 指向的会话（支持多父）；`parents` 是父子关系的唯一持久化事实，删除父会话不抹除子会话中的历史父 ID |
+| 会话关系投影 | 英文锚点：session relation projection。由当前可见会话的 `parents` 生成的调用局部只读响应视图；`SessionView.continuations` 包含全部现存延续会话 ID，按创建时间及 ID 升序，不存入内部状态或索引，不使用退役单值 `continuation` 修复或迁移关系 |
 
 > 三机制分工：压缩保会话、旋转换会话、摘要作载体。
 

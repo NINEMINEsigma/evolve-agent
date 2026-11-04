@@ -20,8 +20,9 @@ export interface PreviewOptions {
   editor: boolean;
 }
 export interface PreviewScene { id: PreviewSceneId; label: string; sessionId: string }
+export type PreviewSessionInfo = Omit<SessionInfo, "continuations">;
 export interface PreviewSession {
-  info: SessionInfo;
+  info: PreviewSessionInfo;
   rows: HistoryContentRowDto[];
   historyCount: number;
   profileName: string;

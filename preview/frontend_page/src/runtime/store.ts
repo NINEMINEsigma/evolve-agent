@@ -65,7 +65,21 @@ export class PreviewStore {
     return session;
   }
   listSessions(): SessionInfo[] {
-    return [...this.sessions.values()].filter((session) => session.info.id !== COLLOQUY_SID).map((session) => structuredClone(session.info));
+    const items = [...this.sessions.values()].filter((session) => session.info.id !== COLLOQUY_SID);
+    const byId = new Map(items.map((session) => [session.info.id, session.info]));
+    const children = new Map(items.map((session) => [session.info.id, new Set<string>()]));
+    for (const session of items) {
+      for (const parentId of session.info.parents ?? []) {
+        children.get(parentId)?.add(session.info.id);
+      }
+    }
+    return items.map((session) => ({
+      ...structuredClone(session.info),
+      continuations: [...children.get(session.info.id)!].sort((left, right) => {
+        const time = byId.get(left)!.created_at - byId.get(right)!.created_at;
+        return time || (left < right ? -1 : left > right ? 1 : 0);
+      }),
+    }));
   }
   createSession(sources: string[] = []): PreviewSession {
     if (!Array.isArray(sources) || sources.some((id) => typeof id !== "string")) throw new PreviewValidationError([{ loc: ["body", "sources"], msg: "Expected source session identifiers", type: "list_type" }]);

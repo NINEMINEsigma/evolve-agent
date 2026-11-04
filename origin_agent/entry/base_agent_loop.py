@@ -1760,7 +1760,7 @@ class BaseAgentLoop(ABC):
             raise
 
         for source_id in sources:
-            sm.archive(source_id, continuation_sid=new_sid)
+            sm.archive(source_id)
 
         logger.info(
             "Sessions merged | new=%s sources=%s summaries=%d",

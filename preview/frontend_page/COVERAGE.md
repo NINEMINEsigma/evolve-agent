@@ -2,6 +2,14 @@
 
 状态：源码已编写；以下运行验收全部**待用户执行**。开发助手AI未运行安装、启动、类型检查、构建、测试或截图命令。
 
+## 会话关系协议人工验收（2026-11-05，待用户执行）
+
+- 归档种子的延续由showcase的parents派生，响应始终有continuations，无单值continuation。
+- 同一归档来源多次创建延续、参与多源合并时，原导航栏两种列表入口都展示全部目标；按创建时间/ID升序，最近活动不改变顺序。
+- 删除子会话后下次listSessions不再列该延续；删除父会话不修改其子记录的历史parents，只过滤失效导航。
+- 内部PreviewSession.info无continuations，重复列表投影不改变种子/内部状态；随意聊聊仍不在普通列表。
+- 使用当前正式前端校验新协议；不运行真实MCP、模型或索引写入。源码适配不代表生产持久化、hook或故障注入验收通过。
+
 ## 真实界面来源
 
 正式 `src/main.tsx → App.tsx` 保持原样；Header、Sidebar、Layout、TabRail、TabStage、聊天虚拟列表、消息/工具/Markdown、输入栏、弹窗、初始引导和文件编辑器均引用 origin前端。适配仅发生在 storage、媒体API URL、会话网页ZIP、录音hook和会话导出hook五个明确模块。

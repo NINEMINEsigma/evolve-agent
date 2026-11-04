@@ -187,7 +187,7 @@ class LoopSessionManager:
             )
             warnings.append(f"标签生成失败：{exc}")
 
-        sm.archive(session_id, continuation_sid=None)
+        sm.archive(session_id)
         try:
             await self._loop.app.get_system(IShellManager).stop_session(session_id)
         except Exception as exc:
@@ -522,7 +522,7 @@ async def terminate_and_rotate_session(
         # 取消、必要写盘/清理失败及意外错误保持原异常，不伪装为业务拒绝。
         raise
 
-    session_manager.archive(old_sid, continuation_sid=new_sid)
+    session_manager.archive(old_sid)
 
     from system.application import Application
     Application.current().get_system(ICronRouter).migrate_session_cron_jobs(old_sid, new_sid)

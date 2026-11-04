@@ -1,5 +1,13 @@
 # Agent Loop 类关系图
 
+## 会话关系投影的模型与对象归属（2026-11-05，当前约定）
+
+`entity.puretype.session.SessionInfo` 仅持有内部会话元数据，移除continuation；parents为唯一持久化关系，parent仍是由parents[0]得到的旧冗余标量。新增无方法 `SessionView(SessionInfo)`，其continuations必需且仅属于调用局部响应；`SessionListResponse.sessions`显式保存这些投影，不是easysave类型，不进入typeref。
+
+`gateway.session_projection.project_session_views(Sequence[SessionInfo]) -> list[SessionView]` 在调用局部一次建边、分组排序，显式复制parents/tags/agents等可变列表，保持顶层会话顺序，不修改内部对象。底层ChatSessionManager持有唯一会话表，完整加载成功后替换；公开 `get_session_views(*, include_colloquy=False)` 经上层SessionManager和ISessionManager委托，默认普通列表先过滤再投影，显式全范围可用于扩展。get/get_all保持内部类型，无新增缓存、Loop字段、Application成员、System或跨类protected访问。
+
+归档接口只接受session_id，不维护反向字段；主/多会话的终结、合并和旋转仅同步调用参数，原摘要hook与生命周期所有权不变。索引实际写入失败传播，原上层边界与内存先变更不自动回滚的事实保持；正常索引写入剔除旧反向字段，启动不修复关系。前端与预览只保存各自职责内的视图/事实，不双写反向状态。仅源码与文档实施、只读审阅，未运行测试、导入、校验、构建或应用；见任务2026-11-04_2的部署与人工验收。
+
 ## 摘要扩展与旋转回调归属（2026-11-04，含继承补充）
 
 `BaseAgentLoop.extend_summary_message_context(self, message: CharacterConversationMessage, session_id: str) -> CharacterConversationMessage` 为调用方新构造的摘要同步收集一次hooks，通过model_copy只设置已有message_suffix/dynamic_message_suffix，保留原角色名、正文、可见性及mod字段，不修改原对象、History或Loop身份，也不保存/通知/重置钩子状态。原 `build_compression_summary_message(self, summary: str, *, session_id: str)` 保留签名，构造原system摘要后委托该方法一次；自动滑窗和CompressHistory调用点不重复收集。

@@ -612,7 +612,7 @@ export interface SessionInfo {
   last_activity_at?: number;
   parents?: string[];
   parent?: string | null;
-  continuation?: string | null;
+  continuations: string[];
   tags?: string[];
   loop_type?: string;
 }

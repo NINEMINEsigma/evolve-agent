@@ -20,7 +20,8 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel
 
 from util.atomic_io import write_text_atomic
-from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, Loop
+from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, SessionView, Loop
+from gateway.session_projection import project_session_views
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,6 @@ class SessionManager:
                     "status": "active",
                     "title": "",
                     "parents": [],
-                    "continuation": None,
                     "pinned": False,
                     "last_activity_at": created_at,
                     "tags": [],
@@ -152,26 +152,24 @@ class SessionManager:
         """将 session 索引持久化到磁盘（原子写入 + 备份）。"""
         if not self._store_dir:
             return
-        try:
-            idx = self._index_path()
-            # 清理旧格式字段，只保留 parents
-            clean_entries: list[dict] = []
-            for e in entries:
-                clean: dict = dict(e)
-                clean.pop("parent", None)
-                clean_entries.append(clean)
-            content = json.dumps(clean_entries, ensure_ascii=False, indent=2)
-            # 2. 备份当前文件（copy，不 rename，保证失败时 _index.json 仍在）
-            if idx.exists():
-                import shutil
-                try:
-                    shutil.copy2(idx, idx.with_suffix(".json.bak"))
-                except Exception:
-                    logger.warning("Failed to backup session index", exc_info=True)  # 备份失败不阻塞主流程
-            # 3. 原子写入并替换
-            write_text_atomic(idx, content, tmp_suffix=".json.tmp")
-        except Exception as exc:
-            logger.exception("Failed to write session index")
+        idx = self._index_path()
+        # 正常写入时剔除派生与退役字段，不迁移旧反向关系。
+        clean_entries: list[dict] = []
+        for e in entries:
+            clean: dict = dict(e)
+            clean.pop("parent", None)
+            clean.pop("continuation", None)
+            clean.pop("continuations", None)
+            clean_entries.append(clean)
+        content = json.dumps(clean_entries, ensure_ascii=False, indent=2)
+        # 备份失败沿原政策警告；正式写入或替换失败直接传播。
+        if idx.exists():
+            import shutil
+            try:
+                shutil.copy2(idx, idx.with_suffix(".json.bak"))
+            except Exception:
+                logger.warning("Failed to backup session index", exc_info=True)
+        write_text_atomic(idx, content, tmp_suffix=".json.tmp")
 
     def _write_index_locked(self, entries: list[dict]) -> None:
         """线程安全的 _write_index 包装。"""
@@ -196,58 +194,27 @@ class SessionManager:
             return
         entries: list[dict] = self._read_index()
         self._tags = self._read_tags()
+        sessions: dict[str, SessionInfo] = {}
         for entry in entries:
             sid: str = entry.get("id", "")
             if sid:
                 parents_list: list[str] = entry.get("parents", [])
-                self._sessions[sid] = SessionInfo(
+                sessions[sid] = SessionInfo(
                     id=sid,
                     status=entry.get("status", "active"),
                     created_at=entry.get("created_at", 0),
                     title=entry.get("title", ""),
                     parents=parents_list,
                     parent=parents_list[0] if parents_list else None,
-                    continuation=entry.get("continuation"),
                     pinned=entry.get("pinned", False),
                     last_activity_at=entry.get("last_activity_at", entry.get("created_at", 0)),
                     tags=entry.get("tags", []),
                     loop_type=entry.get("loop_type", "parent"),
                     agents=entry.get("agents"),
                 )
+        self._sessions = sessions
         if entries:
             logger.info("Loaded %d sessions from disk", len(entries))
-            # 双向修复父子会话关系：从磁盘加载后确保 continuation 与 parents 严格一致
-            changed = False
-            for sid, info in self._sessions.items():
-                parents: list[str] = info.parents
-                continuation: str | None = info.continuation
-                # 修复A：如果本会话的 continuation 指向某个子，但该子未以本会话为 parent，则补入
-                if continuation and continuation in self._sessions:
-                    child = self._sessions[continuation]
-                    child_parents: list[str] = child.parents
-                    if sid not in child_parents:
-                        child_parents.insert(0, sid)
-                        child.parents = child_parents
-                        child.parent = child_parents[0] if child_parents else None
-                        changed = True
-                # 修复B：如果本会话的 parents[0] 指向某个父，但该父未以本会话为 continuation，则修正
-                if parents:
-                    primary_parent: str = parents[0]
-                    if primary_parent in self._sessions:
-                        if self._sessions[primary_parent].continuation != sid:
-                            self._sessions[primary_parent].continuation = sid
-                            changed = True
-            if changed:
-                with self._index_lock:
-                    entries = self._read_index()
-                    for e in entries:
-                        sid = e.get("id", "")
-                        if sid in self._sessions:
-                            e["parents"] = self._sessions[sid].parents
-                            e["continuation"] = self._sessions[sid].continuation
-                            e["tags"] = self._sessions[sid].tags
-                    self._write_index(entries)
-                logger.info("Fixed session parent-child inconsistencies and synced to disk")
 
     def set_store_dir(self, path: str) -> None:
         """设置或更新存储目录并重新从磁盘加载。"""
@@ -287,30 +254,22 @@ class SessionManager:
         logger.debug("Session created | id=%s parents=%s", sid, effective_parents)
         return sid
 
-    def archive(
-        self,
-        sid: str,
-        continuation_sid: str | None = None
-        ) -> None:
-        """将会话标记为已归档，不可再对话。"""
+    def archive(self, sid: str) -> None:
+        """将会话标记为已归档；延续关系只从子会话 parents 派生。"""
         if sid in self._sessions:
             self._sessions[sid].status = SessionStatus.archived
-            if continuation_sid is not None:
-                self._sessions[sid].continuation = continuation_sid
         if self._store_dir:
             with self._index_lock:
                 entries: list[dict] = self._read_index()
                 for e in entries:
                     if e.get("id") == sid:
                         e["status"] = "archived"
-                        if continuation_sid is not None:
-                            e["continuation"] = continuation_sid
                         # 保留 tags 字段
                         if "tags" not in e:
                             e["tags"] = self._sessions[sid].tags if sid in self._sessions else []
                         break
                 self._write_index(entries)
-        logger.info("Session archived | id=%s continuation=%s", sid, continuation_sid)
+        logger.info("Session archived | id=%s", sid)
 
     def create_with_context(
         self,
@@ -459,6 +418,15 @@ class SessionManager:
         ]
         items.sort(key=lambda s: (-int(s.pinned), -s.last_activity_at))
         return items
+
+    def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
+        """从当前可见记录派生关系，不缓存或保存反向列表。"""
+        if include_colloquy:
+            items = list(self._sessions.values())
+            items.sort(key=lambda info: (-int(info.pinned), -info.last_activity_at))
+        else:
+            items = self.get_all()
+        return project_session_views(items)
 
     @staticmethod
     def validate_tag(tag: str) -> bool:

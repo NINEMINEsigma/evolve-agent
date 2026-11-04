@@ -4,6 +4,7 @@ import { formatTime } from "../utils";
 import { useEdgeDrawer } from "../hooks/useEdgeDrawer";
 import { COLLOQUY_SID, SID_SHORT_LEN } from "../constants/session";
 import { DIMENSIONS } from "../constants/dimensions";
+import { getRelatedSessions } from "../utils/sessionRelations";
 
 interface SidebarProps {
   collapsed?: boolean;
@@ -116,7 +117,7 @@ function SessionListItem({
   const canSelectForMerge = mergeMode && isArchived;
   const current = sessions.find((cs) => cs.id === sessionId);
   const isParentOfCurrent = current?.parents?.includes(s.id) ?? false;
-  const isContinuationOfCurrent = current?.continuation === s.id;
+  const isContinuationOfCurrent = current?.continuations.includes(s.id) ?? false;
   const relationTooltip = isParentOfCurrent
     ? "当前会话继承自此会话"
     : isContinuationOfCurrent
@@ -248,12 +249,7 @@ function ClusterItem({
 }) {
   const hasActive = cluster.members.some((m) => m.id === sessionId);
   const currentSession = sessions.find((s) => s.id === sessionId);
-  const parentSessions = currentSession?.parents
-    ?.map((pid) => sessions.find((s) => s.id === pid))
-    .filter((s): s is SessionInfo => Boolean(s)) ?? [];
-  const continuationSession = currentSession?.continuation
-    ? sessions.find((s) => s.id === currentSession.continuation)
-    : undefined;
+  const { parents: parentSessions, continuations: continuationSessions } = getRelatedSessions(currentSession, sessions);
   return (
     <div className={`cluster ${hasActive ? "cluster-active" : ""}`}>
       <div
@@ -285,23 +281,24 @@ function ClusterItem({
                 renameSession={renameSession}
                 indent={4}
               />
-              {s.id === sessionId && (parentSessions.length > 0 || continuationSession) && (
+              {s.id === sessionId && (parentSessions.length > 0 || continuationSessions.length > 0) && (
                 <div className="relation-shortcuts">
                   {parentSessions.map((parent) => (
                     <RelatedSessionShortcut
-                      key={parent.id}
+                      key={`parent:${parent.id}`}
                       session={parent}
                       kind="parent"
                       onSwitchSession={onSwitchSession}
                     />
                   ))}
-                  {continuationSession && (
+                  {continuationSessions.map((continuation) => (
                     <RelatedSessionShortcut
-                      session={continuationSession}
+                      key={`continuation:${continuation.id}`}
+                      session={continuation}
                       kind="continuation"
                       onSwitchSession={onSwitchSession}
                     />
-                  )}
+                  ))}
                 </div>
               )}
             </div>
@@ -345,12 +342,7 @@ export default function Sidebar({
   const [searchFocused, setSearchFocused] = useState(false);
   const drawer = useEdgeDrawer({ active: !isMobile, pinned: contextMenuOpen || !!forcePin });
   const currentSession = sessions.find((s) => s.id === sessionId);
-  const parentSessions = currentSession?.parents
-    ?.map((pid) => sessions.find((s) => s.id === pid))
-    .filter((s): s is SessionInfo => Boolean(s)) ?? [];
-  const continuationSession = currentSession?.continuation
-    ? sessions.find((s) => s.id === currentSession.continuation)
-    : undefined;
+  const { parents: parentSessions, continuations: continuationSessions } = getRelatedSessions(currentSession, sessions);
   const asideClassName = isMobile
     ? `sidebar ${collapsed ? "collapsed" : ""}`
     : `sidebar drawer-${drawer.phase}`;
@@ -475,23 +467,24 @@ export default function Sidebar({
                   setRenamingSessionId={setRenamingSessionId}
                   renameSession={renameSession}
                 />
-                {item.session.id === sessionId && (parentSessions.length > 0 || continuationSession) && (
+                {item.session.id === sessionId && (parentSessions.length > 0 || continuationSessions.length > 0) && (
                   <div className="relation-shortcuts">
                     {parentSessions.map((parent) => (
                       <RelatedSessionShortcut
-                        key={parent.id}
+                        key={`parent:${parent.id}`}
                         session={parent}
                         kind="parent"
                         onSwitchSession={onSwitchSession}
                       />
                     ))}
-                    {continuationSession && (
+                    {continuationSessions.map((continuation) => (
                       <RelatedSessionShortcut
-                        session={continuationSession}
+                        key={`continuation:${continuation.id}`}
+                        session={continuation}
                         kind="continuation"
                         onSwitchSession={onSwitchSession}
                       />
-                    )}
+                    ))}
                   </div>
                 )}
               </div>

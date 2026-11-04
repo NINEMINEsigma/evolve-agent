@@ -11,7 +11,7 @@ function createSession(id: string, title: string): PreviewSession {
       id, title, status: "active", loop_type: "parent", pinned: false,
       created_at: PREVIEW.epochMs / 1000 - 3600,
       last_activity_at: PREVIEW.epochMs / 1000,
-      parents: [], parent: null, continuation: null, tags: [...content.sessions.tags],
+      parents: [], parent: null, tags: [...content.sessions.tags],
     },
     rows: [], historyCount: 0, profileName: PREVIEW.defaultProfile,
     approvalMode: "manual", agents: [], activity: null, tokenUsage: 0, contextTokens: 0,
@@ -313,7 +313,6 @@ function createArchived(): PreviewSession {
   const session = createSession(PREVIEW.archivedSession, content.sessions.archivedTitle);
   session.info.status = "archived";
   session.info.tags = [...content.sessions.archivedTags];
-  session.info.continuation = PREVIEW.mainSession;
   session.info.created_at = PREVIEW.epochMs / 1000 - 86400;
   session.info.last_activity_at = PREVIEW.epochMs / 1000 - 7200;
   addMessage(session, "user", content.sessions.archivedUser);

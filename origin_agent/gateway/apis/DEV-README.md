@@ -1,5 +1,11 @@
 # gateway/apis/ — API端点组件
 
+## 会话列表关系协议（2026-11-05，当前约定）
+
+`ListSessionsAPI.handler() -> SessionListResponse` 通过ISessionManager.get_session_views()构造调用局部响应，原GET /api/sessions、name=list_sessions及输入准入保持，显式response_model=SessionListResponse。每个SessionView必含continuations数组；旧continuation不输出、不迁移、不兼容。普通列表隐藏随意聊聊，全部现存延续按创建时间/ID升序，不改变会话列表置顶/活跃度顺序。
+
+内部SessionInfo不增加反向状态，get/get_all仍供业务查询；投影或存储未知失败交原FastAPI/业务边界，不伪空。无新增路由、组件、System或WebSocket事件。用户须配套前端与后端部署并刷新；仅源码/文档实施，未运行校验、测试、导入、构建或应用，人工验收见任务2026-11-04_2。
+
 本包承载网关全部91个具体API端点组件，对应92条路由注册。每个具体类独立文件，继承`interface.api_component.APIComponent`，由唯一GatewaySystem通过framework公开组件关系持有；不是新System、Agent工具或持久化数据模型。
 
 ## 模块地图

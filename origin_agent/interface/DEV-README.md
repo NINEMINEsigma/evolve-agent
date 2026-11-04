@@ -1,5 +1,11 @@
 # interface/ — System与事件、端点组件契约
 
+## 会话查询与归档契约（2026-11-05，当前约定）
+
+ISessionManager新增 `get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]`。默认生成普通会话的调用局部关系投影；显式True包含随意聊聊，供需要完整关系的调用方使用。get/get_all签名与内部SessionInfo类型保持，continuations只属于SessionView，不在内部状态或索引中保存；输出复制可变列表、按创建时间/ID排序延续。
+
+`archive(self, session_id: str) -> None` 移除continuation_sid，只归档状态；关系只认子会话parents。实现、上层委托、HTTP和主/多Loop调用方配套更新，旧签名/单值字段不保留兼容。新增纯类型在entity.puretype显式导出，无反向业务依赖或新System。未运行测试、导入、校验、构建或应用；部署与人工验收见任务2026-11-04_2。
+
 ## 审批叶类型注解来源（2026-11-02）
 
 `IApprovalSystem`的`ToolAllowlistStore/ApprovalBackendManager/ApprovalModeStore`类型注解来源随审批包迁移至`system.approval`各子模块，仍仅在`TYPE_CHECKING`中导入，不增加运行期实现导入、接口基类或属性/方法签名变化。`ApprovalSystem`仍按原接口槽位装配，完整归属见[审批系统文档](../system/approval/DEV-README.md)。本次仅来源同步与文本审阅，未运行校验、实际导入、测试、构建或应用。
