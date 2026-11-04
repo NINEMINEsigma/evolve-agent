@@ -23,7 +23,10 @@ from framework import AsyncSystem
 
 from entity.messages import TextBlock
 from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS
-from entity.puretype import ToolAvailability, ToolDangerLevel, ToolBatchDecision, ToolCallRequest
+from entity.puretype import (
+    ToolAvailability, ToolDangerLevel, ToolBatchDecision, ToolCallRequest,
+    ToolsetCatalogEntry,
+)
 from entity.puretype.lifecycle import SyncToolCallRecord
 from .tool import (
     BaseTool, BaseToolSet, ToolExecution,
@@ -504,11 +507,12 @@ class ToolRegistry(IToolRegistry):
         self,
         scope: ToolAvailability,
         loaded_toolsets: set[str]
-        ) -> list[dict]:
+        ) -> list[ToolsetCatalogEntry]:
         """返回按当前 Loop scope 和 check_fn 过滤后的工具集目录。"""
         entries: list[BaseTool] = self._snapshot_entries()
         check_results: dict[Callable, bool] = {}
-        toolsets: dict[str, dict] = {}
+        meta: dict[str, tuple[str, bool]] = {}
+        tools_by_toolset: dict[str, list[str]] = {}
 
         for entry in entries:
             if (entry.availability & scope) == 0:
@@ -520,22 +524,26 @@ class ToolRegistry(IToolRegistry):
                     continue
 
             ts: str = entry.toolset
-            if ts not in toolsets:
+            if ts not in meta:
                 ts_entry: BaseToolSet | None = self._toolsets.get(ts)
                 is_loaded = ts in loaded_toolsets
                 if is_loaded and ts_entry and ts_entry.usage_guide:
-                    display_desc = ts_entry.usage_guide
+                    display_desc: str = ts_entry.usage_guide
                 else:
                     display_desc = ts_entry.description if ts_entry else ""
-                toolsets[ts] = {
-                    "name": ts,
-                    "description": display_desc,
-                    "loaded": is_loaded,
-                    "tools": [],
-                }
-            toolsets[ts]["tools"].append(entry.name)
+                meta[ts] = (display_desc, is_loaded)
+                tools_by_toolset[ts] = []
+            tools_by_toolset[ts].append(entry.name)
 
-        return sorted(toolsets.values(), key=lambda t: t["name"])
+        return [
+            ToolsetCatalogEntry(
+                name=ts,
+                description=meta[ts][0],
+                loaded=meta[ts][1],
+                tools=tools_by_toolset[ts],
+            )
+            for ts in sorted(meta)
+        ]
 
     # -- 关闭接收与在途任务管理 ---------------------------------------------
 

@@ -433,7 +433,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 turn += 1
                 self._round_active = True  # 新一轮响应开始
 
-                # 调用 LLM（基类 _build_history_messages 统一处理 system prompt + hooks + memory）
+                # 调用 LLM（基类 _build_history_messages 统一处理 system prompt + hooks）
                 await self.prepare_mod_context()
                 messages = self._build_history_messages()
                 # 工具定义按已加载工具集动态计算（loaded ∩ SUBAGENT ∩ check_fn），

@@ -1274,6 +1274,8 @@ Gateway 普通 HTTP 响应保留 BaseModel（含字典/列表中的嵌套模型�
 
 `ParentAgentLoop` 中原有的 `_memory`（`MemoryManager`）和 `_memory_initialized_ids`（`set[int]`）字段已移除。`add_memory_provider()` 方法也已完全移除（不再保留空实现）。`LoopSessionManager` 中涉及 memory 的迁移逻辑已移除。记忆能力不再由核心管理；扩展可通过通用工具接口与上下文钩子接入。
 
+`BaseAgentLoop` 中原为旧记忆扩展保留的空实现 `_get_memory_context()`（无调用者）已删除。旧的 `custom_tools/memory_tools/`（Remember / Forget / `_store.py`）与 `custom_hooks/memory_hook.py` 已移除，不再读取或写入 `ws:memory_data.json`；当前记忆能力由 `custom_hooks/` 的固着器钩子与 `custom_mods/` 的功能指导承载。通用钩子管线（`load_message_hooks()` / `_collect_hooks_context()` / `_set_dynamic_suffix()` / `collect_all_hooks_context()`）保持不变。
+
 ### LLM 抽象层引入
 
 `ParentAgentLoop._llm` 类型从具体的 `LLMClient` 变为 `BaseLLMClient`（抽象基类）。实际客户端通过 `abstract/llm/loader.py::create_llm_client()` 工厂从 `custom_llm_client/` 动态加载。
@@ -1527,6 +1529,7 @@ ParentAgentLoop每轮消费独立request.messages，不覆盖原messages。Multi
   - `ToolExecution`：单次调用材料，字段为 `tool`、`arguments`、`context`、`tool_call_id`、`result`、`state`、`body_executed`、`body_completed_normally`、`history_index`、`result_message`；材料属于单次调用，禁止写入共享工具实例、Application 或持久化存储。
   - `ToolHandlerResult(result, state)`、`ToolPostprocessEffect`（`suppress_tool_result_event`、`discarded_tool_call_ids`、`replacement_result`、`stop_current_round`、`loop_replaced`、`evolution_requested`、`completion_message`）。
 - `entity/puretype/tool.py::ToolBatchDecision`（消息前纯类型）承载 `accepted`、`discarded`、`cutoff_tool_call_id`；由 `ToolRegistry.plan_tool_batch()` 生成，声明边界在审批与执行前确定。
+- `entity/puretype/tool.py::ToolsetCatalogEntry`（消息前纯类型，frozen）承载系统提示词的一行工具集目录：`name`、`description`（未加载为简述、已加载为 `usage_guide`）、`loaded`、`tools`（当前 scope 下可见成员名）；由 `ToolRegistry.get_toolset_catalog()` 生成并经 `IToolRegistry` 声明为 `list[ToolsetCatalogEntry]`，调用方按属性读取而不再按下标取 dict。
 
 **注册表与发现**
 

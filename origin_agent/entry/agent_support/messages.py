@@ -206,7 +206,7 @@ def build_full_history_messages(
     ) -> list[BaseMessage]:
     """构建包含 system prompts 和完整历史的消息列表。
 
-    假设调用方已经把 hooks_context / memory_ctx 等非持久化内容通过
+    假设调用方已经把 hooks_context 等非持久化内容通过
     history.last_user_message.dynamic_message_suffix 注入；本函数只负责
     system prompt 与 History.get_messages 的拼接。
     """
@@ -239,11 +239,10 @@ def build_toolset_catalog_block(
         "",
     ]
     for ts in catalog:
-        status = "[loaded]" if ts["loaded"] else "[not loaded]"
-        tools_str = ", ".join(ts["tools"])
-        desc = ts["description"]
-        line = f"- {ts['name']} {status}: {tools_str}"
-        if desc:
-            line += f"\n  {desc}"
+        status = "[loaded]" if ts.loaded else "[not loaded]"
+        tools_str = ", ".join(ts.tools)
+        line = f"- {ts.name} {status}: {tools_str}"
+        if ts.description:
+            line += f"\n  {ts.description}"
         lines.append(line)
     return "\n".join(lines)

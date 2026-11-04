@@ -1,8 +1,8 @@
-"""Pre-message pure types for tool batch planning."""
+"""Pre-message pure types for tool batch planning and toolset catalog."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .llm import ToolCallRequest
 
@@ -15,3 +15,19 @@ class ToolBatchDecision(BaseModel):
     accepted: list[ToolCallRequest]
     discarded: list[ToolCallRequest]
     cutoff_tool_call_id: str | None = None
+
+
+class ToolsetCatalogEntry(BaseModel):
+    """One toolset row of the prompt-facing catalog.
+
+    description carries the short description before the toolset is loaded and
+    the usage guide after it is loaded; tools lists only the members visible in
+    the requested availability scope.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    description: str = ""
+    loaded: bool = False
+    tools: list[str] = Field(default_factory=list)

@@ -62,9 +62,9 @@ The fixed suffix follows the containing message's existing visibility. The marke
 
 The marker and History are saved separately, not in one transaction. A prepared snapshot and saved marker do not prove that a model has received them. Hook errors are reported through the existing collector, which can log the error and skip that hook. Absence of an injected block is not evidence that the memory directory is empty.
 
-## Coexistence and deletion limits
+## Deletion limits
 
-The existing `Remember`, `Forget`, and `memory_hook` entry points remain installed independently. Their storage and parent-chain rules differ from this shared directory. This extension does not migrate or merge their data, write both stores, or silently change the old memory records. It is not a replacement of the old memory system.
+This shared directory is the only memory mechanism. There is no separate per-session memory store to migrate, merge, or keep in sync.
 
 Deleting a memory file is an ordinary file operation. It does not erase information from other History records, summaries, backups, or previously injected snapshots, and it does not guarantee that related information will never be recorded again.
 

@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 class ColloquyLoop(ParentAgentLoop):
     """随意聊聊会话循环 — 不旋转、不归档，超限时滑动窗口压缩。
 
-    继承 ParentAgentLoop 的全部工具循环、流式 LLM、memory、hooks 能力，
+    继承 ParentAgentLoop 的全部工具循环、流式 LLM 和 hooks 能力，
     仅覆写工具过滤、超限处理和 session 保护逻辑。
     """
 

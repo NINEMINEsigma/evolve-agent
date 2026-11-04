@@ -3,7 +3,7 @@
 所有 Agent 循环（ParentAgentLoop、SubAgentLoop、GroupChatLoop）继承 ``BaseAgentLoop``。
 ``BaseAgentLoop`` 只提供所有循环共用的生命周期、收件箱机制和 sink 抽象；
 ``BasePrivateChatAgentLoop`` 继承它，补充 1-on-1 私聊循环所需的标准历史、
-LLM 调用、工具执行、memory 和 hooks 能力。
+LLM 调用、工具执行和 hooks 能力。
 """
 
 from __future__ import annotations
@@ -1844,20 +1844,14 @@ class BaseAgentLoop(ABC):
         self,
         history: History,
         hooks_context: str,
-        memory_ctx: str = ""
         ) -> None:
-        """把非持久化的 hooks_context / memory_ctx 设置到 History 最后一条 user 消息。
+        """把非持久化的 hooks_context 设置到 History 最后一条 user 消息。
 
         由 CharacterConversationMessage.as_content 在 is_last_user_message=True 时自动附加。
         """
         if history.last_user_message is None:
             return
-        parts: list[str] = []
-        if memory_ctx:
-            parts.append(f"<|im_memory_context_start|>\n{memory_ctx}\n<|im_memory_context_end|>")
-        if hooks_context:
-            parts.append(hooks_context)
-        history.last_user_message.dynamic_message_suffix = "\n".join(parts) if parts else None
+        history.last_user_message.dynamic_message_suffix = hooks_context or None
 
 
 # ---------------------------------------------------------------------------
@@ -2260,17 +2254,12 @@ class BasePrivateChatAgentLoop(BaseAgentLoop):
     def _append_history(self, message: BaseMessage) -> None:
         self._history.add_message(message)
 
-    def _get_memory_context(self, user_message: str) -> str:
-        """返回当前回合的 memory 上下文；子类可重写，默认空。"""
-        _ = user_message  # 基类默认不使用，子类重写时消费
-        return ""
-
     def _build_history_messages(
         self, user_message: MessageContent = ""
     ) -> list[BaseMessage]:
         """构建发送给 LLM 的完整历史消息列表（含 system prompt）。
 
-        hooks_context / memory_ctx 已在追加用户消息时通过
+        hooks_context 已在追加用户消息时通过
         History.last_user_message.dynamic_message_suffix 注入，本函数不再处理。
         """
         system_prompts = self._build_system_prompt()

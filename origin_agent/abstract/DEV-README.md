@@ -175,7 +175,7 @@ ToolRegistry 的 `_tools` 直接保存 `BaseTool` 对象，工具集元数据直
 - `registry.register_toolset(toolset: BaseToolSet, *, merge=False)`：注册 `BaseToolSet` 对象（名称、描述、usage_guide、是否默认加载）；分布式声明用 `merge=True` 合并元数据，每个声明对象只预热一次。
 - `registry.dispatch(execution)` / `registry.async_dispatch(execution)`：接收已创建的 `ToolExecution`，按 `tool.is_async` 执行工具调用前 `before_handle` 与工具主体 `handle` 并写回 `body_executed`/`body_completed_normally`/`result`/`state`；同步入口仅允许在非事件循环线程调用，两者在分发前统一拦截未加载工具（`is_toolset_loaded`）。`registry.async_postprocess(execution)` 在结果提交 History 后托管 `after_handle`，与 dispatch 复用同一 TaskOwner 与真实同步 Future。
 - `registry.get_definitions_for_loaded_toolsets(scope, loaded_toolsets)`：按已加载工具集和 scope 返回工具 schema（渐进式加载核心方法）。
-- `registry.get_toolset_catalog(scope, loaded_toolsets)`：返回按当前 Loop 过滤后的工具集目录（用于系统提示词）。
+- `registry.get_toolset_catalog(scope, loaded_toolsets)`：返回按当前 Loop 过滤后的工具集目录 `list[ToolsetCatalogEntry]`（`entity/puretype/tool.py` 的只读字段模型：`name`/`description`/`loaded`/`tools`），供系统提示词渲染。
 - toolset 别名、schema 覆盖、动态 schema（`check_fn` + 30s TTL 缓存）。
 - 按 `availability` 位掩码过滤：`MAIN`（普通模式主Agent）、`SUBAGENT`（子Agent）、`MULTI_AGENT`（多Agent模式）、`TASKAGENT`（临时Agent）、`EVERY`（全部范围）。
 - 已加载工具集与 `availability` 是注册表的通用过滤层；具体 Loop可在其上继续施加危险等级等策略。临时Agent的额外策略为 `TASKAGENT ∩ safe`，定义生成与执行期均校验。

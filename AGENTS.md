@@ -61,7 +61,7 @@ third/                 ← git 子模块（easysave、framework），只读
 custom_hooks/          ← 上下文钩子扩展点（见「记忆与上下文钩子」）
 custom_llm_client/     ← LLM 客户端插件（工厂函数 create_llm_client）
 custom_models/         ← 保留目录（*.gguf 被 gitignore）；当前无运行时接入
-custom_tools/          ← 自定义工具（AST 扫描自动发现；含 memory_tools/）
+custom_tools/          ← 自定义工具（AST 扫描自动发现）
 pre-skills/ → skills/  ← run.py 首次启动时拷贝生成 skills/（/skills/ 被 gitignore）
 desktop/               ← Electron 桌面壳（独立 package.json；node_modules/dist 被 gitignore）
 
@@ -126,7 +126,7 @@ desktop/               ← Electron 桌面壳（独立 package.json；node_modul
 
 ## 记忆与上下文钩子（custom_hooks/）
 
-核心中**没有 MemoryManager**（已从 `ParentAgentLoop` 移除，详见 `DEV-class_relationships.md`「设计变更记录」）。记忆能力由运行时扩展承载：`custom_tools/memory_tools/`（remember/forget 工具 + `_store.py`）+ `custom_hooks/memory_hook.py`（每轮注入长期记忆块，`<|im_memory_context_start|>` 标记包裹，非持久化）。
+核心中**没有 MemoryManager**（已从 `ParentAgentLoop` 移除，详见 `DEV-class_relationships.md`「设计变更记录」）。记忆能力由运行时扩展承载：`custom_hooks/` 中的固着器钩子按需注入长期记忆块，`custom_mods/` 中的功能指导负责读写约定。
 
 其他内置钩子：`time_hook.py`、`session_meta_hook.py`、`recent_uploads_hook.py`、`agentspace_changes_hook.py`、`client_info_hook.py`、`token_usage_hook.py`。钩子协议：`hook_tag_name()` + `hook_message()`（非固着器：当轮注入、不落盘）或 `hook_fixator()`（固着器：产出持久化 `message_suffix`，写盘保留）；返回的上下文扩展块附加到用户消息末尾。
 

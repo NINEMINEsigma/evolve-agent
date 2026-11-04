@@ -8,6 +8,7 @@ from entity.puretype import (
     ToolBatchDecision,
     ToolCallRequest,
     ToolDangerLevel,
+    ToolsetCatalogEntry,
 )
 from system.lifecycle import TaskOwner
 
@@ -179,7 +180,7 @@ class IToolRegistry(IDPRuntimeSystem, ABC):
         self,
         scope: ToolAvailability,
         loaded_toolsets: set[str]
-        ) -> list[ToolPayload]:
+        ) -> list[ToolsetCatalogEntry]:
         """Build the visible toolset catalog for one Agent scope."""
         ...
 

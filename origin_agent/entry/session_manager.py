@@ -1,7 +1,7 @@
 """LoopSessionManager — 主 Agent 的 session 生命周期管理。
 
-封装 session 初始化、token 超限检查、旋转/归档、摘要/标签生成、
-memory provider 迁移和 cron 任务迁移，与 gateway.SessionManager 协作。
+封装 session 初始化、token 超限检查、旋转/归档、摘要/标签生成
+和 cron 任务迁移，与 gateway.SessionManager 协作。
 
 注意：为避免与 ``gateway.session_manager.SessionManager`` 混淆，
 类名使用 ``LoopSessionManager``，在 ``ParentAgentLoop`` 中以

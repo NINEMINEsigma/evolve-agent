@@ -7,7 +7,7 @@ independently. The message definition layer must not import that later package.
 
 The original puretype.py module is split by responsibility:
     _base       : MessageContent, TypedMessageContent, ContentBlock, content block models, Role, ToolDangerLevel, ToolAvailability
-    tool        : ToolBatchDecision
+    tool        : ToolBatchDecision, ToolsetCatalogEntry
     approval    : ApprovalMode, SessionApprovalModeState, ApprovalPolicy, ApprovalOutcome,
                   ApprovalResult, ApprovalProfileUpdateRequest, ApprovalProfileState,
                   ApprovalProfileMutationResponse, ToolCallMeta, ToolAllowlistEntry
@@ -87,7 +87,7 @@ from ._base import (
     ToolDangerLevel,
     ToolAvailability,
 )
-from .tool import ToolBatchDecision
+from .tool import ToolBatchDecision, ToolsetCatalogEntry
 from .approval import (
     ApprovalMode,
     SessionApprovalModeState,
@@ -345,6 +345,7 @@ __all__ = [
     "ToolDangerLevel",
     "ToolAvailability",
     "ToolBatchDecision",
+    "ToolsetCatalogEntry",
     # approval
     "ApprovalMode",
     "SessionApprovalModeState",
