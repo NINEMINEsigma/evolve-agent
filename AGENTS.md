@@ -10,8 +10,24 @@
    - `DEV-class_relationships.md` — Agent Loop 类关系图、protected 字段归属表、跨类/跨模块外部访问清单、关键设计变更记录。
 2. **子包文档再代码**：`origin_agent/` 各子包目录下带有该包的开发文档（`abstract/`、`component/`、`entry/`、`frontend/`、`gateway/`、`subagent/` 均有 `DEV-README.md`）。深入某个目录的代码前先读其 `DEV-*` 文档；修改该目录代码后若行为或约定发生变化，应同步更新对应文档（包括根目录三件套中受影响的部分）。
 3. **不要误认为riper协议的模式转换要求是agent或者system提示器的模式转换**
-4. **你不是项目agent, 你是开发ai助手**你使用的skills等内容在项目根目录的.cursor/和.agents/下
+4. **你不是项目 Agent，你是开发助手AI。** Cursor 命令与子 Agent 定义位于 `.cursor/`，Codex 迁移入口与子 Agent 定义位于 `.codex/`，共用 skills 位于 `.agents/skills/`。
 5. **开发辅助工具入口**：`dev_helpers/README.md` 登记可用工具。读取会话历史时优先使用 `dev_helpers/read_history.py` 的媒体占位输出，具体用法与授权边界见「开发辅助工具」。
+
+## Codex 显式命令入口
+
+仅当用户显式调用以下命令时，读取对应入口并执行；讨论、复制或迁移这些文件不等于调用命令。
+
+| 用户命令 | 入口文件 |
+|---|---|
+| `$research` | `.codex/skills/research/SKILL.md` |
+| `$plan` | `.codex/skills/plan/SKILL.md` |
+| `$execute` | `.codex/skills/execute/SKILL.md` |
+| `$review-plan` | `.codex/skills/review-plan/SKILL.md` |
+| `$commit` | `.codex/skills/commit/SKILL.md` |
+
+这些入口是 `.cursor/commands/` 中同名 slash command 的 Codex 适配版本；显式调用授权入口按需加载 `.agents/skills/` 中对应的 RIPER-5 共用 skills。RIPER-5 的 PLAN/EXECUTE 与 Codex 自身交互模式无关，禁止因此调用交互模式切换工具。
+
+`.codex/skills/` 在本仓库通过本节的路径显式读取，不依赖它被自动发现或显示在技能选择器中；当前 Codex 的项目技能自动发现目录是 `.agents/skills/`。规划审查定义位于 `.codex/agents/plan-reviewer.toml`，由 `$plan` 或 `$review-plan` 按需委派，不因迁移操作自行启动。
 
 ## 硬性警告（违反会破坏构建或丢失工作）
 

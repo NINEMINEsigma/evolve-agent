@@ -38,8 +38,9 @@
 | 规范称谓 | 指代 | 英文锚点 |
 |---|---|---|
 | 用户（场景别名：开发者） | 人类 | user / developer |
-| 开发助手AI | 开发侧协助的 AI（角色术语；当前实例为 Cursor AI，未来可替换） | dev assistant AI |
-| Cursor AI | 当前承担「开发助手AI」角色的具体 AI 实例 | Cursor AI |
+| 开发助手AI | 开发侧协助的 AI，具体实例可为 Cursor AI 或 Codex；不指项目运行时 Agent | dev assistant AI |
+| Cursor AI | 在 Cursor 中承担「开发助手AI」角色的具体 AI 实例 | Cursor AI |
+| Codex | 在 Codex 中承担「开发助手AI」角色的具体 AI 实例；其交互模式与 RIPER-5 协议模式相互独立 | Codex |
 | Evolve Agent（通称：项目 Agent） | 本项目的运行时 agent | Evolve Agent |
 | 主Agent | 系统提示词含 SOUL 的 Agent，任意 loop 下保证存在 | 默认角色名 `DEFAULT_MAIN_AGENT_CHARACTER_NAME = "main-agent"`，运行时由 `SOUL.md.meta` 的 `[character_name]` 覆盖，经 `RefreshIdentity` 工具刷新 |
 

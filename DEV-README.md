@@ -189,6 +189,16 @@ workspace/                 <- 运行时根（默认名；整体被 gitignore）
   logs/                    <- 运行时日志、进化状态（默认名）
 ```
 
+## 开发助手AI配置（2026-11-06）
+
+`.cursor/commands/` 中的五个命令已适配到 `.codex/skills/` 下同名技能入口：`research`、`plan`、`execute`、`review-plan`、`commit`。Cursor 原文件保留。Codex 使用 `$research` 等显式命令，参数来自同条用户消息，不沿用 Cursor 的 `$ARGUMENTS` 占位符或指令优先级声明。共用协议与质询技能仍以 `.agents/skills/` 为来源，不复制另一份 RIPER-5 规则。
+
+本仓库通过 [AGENTS.md](AGENTS.md) 的命令路径表读取 `.codex/skills/`，不依赖该目录被自动发现；当前 Codex 的项目技能自动发现目录为 `.agents/skills/`。五个入口保留显式调用策略。`$plan` 写入计划后使用 `$review-plan` 的委派流程，审查规则统一放在 [.codex/agents/plan-reviewer.toml](.codex/agents/plan-reviewer.toml)。该定义从 `.cursor/agents/plan-reviewer.md` 迁移，修正共用技能路径，省略 Cursor 专用模型标识以继承父 Agent 设置；只读要求由审查指令约束，不宣称具有独立的操作系统只读沙盒。仅在子 Agent 不可用或委派失败时，由当前开发助手AI按同一规则审查并披露限制。
+
+RIPER-5 模式与开发助手AI自身交互模式相互独立。复制或迁移配置不构成调用这些命令；规划审查不自动进入 EXECUTE。`.cursor/plans/` 当前为空，无需迁移计划文件。本次仅更新开发配置和文档，不涉及项目 Agent 类关系、运行时装配或持久化格式；未运行校验、测试、构建、应用或子 Agent 审查流程。
+
+配置格式依据：[OpenAI 官方技能文档](https://learn.chatgpt.com/docs/build-skills)、[OpenAI 官方子 Agent 文档](https://learn.chatgpt.com/docs/agent-configuration/subagents)。
+
 ## origin仓库内容边界
 
 `origin_agent/` 会被整体派生为 fast仓库、slow仓库和 fallback仓库，因此只允许包含正式运行源码和构建必需文件。禁止在其中新增或保留自动化测试源、测试运行配置、测试夹具和测试专用入口。发现违规内容时，应从 origin仓库定向移除，不得通过复制过滤、`.gitignore` 或其他忽略规则隐藏；运行时仓库的复制语义保持不变。
