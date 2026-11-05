@@ -1,5 +1,13 @@
 # interface/ — System与事件、端点组件契约
 
+## Profile选择与LLM资源契约（2026-11-05）
+
+IRuntimeSystem增加只读llm_cleanup_producer: CleanupProducer，具体类型只在TYPE_CHECKING导入；共享唯一资源预留者，不新增System。ILLMProfileStore.snapshot_profile签名保持，明确根身份校验与完整图复制。
+
+IMainSessionLoop增加同步capture_active_llm_profile() -> LLMProfile | None；BaseAgentLoop提供共用set_profile/capture实现，选择不构造SDK且请求捕获不写选择指针。ISessionManager.replace_loops_using_profile替代旧idle-only方法，所有主选择同步更新，返回switched/pending仍用于描述当前请求是否尚在运行，旧签名不兼容。
+
+ISubAgentOrchestrator.launch移除temperature，其余参数保持；普通子Agent从角色完整配置取得温度。新BaseLLMClient.aclose为必需契约，插件须更新。纯类型、History及Profile持久化key未变，未运行导入/校验/构建或应用。
+
 ## 会话查询与归档契约（2026-11-05，当前约定）
 
 ISessionManager新增 `get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]`。默认生成普通会话的调用局部关系投影；显式True包含随意聊聊，供需要完整关系的调用方使用。get/get_all签名与内部SessionInfo类型保持，continuations只属于SessionView，不在内部状态或索引中保存；输出复制可变列表、按创建时间/ID排序延续。

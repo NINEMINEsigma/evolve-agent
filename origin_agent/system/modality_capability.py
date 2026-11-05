@@ -34,7 +34,8 @@ from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS
 
 from easysave import load as es_load, save as es_save
 
-from abstract.llm.loader import create_llm_client
+from system.llm_clients import LLMClientScope
+from util.llm_profile_graph import clone_profile_graph
 from entity.constant import (
     FORWARDED_AUDIO_TAG,
     FORWARDED_VISION_TAG,
@@ -241,12 +242,25 @@ async def _request_media_description(
     block: MediaBlock
     ) -> str:
     """复用单跳描述请求；媒体 URL 由目标客户端处理，不由服务器抓取。"""
-    client = create_llm_client(ref_profile.llm_client_name, system.runtime.context, ref_profile)
-    messages = [BaseMessage(role=Role.USER, content=[
-        block.model_copy(), TextBlock(text=_media_description_prompt(media_type)),
-    ])]
-    response = await client.chat(messages)
-    return response.content or ""
+    scope = LLMClientScope(system.runtime, owner=f"media-description:{media_type}")
+    primary_error: BaseException | None = None
+    try:
+        client = scope.get_client(ref_profile)
+        messages = [BaseMessage(role=Role.USER, content=[
+            block.model_copy(), TextBlock(text=_media_description_prompt(media_type)),
+        ])]
+        response = await client.chat(messages)
+        return response.content or ""
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        try:
+            scope.close()
+        except BaseException as error:
+            if primary_error is not None and error is not primary_error:
+                raise BaseExceptionGroup("Media description and cleanup failed", [primary_error, error]) from None
+            raise
 
 
 async def _forward_modality_to_ref_profile(
@@ -301,13 +315,11 @@ async def _forward_modality_to_ref_profile(
 
     block = build_media_content_block(media_data, media_type)
     # 旧工具空媒体仍保持只发文字提示的契约，正式媒体复用共享请求。
-    empty_client = (
-        create_llm_client(ref_profile.llm_client_name, system.runtime.context, ref_profile)
-        if block is None else None
-    )
+    empty_scope = LLMClientScope(system.runtime, owner=f"media-empty:{media_type}")
+    primary_error: BaseException | None = None
     try:
         if block is None:
-            assert empty_client is not None
+            empty_client = empty_scope.get_client(ref_profile)
             response = await empty_client.chat([BaseMessage(
                 role=Role.USER, content=[TextBlock(text=_media_description_prompt(media_type))],
             )])
@@ -327,12 +339,14 @@ async def _forward_modality_to_ref_profile(
         )
         return description
     except UnsupportedModalityError as exc:
+        primary_error = exc
         logger.warning(
             "forward_modality unsupported | session=%s ref_profile=%s media_type=%s error=%s",
             context.session_id if context else "", ref_profile.name, media_type, exc,
         )
         raise
     except Exception as exc:
+        primary_error = exc
         if requires_lifecycle_propagation(exc):
             raise
         if not _is_modality_rejection(exc):
@@ -342,6 +356,16 @@ async def _forward_modality_to_ref_profile(
             context.session_id if context else "", ref_profile.name, media_type, exc,
         )
         return _error_text(ref_profile.name, f"{type(exc).__name__}: {exc}")
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        try:
+            empty_scope.close()
+        except BaseException as error:
+            if primary_error is not None and error is not primary_error:
+                raise BaseExceptionGroup("Media forwarding and cleanup failed", [primary_error, error]) from None
+            raise
 
 
 def is_explicit_modality_rejection(exc: Exception, media_type: ModalityType) -> bool:
@@ -365,13 +389,9 @@ async def _describe_media_block(
         media_type = "video"
     else:
         raise TypeError("Unknown media description block")
-    profiles = context.app.get_system(ILLMProfileStore)
-    # 解析和深快照共用根对象锁，不能快照已被其他线程移出根的引用。
-    with profiles.locked():
-        reference = resolve_modality_reference_profile(active_profile, media_type, profiles.get_data())
-        if reference is None:
-            return ModalityDescriptionResult(status="unavailable", reason="no_reference")
-        ref_profile = profiles.snapshot_profile(reference)
+    ref_profile = system.resolve_effective_modality_reference_profile(active_profile, media_type)
+    if ref_profile is None:
+        return ModalityDescriptionResult(status="unavailable", reason="no_reference")
     if not ref_profile.llm_client_name or not ref_profile.model:
         return ModalityDescriptionResult(
             status="unavailable", profile_name=ref_profile.name, reason="incomplete_profile",
@@ -524,7 +544,8 @@ class ModalityCapabilitySystem(IModalityCapabilitySystem):
         if profiles is None:
             raise LifecycleFailure("Modality Profile store has not been initialized")
         with profiles.locked():
-            return resolve_modality_reference_profile(active_profile, media_type, profiles.get_data())
+            reference = resolve_modality_reference_profile(active_profile, media_type, profiles.get_data())
+            return None if reference is None else clone_profile_graph([reference])[0]
 
     def _get_cached_capability(
         self,
@@ -846,43 +867,46 @@ async def _run_modality_probe(
                 f"No active LLM profile or llm_client_name — cannot probe modality capability "
                 f"(model={model_name})."
             )
-        client = create_llm_client(client_name, ctx, profile)
-
-        # 直接按 模态 × 消息路径（tool/user）六路并发探测，不做组合探测：
-        # 全模态（三模态全支持）的模型+厂商极少，组合探测几乎必然失败、
-        # 白白多一次请求后才回退分别探测，因此首次即分别并发探测。
-        # TaskGroup 持有并等待全部子探针；失败/取消时先完成子任务清理，
-        # 再向完整请求传播异常组，不能留下仍调用模型的孤儿探针。
-        async with asyncio.TaskGroup() as group:
-            probes = [
-                group.create_task(_probe_single_modality(system, client, model_name, session_id, "vision")),
-                group.create_task(_probe_single_modality(system, client, model_name, session_id, "audio")),
-                group.create_task(_probe_single_modality(system, client, model_name, session_id, "video")),
-                group.create_task(_probe_single_user_modality(system, client, model_name, session_id, "vision")),
-                group.create_task(_probe_single_user_modality(system, client, model_name, session_id, "audio")),
-                group.create_task(_probe_single_user_modality(system, client, model_name, session_id, "video")),
-            ]
-        probed = [probe.result() for probe in probes]
-
-        result = ModalityCapability(
-            vision=probed[0],
-            audio=probed[1],
-            video=probed[2],
-            user_vision=probed[3],
-            user_audio=probed[4],
-            user_video=probed[5],
-        )
-        # 不同模型键并发时重新读取最新根，避免覆盖另一路已保存能力。
-        cache = _load_cache(system.cache_path)
-        cache[key] = result
-        _save_cache(system.cache_path, cache)
-        logger.info(
-            "probe_modality | session=%s model=%s vision=%s audio=%s video=%s "
-            "user_vision=%s user_audio=%s user_video=%s source=concurrent_probe",
-            session_id, model_name,
-            probed[0], probed[1], probed[2], probed[3], probed[4], probed[5],
-        )
-        return result
+        if profile is None:
+            raise RuntimeError("No LLM Profile is available for modality probing")
+        scope = LLMClientScope(system.runtime, owner=f"modality-probe:{session_id}")
+        primary_error: BaseException | None = None
+        try:
+            client = scope.get_client(profile)
+            # 整个并发探测共享客户端，所有真实请求结束后才关闭连接。
+            async with asyncio.TaskGroup() as group:
+                probes = [
+                    group.create_task(_probe_single_modality(system, client, model_name, session_id, "vision")),
+                    group.create_task(_probe_single_modality(system, client, model_name, session_id, "audio")),
+                    group.create_task(_probe_single_modality(system, client, model_name, session_id, "video")),
+                    group.create_task(_probe_single_user_modality(system, client, model_name, session_id, "vision")),
+                    group.create_task(_probe_single_user_modality(system, client, model_name, session_id, "audio")),
+                    group.create_task(_probe_single_user_modality(system, client, model_name, session_id, "video")),
+                ]
+            probed = [probe.result() for probe in probes]
+            result = ModalityCapability(
+                vision=probed[0], audio=probed[1], video=probed[2],
+                user_vision=probed[3], user_audio=probed[4], user_video=probed[5],
+            )
+            cache = _load_cache(system.cache_path)
+            cache[key] = result
+            _save_cache(system.cache_path, cache)
+            logger.info(
+                "probe_modality | session=%s model=%s vision=%s audio=%s video=%s "
+                "user_vision=%s user_audio=%s user_video=%s source=concurrent_probe",
+                session_id, model_name, *probed,
+            )
+            return result
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                scope.close()
+            except BaseException as error:
+                if primary_error is not None and error is not primary_error:
+                    raise BaseExceptionGroup("Modality probe and cleanup failed", [primary_error, error]) from None
+                raise
 
 
 # ---------------------------------------------------------------------------

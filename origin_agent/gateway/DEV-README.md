@@ -6,6 +6,12 @@ TerminateSessionAPI在取得真实Loop、拒绝随意聊聊及重复终结后进
 
 七路目标查询/取消HTTP协议、状态DTO及goal ID取消语义不改；本次没有新增路由、错误族或持久化版本。前端查询与分页严格解码、局部错误及预览模拟配套修订见frontend文档。仅源码与只读差异审阅，未运行请求、导入、校验、构建或应用。
 
+## 主模型配置删除与模式交接（2026-11-05）
+
+SessionManager.replace_loops_using_profile替代idle-only入口，在Store锁内更新全部受影响主会话的已提交根选择；当前模型请求及普通工具批次继续使用独立副本，下一请求采用明确替代，清空则停止生成。switched_sessions为空闲者，pending_sessions为仍有当前请求/回复活动者，pending不表示选择尚未更新。原删除保护、Profile/指针保存顺序、广播和HTTP结构保持，不引入替代映射缓存或自动选其他模型。
+
+replace_loop在发布新Loop前的同步提交段交接旧Loop当前已提交选择，覆盖进入/退出多Agent，保留原队列handoff/History及资源迁移。Multi恢复不创建SDK、不回填AgentConfig或静态tools；主选择与非主固定档案分离。模式准备失败没有提前取得的客户端资源。当前运行副本需用户完整部署重启，前端删除文案配套构建刷新；未运行校验/测试/应用。
+
 ## 会话关系投影与索引边界（2026-11-05，当前约定）
 
 `chat.SessionManager`仅保存SessionInfo及parents事实；移除单值continuation、启动双向修复循环及Fixed日志。load_from_disk构造局部完整记录表后替换_sessions，旧记录不跨重载残留。旧continuation读取时忽略、不补入parents；原parent→parents内存兼容、备份恢复与目录重建保持。正常_write_index复制条目后剔除parent/continuation/continuations，实际JSON编码、写入、替换错误直接传播，内层备份copy失败仍警告继续。无重试/全局回滚，上层已有业务错误边界保持。

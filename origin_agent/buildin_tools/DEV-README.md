@@ -8,6 +8,12 @@
 
 不修改原进度条、原审批豁免、压缩或其他工具权限。独立TODO和目标状态与History不回滚，严格expected_revision避免陈旧写。服务契约见[目标包文档](../system/session_goals/DEV-README.md)。仅源码/文档修改与只读审阅，未运行校验、导入、测试、构建或应用。
 
+## Agent模型配置完整传递（2026-11-05）
+
+RunSubAgent移除temperature schema/解析及编排传参，ensure_arguments明确拒绝旧参数，温度始终来自角色引用Profile。普通角色在启动构造时完整复制配置；RunTaskAgent在工具实际执行时经ISessionManager查询当前父主会话并capture最新已提交配置，不能使用产生调用时旧ToolContext副本或全局最近名称兜底。
+
+profile_builder只构造entity.puretype.AgentProfile，非主角色保存完整固定Profile，主角色只保存multi共同提示词；删除AgentConfig适配、静态tools回填、客户端工厂与无消费者build_multi_agent_tools。主persona在每请求使用完整配置构造，保留动态空间/最终轮/工具权限。Enter准备不取得SDK，after及replace_loop交接当前主选择。Read沿原公共多模态入口消费完整副本，权限、审批及tool/user媒体路由保持。未新增持久化/测试入口，未运行校验或应用。
+
 ## CompressHistory摘要上下文扩展（2026-11-04，当前约定）
 
 `CompressHistoryTool.after_handle` 在保留区链摘要全部准备成功、通过原中断检查且计算完移除调用ID后、第一次History替换/截断之前，调用公开 `loop.build_compression_summary_message(state.summary, session_id=session_id)` 构造唯一Role.USER会话摘要。构造时收集一次 `custom_hooks`，返回原system角色、原正文和原可见范围，并设置已有固定/动态后缀；不在handle、辅助摘要模型输入或各链摘要上执行钩子。构造后保持原逆序链替换、truncate_from、头部插入、保存、历史变更标记、token重置及公共后处理通知顺序。

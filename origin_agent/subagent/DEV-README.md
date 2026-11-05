@@ -1,5 +1,13 @@
 # subagent/ — 子代理与多代理系统
 
+## 完整实例配置与运行期资源（2026-11-05，当前约定）
+
+SubRuntimeContext迁至entity/puretype，仅保存必需完整llm_profile、system_prompts和tool_timeout，不再复制模型标量。普通构造函数同步接收CharacterProfile、parent_ctx、ProfileStore并完整捕获；Task同步构造接收工具执行时已经捕获的完整副本。RunSubAgent.temperature及编排参数移除，误传明确拒绝；不保留旧类型/参数兼容。
+
+SubAgentLoop不在构造时创建SDK、不重建LLMProfile、不保存重复_llm/_llm_profile。普通run和Task自己的run分别持有局部客户端作用域，整个普通run含空闲等待继续保留配置，退出finally同步登记退役并独立执行原文件锁/Cron/状态收尾。模型与Read都使用_ctx.llm_profile，字段和三路显式引用不再丢失。
+
+普通子Agent及非主Multi参与者实例不跟随源修改，删除/重命名源不终止或重绑定已有实例；新建重新解析有效引用。Task通过当前父主会话公开capture接口在工具执行时取最新，父无配置明确失败。显式多模态引用固定，全局回退每次转发取当前值；角色独立提示词和Task无system、审批/工具授权、显式History恢复及保存保持。副本不持久化，不改变key。下文旧标量适配说明由本节覆盖；未运行校验、测试、导入或应用。
+
 ## Read 媒体策略的启动时传递（2026-11-03，当前约定）
 
 `SubRuntimeContext.force_read_media_as_user`是默认false的StrictBool运行值，不持久化。`build_subagent_context`从角色档案引用的LLMProfile复制该标量，`SubAgentLoop._build_llm_client`在原标量重建分支显式传入新LLMProfile，再由原ToolContext交给Read。普通子Agent启动后不热跟随根配置，编辑后重新启动才取得新值；不因此设置完整共享Profile引用，不改变temperature覆盖或其他既有标量适配。

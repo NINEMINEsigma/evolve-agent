@@ -384,7 +384,6 @@ from .versions import (
     History_Type_Version, ModTextBlock_Type_Version,
     LLMProfileData_Type_Version,
     LEGACY_LLM_PROFILE_DATA_TYPE_VERSION,
-    AgentConfig_Type_Version,
     SessionApprovalModeState_Type_Version,
     SessionFileChanges_Type_Version,
     AgentLoopSettings_Type_Version,
@@ -710,6 +709,5 @@ __all__ = [
     "History_Type_Version",
     "LLMProfileData_Type_Version",
     "LEGACY_LLM_PROFILE_DATA_TYPE_VERSION",
-    "AgentConfig_Type_Version",
     "SessionApprovalModeState_Type_Version",
 ]

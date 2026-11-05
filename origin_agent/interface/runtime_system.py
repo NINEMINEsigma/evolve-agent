@@ -15,7 +15,7 @@ from framework import AsyncSystem
 from .logger_system import ILoggableSystem
 
 if TYPE_CHECKING:
-    from system.resource_cleanup import ResourceCleanupRegistry
+    from system.resource_cleanup import CleanupProducer, ResourceCleanupRegistry
 
 
 class IRuntimeSystem(ILoggableSystem, ABC):
@@ -29,6 +29,12 @@ class IRuntimeSystem(ILoggableSystem, ABC):
     @abstractmethod
     def cleanup(self) -> ResourceCleanupRegistry:
         """Return the process-level external resource cleanup registry."""
+        ...
+
+    @property
+    @abstractmethod
+    def llm_cleanup_producer(self) -> CleanupProducer:
+        """Return the single LLM resource cleanup producer."""
         ...
 
     @property

@@ -53,6 +53,10 @@ class EmptyResponseRetryClient(BaseLLMClient):
     def __init__(self, client: BaseLLMClient) -> None:
         self._client = client
 
+    async def aclose(self) -> None:
+        """The owner closes once; closure is never an empty-response retry."""
+        await self._client.aclose()
+
     async def chat(
         self,
         messages: list[BaseMessage],

@@ -26,7 +26,8 @@ from entity.messages import (
     ToolCall as HistoryToolCall,
 )
 from entity.puretype import Role
-from subagent.context import SubRuntimeContext
+from entity.puretype import LLMProfile, SubRuntimeContext
+from system.llm_clients import LLMClientScope
 from entry.tool_post_dispatch import PreparedToolResult
 from entry.base_agent_loop import UserMessage
 from subagent.loop import SubAgentLoop, format_user_message
@@ -45,7 +46,7 @@ class TaskAgentLoop(SubAgentLoop):
     - Set ``_completed=True`` and report feedback at the global tool-loop limit
     """
 
-    def _build_system_prompt(self) -> list[str]:
+    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
         """taskagent 无系统提示词。"""
         return []
 
@@ -90,7 +91,10 @@ class TaskAgentLoop(SubAgentLoop):
         _cron.register(self.session_id, self)
         active_round_id = self.begin_agentspace_round(self.current_character_agent)
         postprocessing = False
+        scope = LLMClientScope(self._runtime, owner=f"taskagent:{self.session_id}")
+        primary_error: BaseException | None = None
         try:
+            client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也先进入可追踪 Inbox；临时Agent关闭时只做内存交接。
             _main_name = Application.current().get_system(IRuntimeSystem).main_agent_character_name
             initial_character_name = (
@@ -114,9 +118,9 @@ class TaskAgentLoop(SubAgentLoop):
                 self._round_active = True
 
                 await self.prepare_mod_context()
-                messages = self._build_history_messages()
+                messages = self._build_history_messages(profile=self._ctx.llm_profile)
                 tools = self._get_effective_tool_definitions()
-                resp: LLMResponse = await self._llm.chat(
+                resp: LLMResponse = await client.chat(
                     messages, tools, character=self.current_character_agent,
                     last_user_message=self._history.last_user_message,
                 )
@@ -272,17 +276,32 @@ class TaskAgentLoop(SubAgentLoop):
                 self.session_id, max_tool_turns,
             )
 
-        except Exception as exc:
-            if postprocessing or requires_lifecycle_propagation(exc):
+        except BaseException as exc:
+            primary_error = exc
+            if postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception):
                 raise
             logger.exception("TaskAgentLoop error for session=%s: %s", self.session_id, exc)
         finally:
-            self.end_agentspace_round(
-                self.current_character_agent,
-                active_round_id,
-            )
-            if _cron is not None:
+            failures: list[BaseException] = []
+            try:
+                scope.close()
+            except BaseException as error:
+                failures.append(error)
+            try:
+                self.end_agentspace_round(self.current_character_agent, active_round_id)
+            except BaseException as error:
+                if all(error is not item for item in failures):
+                    failures.append(error)
+            try:
                 _cron.unregister(self.session_id)
+            except BaseException as error:
+                if all(error is not item for item in failures):
+                    failures.append(error)
             self._terminated = True
-            # SP-5 D4 R1：唤醒 waiter 做终结检查并 break（防永久悬挂）
             self._outbox_event.set()
+            if failures:
+                if primary_error is not None and all(primary_error is not item for item in failures):
+                    failures.insert(0, primary_error)
+                if len(failures) == 1:
+                    raise failures[0]
+                raise BaseExceptionGroup("Task-Agent run and cleanup failed", failures) from None

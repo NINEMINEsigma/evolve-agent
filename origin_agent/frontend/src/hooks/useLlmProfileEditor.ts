@@ -3,6 +3,7 @@ import type { LlmProfileManager } from "./useLlmProfiles";
 import { LlmProfileMutationError } from "./useLlmProfiles";
 import type { LlmProfile } from "../types";
 import type { LlmEditorState, LlmProfileDraft, LlmProfileDraftValidation } from "../types/llmProfileUi";
+import llmProfileMessages from "../constants/llmProfileMessages.json";
 import { EMPTY_LLM_PROFILE, LLM_PROFILE_FIELDS } from "../constants/llmProfile";
 import { createLlmProfileDraft, generateDuplicateName, sameLlmProfile, validateLlmProfileDraft } from "../utils/llmProfile";
 
@@ -126,7 +127,11 @@ export function useLlmProfileEditor(manager: LlmProfileManager) {
       const result = await currentManager.current.deleteProfile(deleteTarget, replacementName);
       reset("");
       setDeleteTarget(null);
-      setNotice(result.pending_sessions?.length ? "配置已删除。正在处理的会话将保留本轮模型，后续使用替换配置。" : "配置已删除。");
+      setNotice(result.pending_sessions.length
+        ? (result.replacement_profile_name === null
+          ? llmProfileMessages.deletedPendingClear
+          : llmProfileMessages.deletedPendingReplacement)
+        : "配置已删除。");
       return true;
     } catch (cause) {
       publish({ ...stateRef.current, busy: false, error: cause instanceof Error ? cause.message : "删除失败" });

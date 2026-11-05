@@ -8,6 +8,16 @@ IMainSessionLoop新增公开async interrupt_for_termination(self) -> None，普�
 
 独立预览以PreviewGoalsData作为唯一内存目标根，内部模型在预览types定义，正式前端只提供查询DTO。没有从正式前端导入不存在的SessionGoalsData/SessionGoalRecord，也不为预览增加后端类型入口。目标/transfer easysave v1、History/Profile/审批版本和全部关系投影保持。仅源码/文档与只读核对，未运行类型检查、导入、构建或应用。
 
+## 完整配置与客户端资源归属（2026-11-05，当前约定）
+
+BaseAgentLoop持有唯一已提交根选择_active_llm_profile，公共set_profile只校验/保存/发布选择，不创建SDK；capture_active_llm_profile在Store共享锁内完整复制。Parent/Multi共享实现，IMainSessionLoop声明捕获契约。Parent请求local profile及Worker的两个调用局部provider控制配置与提示词，不将请求配置放入Application/共享工具。ToolContext.llm_profile是明确请求/实例副本，None不隐式回退。Task工具通过ISessionManager取得当前父主会话最新捕获，不继承旧ToolContext副本。
+
+entity.puretype.agent集中AgentProfile(character_name/system_prompts/llm_profile)与SubRuntimeContext(llm_profile/system_prompts/tool_timeout)；AgentConfig、旧typeref/版本常量、entry中的旧运行类定义与Sub上下文旧导出退役。非主AgentProfile保存完整固定图，主AgentProfile不复制根选择。Parent/Sub/Multi及Worker不再保存独立客户端/标量配置镜像；客户端作用域属于Parent一次工具循环、Worker一次run、普通/临时子Agent整个run，审批作用域由其后端持有，辅助模型在真实请求内部持有局部作用域。
+
+RuntimeSystem直接持有唯一_llm_cleanup_producer，通过公开属性向资源所有者提供；ManagedLLMClient拥有真实chat任务/流集合及客户端关闭handle，ManagedLLMStream拥有真实读取、迭代器及唯一关闭handle。Scope只维护当前可复用代际。Registry在业务对象退出后保留尚未释放对象；不新增System或跨会话客户端池。类之间使用公开操作或明确回调交接，不访问他类私有字段。
+
+util.llm_profile_graph只依赖entity纯类型，无Application、System或I/O；Store严格根成员检查与运行副本图复制分离。图复制保留所有普通字段及三条显式引用的拓扑，不model_dump降级。流先封闭准入，再结算实际读取/关闭迭代器，最后释放活动计数；客户端退役等待全部真实操作。必要收尾独立尝试、异常组保留取消及真实清理错误。现行持久化字段/key不变，新类型不进入typeref。详细签名、依赖和验收见任务2026-11-05_1；未运行校验、导入、测试、构建或应用。本节覆盖下文旧字段和类图中的AgentConfig/长寿命客户端记载。
+
 ## 会话关系投影的模型与对象归属（2026-11-05，当前约定）
 
 `entity.puretype.session.SessionInfo` 仅持有内部会话元数据，移除continuation；parents为唯一持久化关系，parent仍是由parents[0]得到的旧冗余标量。新增无方法 `SessionView(SessionInfo)`，其continuations必需且仅属于调用局部响应；`SessionListResponse.sessions`显式保存这些投影，不是easysave类型，不进入typeref。

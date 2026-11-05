@@ -18,7 +18,6 @@ from entity.constant import (
     History_Type_Version, ModTextBlock_Type_Version, LEGACY_HISTORY_VERSION,
     LLMProfileData_Type_Version,
     LEGACY_LLM_PROFILE_DATA_TYPE_VERSION,
-    AgentConfig_Type_Version,
     SessionApprovalModeState_Type_Version,
     SessionFileChanges_Type_Version,
     AgentLoopSettings_Type_Version,
@@ -26,7 +25,6 @@ from entity.constant import (
 )
 from entity.messages import History, ModTextBlock
 from entity.puretype.llm import LLMProfileData
-from entity.puretype.agent import AgentConfig
 from entity.puretype.agent_settings import AgentLoopSettingsData
 from entity.puretype.approval import SessionApprovalModeState
 from entity.puretype.session_goals import (
@@ -58,7 +56,6 @@ typespace: dict[Type, str] = {
     SessionFileChangeActor: f"{SessionFileChanges_Type_Version}::SessionFileChangeActor",
     History: f"{History_Type_Version}::{History.__name__}",
     LLMProfileData: f"{LLMProfileData_Type_Version}::{LLMProfileData.__name__}",
-    AgentConfig: f"{AgentConfig_Type_Version}::{AgentConfig.__name__}",
     SessionApprovalModeState: (
         f"{SessionApprovalModeState_Type_Version}::{SessionApprovalModeState.__name__}"
     ),
@@ -86,7 +83,6 @@ namespace: dict[str, Type] = {
     f"{History_Type_Version}::{History.__name__}": History,
     f"{LLMProfileData_Type_Version}::{LLMProfileData.__name__}": LLMProfileData,
     f"{LEGACY_LLM_PROFILE_DATA_TYPE_VERSION}::LLMProfileData": LLMProfileData,
-    f"{AgentConfig_Type_Version}::{AgentConfig.__name__}": AgentConfig,
     f"{SessionApprovalModeState_Type_Version}::{SessionApprovalModeState.__name__}": (
         SessionApprovalModeState
     ),

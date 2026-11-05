@@ -64,9 +64,8 @@ def _merge_leading_system(
 class LMStudioLLMClient(OpenAILLMClient):
     """LMStudio 等本地 GGUF 后端专用的 OpenAI 兼容客户端。
 
-    继承 :class:`OpenAILLMClient` 的全部公开接口（``chat`` / ``chat_stream``）
-    与重试 / 流式续传 / 工具解析逻辑，仅覆写 :meth:`_build_kwargs` 以在
-    请求构造阶段合并 system 消息。
+    Inherits chat, streaming, retry, and aclose from OpenAILLMClient.
+    Only request construction merges leading system messages.
     """
 
     def _build_kwargs(

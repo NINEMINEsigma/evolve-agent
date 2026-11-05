@@ -13,11 +13,9 @@
 from __future__ import annotations
 
 from interface.llm_profile_store import ILLMProfileStore
-from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
 from interface.subagent_orchestrator import ISubAgentOrchestrator
-from interface.tool_registry import IToolRegistry
 
 import logging
 from typing import Any
@@ -26,12 +24,10 @@ from abstract.tools.tool import (
     BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, ToolPostprocessEffect,
     tool_error, tool_result,
 )
-from abstract.llm.loader import create_llm_client
 from entity.puretype import Role, ToolAvailability, ToolDangerLevel
 from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.messages import CharacterConversationMessage
 from entry.parent_agent_loop import ParentAgentLoop
-from system.application import Application
 from util.pathutils import get_templates_dir
 from entry.multi_agent_loop import MultiAgentLoop
 
@@ -106,43 +102,17 @@ async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerRes
     with open(template_path, "r", encoding="utf-8") as f:
         system_prompt_template = f.read()
 
-    # 获取父 Agent 的 LLM client 和工具定义
-    from system.application import Application
-    from buildin_tools.multiagenttools.profile_builder import (
-        build_multi_agent_tools,
-        build_agent_profiles,
-    )
-    tool_registry = Application.current().get_system(IToolRegistry)
-    tools = build_multi_agent_tools(tool_registry)
-    parent_ctx = app.get_system(IRuntimeSystem).context
-    sandbox = app.get_system(ISandbox)
-
-    from entity.puretype import LLMProfile as _LlmProfile
-    # 从 loop active profile 获取主 agent 的 LlmProfile
-    _main_profile: _LlmProfile | None = parent_loop.active_llm_profile
+    from buildin_tools.multiagenttools.profile_builder import build_agent_profiles
 
     agent_profiles = build_agent_profiles(
         agents=agents,
         main_agent_name=main_agent_name,
-        parent_ctx=parent_loop._get_context(),
-        llm_client_factory=lambda name, profile: create_llm_client(
-            profile.llm_client_name if profile is not None else (
-                _main_profile.llm_client_name if _main_profile else ""
-            ),
-            parent_ctx,
-            profile=profile if profile is not None else _main_profile,
-        ),
         system_prompt_template=system_prompt_template,
-        sandbox=sandbox,
         profiles=profiles,
+        profile_store=app.get_system(ILLMProfileStore),
         session_id=session_id,
         skip_missing_subagent=False,
-        main_profile=_main_profile,
     )
-
-    # 回填统一 tools（build_agent_profiles 返回时 tools 为空列表）
-    for profile in agent_profiles.values():
-        profile.tools = tools
 
     # 只准备模型档案；关闭子Agent、创建目标Loop和替换都在提交后的after执行。
     return ToolHandlerResult(
@@ -279,7 +249,8 @@ class EnterMultiAgentTool(BaseTool):
         multi_loop = MultiAgentLoop(
             app=app, session_id=context.session_id, history=parent_loop.history,
             agents=agent_profiles, sink=parent_loop.get_sink(),
-            main_agent_name=main_agent_name, history_store_dir=parent_loop.history_store_dir,
+            main_agent_name=main_agent_name, main_profile=parent_loop.active_llm_profile,
+            history_store_dir=parent_loop.history_store_dir,
         )
         multi_loop.load_toolsets(list(parent_loop.get_loaded_toolsets()))
         await manager.replace_loop(context.session_id, multi_loop)

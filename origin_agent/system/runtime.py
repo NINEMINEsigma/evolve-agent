@@ -29,7 +29,7 @@ from system.agent_loop_settings import AgentLoopSettingsStore
 from system.cleanup_errors import split_cleanup_timeouts
 from system.context import RuntimeContext
 from entity.error import ApplicationStoppingError, LifecycleFailure
-from system.resource_cleanup import ResourceCleanupRegistry
+from system.resource_cleanup import CleanupProducer, ResourceCleanupRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,7 @@ class RuntimeSystem(IRuntimeSystem):
         self._failures: list[BaseException] = []
         self._reported_failure_objects: list[BaseException] = []
         self._cleanup = ResourceCleanupRegistry(self.record_failure)
+        self._llm_cleanup_producer: CleanupProducer | None = None
         self._agent_loop_settings: AgentLoopSettingsStore | None = None
         self._input_sequence = 0
         self._shutdown_deadline: threading.Timer | None = None
@@ -101,6 +102,9 @@ class RuntimeSystem(IRuntimeSystem):
                 self._shutdown_event.set()
             else:
                 raise LifecycleFailure(f"Invalid runtime initialization state: {self._state}")
+        self._llm_cleanup_producer = self._cleanup.open_producer(
+            owner="llm-clients", loop=self.loop,
+        )
         self._agent_loop_settings = AgentLoopSettingsStore(
             self._context.workspace / AGENT_LOOP_SETTINGS_ES_FILENAME,
         )
@@ -111,6 +115,12 @@ class RuntimeSystem(IRuntimeSystem):
     @property
     def cleanup(self) -> ResourceCleanupRegistry:
         return self._cleanup
+
+    @property
+    def llm_cleanup_producer(self) -> CleanupProducer:
+        if self._llm_cleanup_producer is None:
+            raise LifecycleFailure("LLM cleanup producer is not initialized")
+        return self._llm_cleanup_producer
 
     @property
     def context(self) -> RuntimeContext:

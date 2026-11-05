@@ -15,7 +15,7 @@ from entity.constant import (
     CHARACTERS_DIR_NAME,
     SUBAGENT_NAME_PATTERN,
 )
-from entity.puretype import AgentConfig, CharacterProfile
+from entity.puretype import CharacterProfile
 from entity.error import CharacterProfileError, MetaFormatError, SandboxError
 from util.file_metadata import parse_meta_content
 from interface.llm_profile_store import ILLMProfileStore
@@ -231,22 +231,3 @@ def get_character_system_prompts(profile: CharacterProfile) -> list[str]:
     return [prompt.strip() for prompt in prompts if prompt.strip()]
 
 
-def character_profile_to_agent_config(profile: CharacterProfile) -> AgentConfig:
-    """将动态角色档案转换为仅供运行时使用的 AgentConfig。"""
-    if profile.error is not None or profile.llm_profile is None:
-        raise CharacterProfileError(
-            profile.error or f"Character profile '{profile.name}' has no LLM Profile"
-        )
-    llm_profile = profile.llm_profile
-    return AgentConfig(
-        base_url=llm_profile.base_url,
-        model=llm_profile.model,
-        api_key=llm_profile.api_key or None,
-        system_prompt_paths=[
-            profile.profile_path,
-            *[path for path in profile.system_prompt_paths if path != profile.profile_path],
-        ],
-        max_output_tokens=llm_profile.max_output_tokens,
-        max_context_tokens=llm_profile.max_context_tokens,
-        client_type=llm_profile.llm_client_name,
-    )

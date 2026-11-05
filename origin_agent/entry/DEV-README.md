@@ -6,6 +6,14 @@
 
 HTTP终结先await这一入口，再停止子Agent、生成摘要和归档，并在耗时边界核对原Loop身份。不把目标状态cancelled当作实际工具已停止，不对迟到的新轮次取消进行无身份匹配降级；取消API仍保持按goal ID及原轮次的独立规则。普通输入接收/关闭保存责任不变，不承诺摘要期排他事务。目标空闲检查等待Cron时不自调度，由既有队列/Cron真实事件重新唤醒。无新增System/异常/持久化版本；仅源码与文本核对，未运行导入、校验、构建或应用，验收见目标任务V57—V59。
 
+## 请求配置一致性与局部客户端（2026-11-05）
+
+Parent/Colloquy及Multi主参与者每次逻辑请求在mod准备后同步capture当前已提交Profile，之后提示词、媒体、SDK请求、普通工具及响应额度共用该完整副本；媒体等待/重试/续传期间不换值。BaseAgentLoop.set_profile只保存并发布根选择，capture_active_llm_profile只读完整捕获。Parent不再保存_llm或StreamConsumer客户端setter，_run_tool_loop局部Scope在同一工具循环内复用客户端，finally独立尝试退役、metrics和文件锁收尾，单失败原样、多失败异常组。
+
+AgentProfile迁入entity/puretype，移除AgentConfig/config/tools/client镜像。MultiAgentWorker只通过调用局部profile_provider/system_prompts_provider取得配置与提示词，run内持有Scope；主参与者每请求取最新，非主参与者使用创建档案时完整副本。目标状态提示词在取得本次配置、构造角色提示词和mod目录后，同步追加到本次请求消息中；保留snapshot.can_manage控制的主Agent管理说明，不恢复旧_system_prompts字段或重复组装消息。原最终轮、动态空间、mod目录、工具过滤、级联与各自额度公式保持。StreamConsumer.consume必需传入ManagedLLMClient，退出只观察Registry唯一流关闭，不直接取消真实关闭。
+
+ToolContext.llm_profile明确是请求/实例副本，None不回退。Task工具是显式例外：执行时查询当前父主会话最新选择并固定临时实例。退出作用域不意味着物理释放，迟到资源归Runtime Registry。原History/摘要扩展/输入队列/旋转业务保持，未运行校验、构建或应用；详细验收见2026-11-05_1。
+
 ## 归档只更新状态（2026-11-05，当前约定）
 
 BaseAgentLoop.merge_sessions、LoopSessionManager.terminate_session、terminate_and_rotate_session及MultiAgentLoop.terminate_session统一调用不带continuation_sid的archive(session_id, *, strict=False)，目标自动延续保留strict=True提交边界，其余调用沿用默认值。延续关系只由新会话创建时的parents表达；同一父的多次分支/合并不相互覆盖，完整延续列表由公开会话关系投影提供。

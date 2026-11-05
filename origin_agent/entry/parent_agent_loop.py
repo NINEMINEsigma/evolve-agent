@@ -28,8 +28,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, TYPE_CHECKING
 
-from abstract.llm.client import BaseLLMClient
-from abstract.llm.loader import create_llm_client
+from system.llm_clients import LLMClientScope
 from entity.puretype import (
     InputDelivery,
     LLMResponse, ToolCallRequest, Role, ToolAvailability, TokenUsageRecord,
@@ -116,18 +115,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         )
 
         # -- 从会话级/全局名称指针恢复根对象中的 LLM Profile --
-        self._llm: BaseLLMClient | None = None
-        if self._session_store is not None:
-            restored_name = self._session_store.read_active_profile_name(session_id)
-            if restored_name is not None:
-                restored_profile = app.get_system(ILLMProfileStore).resolve_profile_name(restored_name)
-                if restored_profile is not None:
-                    self._llm = create_llm_client(
-                        restored_profile.llm_client_name,
-                        self.app.get_system(IRuntimeSystem).context,
-                        restored_profile,
-                    )
-                    self._active_llm_profile = restored_profile
+        store = app.get_system(ILLMProfileStore)
+        with store.locked():
+            if self._session_store is not None:
+                restored_name = self._session_store.read_active_profile_name(session_id)
+                if restored_name is not None:
+                    self._active_llm_profile = store.resolve_profile_name(restored_name)
 
         # -- 生命周期管理（委托给 LoopSessionManager） --
         self._lifecycle: LoopSessionManager = LoopSessionManager(
@@ -143,11 +136,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
         # -- LLM 流消费器 --
         self._stream_consumer: StreamConsumer = StreamConsumer(
-            llm=self._llm,
             sink=self._frontend_sink,
             character_name=self.current_character_agent,
             cancel_event=self._cancel_event,
-            cleanup_registry=self.app.get_system(IRuntimeSystem).cleanup,
         )
 
         # -- 主会话活动任务注册表（强制中断基础，IMainSessionLoop 公共实现）--
@@ -173,9 +164,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
     @property
     def user_character_name(self) -> str:
         return USER_CHARACTER_NAME
-
-    def _get_llm_client(self) -> BaseLLMClient | None:
-        return self._llm
 
     def _get_context(self) -> RuntimeContext:
         return self.app.get_system(IRuntimeSystem).context
@@ -205,11 +193,11 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         # Loop 已经在旋转提交时改挂到延续会话，这里只同步本对象的会话 ID。
         self.session_id = new_sid
 
-    def _build_system_prompt(self) -> list[str]:
+    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
         prompts = build_agent_system_prompt(
             self.app.get_system(IRuntimeSystem).context,
             self._collect_skill_prompts(),
-            profile=self._active_llm_profile,
+            profile=profile,
             session_id=self.session_id,
             loaded_toolsets=self._loaded_toolsets,
         )
@@ -245,7 +233,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         move_last_user_message: bool
         ) -> str | None:
         """入口超限检查；元数据失败时报告并返回 None 终止本轮。"""
-        if not self._lifecycle.is_context_over_limit():
+        if not self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
             return sid
         try:
             return await self._lifecycle.rotate_session_for_continuation(
@@ -260,9 +248,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             await self.report_context_limit_rotation_blocked(sid, exc)
             return None
 
-    async def _check_over_limit_in_tool_loop(self, sid: str) -> str | None:
+    async def _check_over_limit_in_tool_loop(self, sid: str, *, profile: LLMProfile) -> str | None:
         """工具循环超限检查；元数据失败时报告并返回 None 终止循环。"""
-        if not self._lifecycle.is_context_over_limit():
+        if not self._lifecycle.is_context_over_limit(profile):
             return sid
         try:
             new_sid = await self._lifecycle.rotate_session_for_continuation(sid)
@@ -319,7 +307,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
         try:
             # 无 LLM client 时返回错误（不进工具循环）
-            if self._llm is None:
+            if self.active_llm_profile is None:
                 logger.warning("No LLM client available | session=%s", sid)
                 err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
                 # NOTE: 错误文本以系统状态消息显示（对 LLM 不可见），持久化进历史。
@@ -354,10 +342,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     sid = rotated_sid
                     self.session_id = sid
 
-                    messages = self._build_history_messages(user_message)
-
                     reply = await self._run_tool_loop(
-                        sid, messages, user_message, activity_id=active_id,
+                        sid, activity_id=active_id,
                         input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
                     )
@@ -389,7 +375,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         )
 
         try:
-            if self._llm is None:
+            if self.active_llm_profile is None:
                 err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
                 self.fail_active_goal(err_text)
                 self.append_system_status(err_text, session_id=sid)
@@ -414,9 +400,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     sid = rotated_sid
                     self.session_id = sid
 
-                    messages = self._get_full_history(sid)
                     reply = await self._run_tool_loop(
-                        sid, messages, "[resume]", activity_id=activity_id,
+                        sid, activity_id=activity_id,
                         input_sequences=[],
                     )
                     if reply:
@@ -434,8 +419,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
     async def _run_tool_loop(
         self,
         sid: str,
-        messages: list[BaseMessage],
-        user_message: MessageContent,
         *,
         activity_id: str,
         input_sequences: list[int] | None = None,
@@ -459,6 +442,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         stream_id: str = ""
         stream_started_at: float = time.monotonic()
 
+        scope = LLMClientScope(self.app.get_system(IRuntimeSystem), owner=f"main:{sid}")
+        primary_error: BaseException | None = None
         try:
             while True:
                 max_tool_turns = self.max_tool_turns
@@ -471,7 +456,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     self.append_system_status("已中断", session_id=sid)
                     return ""
                 await self.prepare_mod_context()
-                messages = self._get_full_history(sid)
                 turn.value += 1
 
                 # 多模态块预检：检测 messages 中的 ImageBlock/AudioBlock，
@@ -490,8 +474,14 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     character_name=self.current_character_agent,
                 )
                 try:
+                    request_profile = self.capture_active_llm_profile()
+                    if request_profile is None:
+                        await self._emit_persisted_system_status(sid, "No LLM Profile is selected.")
+                        return ""
+                    client = scope.get_client(request_profile)
+                    messages = self._get_full_history(sid, profile=request_profile)
                     request = await self._prepare_multimodal_request(
-                        sid, messages, round_id,
+                        sid, messages, round_id, profile=request_profile,
                     )
                 except ModalityForwardUnavailableError as exc:
                     logger.warning(
@@ -542,6 +532,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         sid, request.messages,
                         self._get_tool_definitions(),
                         stream_id,
+                        llm=client,
                         last_user_message=request.last_user_message,
                         on_first_chunk=_mark_streaming,
                         require_tool_call=request_requires_tool,
@@ -718,7 +709,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             tc, sid,
                             round_id=round_id,
                             character_name=self.current_character_agent,
-                            llm_profile=self.active_llm_profile,
+                            llm_profile=request_profile,
                             activity_id=activity_id,
                             input_sequences=input_sequences,
                             stream_id=stream_id,
@@ -802,20 +793,37 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     )
                     return ""
 
-                rotated_sid = await self._check_over_limit_in_tool_loop(sid)
+                rotated_sid = await self._check_over_limit_in_tool_loop(sid, profile=request_profile)
                 if rotated_sid is None:
                     return ""
                 sid = rotated_sid
 
-                messages = self._get_full_history(sid)
-
+        except BaseException as error:
+            primary_error = error
+            raise
         finally:
-            # 所有退出路径汇聚于此：一次性持久化计时数据，再释放回复轮次文件锁。
+            failures: list[BaseException] = []
+            try:
+                scope.close()
+            except BaseException as error:
+                failures.append(error)
             try:
                 if collected_metrics and self._session_store is not None:
                     self._session_store.merge_message_metrics(collected_metrics)
-            finally:
+            except BaseException as error:
+                if all(error is not item for item in failures):
+                    failures.append(error)
+            try:
                 self.end_agentspace_round(self.current_character_agent, round_id)
+            except BaseException as error:
+                if all(error is not item for item in failures):
+                    failures.append(error)
+            if failures:
+                if primary_error is not None and all(primary_error is not item for item in failures):
+                    failures.insert(0, primary_error)
+                if len(failures) == 1:
+                    raise failures[0]
+                raise BaseExceptionGroup("Main reply and cleanup failed", failures) from None
 
         logger.warning(
             "Tool-call loop exceeded max turns (%d) for session=%s",
@@ -844,7 +852,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         self,
         sid: str,
         messages: list[BaseMessage],
-        round_id: str
+        round_id: str,
+        *,
+        profile: LLMProfile
         ) -> PreparedMultimodalRequest:
         """请求视图不能覆盖原消息列表，重新开启才能恢复原媒体。"""
         context = ToolContext(
@@ -852,7 +862,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             session_id=sid,
             round_id=round_id,
             character_name=self.current_character_agent,
-            llm_profile=self.active_llm_profile,
+            llm_profile=profile,
         )
         return await prepare_main_multimodal_request(
             messages, context, last_user_message=self._history.last_user_message,
@@ -941,7 +951,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         return None
                     sid = self.session_id
                     queue = self._message_queue
-                    if self._lifecycle.is_context_over_limit():
+                    if self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
                         try:
                             sid = await self._lifecycle.rotate_session_for_continuation(
                                 sid,
@@ -976,7 +986,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                          if m.payload.llm_profile_name is not None),
                         None,
                     )
-                    if should_run and self._llm is None and selected_name is None:
+                    if should_run and self.active_llm_profile is None and selected_name is None:
                         err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
                         self.fail_active_goal(err_text)
                         self.append_system_status(err_text, session_id=sid)
@@ -1002,9 +1012,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             await self._frontend_sink.emit_system_message(sid, err_text)
                             should_run = False
                     if should_run:
-                        messages = self._get_full_history(sid)
                         reply = await self._run_tool_loop(
-                            sid, messages, "[queued-messages]",
+                            sid,
                             activity_id=activity_id,
                             input_sequences=input_sequences,
                             require_tool_call=require_tool_call,
@@ -1076,8 +1085,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         self.save_history(session_id)
         return index
 
-    def _get_full_history(self, session_id: str) -> list[BaseMessage]:
-        system_prompts = self._build_system_prompt()
+    def _get_full_history(self, session_id: str, *, profile: LLMProfile | None) -> list[BaseMessage]:
+        system_prompts = self._build_system_prompt(profile=profile)
         return build_full_history_messages(
             system_prompts, self._history, self.current_character_agent,
         )
@@ -1087,52 +1096,16 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
     # ------------------------------------------------------------------
 
     @property
-    def llm(self) -> BaseLLMClient | None:
-        """返回当前 loop 的 LLM 客户端。"""
-        return self._llm
-
-    @property
     def active_max_context_tokens(self) -> int:
         """返回活跃配置的上下文窗口大小。无 active profile 时用 LlmProfile 字段默认值。"""
-        if self._active_llm_profile:
-            return self._active_llm_profile.max_context_tokens or LLMProfile().max_context_tokens
-        return LLMProfile().max_context_tokens
+        profile = self.capture_active_llm_profile()
+        return (profile.max_context_tokens if profile else 0) or LLMProfile().max_context_tokens
 
     @property
     def active_max_output_tokens(self) -> int:
         """返回活跃配置的最大输出 token 数。无 active profile 时用 LlmProfile 字段默认值。"""
-        if self._active_llm_profile:
-            return self._active_llm_profile.max_output_tokens or LLMProfile().max_output_tokens
-        return LLMProfile().max_output_tokens
-
-    def set_profile(self, profile: LLMProfile | None) -> None:
-        """同步安装根对象中的 Profile；None 表示明确清空配置。"""
-        if profile is None:
-            client = None
-        else:
-            client = create_llm_client(
-                profile.llm_client_name,
-                self.app.get_system(IRuntimeSystem).context,
-                profile,
-            )
-        self._llm = client
-        self._stream_consumer.llm = client
-        self._active_llm_profile = profile
-        if self._session_store is not None:
-            self._session_store.write_active_profile_name(
-                self.session_id,
-                profile.name if profile is not None else "",
-            )
-        logger.info(
-            "LLM Profile selected | session=%s name=%s model=%s",
-            self.session_id,
-            profile.name if profile is not None else "(none)",
-            profile.model if profile is not None else "(none)",
-        )
-
-    def switch_llm_profile(self, profile: LLMProfile) -> None:
-        """兼容内部旧调用名称；委托给 ``set_profile``。"""
-        self.set_profile(profile)
+        profile = self.capture_active_llm_profile()
+        return (profile.max_output_tokens if profile else 0) or LLMProfile().max_output_tokens
 
     @property
     def last_prompt_tokens(self) -> int:
@@ -1146,7 +1119,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
     def get_full_history(self, session_id: str) -> list[BaseMessage]:
         """返回完整历史消息（供外部生命周期管理使用）。"""
-        return self._get_full_history(session_id)
+        return self._get_full_history(session_id, profile=self.capture_active_llm_profile())
 
     def append_history(
         self,

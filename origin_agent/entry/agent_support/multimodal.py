@@ -130,7 +130,7 @@ async def prepare_main_multimodal_request(
     *,
     last_user_message: CharacterConversationMessage | None
     ) -> PreparedMultimodalRequest:
-    """首个 await 前固定开关；关闭的媒体绝不在主请求中恢复直传。"""
+    """Capture media before awaiting; the caller already fixed the complete Profile."""
     runtime = context.app.get_system(IRuntimeSystem)
     runtime.require_running()
     if context.loop.is_interrupted():

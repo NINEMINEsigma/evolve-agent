@@ -395,12 +395,12 @@ class SessionManager(ISessionManager):
                 report.ephemeral += current.ephemeral
         return report
 
-    def replace_idle_loops_using_profile(
+    def replace_loops_using_profile(
         self,
         source_profile: LLMProfile,
         replacement_profile: LLMProfile | None
         ) -> tuple[list[str], list[str]]:
-        """只切换当前空闲且正在使用源 Profile 的主会话。"""
+        """Replace all committed selections; running requests keep their snapshots."""
         from interface.llm_profile_store import ILLMProfileStore
         switched: list[str] = []
         busy: list[str] = []
@@ -409,11 +409,12 @@ class SessionManager(ISessionManager):
                 loop = managed_loop.loop
                 if loop.active_llm_profile is not source_profile:
                     continue
-                if loop.is_processing():
-                    busy.append(session_id)
-                    continue
+                processing = loop.is_processing()
                 managed_loop.set_profile(replacement_profile)
-                switched.append(session_id)
+                if processing:
+                    busy.append(session_id)
+                else:
+                    switched.append(session_id)
         return switched, busy
 
     # -- ParentAgentLoop 管理 --
@@ -474,22 +475,15 @@ class SessionManager(ISessionManager):
         ) -> IMainSessionLoop:
         """根据索引中的 LoopMeta 重建 MultiAgentLoop。"""
         from interface.runtime_system import IRuntimeSystem
-        from abstract.llm.loader import create_llm_client
         from entry.multi_agent_loop import MultiAgentLoop
         from subagent.profile import CharacterProfileResolver
         from util.pathutils import get_templates_dir
-        from interface.tool_registry import IToolRegistry
-        tool_registry = self._app.get_system(IToolRegistry)
         from system.session_store import SessionStore
-        from buildin_tools.multiagenttools.profile_builder import (
-            build_multi_agent_tools,
-            build_agent_profiles,
-        )
+        from buildin_tools.multiagenttools.profile_builder import build_agent_profiles
 
         info = self._chat_sm.get(session_id)
         agents_names: list[str] = (info.agents or []) if info else []
 
-        parent_ctx = self._app.get_system(IRuntimeSystem).context
         main_agent_name = self._app.get_system(IRuntimeSystem).main_agent_character_name
         from interface.sandbox import ISandbox
         from interface.llm_profile_store import ILLMProfileStore
@@ -509,44 +503,27 @@ class SessionManager(ISessionManager):
 
         # 从会话级/全局名称指针恢复主 Agent 的根 Profile 实例。
         main_profile = None
-        if history_store_dir is not None:
-            ss = SessionStore(history_store_dir)
-            profile_name = ss.read_active_profile_name(session_id)
-            if profile_name is not None:
-                main_profile = profile_store.resolve_profile_name(
-                    profile_name,
-                )
+        with profile_store.locked():
+            if history_store_dir is not None:
+                ss = SessionStore(history_store_dir)
+                profile_name = ss.read_active_profile_name(session_id)
+                if profile_name is not None:
+                    main_profile = profile_store.resolve_profile_name(profile_name)
 
         # 加载多 Agent 系统提示词模板
         template_path = get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt"
         with open(template_path, "r", encoding="utf-8") as f:
             system_prompt_template = f.read()
 
-        # 工具集：排除 multiagent 工具集
-        tools = build_multi_agent_tools(tool_registry)
-
         agent_profiles = build_agent_profiles(
             agents=agents_names,
             main_agent_name=main_agent_name,
-            parent_ctx=parent_ctx,
-            llm_client_factory=lambda name, profile: create_llm_client(
-                profile.llm_client_name if profile is not None else (
-                    main_profile.llm_client_name if main_profile else ""
-                ),
-                parent_ctx,
-                profile=profile if profile is not None else main_profile,
-            ),
             system_prompt_template=system_prompt_template,
-            sandbox=sandbox,
             profiles=profiles,
+            profile_store=profile_store,
             session_id=session_id,
             skip_missing_subagent=True,
-            main_profile=main_profile,
         )
-
-        # 回填统一 tools
-        for profile in agent_profiles.values():
-            profile.tools = tools
 
         if not agent_profiles:
             logger.error(
@@ -583,6 +560,7 @@ class SessionManager(ISessionManager):
             agents=agent_profiles,
             sink=frontend_sink,
             main_agent_name=main_agent_name,
+            main_profile=main_profile,
             history_store_dir=history_store_dir,
         )
         multi_loop.set_session_manager(self)
@@ -690,6 +668,9 @@ class SessionManager(ISessionManager):
                 raise LifecycleFailure("Main loop replacement requires both input queues")
             if old_loop.loop.history is not new_loop.loop.history:
                 raise LifecycleFailure("Replacement loops must share the same History")
+            from interface.llm_profile_store import ILLMProfileStore
+            with self._app.get_system(ILLMProfileStore).locked():
+                new_loop.set_profile(old_loop.loop.active_llm_profile)
             new_queue.hold_for_handoff()
             self.track_retiring_loop(old_loop)
             async def complete_handoff() -> None:

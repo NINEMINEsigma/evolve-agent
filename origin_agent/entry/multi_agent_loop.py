@@ -20,14 +20,13 @@ from collections import deque
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
-from abstract.llm.client import BaseLLMClient
 from entity.messages import (
     History,
     CharacterConversationMessage,
 )
 from entity.puretype import (
     InputDelivery,
-    Role, ToolAvailability, AgentConfig, LoopMeta, Loop, TokenUsageRecord,
+    Role, ToolAvailability, AgentProfile, LoopMeta, Loop, TokenUsageRecord,
     MessageContent, LLMProfile, QueuedMessage, SessionTerminationResult,
     MainSessionActivitySource, MainSessionActivityPhase,
 )
@@ -64,27 +63,6 @@ logger = logging.getLogger(__name__)
 _Final_Round_Prompt: str | None = None
 
 
-class AgentProfile:
-    """单个 Agent 的运行时档案，持有可序列化配置 + 不可序列化的运行时资源。"""
-
-    def __init__(
-        self,
-        character_name: str,
-        system_prompts: list[str],
-        tools: list[dict],
-        llm_client: BaseLLMClient | None,
-        config: AgentConfig,
-        llm_profile: LLMProfile | None = None
-        ) -> None:
-        self.character_name: str = character_name
-        self.system_prompts: list[str] = system_prompts
-        self.tools: list[dict] = tools
-        self.llm_client: BaseLLMClient | None = llm_client
-        self.config: AgentConfig = config
-        # 当前 agent 的 LLM 配置，供 MultiAgentWorker 传递给 ToolContext
-        self.llm_profile: LLMProfile | None = llm_profile
-
-
 class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
     """多 Agent 广播协作循环。
 
@@ -102,6 +80,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         agents: dict[str, AgentProfile],
         sink: IAgentSink,
         main_agent_name: str,
+        main_profile: LLMProfile | None,
         history_store_dir: Path | None = None
         ) -> None:
         super().__init__(app, session_id)
@@ -110,10 +89,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         self._sink: IAgentSink = sink
         self._agent_names: list[str] = list(agents.keys())
         self._main_agent_name: str = main_agent_name
-        main_agent = agents.get(self._main_agent_name)
-        self._active_llm_profile = (
-            main_agent.llm_profile if main_agent is not None else None
-        )
+        self._active_llm_profile = main_profile
         self._session_store: SessionStore | None = (
             SessionStore(history_store_dir) if history_store_dir else None
         )
@@ -215,14 +191,11 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         """
         if self._token_record.prompt_tokens == 0:
             return False
-        # 从主 agent 的 AgentConfig 获取上下文上限（不再依赖已删除的 ctx.llm_* 字段）
-        main_agent = self._agents.get(self._main_agent_name)
-        if main_agent is None and self._agents:
-            main_agent = next(iter(self._agents.values()))
-        if main_agent is None:
+        profile = self.capture_active_llm_profile()
+        if profile is None:
             return False
-        max_output = main_agent.config.max_output_tokens or LLMProfile().max_output_tokens
-        max_context = main_agent.config.max_context_tokens or LLMProfile().max_context_tokens
+        max_output = profile.max_output_tokens or LLMProfile().max_output_tokens
+        max_context = profile.max_context_tokens or LLMProfile().max_context_tokens
         return (
             self._token_record.prompt_tokens + max_output + safety_margin
         ) > max_context
@@ -330,48 +303,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         return self._token_record.prompt_tokens
 
     # -- LLM 客户端 -------------------------------------------------------
-
-    def set_profile(self, profile: LLMProfile | None) -> None:
-        """同步切换 MultiAgentLoop 的主 Agent Profile；子 Agent 不变。"""
-        main_agent = self._agents.get(self._main_agent_name)
-        if main_agent is None:
-            raise RuntimeError("MultiAgentLoop has no main Agent profile")
-
-        client = None
-        if profile is not None:
-            from abstract.llm.loader import create_llm_client
-            client = create_llm_client(
-                profile.llm_client_name,
-                self.app.get_system(IRuntimeSystem).context,
-                profile,
-            )
-            main_agent.config.base_url = profile.base_url
-            main_agent.config.model = profile.model
-            main_agent.config.api_key = profile.api_key or None
-            main_agent.config.max_output_tokens = profile.max_output_tokens
-            main_agent.config.max_context_tokens = profile.max_context_tokens
-            main_agent.config.client_type = profile.llm_client_name
-
-        main_agent.llm_client = client
-        main_agent.llm_profile = profile
-        self._active_llm_profile = profile
-
-        from buildin_tools.multiagenttools.profile_builder import _resolve_main_agent_prompts
-        common_prompt = main_agent.system_prompts[-1:] if main_agent.system_prompts else []
-        main_agent.system_prompts = _resolve_main_agent_prompts(
-            self._main_agent_name,
-            main_agent.config,
-            self.app.get_system(IRuntimeSystem).context,
-            self.app.get_system(ISandbox),
-            profile=profile,
-            session_id=self.session_id,
-        ) + common_prompt
-
-        if self._session_store is not None:
-            self._session_store.write_active_profile_name(
-                self.session_id,
-                profile.name if profile is not None else "",
-            )
 
     def clear_session(self) -> None:
         """清空 History。"""
@@ -987,43 +918,32 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         委托给 MultiAgentWorker 执行完整的 LLM → tool_calls → tool_result → 循环。
         """
         profile = self._agents[character_name]
-        llm_client = profile.llm_client
-        if llm_client is None:
-            raise RuntimeError(
-                f"No LLM client available for Agent {character_name!r}"
-            )
 
-        # 构建该 Agent 视角的 History 视图；
-        # dynamic_message_suffix 已在 append_user_message 中设置，由 History 自动附加。
-        history_view = self._history.get_messages(
-            current_character_agent=character_name,
-            )
+        def profile_provider() -> LLMProfile | None:
+            if character_name == self._main_agent_name:
+                return self.capture_active_llm_profile()
+            return profile.llm_profile
 
-        logger.info(
-            "Agent worker start | session=%s character=%s history_len=%d final=%s",
-            self.session_id, character_name, len(history_view), is_final_round,
-        )
-
-        # 最后一轮：追加 final-round 提示词
-        system_prompts = profile.system_prompts
-        dynamic_spaces_block = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
-        if dynamic_spaces_block:
-            system_prompts = system_prompts + [dynamic_spaces_block]
-        logger.info(
-            "Agent worker system prompts | session=%s character=%s is_final=%s prompt_count=%d total_len=%d",
-            self.session_id, character_name, is_final_round, len(system_prompts), sum(len(p) for p in system_prompts),
-        )
-        if is_final_round:
-            global _Final_Round_Prompt
-            if _Final_Round_Prompt is None:
-                template_path = get_templates_dir() / "multiagent" / "multi_agent_final_round_prompt.txt"
-                with open(template_path, "r", encoding="utf-8") as f:
-                    _Final_Round_Prompt = render_multi_agent_prompt(f.read(), character_name)
-            system_prompts = system_prompts + [_Final_Round_Prompt]
-            logger.info(
-                "Agent worker final round prompt appended | session=%s character=%s new_prompt_count=%d",
-                self.session_id, character_name, len(system_prompts),
-            )
+        def system_prompts_provider(request_profile: LLMProfile) -> list[str]:
+            if character_name == self._main_agent_name:
+                from buildin_tools.multiagenttools.profile_builder import resolve_main_agent_prompts
+                prompts = resolve_main_agent_prompts(
+                    self.app.get_system(IRuntimeSystem).context, request_profile,
+                    session_id=self.session_id, loaded_toolsets=self._loaded_toolsets,
+                ) + list(profile.system_prompts)
+            else:
+                prompts = list(profile.system_prompts)
+            dynamic_spaces = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
+            if dynamic_spaces:
+                prompts.append(dynamic_spaces)
+            if is_final_round:
+                global _Final_Round_Prompt
+                if _Final_Round_Prompt is None:
+                    template_path = get_templates_dir() / "multiagent" / "multi_agent_final_round_prompt.txt"
+                    with open(template_path, "r", encoding="utf-8") as source:
+                        _Final_Round_Prompt = render_multi_agent_prompt(source.read(), character_name)
+                prompts.append(_Final_Round_Prompt)
+            return prompts
 
         effective_tools = self.filter_tools_for_actor(self._get_effective_tool_definitions(), character_name)
         if character_name != self._main_agent_name:
@@ -1038,18 +958,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         try:
             worker = MultiAgentWorker(
                 character_name=character_name,
-                system_prompts=system_prompts,
-                history=history_view,
+                profile_provider=profile_provider,
+                system_prompts_provider=system_prompts_provider,
                 tools=effective_tools,
-                llm_client=llm_client,
                 sink=self._sink,
                 loop=self,
                 round_id=round_id,
                 activity_id=activity_id,
                 input_sequences=input_sequences,
-                max_context_tokens=profile.config.max_context_tokens,
-                max_output_tokens=profile.config.max_output_tokens,
-                llm_profile=profile.llm_profile,
             )
 
             try:

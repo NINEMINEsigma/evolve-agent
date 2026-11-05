@@ -35,7 +35,6 @@ class ISubAgentOrchestrator(IDPRuntimeSystem, ABC):
         parent_session_id: str,
         name: str,
         profile: CharacterProfile,
-        temperature: float,
         initial_prompt: str,
         user_name: str,
         message_type: str,

@@ -7,11 +7,10 @@ import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
 
 from framework import AsyncSystem
 from abstract.llm.formats import to_summary_dict
-from abstract.llm.loader import create_llm_client
+from system.llm_clients import LLMClientScope, ManagedLLMClient
 from entity.constant import (
     AUTO_TAGS_CONTENT_MAX,
     AUTO_TITLE_CONTENT_MAX,
@@ -37,9 +36,6 @@ from interface.session_manager import ISessionManager
 from interface.session_metadata_service import ISessionMetadataService
 from system.session_store import SessionStore
 from util.templates import read_template
-
-if TYPE_CHECKING:
-    from abstract.llm.client import BaseLLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -207,11 +203,11 @@ class SessionMetadataService(ISessionMetadataService):
                     session_id, purpose="工具链摘要 Profile"
                 )
             self._assert_profile_usable(profile, purpose="工具链摘要 Profile")
-            return profile.model_copy()
+            return store.snapshot_profile(profile)
 
-    def _create_toolchain_summary_client(self, session_id: str) -> BaseLLMClient:
+    def _create_toolchain_summary_client(self, session_id: str, scope: LLMClientScope) -> ManagedLLMClient:
         return self._create_client_for_profile(
-            self._resolve_toolchain_summary_profile_snapshot(session_id),
+            self._resolve_toolchain_summary_profile_snapshot(session_id), scope,
             purpose="工具链摘要 Profile",
         )
 
@@ -266,14 +262,15 @@ class SessionMetadataService(ISessionMetadataService):
                     session_id, purpose="全局元数据 Profile"
                 )
             self._assert_profile_usable(profile, purpose="元数据 Profile")
-            return profile.model_copy()
+            return store.snapshot_profile(profile)
 
     def _create_client_for_profile(
         self,
         profile: LLMProfile,
+        scope: LLMClientScope,
         *,
         purpose: str
-        ) -> BaseLLMClient:
+        ) -> ManagedLLMClient:
         # 已停机后不再创建 LLM 客户端，避免在关闭期间发起新的模型请求。
         if self._admission_closed:
             raise ApplicationStoppingError(
@@ -281,20 +278,16 @@ class SessionMetadataService(ISessionMetadataService):
             )
         self.runtime.require_running()
         try:
-            return create_llm_client(
-                profile.llm_client_name,
-                self.runtime.context,
-                profile,
-            )
+            return scope.get_client(profile)
         except Exception as exc:
             self._preserve_lifecycle_error(exc)
             raise MetadataProfileUnavailableError(
                 f"无法创建{purpose} {profile.name!r} 的 LLM 客户端：{exc}"
             ) from exc
 
-    def _create_client(self, session_id: str) -> BaseLLMClient:
+    def _create_client(self, session_id: str, scope: LLMClientScope) -> ManagedLLMClient:
         return self._create_client_for_profile(
-            self._resolve_profile_snapshot(session_id), purpose="元数据 Profile"
+            self._resolve_profile_snapshot(session_id), scope, purpose="元数据 Profile"
         )
 
     def _read_history(self, session_id: str) -> History:
@@ -382,8 +375,10 @@ class SessionMetadataService(ISessionMetadataService):
             "{{context}}",
             json.dumps(messages_json, ensure_ascii=False)[-AUTO_TITLE_CONTENT_MAX:],
         )
-        client = self._create_client(session_id)
+        scope = LLMClientScope(self.runtime, owner=f"metadata:{session_id}")
+        primary_error: BaseException | None = None
         try:
+            client = self._create_client(session_id, scope)
             response = await client.chat(
                 [
                     BaseMessage(role=Role.SYSTEM, content=read_template("auto_title.txt")),
@@ -391,11 +386,24 @@ class SessionMetadataService(ISessionMetadataService):
                 ],
                 character=META_EXTRACTOR_CHARACTER,
             )
-        except (SessionMetadataError, ApplicationStoppingError):
+        except (SessionMetadataError, ApplicationStoppingError) as error:
+            primary_error = error
             raise
         except Exception as exc:
+            primary_error = exc
             self._preserve_lifecycle_error(exc)
-            raise MetadataGenerationError(f"自动标题生成失败：{exc}") from exc
+            primary_error = MetadataGenerationError(f"自动标题生成失败：{exc}")
+            raise primary_error from exc
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                scope.close()
+            except BaseException as error:
+                if primary_error is not None and error is not primary_error:
+                    raise BaseExceptionGroup("Metadata generation and cleanup failed", [primary_error, error]) from None
+                raise
         title = (response.content or "").strip().strip("\"'")[:50]
         if not title:
             raise MetadataGenerationError("元数据模型返回了空标题")
@@ -418,8 +426,10 @@ class SessionMetadataService(ISessionMetadataService):
                 ensure_ascii=False,
             )[-AUTO_TITLE_CONTENT_MAX:],
         )
-        client = self._create_client(session_id)
+        scope = LLMClientScope(self.runtime, owner=f"metadata:{session_id}")
+        primary_error: BaseException | None = None
         try:
+            client = self._create_client(session_id, scope)
             response = await client.chat(
                 [
                     BaseMessage(role=Role.SYSTEM, content=read_template("auto_title.txt")),
@@ -427,11 +437,24 @@ class SessionMetadataService(ISessionMetadataService):
                 ],
                 character=META_EXTRACTOR_CHARACTER,
             )
-        except (SessionMetadataError, ApplicationStoppingError):
+        except (SessionMetadataError, ApplicationStoppingError) as error:
+            primary_error = error
             raise
         except Exception as exc:
+            primary_error = exc
             self._preserve_lifecycle_error(exc)
-            raise MetadataGenerationError(f"自动标题生成失败：{exc}") from exc
+            primary_error = MetadataGenerationError(f"自动标题生成失败：{exc}")
+            raise primary_error from exc
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                scope.close()
+            except BaseException as error:
+                if primary_error is not None and error is not primary_error:
+                    raise BaseExceptionGroup("Metadata generation and cleanup failed", [primary_error, error]) from None
+                raise
         title = (response.content or "").strip().strip("\"'")[:50]
         if not title:
             raise MetadataGenerationError("元数据模型返回了空标题")
@@ -470,8 +493,10 @@ class SessionMetadataService(ISessionMetadataService):
             "{{old_text}}",
             json.dumps(messages_json, ensure_ascii=False)[-AUTO_TAGS_CONTENT_MAX:],
         )
-        client = self._create_client(session_id)
+        scope = LLMClientScope(self.runtime, owner=f"metadata:{session_id}")
+        primary_error: BaseException | None = None
         try:
+            client = self._create_client(session_id, scope)
             response = await client.chat(
                 [
                     BaseMessage(role=Role.SYSTEM, content=system_prompt),
@@ -481,11 +506,24 @@ class SessionMetadataService(ISessionMetadataService):
                 response_format={"type": "json_object"},
             )
             result = json.loads(response.content or "")
-        except (SessionMetadataError, ApplicationStoppingError):
+        except (SessionMetadataError, ApplicationStoppingError) as error:
+            primary_error = error
             raise
         except Exception as exc:
+            primary_error = exc
             self._preserve_lifecycle_error(exc)
-            raise MetadataGenerationError(f"自动标签生成失败：{exc}") from exc
+            primary_error = MetadataGenerationError(f"自动标签生成失败：{exc}")
+            raise primary_error from exc
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                scope.close()
+            except BaseException as error:
+                if primary_error is not None and error is not primary_error:
+                    raise BaseExceptionGroup("Metadata generation and cleanup failed", [primary_error, error]) from None
+                raise
 
         if isinstance(result, dict):
             if "tags" in result:
@@ -517,14 +555,29 @@ class SessionMetadataService(ISessionMetadataService):
         target_history = history if history is not None else self._read_history(session_id)
         if target_history.count == 0:
             raise MetadataGenerationError("会话历史为空，无法生成摘要")
-        client = self._create_client(session_id)
+        scope = LLMClientScope(self.runtime, owner=f"metadata:{session_id}")
+        primary_error: BaseException | None = None
         try:
+            client = self._create_client(session_id, scope)
             summary = await summarize_history(target_history, client)
-        except (SessionMetadataError, ApplicationStoppingError):
+        except (SessionMetadataError, ApplicationStoppingError) as error:
+            primary_error = error
             raise
         except Exception as exc:
+            primary_error = exc
             self._preserve_lifecycle_error(exc)
-            raise MetadataGenerationError(f"会话摘要生成失败：{exc}") from exc
+            primary_error = MetadataGenerationError(f"会话摘要生成失败：{exc}")
+            raise primary_error from exc
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                scope.close()
+            except BaseException as error:
+                if primary_error is not None and error is not primary_error:
+                    raise BaseExceptionGroup("Metadata generation and cleanup failed", [primary_error, error]) from None
+                raise
         if not summary:
             raise MetadataGenerationError("元数据模型返回了空摘要")
         return summary
@@ -561,8 +614,10 @@ class SessionMetadataService(ISessionMetadataService):
         user_prompt = read_template("toolchain_summary_input.txt").replace(
             "{{chain_text}}", chain_text
         )
-        client = self._create_toolchain_summary_client(session_id)
+        scope = LLMClientScope(self.runtime, owner=f"toolchain-summary:{session_id}")
+        primary_error: BaseException | None = None
         try:
+            client = self._create_toolchain_summary_client(session_id, scope)
             response = await client.chat(
                 [
                     BaseMessage(role=Role.SYSTEM, content=read_template("toolchain_summary.txt")),
@@ -570,11 +625,24 @@ class SessionMetadataService(ISessionMetadataService):
                 ],
                 character=META_EXTRACTOR_CHARACTER,
             )
-        except (SessionMetadataError, ApplicationStoppingError):
+        except (SessionMetadataError, ApplicationStoppingError) as error:
+            primary_error = error
             raise
         except Exception as exc:
+            primary_error = exc
             self._preserve_lifecycle_error(exc)
-            raise MetadataGenerationError(f"工具链摘要生成失败：{exc}") from exc
+            primary_error = MetadataGenerationError(f"工具链摘要生成失败：{exc}")
+            raise primary_error from exc
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                scope.close()
+            except BaseException as error:
+                if primary_error is not None and error is not primary_error:
+                    raise BaseExceptionGroup("Metadata generation and cleanup failed", [primary_error, error]) from None
+                raise
         summary = (response.content or "").strip()
         if not summary:
             raise MetadataGenerationError("元数据模型返回了空工具链摘要")

@@ -31,7 +31,7 @@ The original puretype.py module is split by responsibility:
                   SubAgentLaunchResult, SubAgentChatResult, SubAgentApprovalResult,
                   SubAgentStopResult, SubAgentSnapshot, SubAgentSnapshotResponse,
                   SubAgentUpdate
-    agent       : AgentConfig
+    agent       : AgentProfile, SubRuntimeContext
     ws          : MessageType, Message, ConfirmResponseRequest, AskResponseRequest,
                   StreamDeltaEvent, StreamDoneEvent, StreamEvent,
                   HistoryRowLink, ClientDiagnosticKind, ClientDiagnosticPhase, ClientDiagnostic
@@ -239,7 +239,8 @@ from .session_export import (
     SessionExportVerifyRequest, SessionExportVerifyResponse, SessionExportResourceIssue,
 )
 from .agent import (
-    AgentConfig,
+    AgentProfile,
+    SubRuntimeContext,
     CharacterProfile,
     CharacterAvatarEntry,
     CharacterAvatarsResponse,
@@ -477,7 +478,8 @@ __all__ = [
     "ActivityOverview",
     "ActivityStreamItem",
     # agent
-    "AgentConfig",
+    "AgentProfile",
+    "SubRuntimeContext",
     "CharacterProfile",
     "CharacterAvatarEntry",
     "CharacterAvatarsResponse",

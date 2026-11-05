@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from interface.llm_profile_store import ILLMProfileStore
+from interface.session_manager import ISessionManager
 from interface.subagent_orchestrator import ISubAgentOrchestrator
 
 from typing import TYPE_CHECKING, Any
@@ -40,18 +40,14 @@ async def _handle_run_taskagent(
         return tool_error("'_session_id' is required and must not be empty")
     if context is None:
         return tool_error("RunTaskAgent requires an injected tool context")
-    if context.llm_profile is None:
-        return tool_error(
-            "The parent main session has no active LLM Profile to inherit"
-        )
-
     try:
-        from system.application import Application
-
-        app = Application.current()
-        profile_snapshot = app.get_system(ILLMProfileStore).snapshot_profile(
-            context.llm_profile
-        )
+        app = context.app
+        parent = app.get_system(ISessionManager).get_loop(context.resource_session_id)
+        if parent is None:
+            return tool_error("The parent main session is no longer available")
+        profile_snapshot = parent.capture_active_llm_profile()
+        if profile_snapshot is None:
+            return tool_error("The parent main session has no active LLM Profile to inherit")
         orch = app.get_system(ISubAgentOrchestrator)
         result = await orch.launch_taskagent(
             parent_session_id=parent_session_id,

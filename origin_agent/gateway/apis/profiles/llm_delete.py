@@ -1,4 +1,4 @@
-"""Delete a Profile and switch only affected idle main sessions."""
+"""Delete a Profile; active requests retain their independent snapshots."""
 
 from fastapi import APIRouter
 from entity.constant import GatewayErrorCode, SESSIONS_DIR_NAME
@@ -21,7 +21,7 @@ class DeleteLlmProfileAPI(APIComponent):
         router.add_api_route("/api/llm/profiles", self.handler, methods=["DELETE"], name="delete_llm_profile", response_model=LLMProfileDeleteResult)
 
     async def handler(self, payload: LLMProfileDeleteRequest) -> LLMProfileDeleteResult:
-        """Delete a Profile, switching only currently idle affected main sessions."""
+        """Delete a Profile and update selections for the next logical request."""
         store = self.get_system(ILLMProfileStore)
         metadata_service = self.get_system(ISessionMetadataService)
         try:
@@ -33,7 +33,7 @@ class DeleteLlmProfileAPI(APIComponent):
                 store.assert_removable(source, clear_global_selections=True)
                 store.remove_profile(payload.profile_name, clear_global_selections=True)
                 self.get_system(IApprovalSystem).backend_manager.invalidate()
-                switched, busy = self.get_system(ISessionManager).replace_idle_loops_using_profile(source, replacement)
+                switched, busy = self.get_system(ISessionManager).replace_loops_using_profile(source, replacement)
                 SessionStore(self.get_system(IRuntimeSystem).context.workspace / SESSIONS_DIR_NAME).replace_profile_name_pointers(payload.profile_name, payload.replacement_profile_name)
                 metadata_state = metadata_service.get_state()
                 toolchain_summary_state = metadata_service.get_toolchain_summary_state()

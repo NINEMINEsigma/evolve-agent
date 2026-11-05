@@ -28,6 +28,7 @@ from entity.puretype.llm import (
     LLMProfilePayload,
 )
 from util.atomic_io import replace_atomic
+from util.llm_profile_graph import clone_profile_graph
 from system.context import RuntimeContext
 from entity.error import LifecycleFailure, ProfileConflictError, ProfileNotFoundError
 from interface.llm_profile_store import ILLMProfileStore
@@ -242,7 +243,7 @@ class LLMProfileStore(ILLMProfileStore):
                 raise ValueError(
                     "Active LLM Profile does not belong to the current LLM Profile root"
                 )
-            return profile.model_copy(deep=True)
+            return clone_profile_graph([profile])[0]
 
     def get_profile(self, name: str) -> LLMProfile:
         """按名称返回根对象中的 Profile；未命中抛出 ``ProfileNotFoundError``。"""
@@ -509,16 +510,22 @@ class LLMProfileStore(ILLMProfileStore):
 
     def _copy_root_graph(self) -> LLMProfileData:
         """先复制全部 Profile，再按身份重连引用，避免循环图被递归展开。"""
-        copies = {id(profile): profile.model_copy() for profile in self.data.profiles}
+        originals = {id(profile): profile for profile in self.data.profiles}
+        # 持久化根不允许引用根列表以外的节点；运行副本不受此约束。
+        for profile in self.data.profiles:
+            for reference in (
+                profile.vision_image_profile,
+                profile.audio_profile,
+                profile.vision_video_profile,
+            ):
+                if reference is not None:
+                    originals[id(reference)]
+        clones = clone_profile_graph(self.data.profiles)
+        copies = {id(original): clone for original, clone in zip(self.data.profiles, clones)}
 
         def copied(profile: LLMProfile | None) -> LLMProfile | None:
             return None if profile is None else copies[id(profile)]
 
-        for original in self.data.profiles:
-            clone = copies[id(original)]
-            clone.vision_image_profile = copied(original.vision_image_profile)
-            clone.audio_profile = copied(original.audio_profile)
-            clone.vision_video_profile = copied(original.vision_video_profile)
         candidate = self.data.model_copy()
         candidate.profiles = [copies[id(profile)] for profile in self.data.profiles]
         candidate.approval_profile = copied(self.data.approval_profile)

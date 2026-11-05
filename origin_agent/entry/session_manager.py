@@ -24,6 +24,7 @@ from typing import Callable, TYPE_CHECKING
 from entity.messages import History, CharacterConversationMessage
 from entity.puretype import (
     Role,
+    LLMProfile,
     SessionRuntimeResourceTransferResult,
     SessionTerminationResult,
 )
@@ -84,7 +85,7 @@ class LoopSessionManager:
     # 上下文超限
     # ------------------------------------------------------------------
 
-    def is_context_over_limit(self, safety_margin: int = 5000) -> bool:
+    def is_context_over_limit(self, profile: LLMProfile | None, safety_margin: int = 5000) -> bool:
         """判断当前 token 数加上 safety_margin 是否超过配置上限。
 
         优先使用活跃 LLM profile 的 token 限制（网页端切换时），
@@ -93,8 +94,9 @@ class LoopSessionManager:
         current_tokens: int = self._loop.last_prompt_tokens
         if current_tokens == 0:
             return False
-        max_context = self._loop.active_max_context_tokens
-        max_output = min(self._loop.active_max_output_tokens*0.1, 50000)
+        limits = profile if profile is not None else LLMProfile()
+        max_context = limits.max_context_tokens or LLMProfile().max_context_tokens
+        max_output = min((limits.max_output_tokens or LLMProfile().max_output_tokens)*0.1, 50000)
         return (
             current_tokens + max_output + safety_margin
         ) > max_context

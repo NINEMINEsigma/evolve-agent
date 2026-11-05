@@ -5,36 +5,23 @@ from pydantic import BaseModel, Field
 from .llm import LLMProfile
 
 # ---------------------------------------------------------------------------
-# Agent Config Types
+# Runtime Agent Types
 # ---------------------------------------------------------------------------
 
-class AgentConfig(BaseModel):
-    """Agent运行时适配配置，主Agent和多Agent运行时共用。
+class AgentProfile(BaseModel):
+    """Runtime character prompts and an optional fixed model Profile."""
 
-    子Agent角色不再将此类型持久化为注册项；角色目录和 LLM Profile
-    在每次启动时动态解析后，必要时临时转换为此类型。
-    """
+    character_name: str
+    system_prompts: list[str]
+    llm_profile: LLMProfile | None = None
 
-    base_url: str
-    """LLM API端点地址。"""
 
-    model: str
-    """模型名称。"""
+class SubRuntimeContext(BaseModel):
+    """Read-only startup material; the complete Profile is owned by this instance."""
 
-    api_key: str | None = None
-    """API密钥，本地模型可省略。"""
-
-    system_prompt_paths: list[str] = Field(default_factory=list)
-    """自定义系统提示词文件路径列表（沙盒逻辑路径）。"""
-
-    max_output_tokens: int = 0
-    """单次LLM输出的最大 token 数。"""
-
-    max_context_tokens: int = 0
-    """上下文窗口 token 上限，用于旋转控制。"""
-
-    client_type: str = "openai_client"
-    """LLM客户端模块名，对应 custom_llm_client/<name>.py。"""
+    llm_profile: LLMProfile
+    system_prompts: list[str]
+    tool_timeout: int = 30
 
 
 class CharacterProfile(BaseModel):

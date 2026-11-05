@@ -72,6 +72,10 @@ class OpenAILLMClient(BaseLLMClient):
         self._max_tokens: int = max_output_tokens
         self._reasoning_effort: str = reasoning_effort or LLM_DEFAULT_REASONING_EFFORT
 
+    async def aclose(self) -> None:
+        """Close the SDK connection pool after active operations finish."""
+        await self._client.close()
+
     # -- 内部消息转换 --------------------------------------------------
 
     # -- 公开 API ----------------------------------------------------------

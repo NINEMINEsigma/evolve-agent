@@ -16,6 +16,12 @@ TodoStatusOverview为独立HTML/CSS数量图，只读summary全量计数，未�
 
 GoalsPanel的data-goals-load-state表示首次必要数据的loading/ready/error，后台刷新保留已确认页面；独立预览等待ready才宣告准备成功。新预览模型只在preview工程，正式前端不加入后端存储模型。无HTTP/WS/easysave格式变化；仅源码/文档和只读文本检查，未运行TypeScript/Lint/测试/构建/应用。用户完整部署并在既有运行时前端目录自行构建刷新，人工验收见任务V60—V76。
 
+## 模型删除的下一请求提示（2026-11-05）
+
+useLlmProfileEditor通过constants/llmProfileMessages.json展示删除后的两种pending提示：当前模型请求及其工具批次保持原配置，下一模型请求使用明确替代；无替代则因缺配置停止生成。避免旧“保留本轮模型”让用户误以为整次长回复继续旧配置。API的switched_sessions/pending_sessions/notification_failures和浏览器待用选择协议不变；独立预览复用真实hook与JSON。
+
+本次不增加模型配置字段或前端协议，完整后端/宿主客户端须配套部署，用户在既有运行时前端目录自行构建、刷新浏览器。开发助手AI未执行pnpm/npm、类型检查、lint、构建或应用；人工验收见2026-11-05_1 V40及完整矩阵。
+
 ## 全部延续关系展示（2026-11-05，当前约定）
 
 SessionInfo响应类型以必需 `continuations: string[]` 替代旧单值continuation。useSessionStore.refreshSessions严格检查新数组，缺失/null/字符串/非字符串元素按原invalidResponse报错，保留已确认列表及原请求代际、通知归属、15秒截止；不默认空、不读取旧字段。会话簇仅以parents建无向边，列表原筛选/排序/展开保持。

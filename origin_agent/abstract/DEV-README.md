@@ -6,6 +6,12 @@
 
 core元数据补充TODO/goal用途，工具发现与TOOLSET对象契约不变，无新注册表、依赖或System。仅源码/文档修改与只读审阅，未运行导入、校验、构建或应用。
 
+## 客户端关闭所有权（2026-11-05，当前约定）
+
+BaseLLMClient新增必需async aclose；完成表示自有连接资源关闭，异常传播。EmptyResponseRetryClient显式向Provider委托，不把关闭当作空响应重试。loader仍只构造Provider并包一层Retry，不拥有调用方生命周期；插件负责返回前部分构造失败，调用方经system/llm_clients受控作用域拥有返回客户端。旧插件缺aclose明确失败，不用反射或空实现兼容。
+
+StreamConsumer改为每次consume显式接收ManagedLLMClient，不再持有共享客户端setter。外部读取/关闭等待取消不取消Registry持有的真实关闭任务；原模型错误不误作清理失败。图复制、主/子配置时点及资源归属见system/entry文档；没有新依赖包、System或持久化格式，未运行校验/导入/构建/应用。
+
 ## 委派工具集提示词（2026-11-03）
 
 `tools/toolsets_meta.py`中的`multiagent`简短目录描述明确普通子Agent与一次性safe临时Agent的用途，移除不存在的显式注册表述。加载后的usage_guide与常驻原则一致：独立且有实际收益的工作主动委派；临时Agent不适用的授权写入、多轮交流及显式保存History，可考虑普通子Agent，而不是一律要求主Agent自己完成。简单或高度耦合任务仍直接处理。

@@ -24,8 +24,7 @@ from pathlib import Path
 from typing import * # type: ignore
 
 from abstract.tools.tool import BaseTool
-from abstract.llm.client import BaseLLMClient
-from abstract.llm.loader import create_llm_client
+from system.llm_clients import LLMClientScope
 from entity.puretype import (
     ApprovalResult,
     LLMProfile,
@@ -48,7 +47,7 @@ from entity.messages import (
     ToolCall as HistoryToolCall,
 )
 from entity.puretype import Role
-from subagent.context import SubRuntimeContext
+from entity.puretype import SubRuntimeContext
 from interface.agent_sink import IAgentSink
 from entry.agent_sink import ParentAgentSink
 from entry.base_agent_loop import BasePrivateChatAgentLoop, UserMessage, ToolContext
@@ -147,8 +146,6 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         }
         self._allowed_tool_names.discard("")
 
-        self._llm_profile: LLMProfile | None = None  # 由 _build_llm_client 填充
-        self._llm: BaseLLMClient = self._build_llm_client(ctx)   # 子 Agent 独立的 LLM 客户端
         self._on_message: Callable[[dict[str, Any]], None] = on_message  # 每轮 LLM 响应/工具调用即时推送回调
 
         # 恢复会话级已加载工具集（子会话无 SessionStore 时默认 core）
@@ -173,42 +170,6 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         self._terminated: bool = False                       # 被外部请求终止
         self._round_active: bool = True                      # 当前是否正在执行 LLM 推理或工具链
 
-    # ── 构造 LLM 客户端 ────────────────────────────────────────────
-
-    def _build_llm_client(self, ctx: SubRuntimeContext) -> BaseLLMClient:
-        """用 SubRuntimeContext 构建独立的 LLM 客户端。
-
-        临时Agent直接使用调用时的完整 LLM Profile快照；注册子Agent
-        继续由自身标量配置构造运行时 Profile。最终 Profile存入
-        ``self._llm_profile``，供 ToolContext 和多模态分工使用。
-        """
-
-        parent_ctx = self.app.get_system(IRuntimeSystem).context
-        if ctx.llm_profile is not None:
-            profile = ctx.llm_profile
-        else:
-            defaults = LLMProfile()
-            profile = LLMProfile(
-                base_url=ctx.base_url,
-                model=ctx.model,
-                api_key=ctx.api_key or "",
-                temperature=ctx.temperature,
-                max_output_tokens=(
-                    ctx.max_output_tokens or defaults.max_output_tokens
-                ),
-                max_context_tokens=(
-                    ctx.max_context_tokens or defaults.max_context_tokens
-                ),
-                llm_client_name=ctx.client_type,
-                force_read_media_as_user=ctx.force_read_media_as_user,
-            )
-        self._llm_profile = profile
-        return create_llm_client(
-            profile.llm_client_name,
-            parent_ctx,
-            profile=profile,
-        )
-
     # ── 基类抽象方法实现 ─────────────────────────────────────────────
 
     @property
@@ -218,9 +179,6 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
     @property
     def user_character_name(self) -> str:
         return self._parent_character_agent
-
-    def _get_llm_client(self) -> BaseLLMClient:
-        return self._llm
 
     def _get_context(self) -> SubRuntimeContext:
         return self._ctx
@@ -234,7 +192,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
     def _get_tool_definitions(self) -> list[dict[str, Any]]:
         return self._get_effective_tool_definitions()
 
-    def _build_system_prompt(self) -> list[str]:
+    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
         prompts = list(self._ctx.system_prompts)
         dynamic_spaces_block = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
         if dynamic_spaces_block:
@@ -409,7 +367,10 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         _cron.register(self.session_id, self)
         active_round_id: str | None = None
         postprocessing = False
+        scope = LLMClientScope(self._runtime, owner=f"subagent:{self.session_id}")
+        primary_error: BaseException | None = None
         try:
+            client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也必须先登记为 Inbox 输入，避免启动 task 前丢失。
             _main_name = Application.current().get_system(IRuntimeSystem).main_agent_character_name
             initial_character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or _main_name)
@@ -435,10 +396,10 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
 
                 # 调用 LLM（基类 _build_history_messages 统一处理 system prompt + hooks）
                 await self.prepare_mod_context()
-                messages = self._build_history_messages()
+                messages = self._build_history_messages(profile=self._ctx.llm_profile)
                 # 工具定义按已加载工具集动态计算（loaded ∩ SUBAGENT ∩ check_fn），
                 # LoadToolset 后下一轮 LLM 调用即见新工具，与执行期口径一致。
-                resp: LLMResponse = await self._llm.chat(
+                resp: LLMResponse = await client.chat(
                     messages, self._get_tool_definitions(), character=self.current_character_agent,
                     last_user_message=self._history.last_user_message,
                 )
@@ -594,22 +555,37 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 self._maybe_inject_inbox()
 
         except BaseException as exc:
+            primary_error = exc
             if postprocessing or requires_lifecycle_propagation(exc):
                 raise
             if not isinstance(exc, Exception):
                 raise
             logger.exception("SubAgentLoop error for session=%s: %s", self.session_id, exc)
         finally:
-            if active_round_id is not None:
-                self.end_agentspace_round(
-                    self.current_character_agent,
-                    active_round_id,
-                )
-            if _cron is not None:
+            failures: list[BaseException] = []
+            try:
+                scope.close()
+            except BaseException as error:
+                failures.append(error)
+            try:
+                if active_round_id is not None:
+                    self.end_agentspace_round(self.current_character_agent, active_round_id)
+            except BaseException as error:
+                if all(error is not item for item in failures):
+                    failures.append(error)
+            try:
                 _cron.unregister(self.session_id)
+            except BaseException as error:
+                if all(error is not item for item in failures):
+                    failures.append(error)
             self._terminated = True
-            # SP-5 D4 R1：唤醒 waiter 做终结检查并 break（防永久悬挂）
             self._outbox_event.set()
+            if failures:
+                if primary_error is not None and all(primary_error is not item for item in failures):
+                    failures.insert(0, primary_error)
+                if len(failures) == 1:
+                    raise failures[0]
+                raise BaseExceptionGroup("Sub-Agent run and cleanup failed", failures) from None
 
     def enqueue_inbox_message(
         self,
@@ -997,7 +973,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 session_id=self.session_id,
                 round_id=self.current_agentspace_round(self.current_character_agent),
                 character_name=self._name,
-                llm_profile=self._llm_profile,
+                llm_profile=self._ctx.llm_profile,
             )
             tool = tool_registry.get_tool(tc.name)
             if tool is None:

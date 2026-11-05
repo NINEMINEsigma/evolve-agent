@@ -6,6 +6,12 @@
 
 新模块依赖easysave、pydantic、entity.constant、entity.typeref及util.atomic_io，不依赖System/Loop/Application。typeref经消息类型的既有util.templates路径不反向导入本模块；util包入口仍不聚合。现有Profile保存未迁移，不宣称跨文件事务、跨进程协调或外层目录fsync保证。未运行实际导入、测试、校验、构建或应用。
 
+## 完整LLMProfile对象图（2026-11-05）
+
+llm_profile_graph.py公开clone_profile_graph(Sequence[LLMProfile])与same_profile_graph(left,right)。复制先为每个可达节点生成三个已知引用清空的独立副本，再深复制其完整普通字段，最后按身份重连image/audio/video引用；源图不修改，输入顺序、重复根、自引用、互引用和共享节点保持。比较使用双向身份配对和清空引用后的BaseModel值比较，禁止直接比较带环根或dump/JSON降级。
+
+本模块只依赖标准库及entity.puretype.llm，无System、Application、I/O、全局缓存；util包入口保持为空。Store调用方独立维护根成员约束，运行副本复制不要求根身份。新增普通字段自动保留，未来新增Profile引用字段须同步图协议和验收。它不是新的序列化格式，不改变任何easysave key；未执行导入、测试或校验。
+
 ## 兼容原子替换的只读接口（2026-11-03，当前约定）
 
 `atomic_io.read_bytes_shared_delete(path: _PathT) -> bytes`提供物理路径字节读取。非Windows沿`Path.read_bytes`；Windows在既有kernel32条件绑定中增加CreateFileW/CloseHandle，完整声明ABI，以GENERIC_READ、FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE、OPEN_EXISTING和FILE_ATTRIBUTE_NORMAL打开。不创建、截断、写入或请求删除权限，不回退普通open、不重试、不绕过其他独占句柄；路径正规化与既有原子替换一致，不提供新长路径保证。

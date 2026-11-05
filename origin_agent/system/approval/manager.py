@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from system.approval.backend import ApprovalBackend, ProfileApprovalBackend
 from entity.puretype import ApprovalProfileState
-from system.context import RuntimeContext
+from interface.runtime_system import IRuntimeSystem
 from interface.llm_profile_store import ILLMProfileStore
 
 
@@ -13,11 +13,11 @@ class ApprovalBackendManager:
 
     def __init__(
         self,
-        ctx: RuntimeContext,
+        runtime: IRuntimeSystem,
         llm_profile_store: ILLMProfileStore
         ) -> None:
         self._llm_profile_store = llm_profile_store
-        self._backend = ProfileApprovalBackend(ctx, llm_profile_store)
+        self._backend = ProfileApprovalBackend(runtime, llm_profile_store)
 
     def get_backend(self) -> ApprovalBackend | None:
         return self._backend if self._backend.is_available() else None
@@ -38,4 +38,4 @@ class ApprovalBackendManager:
 
     async def shutdown(self) -> None:
         """活动审批请求已收尾后释放缓存引用；不停止用户外部模型服务。"""
-        self.invalidate()
+        self._backend.close()

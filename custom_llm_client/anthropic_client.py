@@ -19,8 +19,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import AsyncIterator
-from typing import Any, Optional
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
+from typing import Any, Optional, cast
 
 import anthropic
 import dirtyjson
@@ -138,6 +139,10 @@ class AnthropicLLMClient(BaseLLMClient):
         return kwargs
 
     # -- 公开 API ----------------------------------------------------------
+
+    async def aclose(self) -> None:
+        """Close the SDK connection pool after active operations finish."""
+        await self._client.close()
 
     async def chat(
         self,
@@ -604,28 +609,28 @@ async def _collect_stream_to_response(
     finish_reason = "stop"
     usage = Usage()
 
-    async for chunk in stream_gen:
-        if chunk.error:
-            if chunk.error_code is not None:
-                raise LLMAPIStatusError(chunk.error, status_code=chunk.error_code)
-            raise RuntimeError(chunk.error)
-        if chunk.content_delta:
-            content += chunk.content_delta
-        if chunk.reasoning_delta:
-            reasoning_content += chunk.reasoning_delta
-        if chunk.tool_call:
-            tool_calls.append(chunk.tool_call)
-        if chunk.finish_reason:
-            finish_reason = chunk.finish_reason
-        if chunk.usage:
-            # 合并而非覆写：message_start 携带 prompt_tokens，
-            # message_delta 携带 completion_tokens，两者需叠加
-            usage = Usage(
-                prompt_tokens=chunk.usage.prompt_tokens or usage.prompt_tokens,
-                completion_tokens=chunk.usage.completion_tokens or usage.completion_tokens,
-                total_tokens=(chunk.usage.prompt_tokens or usage.prompt_tokens)
-                              + (chunk.usage.completion_tokens or usage.completion_tokens),
-            )
+    async with aclosing(cast(AsyncGenerator[StreamChunk, None], stream_gen)):
+        async for chunk in stream_gen:
+            if chunk.error:
+                if chunk.error_code is not None:
+                    raise LLMAPIStatusError(chunk.error, status_code=chunk.error_code)
+                raise RuntimeError(chunk.error)
+            if chunk.content_delta:
+                content += chunk.content_delta
+            if chunk.reasoning_delta:
+                reasoning_content += chunk.reasoning_delta
+            if chunk.tool_call:
+                tool_calls.append(chunk.tool_call)
+            if chunk.finish_reason:
+                finish_reason = chunk.finish_reason
+            if chunk.usage:
+                # 两类事件分别携带输入与输出用量，必须合并。
+                usage = Usage(
+                    prompt_tokens=chunk.usage.prompt_tokens or usage.prompt_tokens,
+                    completion_tokens=chunk.usage.completion_tokens or usage.completion_tokens,
+                    total_tokens=(chunk.usage.prompt_tokens or usage.prompt_tokens)
+                                  + (chunk.usage.completion_tokens or usage.completion_tokens),
+                )
 
     return LLMResponse(
         content=content,

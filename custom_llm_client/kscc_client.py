@@ -47,8 +47,8 @@ _KSCC_EXTRA_QUERY: dict[str, str] = {"beta": "true"}
 class KSCCAnthropicLLMClient(AnthropicLLMClient):
     """金山云(KSCC)代理的 Anthropic 兼容客户端。
 
-    继承 :class:`AnthropicLLMClient` 的全部公开接口（``chat`` / ``chat_stream``），
-    仅覆写 ``__init__`` 和 ``_build_kwargs`` 以适配 KSCC 代理的认证与请求格式。
+    Inherits chat, streaming, retry, and aclose from AnthropicLLMClient.
+    Only authentication and request construction differ.
     """
 
     def __init__(

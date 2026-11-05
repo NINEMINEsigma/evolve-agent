@@ -220,12 +220,12 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def replace_idle_loops_using_profile(
+    def replace_loops_using_profile(
         self,
         source_profile: LLMProfile,
         replacement_profile: LLMProfile | None
         ) -> tuple[list[str], list[str]]:
-        """Replace profiles on idle loops and report switched or busy sessions."""
+        """Replace committed selections, reporting immediate and pending request use."""
         ...
 
     @abstractmethod

@@ -176,8 +176,8 @@ class ToolExecutor:
             character_name: 发起此工具调用的角色名；
                 MultiAgent 模式下由 worker 传入对应 Agent 名称，
                 默认回退到 loop.current_character_agent。
-            llm_profile: 当前 agent 的 LLM 配置；多 agent 模式下由 worker 传入，
-                None 时回退到 loop.active_llm_profile。
+            llm_profile: 本次请求已经固定的完整配置；None明确表示未提供，
+                不在工具执行期间重新读取主会话选择。
         """
         from entity.constant import LOG_PREVIEW_CHARS, TOOL_RESULT_LOG_ARGUMENT_CHARS
         from system.approval import execute_with_approval

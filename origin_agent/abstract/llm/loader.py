@@ -48,6 +48,9 @@ def create_llm_client(
         profile: 可选的 :class:`LLMProfile` 覆盖配置（如子 Agent / 多 Agent
             角色配置）。为 ``None`` 时仅用于远程审批等自带完整配置的场景。
 
+    调用方必须在受控客户端作用域内持有返回对象，并最终调用 aclose。
+    插件工厂负责返回前部分构造失败的资源释放；加载器不接管未知资源。
+
     Returns:
         BaseLLMClient 实例。
 

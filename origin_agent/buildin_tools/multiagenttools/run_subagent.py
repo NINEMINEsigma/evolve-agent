@@ -34,16 +34,6 @@ async def _handle_run_subagent(args: dict[str, Any]) -> dict:
     raw_history_path = args.get("history_path")
     history_path = raw_history_path.strip() if isinstance(raw_history_path, str) else ""
 
-    temperature: float = 1.0
-    raw_temp = args.get("temperature")
-    if raw_temp is not None:
-        try:
-            temperature = float(raw_temp)
-            if temperature < 0.0 or temperature > 1.3:
-                return tool_error("'temperature' must be between 0.0 and 1.3")
-        except (ValueError, TypeError):
-            return tool_error("'temperature' must be a valid number")
-
     if not name:
         return tool_error("'name' is required and must not be empty")
     if not initial_prompt:
@@ -78,7 +68,6 @@ async def _handle_run_subagent(args: dict[str, Any]) -> dict:
             parent_session_id=parent_session_id,
             name=name,
             profile=profile,
-            temperature=temperature,
             initial_prompt=initial_prompt,
             user_name=user_name,
             message_type=message_type,
@@ -152,12 +141,6 @@ The sub-agent can use the tools available to the SUBAGENT scope. The same charac
                         "type": "string",
                         "description": "Unique character directory name under ws:characters/.",
                     },
-                    # 采样温度，默认 1.0，取值范围 0.0–1.3。
-                    "temperature": {
-                        "type": "number",
-                        "description": "Sampling temperature. Default 1.0, clamped to 0.0–1.3.",
-                        "default": 1.0,
-                    },
                     # 发送给子Agent的首条任务消息。
                     "initial_prompt": {
                         "type": "string",
@@ -186,6 +169,11 @@ The sub-agent can use the tools available to the SUBAGENT scope. The same charac
         danger_level=ToolDangerLevel.safe,
         availability=ToolAvailability.MAIN,
         )
+
+    def ensure_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        if "temperature" in arguments:
+            raise ValueError("RunSubAgent no longer accepts temperature; edit the referenced LLM Profile")
+        return super().ensure_arguments(arguments)
 
     async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
         return ToolHandlerResult(result=await _handle_run_subagent(execution.arguments))

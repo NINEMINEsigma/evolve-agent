@@ -14,7 +14,7 @@ from interface.tool_registry import IToolRegistry
 import logging
 from typing import Any
 
-from entity.puretype import ToolAvailability, SessionTerminationResult
+from entity.puretype import LLMProfile, ToolAvailability, SessionTerminationResult
 from entity.constant import (
     COLLOQUY_COMPRESS_RATIO,
     COLLOQUY_TOOLSET_WHITELIST,
@@ -67,13 +67,13 @@ class ColloquyLoop(ParentAgentLoop):
 
         滑窗路径不使用 move_last_user_message；它只影响父类旋转路径。
         """
-        if self._lifecycle.is_context_over_limit():
+        if self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
             await self._compress_sliding_window(sid)
         return sid
 
-    async def _check_over_limit_in_tool_loop(self, sid: str) -> str:
+    async def _check_over_limit_in_tool_loop(self, sid: str, *, profile: LLMProfile) -> str:
         """_run_tool_loop 内每轮工具调用后的超限检查：超限时滑动窗口压缩，返回原 sid。"""
-        if self._lifecycle.is_context_over_limit():
+        if self._lifecycle.is_context_over_limit(profile):
             await self._compress_sliding_window(sid)
         return sid
 

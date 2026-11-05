@@ -109,7 +109,6 @@ from entity.error import ApplicationStoppingError, HistoryPersistenceError, Life
 
 if TYPE_CHECKING:
     from entity.puretype_after import SessionExportHistorySource
-    from abstract.llm.client import BaseLLMClient
     from system.context import RuntimeContext
     from system.application import Application
     from interface.agent_sink import IAgentSink
@@ -233,8 +232,7 @@ class ToolContext(BaseModel):
     # 当前执行 agent 的角色名 — 多 agent 模式下由 ToolExecutor/Worker 注入，
     # 空 = 未指定（handler 回退到 loop.current_character_agent）
     character_name: str = ""
-    # 当前 agent 的 LLM 配置 — 多 agent 模式下各 agent 配置不同，
-    # None = 未指定（modality_capability 等回退到 loop.active_llm_profile）
+    # 当前请求或固定实例的完整配置；None明确表示无配置，不隐式读取全局。
     llm_profile: LLMProfile | None = None
     goal_guard: GoalMutationGuard | None = None
 
@@ -490,6 +488,25 @@ class BaseAgentLoop(ABC):
     def max_tool_turns(self) -> int:
         """读取服务端全局工具循环上限，不在Loop中缓存配置。"""
         return self.app.get_system(IRuntimeSystem).max_tool_turns
+
+    def set_profile(self, profile: LLMProfile | None) -> None:
+        """Commit a root selection without changing any in-flight request."""
+        store = self.app.get_system(ILLMProfileStore)
+        with store.locked():
+            if profile is not None and store.get_profile(profile.name) is not profile:
+                raise ValueError("Selected Profile does not belong to the current root")
+            if self._session_store is not None:
+                self._session_store.write_active_profile_name(
+                    self.session_id, profile.name if profile is not None else "",
+                )
+            self._active_llm_profile = profile
+
+    def capture_active_llm_profile(self) -> LLMProfile | None:
+        """Capture the latest committed selection and its complete reference graph."""
+        store = self.app.get_system(ILLMProfileStore)
+        with store.locked():
+            profile = self._active_llm_profile
+            return None if profile is None else store.snapshot_profile(profile)
 
     @property
     def active_llm_profile(self) -> LLMProfile | None:
@@ -2241,6 +2258,10 @@ class IMainSessionLoop(ABC):
         """切换主会话的活动 Profile；None 表示明确无配置。"""
 
     @abstractmethod
+    def capture_active_llm_profile(self) -> LLMProfile | None:
+        """Capture the latest committed main-session Profile."""
+
+    @abstractmethod
     def get_tool_availability_scope(self) -> ToolAvailability:
         """返回当前 loop 的工具可用性 scope。
 
@@ -2328,7 +2349,7 @@ class BasePrivateChatAgentLoop(BaseAgentLoop):
         ...
 
     @abstractmethod
-    def _build_system_prompt(self) -> list[str]:
+    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
         """构建系统提示词段落列表。"""
         ...
 
@@ -2341,14 +2362,14 @@ class BasePrivateChatAgentLoop(BaseAgentLoop):
         self._history.add_message(message)
 
     def _build_history_messages(
-        self, user_message: MessageContent = ""
+        self, *, profile: LLMProfile | None
     ) -> list[BaseMessage]:
         """构建发送给 LLM 的完整历史消息列表（含 system prompt）。
 
         hooks_context 已在追加用户消息时通过
         History.last_user_message.dynamic_message_suffix 注入，本函数不再处理。
         """
-        system_prompts = self._build_system_prompt()
+        system_prompts = self._build_system_prompt(profile=profile)
         return build_full_history_messages(
             system_prompts=system_prompts,
             history=self._history,

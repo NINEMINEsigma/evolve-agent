@@ -14,7 +14,7 @@ import logging
 import time
 from typing import Any, Awaitable, Callable, TYPE_CHECKING
 
-from abstract.llm.client import BaseLLMClient
+from system.llm_clients import ManagedLLMClient
 from entity.puretype import LLMResponse, Usage, ToolCallRequest, MessageMetrics
 from entity.messages import BaseMessage, CharacterConversationMessage
 from entity.constant import (
@@ -28,67 +28,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-async def _close_async_iterator(ait: Any) -> None:
-    """限时关闭已经停止读取的异步迭代器。"""
-    try:
-        await asyncio.wait_for(
-            ait.aclose(),
-            timeout=STREAM_READ_CANCEL_CLEANUP_TIMEOUT,
-        )
-    except asyncio.TimeoutError:
-        logger.warning("Timed out while closing LLM async iterator")
-    except Exception:
-        logger.warning("Failed to close LLM async iterator", exc_info=True)
-
-
-async def _settle_stream_read(
-    next_task: asyncio.Task | None,
-    stream: Any,
-) -> bool:
-    """取消并限时收割活动读取；返回是否可以立即安全关闭 stream。"""
-    if next_task is None:
-        return True
-    if not next_task.done():
-        next_task.cancel()
-        done, _ = await asyncio.wait(
-            {next_task},
-            timeout=STREAM_READ_CANCEL_CLEANUP_TIMEOUT,
-        )
-        if not done:
-            logger.warning(
-                "LLM stream read did not settle after cancellation; deferring iterator close"
-            )
-            return False
-    if not next_task.cancelled():
-        try:
-            next_task.exception()
-        except Exception:
-            logger.debug("Failed to observe settled LLM stream read", exc_info=True)
-    return True
-
-
-def _defer_iterator_close(next_task: asyncio.Task, stream: Any) -> None:
-    """等未及时结束的读取真正结束后，再调度迭代器关闭。"""
-    def _on_read_done(task: asyncio.Task) -> None:
-        if not task.cancelled():
-            try:
-                task.exception()
-            except Exception:
-                logger.debug("Deferred LLM stream read failed", exc_info=True)
-        try:
-            close_task = asyncio.get_running_loop().create_task(
-                _close_async_iterator(stream),
-                name="deferred-llm-stream-close",
-            )
-            close_task.add_done_callback(
-                lambda done: None if done.cancelled() else done.exception()
-            )
-        except RuntimeError:
-            logger.warning("Event loop closed before deferred LLM stream cleanup")
-
-    next_task.add_done_callback(_on_read_done)
-
-
 class StreamConsumer:
     """消费一条 LLM 流式响应，边收边推送增量到前端。
 
@@ -98,28 +37,15 @@ class StreamConsumer:
 
     def __init__(
         self,
-        llm: BaseLLMClient | None,
         sink: IAgentSink,
         character_name: str,
         cancel_event: asyncio.Event,
-        *,
-        cleanup_registry: Any | None = None,
     ) -> None:
-        self._llm = llm
         self._sink = sink
         self._character_name = character_name
         self._cancel_event = cancel_event
-        self._cleanup_registry = cleanup_registry
         # 最近一次当前流部分结果；强制取消时由 consume() 在传播前写入。
         self._last_partial: LLMResponse | None = None
-
-    @property
-    def llm(self) -> BaseLLMClient | None:
-        return self._llm
-
-    @llm.setter
-    def llm(self, value: BaseLLMClient | None) -> None:
-        self._llm = value
 
     async def consume(
         self,
@@ -128,14 +54,12 @@ class StreamConsumer:
         tools: list[dict[str, Any]] | None,
         stream_id: str,
         *,
+        llm: ManagedLLMClient,
         last_user_message: CharacterConversationMessage | None = None,
         on_first_chunk: Callable[[str], Awaitable[None]] | None = None,
         require_tool_call: bool = False
         ) -> LLMResponse:
         """消费流式响应，返回聚合后的 LLMResponse。"""
-        llm = self._llm
-        if llm is None:
-            raise RuntimeError("No LLM client available for stream consumption")
         ev = self._cancel_event
 
         content: str = ""
@@ -145,7 +69,6 @@ class StreamConsumer:
         usage_dict: dict[str, int] = {
             "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
         }
-        stream_error: str | None = None
         first_chunk_seen: bool = False
 
         # 计时变量 — 基于 time.monotonic() 增量到达时间记录
@@ -163,6 +86,7 @@ class StreamConsumer:
         idle_timeout = LLM_STREAM_IDLE_TIMEOUT
         next_task: asyncio.Task | None = None
         cancel_waiter: asyncio.Task | None = None
+        primary_error: BaseException | None = None
         try:
             while True:
                 # 三路竞速：下一块流数据 / 用户取消事件 / 空闲超时。
@@ -176,28 +100,16 @@ class StreamConsumer:
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if not done:
-                    # 连续 idle_timeout 秒无任何流式数据：自动停止本轮。
-                    next_task.cancel()
-                    cancel_waiter.cancel()
-                    try:
-                        await cancel_waiter
-                    except (asyncio.CancelledError, Exception):
-                        pass
-                    stream_error = (
-                        f"LLM stream idle timeout: no data received for "
-                        f"{idle_timeout}s"
+                    raise RuntimeError(
+                        f"LLM stream idle timeout: no data received for {idle_timeout}s"
                     )
-                    break
 
                 if cancel_waiter in done:
                     # 用户取消：停止当前读取，最终化统一由 finally 负责。
                     next_task.cancel()
                     break
                 cancel_waiter.cancel()
-                try:
-                    await cancel_waiter
-                except (asyncio.CancelledError, Exception):
-                    pass
+                await asyncio.wait({cancel_waiter})
 
                 try:
                     chunk = next_task.result()
@@ -205,8 +117,7 @@ class StreamConsumer:
                     break
 
                 if chunk.error:
-                    stream_error = chunk.error
-                    break
+                    raise RuntimeError(chunk.error)
 
                 if not first_chunk_seen:
                     first_chunk_seen = True
@@ -265,7 +176,8 @@ class StreamConsumer:
 
                 if chunk.finish_reason:
                     finish_reason = chunk.finish_reason
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as error:
+            primary_error = error
             self._last_partial = LLMResponse(
                 content=content,
                 tool_calls=list(tool_calls),
@@ -279,24 +191,40 @@ class StreamConsumer:
                 metrics=None,
             )
             raise
+        except BaseException as error:
+            primary_error = error
+            raise
         finally:
-            if cancel_waiter is not None and not cancel_waiter.done():
-                cancel_waiter.cancel()
+            failures: list[BaseException] = []
+            try:
+                handle = stream.begin_close()
+                await handle.wait(timeout=STREAM_READ_CANCEL_CLEANUP_TIMEOUT)
+            except BaseException as error:
+                failures.append(error)
+            for task in (cancel_waiter, next_task):
+                if task is None:
+                    continue
                 try:
-                    await cancel_waiter
-                except (asyncio.CancelledError, Exception):
-                    pass
-            read_settled = await _settle_stream_read(next_task, stream)
-            if read_settled:
-                await _close_async_iterator(stream)
-            elif next_task is not None:
-                _defer_iterator_close(next_task, stream)
+                    if not task.done():
+                        task.cancel()
+                    await asyncio.wait({task})
+                    if not task.cancelled():
+                        error = task.exception()
+                        if error is not None and not isinstance(error, StopAsyncIteration):
+                            if error is not primary_error and all(error is not item for item in failures):
+                                failures.append(error)
+                except BaseException as error:
+                    if all(error is not item for item in failures):
+                        failures.append(error)
+            if failures:
+                if primary_error is not None and all(primary_error is not item for item in failures):
+                    failures.insert(0, primary_error)
+                if len(failures) == 1:
+                    raise failures[0]
+                raise BaseExceptionGroup("LLM stream consumption and cleanup failed", failures) from None
 
         if ev.is_set():
             finish_reason = "cancelled"
-
-        if stream_error:
-            raise RuntimeError(stream_error)
 
         if not ev.is_set() and usage_dict["total_tokens"] == 0:
             logger.warning(

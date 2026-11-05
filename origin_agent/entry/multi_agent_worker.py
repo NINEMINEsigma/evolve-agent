@@ -16,7 +16,8 @@ import logging
 import time
 import re
 import uuid
-from typing import Any, TYPE_CHECKING
+from typing import Any, Callable, TYPE_CHECKING
+from system.llm_clients import LLMClientScope
 
 from entity.puretype import AgentResponse, WorkerResult
 from interface.session_manager import ISessionManager
@@ -55,7 +56,6 @@ import asyncio
 
 if TYPE_CHECKING:
     from interface.agent_sink import IAgentSink
-    from abstract.llm.client import BaseLLMClient
     from entity.puretype import LLMResponse
 
 logger = logging.getLogger(__name__)
@@ -81,25 +81,19 @@ class MultiAgentWorker:
         self,
         *,
         character_name: str,
-        system_prompts: list[str],
-        history: list[BaseMessage],
+        profile_provider: Callable[[], LLMProfile | None],
+        system_prompts_provider: Callable[[LLMProfile], list[str]],
         tools: list[dict[str, Any]],
-        llm_client: BaseLLMClient,
         sink: IAgentSink,
         loop: IMainSessionLoop,
         round_id: str,
         activity_id: str,
         input_sequences: list[int],
-        max_context_tokens: int = 0,
-        max_output_tokens: int = 0,
-        llm_profile: LLMProfile | None = None
         ) -> None:
         self.character_name: str = character_name
-        self._system_prompts: list[str] = system_prompts
-        self._messages: list[BaseMessage] = history
+        self._profile_provider = profile_provider
+        self._system_prompts_provider = system_prompts_provider
         self._tools: list[dict[str, Any]] = tools
-        self._llm: BaseLLMClient = llm_client
-        self._llm_profile: LLMProfile | None = llm_profile
         self._sink: IAgentSink = sink
         self._loop: IMainSessionLoop = loop
         self._round_id: str = round_id
@@ -107,11 +101,9 @@ class MultiAgentWorker:
         self._input_sequences: list[int] = list(input_sequences)
         # 流式消费器：每轮 LLM 调用会生成独立 stream_id，避免多轮文本互相覆盖
         self._stream_consumer = StreamConsumer(
-            llm=self._llm,
             sink=self._sink,
             character_name=self.character_name,
             cancel_event=self._loop.loop.cancel_event,
-            cleanup_registry=self._loop.loop.app.get_system(IRuntimeSystem).cleanup,
         )
         # 工具执行器：复用 ParentAgentLoop 的统一执行逻辑
         self._tool_executor = ToolExecutor(loop=self._loop)
@@ -120,9 +112,6 @@ class MultiAgentWorker:
         # 累计 token 消耗与最近一次上下文 token 数
         self._total_token_usage: int = 0
         self._last_prompt_tokens: int = 0
-        # per-agent 上下文限制（0 表示未配置，跳过超限检测）
-        self._max_context_tokens: int = max_context_tokens
-        self._max_output_tokens: int = max_output_tokens
         # 已配对的 (session_id, msg_index, metrics) 列表，run() 开头重置
         self._collected_metrics: list[tuple[str, int, MessageMetrics]] = []
 
@@ -230,6 +219,25 @@ class MultiAgentWorker:
         )
 
     async def run(self, *, require_tool_call: bool = False) -> WorkerResult:
+        scope = LLMClientScope(
+            self._loop.loop.app.get_system(IRuntimeSystem),
+            owner=f"multi:{self._loop.loop.session_id}:{self.character_name}",
+        )
+        primary_error: BaseException | None = None
+        try:
+            return await self._run(scope, require_tool_call=require_tool_call)
+        except BaseException as error:
+            primary_error = error
+            raise
+        finally:
+            try:
+                scope.close()
+            except BaseException as error:
+                if primary_error is not None and error is not primary_error:
+                    raise BaseExceptionGroup("Multi-Agent reply and cleanup failed", [primary_error, error]) from None
+                raise
+
+    async def _run(self, scope: LLMClientScope, *, require_tool_call: bool) -> WorkerResult:
         """执行完整的 tool loop + DSL 路由标签输出。
 
         流程:
@@ -237,12 +245,6 @@ class MultiAgentWorker:
         2. 循环: LLM 调用 → 检查 tool_calls → 执行工具 → 追加结果
         3. 当 LLM 返回纯文本时 → 解析 DSL 标签 → 推送干净内容到前端 → 返回 WorkerResult
         """
-        # 在消息列表头部插入多条 system prompt
-        full_messages: list[BaseMessage] = [
-            CharacterSystemMessage(role=Role.SYSTEM, character_name=self.character_name, content=prompt)
-            for prompt in self._system_prompts
-        ] + self._messages
-
         stream_id = ""  # 兜底初值：若循环体未执行，_error_result 会自动生成
         stream_started_at = time.monotonic()
         self._turn_counter.value = 0
@@ -254,20 +256,6 @@ class MultiAgentWorker:
                 break
             self._loop.loop.app.get_system(IRuntimeSystem).require_running()
             await self._loop.loop.prepare_mod_context()
-            from system.mods import load_mod_catalog_block
-            mod_catalog = load_mod_catalog_block()
-            prompts = [*self._system_prompts, *([mod_catalog] if mod_catalog else [])]
-            from entity.constant.session_goals import GOAL_STATE_TEMPLATE
-            from util.templates import read_template
-            snapshot = self._loop.loop.app.get_system(ISessionManager).goals.prompt_snapshot(
-                self._loop.loop.session_id, self.character_name,
-            )
-            goal_block = build_goal_state_block(snapshot)
-            prompts.append(read_template(GOAL_STATE_TEMPLATE).replace("{{state}}", goal_block) if snapshot.can_manage else goal_block)
-            full_messages = [
-                CharacterSystemMessage(role=Role.SYSTEM, character_name=self.character_name, content=prompt)
-                for prompt in prompts
-            ] + self._loop.loop.history.get_messages(current_character_agent=self.character_name)
             turn = self._turn_counter.value
             # 每轮 LLM 调用使用独立 stream_id，确保前端把本轮文本固化为独立消息
             stream_id = f"multi_{self.character_name}_{uuid.uuid4().hex[:8]}_{turn}"
@@ -298,22 +286,46 @@ class MultiAgentWorker:
 
             logger.info(
                 "MultiAgentWorker turn start | session=%s character=%s turn=%d messages_len=%d",
-                self._loop.loop.session_id, self.character_name, turn, len(full_messages),
+                self._loop.loop.session_id, self.character_name, turn, self._loop.loop.history.count,
             )
 
             # 多模态块预检：检测 messages 中的 ImageBlock/AudioBlock/VideoBlock，
             # 自动探查能力，不支持时转发借用并替换为描述文本。
             # 预检失败（含无法转发）不穿透级联，转为 worker 错误结果对前端可见。
-            _ctx = ToolContext(
-                loop=self._loop.loop,
-                session_id=self._loop.loop.session_id,
-                round_id=self._round_id,
-                character_name=self.character_name,
-                llm_profile=self._llm_profile,
-            )
             try:
+                request_profile = self._profile_provider()
+                if request_profile is None:
+                    return await self._error_result(
+                        "No LLM Profile is selected.", stream_id=stream_id,
+                        started_at=stream_started_at, collected_metrics=self._collected_metrics,
+                    )
+                client = scope.get_client(request_profile)
+                from system.mods import load_mod_catalog_block
+                mod_catalog = load_mod_catalog_block()
+                prompts = [*self._system_prompts_provider(request_profile), *([mod_catalog] if mod_catalog else [])]
+                from entity.constant.session_goals import GOAL_STATE_TEMPLATE
+                from util.templates import read_template
+                snapshot = self._loop.loop.app.get_system(ISessionManager).goals.prompt_snapshot(
+                    self._loop.loop.session_id, self.character_name,
+                )
+                goal_block = build_goal_state_block(snapshot)
+                prompts.append(
+                    read_template(GOAL_STATE_TEMPLATE).replace("{{state}}", goal_block)
+                    if snapshot.can_manage else goal_block
+                )
+                full_messages = [
+                    CharacterSystemMessage(role=Role.SYSTEM, character_name=self.character_name, content=prompt)
+                    for prompt in prompts
+                ] + self._loop.loop.history.get_messages(current_character_agent=self.character_name)
+                context = ToolContext(
+                    loop=self._loop.loop,
+                    session_id=self._loop.loop.session_id,
+                    round_id=self._round_id,
+                    character_name=self.character_name,
+                    llm_profile=request_profile,
+                )
                 request = await prepare_main_multimodal_request(
-                    full_messages, _ctx, last_user_message=None,
+                    full_messages, context, last_user_message=None,
                 )
             except Exception as exc:
                 if requires_lifecycle_propagation(exc):
@@ -345,6 +357,7 @@ class MultiAgentWorker:
                     request.messages,
                     self._tools,
                     stream_id,
+                    llm=client,
                     on_first_chunk=_mark_streaming,
                     require_tool_call=request_requires_tool,
                 )
@@ -394,14 +407,14 @@ class MultiAgentWorker:
 
             # ── 超限检测 ──
             # 每次LLM响应后检查，与普通模式主会话一致
-            if self._last_prompt_tokens > 0 and self._max_context_tokens > 0:
-                max_output = self._max_output_tokens if self._max_output_tokens > 0 else 4096
-                if (self._last_prompt_tokens + max_output + 5000) > self._max_context_tokens:
+            if self._last_prompt_tokens > 0 and request_profile.max_context_tokens > 0:
+                max_output = request_profile.max_output_tokens if request_profile.max_output_tokens > 0 else 4096
+                if (self._last_prompt_tokens + max_output + 5000) > request_profile.max_context_tokens:
                     logger.warning(
                         "Context over limit | session=%s character=%s turn=%d "
                         "prompt_tokens=%d max_context=%d",
                         self._loop.loop.session_id, self.character_name, turn,
-                        self._last_prompt_tokens, self._max_context_tokens,
+                        self._last_prompt_tokens, request_profile.max_context_tokens,
                     )
                     return WorkerResult(
                         character_name=self.character_name,
@@ -510,7 +523,7 @@ class MultiAgentWorker:
                             tc, self._loop.loop.session_id,
                             round_id=self._round_id,
                             character_name=self.character_name,
-                            llm_profile=self._llm_profile,
+                            llm_profile=request_profile,
                             activity_id=self._activity_id,
                             input_sequences=self._input_sequences,
                             stream_id=stream_id,
@@ -620,12 +633,6 @@ class MultiAgentWorker:
                         last_metrics=resp.metrics,
                     )
 
-                full_messages = [
-                    CharacterSystemMessage(
-                        role=Role.SYSTEM, character_name=self.character_name, content=prompt,
-                    )
-                    for prompt in self._system_prompts
-                ] + self._loop.loop.history.get_messages(current_character_agent=self.character_name)
                 self._turn_counter.value += 1
                 continue
 

@@ -33,7 +33,7 @@ class ApprovalSystem(IApprovalSystem):
         profiles = self.get_system(ILLMProfileStore)
         ctx = self.runtime.context
         self._mode_store = ApprovalModeStore(ctx.workspace / SESSIONS_DIR_NAME)
-        self._backend_manager = ApprovalBackendManager(ctx, profiles)
+        self._backend_manager = ApprovalBackendManager(self.runtime, profiles)
         self._allowlist = ToolAllowlistStore(ctx.workspace)
         self._requests = TaskOwner("ApprovalSystem", self.runtime.record_failure)
 

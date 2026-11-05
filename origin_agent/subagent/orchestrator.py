@@ -113,7 +113,6 @@ class _OrchestratorContext:
         self,
         name: str,
         profile: CharacterProfile,
-        temperature: float,
         initial_prompt: str,
         user_name: str,
         message_type: str,
@@ -147,7 +146,7 @@ class _OrchestratorContext:
             await self._run_startup(
                 session_id,
                 self._start_subagent(
-                    session_id, name, profile, temperature,
+                    session_id, name, profile,
                     initial_prompt, user_name, message_type, history_path,
                 ),
                 task_name=f"subagent-start-{session_id[:16]}",
@@ -217,7 +216,7 @@ class _OrchestratorContext:
         ) -> None:
         """创建 TaskAgentLoop 并以 asyncio.Task 启动。"""
         parent_ctx = self._require_agent_loop().loop.app.get_system(IRuntimeSystem).context
-        ctx = await build_taskagent_context(profile, parent_ctx)
+        ctx = build_taskagent_context(profile, parent_ctx)
 
         tools = self._build_task_tool_set()
 
@@ -277,7 +276,7 @@ class _OrchestratorContext:
 
         logger.info(
             "Taskagent started | parent=%s session=%s model=%s tools=%d",
-            self._parent_session_id, session_id, ctx.model, len(tools),
+            self._parent_session_id, session_id, ctx.llm_profile.model, len(tools),
         )
 
     async def stop_taskagent(self, session_id: str) -> SubAgentStopResult:
@@ -763,7 +762,6 @@ class _OrchestratorContext:
         session_id: str,
         name: str,
         profile: CharacterProfile,
-        temperature: float,
         initial_prompt: str,
         user_name: str,
         message_type: str,
@@ -775,7 +773,9 @@ class _OrchestratorContext:
         才将实例登记为 active。登记后若启动阶段失败，则统一回滚运行态对象。
         """
         parent_ctx = self._require_agent_loop().loop.app.get_system(IRuntimeSystem).context
-        ctx = await build_subagent_context(profile, temperature, parent_ctx)
+        ctx = build_subagent_context(
+            profile, parent_ctx, self._require_agent_loop().loop.app.get_system(ILLMProfileStore),
+        )
         tools = self._build_tool_set()
 
         def _push_msg(event: dict[str, Any]) -> None:
@@ -882,7 +882,7 @@ class _OrchestratorContext:
 
         logger.info(
             "Subagent started | parent=%s session=%s model=%s tools=%d",
-            self._parent_session_id, session_id, ctx.model, len(tools),
+            self._parent_session_id, session_id, ctx.llm_profile.model, len(tools),
         )
 
     def _build_tool_set(self) -> list[dict[str, Any]]:
@@ -1071,7 +1071,6 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
         parent_session_id: str,
         name: str,
         profile: CharacterProfile,
-        temperature: float,
         initial_prompt: str,
         user_name: str,
         message_type: str,
@@ -1080,7 +1079,6 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
         return await self._get_context(parent_session_id).launch(
             name=name,
             profile=profile,
-            temperature=temperature,
             initial_prompt=initial_prompt,
             user_name=user_name,
             message_type=message_type,

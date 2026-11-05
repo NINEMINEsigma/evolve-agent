@@ -8,6 +8,12 @@
 
 既有critical规则不变：StartGoal critical在手动/脱手由用户确认，YOLO免审批；其他critical仍由用户审批，不借目标模式扩权。仅源码/文档实施与只读审阅，未运行导入、校验、测试、构建或应用。
 
+## 完整配置与持久客户端作用域（2026-11-05）
+
+ProfileApprovalBackend和Manager构造改为接收IRuntimeSystem而非RuntimeContext，后端拥有一个无SDK副作用的持久LLMClientScope。每次_get_client在Store锁内完整复制审批Profile，在独立图上保留既有温度/输出/空reasoning覆盖，再用完整图比较复用客户端；移除五字段连接指纹和裸客户端缓存。invalidate退役旧代际但不停止已开始请求，close封闭后端Scope；原System先取消/等待审批请求再shutdown，真实SDK关闭由Runtime Registry完成。
+
+这是客户端资源及完整字段传递改造，不改变审批模型参数政策、三种模式、拒绝解释、白名单、输入材料或持久化。原空reasoning覆盖可能仍被特定Provider拒绝，本次不自动调整。必要清理错误保留且不伪放行，配置副本不写盘。未运行测试、校验或应用；配套部署后按任务2026-11-05_1验收。
+
 ## 归属与目录迁移（2026-11-02，当前约定）
 
 审批业务整体由 `component/approval/` 迁至 `system/approval/`。核心 `ApprovalSystem` 是通过 `IApprovalSystem` 装配的业务 System，而不是架构 Component；模式存储、审批后端、白名单与公共审批流程继续按功能聚合在本包。旧 Python 导入路径 `component.approval` 退役，不保留转发、别名、重复实现或 `sys.modules` 注入。

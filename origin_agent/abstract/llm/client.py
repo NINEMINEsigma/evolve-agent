@@ -33,6 +33,11 @@ class BaseLLMClient(ABC):
     """
 
     @abstractmethod
+    async def aclose(self) -> None:
+        """Close owned connections after all real operations have settled."""
+        raise NotImplementedError
+
+    @abstractmethod
     async def chat(
         self,
         messages: list[BaseMessage],

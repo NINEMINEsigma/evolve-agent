@@ -122,7 +122,7 @@ class ILLMProfileStore(IDPRuntimeSystem, ABC):
 
     @abstractmethod
     def snapshot_profile(self, profile: LLMProfile) -> LLMProfile:
-        """Return a deep snapshot of a Profile owned by the root."""
+        """Return a complete, identity-preserving graph copy of a root-owned Profile."""
         ...
 
     @abstractmethod
