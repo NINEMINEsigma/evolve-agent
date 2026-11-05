@@ -1,5 +1,11 @@
 # Evolve Agent — 开发者文档
 
+## 自动化窗口矩形绑定修复（2026-11-06）
+
+WindowFind、WindowEnumChild和ScreenCapture共用`buildin_tools/automation/_win32.py`的标准`wintypes.RECT`及独立WinDLL函数包装，消除不同本地RECT类型与旧共享user32签名修改造成的冲突。两个枚举共用BOOL/HWND/LPARAM回调类型；回调异常返回Python调用栈后原样传播，不返回部分列表。必要矩形读取失败抛标准WinError，EnumWindows失败明确报错，无子窗口仍正常成功。截图入口IsWindow也迁移至独立绑定，内部GDI/DPI和截图算法保持；不保证所有游戏截图、GDI句柄或窗口关闭竞争均成功。
+
+无新增工具、System、第三方依赖、前端或持久化格式变化。用户须停机备份并保护本地进化修改，配套部署新增辅助模块和三个消费者至所有可能运行、提升或修复的版本并完整重启Python进程；已有fast仓库普通重启不自动同步origin，force_init不是无损部署方案。回滚须配套恢复这组源文件和进程，不能只删除辅助模块。无需单独前端构建；开发助手AI不操作运行时副本，仅源码/文档实施和只读审阅，未运行导入、校验、测试、构建或应用。详细契约见[内置工具开发文档](origin_agent/buildin_tools/DEV-README.md)，用户人工验收见任务2026-11-06_1的V01—V14及R1.4。
+
 ## 目标模式缺陷修复与目标页优化（2026-11-05，当前约定）
 
 目标空闲检查遇待通知Cron或其他输入时返回，等真实完成/取消/队列收尾事件再唤醒，不用call_soon持续自调度。主会话共享interrupt_for_termination，HTTP手动终结先停止捕获父轮次，再等子Agent/摘要/归档，耗时边界复核Loop身份；不把目标cancelled状态等同于工具已停止，不新增普通输入排他事务。

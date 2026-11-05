@@ -18,63 +18,10 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from buildin_tools.automation._win32 import WNDENUMPROC, get_window_rect, user32
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Win32 API 常量 / 类型
-# ---------------------------------------------------------------------------
-
-_EnumChildProc = ctypes.WINFUNCTYPE(
-    ctypes.c_bool,  # 返回值：True 继续枚举
-    ctypes.c_void_p,  # hwnd
-    ctypes.c_void_p,  # lParam
-)
-
-
-class _RECT(ctypes.Structure):
-    _fields_ = [
-        ("left", ctypes.c_long),
-        ("top", ctypes.c_long),
-        ("right", ctypes.c_long),
-        ("bottom", ctypes.c_long),
-    ]
-
-
-# ---------------------------------------------------------------------------
-# Win32 函数 argtypes（一次性）
-# ---------------------------------------------------------------------------
-
-_user32 = ctypes.windll.user32
-
-_user32.EnumChildWindows.argtypes = [
-    ctypes.c_void_p,  # hwndParent
-    _EnumChildProc,   # lpEnumFunc
-    ctypes.c_void_p,  # lParam
-]
-_user32.EnumChildWindows.restype = ctypes.c_bool
-
-_user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
-_user32.IsWindowVisible.restype = ctypes.c_bool
-
-_user32.IsWindowEnabled.argtypes = [ctypes.c_void_p]
-_user32.IsWindowEnabled.restype = ctypes.c_bool
-
-_user32.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
-_user32.GetClassNameW.restype = ctypes.c_int
-
-_user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
-_user32.GetWindowTextW.restype = ctypes.c_int
-
-_user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(_RECT)]
-_user32.GetWindowRect.restype = ctypes.c_bool
-
-_user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
-_user32.GetWindowTextLengthW.restype = ctypes.c_int
-_user32.IsWindow.argtypes = [ctypes.c_void_p]
-_user32.IsWindow.restype = ctypes.c_bool
-
 
 # ---------------------------------------------------------------------------
 # 子窗口信息采集
@@ -84,24 +31,23 @@ _user32.IsWindow.restype = ctypes.c_bool
 def _get_class_name(hwnd: int) -> str:
     """获取窗口类名。"""
     buf = ctypes.create_unicode_buffer(256)
-    _user32.GetClassNameW(hwnd, buf, 256)
+    user32.GetClassNameW(hwnd, buf, 256)
     return buf.value
 
 
 def _get_window_text(hwnd: int) -> str:
     """获取窗口文本（标题 / 控件内容）。"""
-    length = _user32.GetWindowTextLengthW(hwnd)
+    length = user32.GetWindowTextLengthW(hwnd)
     if length == 0:
         return ""
     buf = ctypes.create_unicode_buffer(length + 1)
-    _user32.GetWindowTextW(hwnd, buf, length + 1)
+    user32.GetWindowTextW(hwnd, buf, length + 1)
     return buf.value
 
 
 def _get_window_rect(hwnd: int) -> dict[str, int]:
     """获取窗口矩形坐标（屏幕坐标）。"""
-    rect = _RECT()
-    _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    rect = get_window_rect(hwnd)
     return {
         "left": rect.left,
         "top": rect.top,
@@ -116,27 +62,40 @@ def enum_child_windows(parent_hwnd: int) -> list[dict[str, Any]]:
     返回每个子窗口的 hwnd、class_name、text、visible、enabled、rect。
     """
     children: list[dict[str, Any]] = []
+    callback_error: BaseException | None = None
 
     def _enum_callback(hwnd: int, lparam: int) -> bool:
-        cls = _get_class_name(hwnd)
-        text = _get_window_text(hwnd)
-        visible = bool(_user32.IsWindowVisible(hwnd))
-        enabled = bool(_user32.IsWindowEnabled(hwnd))
-        rect = _get_window_rect(hwnd)
+        nonlocal callback_error
+        if callback_error is not None:
+            return False
+        try:
+            cls = _get_class_name(hwnd)
+            text = _get_window_text(hwnd)
+            visible = bool(user32.IsWindowVisible(hwnd))
+            enabled = bool(user32.IsWindowEnabled(hwnd))
+            rect = _get_window_rect(hwnd)
 
-        children.append({
-            "hwnd": hwnd,
-            "class_name": cls,
-            "text": text,
-            "visible": visible,
-            "enabled": enabled,
-            "rect": rect,
-            "width": rect["right"] - rect["left"],
-            "height": rect["bottom"] - rect["top"],
-        })
+            children.append({
+                "hwnd": hwnd,
+                "class_name": cls,
+                "text": text,
+                "visible": visible,
+                "enabled": enabled,
+                "rect": rect,
+                "width": rect["right"] - rect["left"],
+                "height": rect["bottom"] - rect["top"],
+            })
+        except BaseException as exc:
+            # 仅跨 C 回调边界转交异常，不交付已采集的部分结果。
+            callback_error = exc
+            return False
         return True  # 继续枚举
 
-    _user32.EnumChildWindows(parent_hwnd, _EnumChildProc(_enum_callback), 0)
+    callback = WNDENUMPROC(_enum_callback)
+    # 此 API 的返回值未使用；无子窗口不是枚举失败。
+    user32.EnumChildWindows(parent_hwnd, callback, 0)
+    if callback_error is not None:
+        raise callback_error
     return children
 
 
@@ -152,7 +111,7 @@ def _handle_window_enum_child(args: dict[str, Any]) -> dict:
     if hwnd <= 0:
         return tool_error("hwnd is required and must be a positive integer")
 
-    if not _user32.IsWindow(hwnd):
+    if not user32.IsWindow(hwnd):
         return tool_error(f"Invalid window handle: hwnd={hwnd}", hwnd=hwnd)
 
     children = enum_child_windows(hwnd)

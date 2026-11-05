@@ -18,6 +18,7 @@ import time
 from typing import * # type: ignore
 
 from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from buildin_tools.automation._win32 import get_client_rect, user32 as window_user32
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from entity.error import SandboxError
 
@@ -47,15 +48,6 @@ _SRCCOPY: int = 0x00CC0020  # BitBlt raster operation
 # ---------------------------------------------------------------------------
 # Win32 结构体
 # ---------------------------------------------------------------------------
-
-
-class _RECT(ctypes.Structure):
-    _fields_ = [
-        ("left", ctypes.c_long),
-        ("top", ctypes.c_long),
-        ("right", ctypes.c_long),
-        ("bottom", ctypes.c_long),
-    ]
 
 
 class _BITMAPINFOHEADER(ctypes.Structure):
@@ -112,8 +104,7 @@ def _capture_window(hwnd: int) -> "PILImage.Image | None":
     gdi32 = ctypes.windll.gdi32
 
     # 获取窗口客户区尺寸
-    rect = _RECT()
-    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    rect = get_client_rect(hwnd)
     width: int = rect.right - rect.left
     height: int = rect.bottom - rect.top
 
@@ -178,7 +169,7 @@ def _handle_screen_capture(args: dict[str, Any]) -> dict:
     if hwnd <= 0:
         return tool_error("hwnd is required (positive integer)")
 
-    if not ctypes.windll.user32.IsWindow(hwnd):
+    if not window_user32.IsWindow(hwnd):
         return tool_error(f"Invalid window handle: hwnd={hwnd}", hwnd=hwnd)
 
     # 截取窗口

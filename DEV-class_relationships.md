@@ -1,5 +1,13 @@
 # Agent Loop 类关系图
 
+## 自动化窗口ABI与调用级状态归属（2026-11-06）
+
+`buildin_tools/automation/window_find.py`、`window_enum_child.py`及`screen_capture.py`显式依赖同包`_win32.py`，后者只依赖标准库ctypes/wintypes。模块级独立WinDLL及函数包装只承载Windows ABI签名缓存，无Application查询或业务生命周期，不新增System、业务单例、客户端池、工具对象或Application字段，不持有窗口/DC/位图/线程/会话资源。截图内部旧GDI与DPI路径不迁移。
+
+标准`wintypes.RECT`属于ctypes ABI结构，不是项目纯数据模型，不加入entity/puretype或typeref，不持久化。两个helper各自按调用分配输出RECT；共同WNDENUMPROC只定义回调类型，每次枚举的回调包装实例、结果列表和首个BaseException均由本次调用局部持有到原生返回，不写共享工具实例、模块业务字段或持久存储。回调入口已有异常时停止采集，原生返回后优先抛原异常；矩形读取失败立即以当前线程last-error抛标准WinError。
+
+无新增跨类protected访问、正式消息类型或存储key变化。依赖与签名契约见[内置工具开发文档](origin_agent/buildin_tools/DEV-README.md)；仅源码/文档实施及只读审阅，未运行实际导入、测试、校验、构建或应用，运行验收由用户执行。
+
 ## 目标修订的调用与读取归属（2026-11-05）
 
 IMainSessionLoop新增公开async interrupt_for_termination(self) -> None，普通LoopSessionManager与MultiAgentLoop公共终结委托；Gateway在termination_scope内先等待该能力再停止子Agent，单次expected_loop属于调用局部，不放APIComponent或Application。捕获任务匹配、不能自等、真实停止结果及Loop变化拒绝由公共能力/HTTP边界分别负责，无新System/持久化字段/异常族。

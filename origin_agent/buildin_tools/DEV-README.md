@@ -1,5 +1,15 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## 窗口矩形与独立Win32绑定（2026-11-06）
+
+`automation/_win32.py` 只依赖标准库ctypes/wintypes，以独立`ctypes.WinDLL("user32", use_last_error=True)`包装固定十项API签名。窗口查找、子窗口枚举及截图矩形读取共用标准`wintypes.RECT`；两种枚举共用stdcall、BOOL/HWND/LPARAM的WNDENUMPROC。签名仅在辅助模块导入时显式设置，消费者不得改写，不使用旧`ctypes.windll.user32`的签名副作用。独立的是Python函数包装及签名缓存，不是另一份user32实现或进程隔离。
+
+`get_window_rect`和`get_client_rect`每次分配局部RECT，原生返回零时立即读取当前线程last-error并抛标准WinError，不重试、不返回零矩形或空值。WindowFind和WindowEnumChild保留原dict字段与坐标含义；回调对象、结果列表和首个BaseException均为调用局部。回调失败停止采集，原生返回后优先原样抛异常，不交付部分结果。EnumWindows清零last-error后调用，FALSE且无回调异常则抛WinError；EnumChildWindows按返回值未使用的契约处理，正常无子窗口仍成功返回空列表。
+
+ScreenCapture的客户区矩形读取及入口IsWindow使用新绑定；内部DC/GDI、PrintWindow/BitBlt回退、DPI、像素与资源释放保持既有实现，不据此宣称修复全部截图或64位GDI句柄问题。三工具名称、schema、危险等级、可用范围和同步handler保持。辅助模块没有TOOLSET，下划线文件由发现器跳过，消费者正常Python导入；不从包入口重新导出，不新增System、业务单例、持久化类型或第三方依赖。
+
+用户须停机备份并保护本地进化修改，配套部署新增模块和三个消费者到所有可能运行、提升或修复的版本，完整重启Python进程。已有fast仓库普通重启不自动同步origin，force_init不是无损部署方案。回滚须配套恢复四个文件和进程，不能只删辅助模块。无前端构建或持久化迁移；开发助手AI仅源码修改和只读审阅，未运行导入、测试、校验、构建或应用。人工验收见任务`.tasks/2026-11-06_1_automation-win32-rect-binding.md`的V01—V14及R1.4，涵盖调用/导入顺序、旧包装签名扰动、回调及失效句柄失败、并发和原协议回归。
+
 ## 会话 TODO 与目标工具（2026-11-04）
 
 `tools/session_goals.py` 以core TOOLSET提供七个主Agent专用工具：ReadTodos/UpdateTodos、StartGoal/UpdateGoal/AppendGoalLog/CloseGoal/ReadGoal。StartGoal critical，写工具write，读取safe，MAIN|MULTI_AGENT，独立子/临时Agent不可调用。所有七工具main_agent_only；多Agent非主参与者在工具定义/审批前/Registry/服务提交一致拒绝。
@@ -54,7 +64,7 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 ## 文件结构与边界
 
-五包共 61 个 Python 文件、50 个声明 `TOOLSET` 的模块。下面的数量是正式源码基线，不是运行校验结果；不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
+五包共 62 个 Python 文件、50 个声明 `TOOLSET` 的模块。本次仅按原表61个文件增加`automation/_win32.py`更新计数，不重新声称已核实全部历史数量；下面的数量不是运行校验结果，不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
 
 | 子包 | 完整文件名 | 文件数 | TOOLSET 声明模块数 |
 |---|---|---:|---:|
@@ -62,7 +72,7 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 | `multiagenttools/` | `__init__.py`、`agents_group.py`、`approval_subagent.py`、`chat_subagent.py`、`enter_multi_agent.py`、`exit_multi_agent.py`、`list_subagents.py`、`profile_builder.py`、`run_subagent.py`、`run_taskagent.py`、`stop_subagent.py`、`stop_taskagent.py` | 12 | 9 |
 | `extools/` | `__init__.py`、`archive_tools.py`、`cron_tools.py`、`diff_tools.py`、`dynamic_endpoint_tools.py`、`web_fetch.py` | 6 | 5 |
 | `browser/` | `__init__.py`、`_connection.py`、`close.py`、`connect.py`、`interact.py`、`launch.py`、`list_tabs.py`、`navigate.py`、`query.py`、`screenshot.py`、`system.py`、`tab.py`、`wait.py` | 13 | 10 |
-| `automation/` | `__init__.py`、`keyboard_press.py`、`keyboard_type.py`、`mouse_click.py`、`mouse_drag.py`、`screen_capture.py`、`template_match.py`、`window_enum_child.py`、`window_find.py`、`window_focus.py` | 10 | 9 |
+| `automation/` | `__init__.py`、`_win32.py`、`keyboard_press.py`、`keyboard_type.py`、`mouse_click.py`、`mouse_drag.py`、`screen_capture.py`、`template_match.py`、`window_enum_child.py`、`window_find.py`、`window_focus.py` | 11 | 9 |
 
 `buildin_tools/__init__.py` 是空包入口，不导入或重新导出工具、不注册工具、不导入 BrowserSystem、不访问 Application。五包的包入口与辅助模块不是额外工具来源；`agents_group.py` 是既有未实现入口，不补写功能或增加 `TOOLSET`。
 
@@ -234,7 +244,7 @@ LSP工具与文件修改后的诊断附加统一通过 `Application.current().ge
 
 ### 浏览器与桌面自动化工具
 
-`browser/` 的十个工具声明模块为 `close.py`、`connect.py`、`interact.py`、`launch.py`、`list_tabs.py`、`navigate.py`、`query.py`、`screenshot.py`、`tab.py`、`wait.py`；`system.py` 和 `_connection.py` 的服务与无状态辅助边界见前述 BrowserSystem 生命周期约定。`automation/` 的九个工具声明模块为文件清单中除 `__init__.py` 外的九个模块；`mouse_drag.py` 继续复用 `buildin_tools.automation.mouse_click` 的 `_BUTTON_MESSAGES`，不引入第二份工具或资源所有者。
+`browser/` 的十个工具声明模块为 `close.py`、`connect.py`、`interact.py`、`launch.py`、`list_tabs.py`、`navigate.py`、`query.py`、`screenshot.py`、`tab.py`、`wait.py`；`system.py` 和 `_connection.py` 的服务与无状态辅助边界见前述 BrowserSystem 生命周期约定。`automation/` 的九个工具声明模块为文件清单中除 `__init__.py` 和 `_win32.py` 外的九个模块；`mouse_drag.py` 继续复用 `buildin_tools.automation.mouse_click` 的 `_BUTTON_MESSAGES`，不引入第二份工具或资源所有者。
 
 ---
 

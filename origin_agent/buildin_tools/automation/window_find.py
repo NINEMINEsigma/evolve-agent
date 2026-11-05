@@ -17,6 +17,7 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from buildin_tools.automation._win32 import WNDENUMPROC, get_client_rect, get_window_rect, user32
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 logger = logging.getLogger(__name__)
@@ -27,28 +28,9 @@ logger = logging.getLogger(__name__)
 
 _GW_ENABLED: int = 2  # GW_ENABLED — 仅枚举可见且可用的窗口
 
-# Win32 函数类型
-_EnumWindowsProc = ctypes.WINFUNCTYPE(
-    ctypes.c_bool,  # 返回值：True 继续枚举
-    ctypes.c_void_p,  # hwnd
-    ctypes.c_void_p,  # lParam
-)
-
-
 # ---------------------------------------------------------------------------
 # 窗口查找核心
 # ---------------------------------------------------------------------------
-
-
-class _WindowInfo(ctypes.Structure):
-    """Win32 RECT 结构体，用于 GetWindowRect。"""
-
-    _fields_ = [
-        ("left", ctypes.c_long),
-        ("top", ctypes.c_long),
-        ("right", ctypes.c_long),
-        ("bottom", ctypes.c_long),
-    ]
 
 
 def find_windows_by_title(title: str) -> list[int]:
@@ -59,31 +41,46 @@ def find_windows_by_title(title: str) -> list[int]:
     """
     title_lower: str = title.lower()
     found_hwnds: list[int] = []
+    callback_error: BaseException | None = None
 
     def _enum_callback(hwnd: int, lparam: int) -> bool:
-        if not ctypes.windll.user32.IsWindowVisible(hwnd):
-            return True
+        nonlocal callback_error
+        if callback_error is not None:
+            return False
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
 
-        length: int = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
-        if length == 0:
-            return True
-        buffer = ctypes.create_unicode_buffer(length + 1)
-        ctypes.windll.user32.GetWindowTextW(hwnd, buffer, length + 1)
+            length: int = user32.GetWindowTextLengthW(hwnd)
+            if length == 0:
+                return True
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buffer, length + 1)
 
-        if title_lower in buffer.value.lower():
-            found_hwnds.append(hwnd)
+            if title_lower in buffer.value.lower():
+                found_hwnds.append(hwnd)
+        except BaseException as exc:
+            # 仅跨 C 回调边界转交异常，原生枚举返回后原样抛出。
+            callback_error = exc
+            return False
 
         return True  # 始终继续枚举，收集所有匹配窗口
 
-    ctypes.windll.user32.EnumWindows(_EnumWindowsProc(_enum_callback), 0)
+    callback = WNDENUMPROC(_enum_callback)
+    ctypes.set_last_error(0)
+    completed = user32.EnumWindows(callback, 0)
+    if callback_error is not None:
+        raise callback_error
+    if not completed:
+        error = ctypes.get_last_error()
+        raise ctypes.WinError(error)
 
     return found_hwnds
 
 
 def _get_window_rect(hwnd: int) -> dict[str, int]:
     """获取窗口矩形坐标。"""
-    rect = _WindowInfo()
-    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    rect = get_window_rect(hwnd)
     return {
         "left": rect.left,
         "top": rect.top,
@@ -94,18 +91,17 @@ def _get_window_rect(hwnd: int) -> dict[str, int]:
 
 def _get_window_title(hwnd: int) -> str:
     """获取窗口完整标题。"""
-    length: int = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+    length: int = user32.GetWindowTextLengthW(hwnd)
     if length == 0:
         return ""
     buffer = ctypes.create_unicode_buffer(length + 1)
-    ctypes.windll.user32.GetWindowTextW(hwnd, buffer, length + 1)
+    user32.GetWindowTextW(hwnd, buffer, length + 1)
     return buffer.value
 
 
 def _get_client_rect(hwnd: int) -> dict[str, int]:
     """获取窗口客户区尺寸。"""
-    rect = _WindowInfo()
-    ctypes.windll.user32.GetClientRect(hwnd, ctypes.byref(rect))
+    rect = get_client_rect(hwnd)
     return {
         "left": rect.left,
         "top": rect.top,
