@@ -694,6 +694,9 @@ class ToolRegistry(IToolRegistry):
 
     def _assert_execution_allowed(self, execution: ToolExecution) -> bool:
         tool = execution.tool
+        if tool.main_agent_only and not execution.context.loop.is_primary_agent(execution.context.character_name):
+            execution.result = {"error": "Only the main Agent can invoke this tool", "code": "goal_actor_forbidden"}
+            return False
         if not execution.context.loop.is_toolset_loaded(tool.toolset):
             execution.result = {
                 "error": f"Tool '{tool.name}' belongs to toolset '{tool.toolset}' which is not loaded. Call LoadToolset with the toolset name first.",

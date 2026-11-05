@@ -1,5 +1,11 @@
 # abstract/ — 抽象层
 
+## 主Agent专用工具元数据（2026-11-04）
+
+`BaseTool` 新增默认 `main_agent_only=False`；现有工具保持原语义，七项目标工具显式开启。`ToolRegistry._assert_execution_allowed` 在执行前通过公开 `loop.is_primary_agent(context.character_name)` 拒绝非主调用，不能只靠工具schema隐藏。`BaseAgentLoop.filter_tools_for_actor` 供多AgentWorker按真实角色过滤，ShowTool对非主参与者也隐藏管理工具。
+
+core元数据补充TODO/goal用途，工具发现与TOOLSET对象契约不变，无新注册表、依赖或System。仅源码/文档修改与只读审阅，未运行导入、校验、构建或应用。
+
 ## 委派工具集提示词（2026-11-03）
 
 `tools/toolsets_meta.py`中的`multiagent`简短目录描述明确普通子Agent与一次性safe临时Agent的用途，移除不存在的显式注册表述。加载后的usage_guide与常驻原则一致：独立且有实际收益的工作主动委派；临时Agent不适用的授权写入、多轮交流及显式保存History，可考虑普通子Agent，而不是一律要求主Agent自己完成。简单或高度耦合任务仍直接处理。

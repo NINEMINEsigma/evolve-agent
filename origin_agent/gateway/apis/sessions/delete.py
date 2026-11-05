@@ -8,7 +8,8 @@ from typing import Any
 from fastapi import APIRouter
 from entity.constant import GatewayErrorCode, WEBSOCKET_CLOSE_SESSION_DELETED
 from entity.error import LifecycleFailure, SessionFileChangesBusyError
-from entity.puretype import Loop
+from entity.puretype import Loop, GoalStatus
+from entity.constant.session_goals import GOAL_DELETION_REASON
 from gateway.http_boundary import business_http_error, require_business_http
 from interface.api_component import APIComponent
 from interface.agentspace_service import IAgentspaceService
@@ -88,6 +89,9 @@ class DeleteSessionAPI(APIComponent):
             raise business_http_error(409, GatewayErrorCode.SESSION_DELETING, "Session deletion already in progress", details={"session_id": session_id})
         logger.info("Delete session | session=%s", session_id)
         try:
+            manager.goals.authorize_session_deletion(session_id)
+            with manager.goals.termination_scope(session_id):
+                manager.goals.end_active(session_id, status=GoalStatus.cancelled, reason=GOAL_DELETION_REASON)
             store = self.get_system(IAgentspaceService).file_changes
             async with _file_changes_delete_scope(session_id, manager, store):
                 await self.get_system(IFrontendSink).close_session(
@@ -96,7 +100,7 @@ class DeleteSessionAPI(APIComponent):
                 # 子Agent停止失败直接阻止后续删除。
                 await self.get_system(ISubAgentOrchestrator).shutdown(session_id)
                 await manager.delete_session_runtime(session_id)
-                manager.remove(session_id)
+                manager.remove(session_id, strict=True)
                 from gateway.session_cleanup import cleanup_session_resources
                 await cleanup_session_resources(session_id)
         finally:

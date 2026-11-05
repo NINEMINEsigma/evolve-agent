@@ -120,6 +120,7 @@ export function useTabPreview(tab: TabDefinition | null, ctx: TabRenderContext):
       pageStale: ctx.fileChanges.pageStale,
       pageError: ctx.fileChanges.pageError,
     },
+    goals: ctx.goals.summary,
     now,
   };
 

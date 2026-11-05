@@ -1,12 +1,28 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 手动终结先停止父轮次（2026-11-05，当前约定）
+
+TerminateSessionAPI在取得真实Loop、拒绝随意聊聊及重复终结后进入termination_scope，第一个业务await为loop.interrupt_for_termination。确认捕获轮次停止后才调用私有_terminate(session_id, expected_loop)，经公开require_session_loop在子Agent停止前后核对身份，再继续原摘要/归档流程。中断失败、删除/旋转/替换拒绝不伪造成功；已取消目标不恢复。APIComponent不持有单次请求Loop或结果。
+
+七路目标查询/取消HTTP协议、状态DTO及goal ID取消语义不改；本次没有新增路由、错误族或持久化版本。前端查询与分页严格解码、局部错误及预览模拟配套修订见frontend文档。仅源码与只读差异审阅，未运行请求、导入、校验、构建或应用。
+
 ## 会话关系投影与索引边界（2026-11-05，当前约定）
 
 `chat.SessionManager`仅保存SessionInfo及parents事实；移除单值continuation、启动双向修复循环及Fixed日志。load_from_disk构造局部完整记录表后替换_sessions，旧记录不跨重载残留。旧continuation读取时忽略、不补入parents；原parent→parents内存兼容、备份恢复与目录重建保持。正常_write_index复制条目后剔除parent/continuation/continuations，实际JSON编码、写入、替换错误直接传播，内层备份copy失败仍警告继续。无重试/全局回滚，上层已有业务错误边界保持。
 
 新增 `session_projection.project_session_views(sessions: Sequence[SessionInfo]) -> list[SessionView]` 纯函数，对所有可见parents建边、去重，延续按created_at及ID升序，顶层输入顺序保持，显式复制可变字段。`get_session_views(*, include_colloquy=False)` 默认使用普通会话列表，先过滤再投影；True为所有内部会话生成视图。上层SessionManager经公开方法委托，get/get_all继续返回内部元数据。投影不缓存或落盘、不新增System/锁/后台任务。父ID缺失不补写；删除只移除目标，其他会话保留历史父ID。
 
-GET /api/sessions显式返回SessionListResponse，SessionView必含continuations，不输出旧单值。archive(sid)只归档，接口及主/多Loop调用同步去掉continuation_sid。前后端、预览及依赖该关系的宿主扩展须配套部署，不提供旧字段兼容。无History/Profile/easysave版本或路由数量变化。用户保护进化内容并备份后自行部署/构建/重启/刷新；仅源码与文档实施，未运行测试、校验、导入、构建或应用。人工验收见任务2026-11-04_2 V01—V26及R1/R2，后续启动性能不在本任务范围。
+GET /api/sessions显式返回SessionListResponse，SessionView必含continuations，不输出旧单值。archive(sid, *, strict=False)只归档，接口及主/多Loop调用同步去掉continuation_sid，目标自动延续保留strict=True。前后端、预览及依赖该关系的宿主扩展须配套部署，不提供旧字段兼容。无History/Profile/easysave版本或路由数量变化。用户保护进化内容并备份后自行部署/构建/重启/刷新；仅源码与文档实施，未运行测试、校验、导入、构建或应用。人工验收见任务2026-11-04_2 V01—V26及R1/R2，后续启动性能不在本任务范围。
+
+## 目标查询、取消及索引提交（2026-11-04）
+
+新增 `gateway/apis/session_goals/` 七个APIComponent：summary、TODO、目标列表、详情、目标TODO、日志、取消；summary优先级低于动态goal ID。全部async handler在主循环调用ISessionManager.goals，不传可变缓存到线程池；无用户创建/编辑TODO/goal接口。业务错误按goal_invalid_request/404/403/409显式映射，未知错误传播。
+
+取消按goal ID先提交目标取消，再按已捕获轮次中断，旧目标重复取消不影响后来目标；返回终态和实际interrupt，不能把取消等同原生资源全部停止。手动终结通过goal termination_scope阻止等待摘要期间新goal及自动续行，重复终结明确409。永久删除前对关联committed转移写删除授权，严格索引移除后才释放缓存。
+
+`ChatSessionManager`新增strict_startup和严格主索引读取，供prepared目标恢复；此路径不执行备份回退/目录重建/随意聊聊写入，全部恢复完成后才创建随意聊聊，启动关系修复保持移除。`_read_primary_index_strict`严格验证list、ID唯一性、status、parents和loop类型，退役continuation读取时忽略。完整局部会话表及恢复深快照构造后发布，不提前清空旧会话表；prepared恢复依据来源归档状态、目标parents与转移ID。strict create单次携loop_meta提交索引；strict archive/remove以真实写入阶段发布内存和删除目录。所有索引正式写入错误按远程更新直接传播，普通路径仍不承诺自动回滚。错误码仍位于entity/constant/http.py。
+
+`ISessionManager.goals`为唯一目标服务入口；审批模式同步改用FrontendSink.emit_approval_mode，复用既有HANDSFREE_MODE而非新WS类型。自动延续严格提交与恢复的所有权见[目标包文档](../system/session_goals/DEV-README.md)。仅源码/文档实施与静态审阅，未运行请求测试、类型检查、导入、构建或应用。
 
 ## Profile媒体策略的必需布尔字段（2026-11-03，当前约定）
 

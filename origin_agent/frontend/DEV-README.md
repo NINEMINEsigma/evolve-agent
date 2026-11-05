@@ -1,5 +1,21 @@
 # frontend/ — Web 前端
 
+## 目标页读取、审计与独立视觉（2026-11-05，当前约定）
+
+本节覆盖下文2026-11-04目标页早期实现的请求/布局细节。useSessionGoals(sessionId, active, enabled, archived, canCancel)仍由useTabSystem唯一持有，只以ws.sessionId归属；读取enabled保持非空sid，取消独立要求连接ready、未锁定/归档及服务端可写。E24确认成功的会话身份与首次/关闭后自动历史显示约定保持。
+
+summary单在途Promise、结算后2秒和隐藏暂停规则不变。页面分todos/history/detail/goalTodos/journal五个独立通道，每个有epoch/controller/在途身份、pending revision及loading/error/stale；refs与state同步发布。重复分页不发第二请求，summary不废弃页面。自动刷新合并而非反复abort；错误在公开动作内部收尾，旧成功/失败/finally均检查owner。分页保留连续前缀且offset=0，409仅一次summary核对+0页重读，二次冲突停止；不可混拼可变revision，冻结快照可保留。历史首屏headIds与继续遍历的游标独立；首屏ID变化保守从新首屏边界续读，旧缓存不能让缺口被跳过，确认末页null后同头刷新不重新制造按钮。
+
+日志读取通道仍独立于目标详情；展示改为历史目标条目内嵌该目标日志，不再在条目内提供范围切换，以免将全部会话日志误认成该目标事实。“全部会话 · 执行日志”保留单独默认收起的入口，仍包含goal_id=null的独立TODO事件；展开该入口与展开目标互斥，复用原唯一日志通道及setJournalMode动作，不新增并行日志缓存。初次读取固定summary上界，之后持有coveredThrough、固定after/through及独立before，空筛选结果也推进覆盖上界；每动作最多五页，剩余区间保留提示。切目标或切日志范围仍按既有代际使旧结果失效，不能把旧目标或另一范围的日志渲染进新条目。TODO/历史/日志均显示真实局部读取状态，摘要成功不会抹去它们的错误。
+
+页面在所有宽度下固定单列，依次展示当前目标（运行时同卡片内含关联TODO）、全量四状态概览、历史目标条目与收起的全部会话日志入口，各分区占满内容区宽度。独立“会话待办”卡片按用户要求移除：运行中只在当前目标气泡内显示该目标关联TODO，相同目标的折叠条目不再重复清单；目标关闭后关联快照回到历史条目内展示，转移来源快照仍在条目内只读展示，不当成本地运行目标。当前目标清单从原会话TODO页按in_active_goal筛选，以active_goal.todo_count显示数量；加载更多继续原未过滤分页前沿，未读完关联项时保留入口，不把非关联TODO计入已读数量。summary与TODO页revision不一致时不将旧关联事实显示为新目标清单，显示过期/加载状态并沿原通道刷新。没有运行目标时不再展示完整会话清单，独立TODO数据/全量计数/全部会话日志保持；这是展示移除，不删除持久数据。按2026-11-05用户后续要求，历史目标类似模型配置/角色档案的条目式展开：默认只展示箭头、标题、彩色状态和关联数量，点击才在同一条目内部显示目标说明、已关闭/来源快照的关联待办、总结报告及该目标日志（运行中目标的清单只在上方当前目标气泡显示），再次点击收起；同一时间仅展开一个目标或全部会话日志入口。GoalsPanel本地展开状态与hook的自动选中目标分离，首次加载、目标关闭、新目标及摘要刷新均不自动展开；GoalsTab按ws.sessionId为面板设置key，切会话后恢复默认收起，保留useTabSystem的唯一请求持有者。折叠仅影响正文挂载，不改变既有后台读取/轮询，收起不终止目标。条目按钮有aria-expanded/aria-controls及对应受控region，折叠时移除正文交互；读取失败在对应条目标题提示，详情与日志仍各自显示错误。日志中的变更前/变更后TODO及排序事实也上下排列。TodoList及TodoSnapshotList独立复用；日志可展开前后TODO、删除、取消原因、标题/目标说明和排序原始事实。GoalMarkdown统一安全Markdown，不启用rehypeRaw/HTML iframe；局部样式显式恢复有序/无序列表的2em起始缩进与紧凑嵌套间距，引用块保留内部缩进及边线。Markdown根建立独立块格式化上下文并约束宽度，首尾元素不向外带出边距，防止全局reset清空padding后列表标记悬到卡片外；不裁切正文，代码块/表格仍在自身范围滚动。报告空态区分运行中、转移快照和系统终态，并单独展示close_reason。延续来源标明只读快照，可用链接调用既有switchSession，不存在目标不跳转。取消分别呈现目标status/changed和实际interrupt结果，null/超时不等于全部后台资源停止，POST不自动重发。
+
+TodoStatusOverview为独立HTML/CSS数量图，只读summary全量计数，未知不当0、取消不当完成、不从分页推测全量；所有条形共用0到总数尺度，数字常驻，图形不依赖颜色/hover。按2026-11-05用户后续要求，目标页采用紧凑单列与语义状态配色，替代此前纯灰阶视觉约定：待办紫色、进行中/运行中青蓝色、完成/成功绿色、取消/中断黄色、失败红色。徽章文字/边框/浅底和对应数量条共用项目既有主题变量；文字标签、数量及比例保留，颜色不作为唯一状态依据。没有复制Lieflat Charts模板/token/CSS/字体，也没有新增库、CDN或网络字体。样式限.goals-panel，不改变全局主题/其他Tab。
+
+信息密度约定：内容区桌面内边距16px/20px、分区内边距12px/16px与分区间距12px；无当前目标时标题/空态同一行并可折行。数量图四个状态各为一行，标签、条形、数量和比例在同一行对齐，移除常驻图形解释，保留来源revision；不隐藏零值或将取消合并为完成。待办行、标题、报告和日志减少纵向留白，正文仍14px，长内容自然换行而非裁切。桌面普通按钮/日志折叠标题最小32px高；760px以下或任一粗指针设备保持44px点击高度及按钮最小宽度。所有宽度下内容分区及前后事实仍为单列，保留键盘焦点和减少动画。
+
+GoalsPanel的data-goals-load-state表示首次必要数据的loading/ready/error，后台刷新保留已确认页面；独立预览等待ready才宣告准备成功。新预览模型只在preview工程，正式前端不加入后端存储模型。无HTTP/WS/easysave格式变化；仅源码/文档和只读文本检查，未运行TypeScript/Lint/测试/构建/应用。用户完整部署并在既有运行时前端目录自行构建刷新，人工验收见任务V60—V76。
+
 ## 全部延续关系展示（2026-11-05，当前约定）
 
 SessionInfo响应类型以必需 `continuations: string[]` 替代旧单值continuation。useSessionStore.refreshSessions严格检查新数组，缺失/null/字符串/非字符串元素按原invalidResponse报错，保留已确认列表及原请求代际、通知归属、15秒截止；不默认空、不读取旧字段。会话簇仅以parents建无向边，列表原筛选/排序/展开保持。
@@ -7,6 +23,18 @@ SessionInfo响应类型以必需 `continuations: string[]` 替代旧单值contin
 新增utils/sessionRelations.getRelatedSessions统一按响应ID顺序解析父/延续列表，过滤不存在目标并去重，不额外生成权威图。Sidebar的会话簇与搜索平铺两种入口均展示全部延续，高亮使用数组包含判定，父子key带角色前缀。延续顺序由后端按创建时间/ID固定，不因活跃度变化；原tooltip、普通/Ctrl/中键操作和布局保持，无数量截断。删除父会话后只过滤失效导航，历史parents不清理。独立预览同步必需字段，但其内部元数据不常驻反向列表。
 
 这是一次不兼容协议切换，前后端及宿主消费者必须配套升级，不恢复单值兼容。用户自行在既有运行时前端目录构建并刷新；开发助手AI未运行类型检查、Lint、测试、构建或应用。人工验收见任务2026-11-04_2 V01—V26及R1/R2；本任务无新依赖、CSS或路由。
+
+## 目标 Tab 与只读目标数据（2026-11-04）
+
+右侧Tab注册表新增 `goals`（标题“目标”），位于chat之后activity之前，共十二项。`useTabSystem` 唯一持有 `useSessionGoals(sessionId, active, enabled, archived)`，经 `TabRenderContext.goals` 向GoalsTab和useTabPreview提供同一快照，避免第二份请求状态。目标数据只使用当前 `ws.sessionId`，URL初始身份仍由useSessionStore统一恢复，不再混合URL与聊天运行时ID回退。请求在调用时固定当前会话与代际，不闭包捕获首帧ID；切会话render立即隐藏旧数据，清理中止旧请求，旧成功/失败/finally不能污染新会话或解除新请求。归档只读，锁定遮罩沿原界面约定保留。
+
+`features/sessionGoals/` 提供严格DTO解码、15秒查询/30秒取消截止、单份请求hook和只读展示。目标摘要与详情仅复用身份、标题、状态、创建序号及起止时间字段的解码；摘要严格读取 `todo_count/completed_count/cancelled_count`，详情严格读取分组的 `todo_counts`，不要求详情携带摘要专有计数，也不以默认零掩盖缺失字段。summary由单个在途Promise合并读取，成功/失败结算后2秒再查，即使revision不变也继续轮询，隐藏页面暂停新轮询；摘要与页面各自管理失效、loading和错误，摘要完成不废弃历史请求，也不擦除页面读取错误。进入目标Tab、首次摘要到达、目标选择或revision变化时读取TODO、历史及详情；无活跃目标仍读取历史并默认展示最新目标，关闭后自动更新终态和报告，无需额外点击刷新。TODO与冻结快照分页、revision冲突至多补读一次；同一目标保留旧日志页，新增日志走after固定区间正向去重，自动最多补五页并保留未读提示。切会话/选择目标取消旧页面请求，旧finally不解除新所有权。
+
+目标Tab不提供编辑/启动入口，只读展示TODO、当前/历史目标、日志和Markdown报告，另有确认后的取消按钮。取消按固定session/goal ID提交，去重在途、超时不自动重发，仅核对一次summary；目标取消与真实轮次停止结果分别展示。报告使用ReactMarkdown、GFM和breaks，不启用rehypeRaw/iframe执行HTML。
+
+右侧预览选择器只消费已加载summary，不发请求；引导分组覆盖十二Tab且保持旧完成标记。独立预览复用正式组件，内存提供七路查询/取消协议及目标种子，不调用模型/真实服务或模拟无限续行。主会话活动来源增加goal_continue。
+
+无新npm依赖或全局浏览器目标执行状态，服务端负责持续执行。仅源码/文档修改与只读审阅，未运行TypeScript检查、Lint、测试、构建或应用；用户须在运行时前端目录自行构建并刷新。
 
 ## 模型配置的 Read 媒体策略（2026-11-03，当前约定）
 
@@ -75,7 +103,7 @@ frontend/
 │   ├── utils.ts             ← 工具函数
 │   ├── declarations.d.ts    ← 全局类型声明
 │   ├── features/chat/          ← 主聊天运行时：骨架、内容页、Virtuoso、Zustand、滚动与遥测
-│   ├── features/tabs/          ← Tab 导航体系：注册表、状态机、右侧 Tab 栏、主界面区域与十一个 tab 内容层；含会话 Tab 能力探测 API/hook
+│   ├── features/tabs/          ← Tab 导航体系：注册表、状态机、右侧 Tab 栏、主界面区域与十二个 tab 内容层；含会话 Tab 能力探测 API/hook
 │   ├── features/onboarding/    ← 初始引导：中文文案、步骤、有限目标准备、模态阻挡与运行生命周期
 │   ├── features/sessionMedia/ ← 中文相册、文案资源、共享预览与媒体详情窗
 │   ├── features/characterAvatars/ ← 角色头像映射：zustand store、同步 hook 与子会话头像组件

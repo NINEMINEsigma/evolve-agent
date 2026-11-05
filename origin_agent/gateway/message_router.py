@@ -580,17 +580,8 @@ class MessageRouter:
             mode = ApprovalMode.MANUAL
         actual = set_approval_mode(self.sid, mode)
         logger.info("Approval mode toggle | session=%s requested=%s actual=%s", self.sid, mode_str, actual.value)
-        await self.ws.send_text(
-            json.dumps(
-                Message(
-                    type=MessageType.HANDSFREE_MODE,
-                    session_id=self.sid,
-                    handsfree_mode=actual == ApprovalMode.HANDSFREE,
-                    approval_mode=actual.value,
-                ).model_dump(exclude_none=True),
-                ensure_ascii=False,
-            )
-        )
+        from system.application import Application
+        await Application.current().get_system(IFrontendSink).emit_approval_mode(self.sid, actual)
 
     async def handle_ping(self) -> None:
         """处理心跳。"""

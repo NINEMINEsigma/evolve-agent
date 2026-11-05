@@ -26,10 +26,12 @@ from interface.shell_manager import IShellManager
 from interface.tool_registry import IToolRegistry
 from entity.puretype import (
     Loop, LoopMeta, Role, SessionInfo, SessionView, ClientInfo, ShutdownInputReport,
-    QueuedMessage, SubAgentFeedbackDelivery, LLMProfile,
+    QueuedMessage, SubAgentFeedbackDelivery, LLMProfile, ApprovalMode, GoalStatus, GoalTransferState,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import close_resources
+from system.session_goals.service import SessionGoalService
+from system.session_goals.store import SessionGoalStore
 from gateway.chat import SessionManager as ChatSessionManager
 from entity.constant import SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS, SYSTEM_CHARACTER_NAME
 
@@ -62,6 +64,7 @@ class SessionManager(ISessionManager):
             IShellManager, IModalityCapabilitySystem,
         ))
         self._chat_sm: ChatSessionManager
+        self._goals: SessionGoalService | None = None
         self._loops: dict[str, IMainSessionLoop] = {}
         self._store_path: str | None = None
         self._client_infos: dict[str, ClientInfo] = {}
@@ -77,8 +80,31 @@ class SessionManager(ISessionManager):
         from system.application import Application
         self._app = Application.current()
         self._store_path = str(self.runtime.context.workspace / SESSIONS_DIR_NAME)
-        self._chat_sm = ChatSessionManager(self._store_path)
-        self.ensure_colloquy_session()
+        store = SessionGoalStore(Path(self._store_path))
+        transfers = store.list_transfers()
+        strict_startup = any(item.state is GoalTransferState.prepared for item in transfers)
+        self._chat_sm = ChatSessionManager(self._store_path, strict_startup=strict_startup)
+        if not strict_startup:
+            self.ensure_colloquy_session()
+        self._goals = SessionGoalService(
+            self, self.runtime, self.get_system(ICronRouter), self.get_system(IApprovalSystem), store,
+        )
+        from entity.constant import COLLOQUY_SESSION_ID
+        session_ids = [info.id for info in self._chat_sm.get_all()]
+        if self._chat_sm.exists(COLLOQUY_SESSION_ID):
+            session_ids.append(COLLOQUY_SESSION_ID)
+        self._goals.initialize(session_ids, recovery_index=self._chat_sm.get_goal_recovery_index())
+        if strict_startup:
+            self.ensure_colloquy_session()
+
+    @property
+    def goals(self) -> SessionGoalService:
+        if self._goals is None:
+            raise LifecycleFailure("Session goal service is not initialized")
+        return self._goals
+
+    def close_active_goals_for_shutdown(self) -> None:
+        self.goals.close_for_shutdown()
 
     async def virtual_prepare_shutdown(self) -> None:
         await self.stop_rounds()
@@ -137,18 +163,35 @@ class SessionManager(ISessionManager):
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         role: Role = Role.USER,
-        loop_meta: LoopMeta | None = None
+        loop_meta: LoopMeta | None = None,
+        *, strict: bool = False,
         ) -> str:
         session_id = self._chat_sm.create_with_context(
             context, parent_sid=parent_sid, parents=parents,
-            role=role, loop_meta=loop_meta,
+            role=role, loop_meta=loop_meta, strict=strict,
         )
-        self._app.get_system(IApprovalSystem).mode_store.initialize_session(session_id)
+        self._initialize_session_approval(session_id, strict=strict)
         return session_id
 
-    def archive(self, session_id: str) -> None:
+    def _initialize_session_approval(self, session_id: str, *, strict: bool) -> None:
+        modes = self._app.get_system(IApprovalSystem).mode_store
+        if not strict:
+            modes.initialize_session(session_id)
+            return
+        try:
+            modes.set_mode_strict(session_id, ApprovalMode.MANUAL)
+        except BaseException as primary:
+            try:
+                self.remove(session_id, strict=True)
+            except BaseException as cleanup:
+                raise BaseExceptionGroup("Session approval initialization and cleanup failed", [primary, cleanup]) from None
+            raise
+
+    def archive(self, session_id: str, *, strict: bool = False) -> None:
+        if not strict:
+            self.goals.end_active(session_id, status=GoalStatus.cancelled, reason="Session archived.")
         logger.info("Archive session | session=%s", session_id)
-        self._chat_sm.archive(session_id)
+        self._chat_sm.archive(session_id, strict=strict)
 
     def set_session_tags(
         self,
@@ -182,22 +225,28 @@ class SessionManager(ISessionManager):
         self,
         parent_sid: str | None = None,
         parents: list[str] | None = None,
-        session_id: str | None = None
+        session_id: str | None = None,
+        *, strict: bool = False,
         ) -> str:
         """创建新 session，并将审批模式显式初始化为手动模式。"""
         new_session_id = self._chat_sm.create(
             parent_sid=parent_sid,
             parents=parents,
             session_id=session_id,
+            strict=strict,
         )
-        self._app.get_system(IApprovalSystem).mode_store.initialize_session(new_session_id)
+        self._initialize_session_approval(new_session_id, strict=strict)
         return new_session_id
 
-    def remove(self, session_id: str) -> None:
-        """从内存和磁盘移除 session（含目录）及审批模式缓存。"""
-        self._chat_sm.remove(session_id)
-        if not self._chat_sm.exists(session_id):
-            self._app.get_system(IApprovalSystem).mode_store.forget_session(session_id)
+    def remove(self, session_id: str, *, strict: bool = False) -> None:
+        """Release caches only when the index actually removed the session."""
+        try:
+            self._chat_sm.remove(session_id, strict=strict)
+        finally:
+            if not self._chat_sm.exists(session_id):
+                self._app.get_system(IApprovalSystem).mode_store.forget_session(session_id)
+                if self._goals is not None:
+                    self._goals.forget_session(session_id)
 
     def remove_from_index(self, session_id: str) -> None:
         """仅从索引移除 session，不删除磁盘目录。"""
@@ -237,6 +286,8 @@ class SessionManager(ISessionManager):
         return dict(self._loops)
 
     def freeze_inputs(self) -> None:
+        if self._goals is not None:
+            self._goals.freeze()
         self._inputs_frozen = True
         for managed_loop in self._owned_loops():
             managed_loop.loop.freeze_inputs()
@@ -411,6 +462,7 @@ class SessionManager(ISessionManager):
 
         # 注册到 CronRouter，使 cron 结果能投递到该 loop 的 inbox
         self._app.get_system(ICronRouter).register(session_id, loop.loop)
+        self.goals.bind_loop(session_id, loop)
 
         return loop
 
@@ -511,6 +563,7 @@ class SessionManager(ISessionManager):
             loop.set_session_manager(self)
             self._loops[session_id] = loop
             self._app.get_system(ICronRouter).register(session_id, loop)
+            self.goals.bind_loop(session_id, loop)
             return loop
 
         # 读取 history.es
@@ -535,6 +588,7 @@ class SessionManager(ISessionManager):
         multi_loop.set_session_manager(self)
         self._loops[session_id] = multi_loop
         self._app.get_system(ICronRouter).register(session_id, multi_loop)
+        self.goals.bind_loop(session_id, multi_loop)
         return multi_loop
 
     def _create_colloquy_loop(
@@ -556,6 +610,7 @@ class SessionManager(ISessionManager):
         self._loops[session_id] = loop
 
         self._app.get_system(ICronRouter).register(session_id, loop.loop)
+        self.goals.bind_loop(session_id, loop)
 
         return loop
 
@@ -667,6 +722,7 @@ class SessionManager(ISessionManager):
         self._loops[session_id] = new_loop
 
         self._app.get_system(ICronRouter).register(session_id, new_loop.loop)
+        self.goals.bind_loop(session_id, new_loop)
 
         # 更新索引中的 LoopMeta
         from entry.multi_agent_loop import MultiAgentLoop
@@ -727,6 +783,12 @@ class SessionManager(ISessionManager):
             loop.loop.set_session_id(new_sid)
             self._loops[new_sid] = loop
             self._app.get_system(ICronRouter).register(new_sid, loop.loop)
+            if loop.loop.message_queue is not None:
+                loop.loop.message_queue.last_known_sid = new_sid
+            if self.goals.summary(old_sid).continuation_session_id == new_sid:
+                self.goals.complete_continuation_handoff(old_sid, new_sid, loop)
+            else:
+                self.goals.bind_loop(new_sid, loop)
             ci = self._client_infos.pop(old_sid, None)
             if ci is not None:
                 self._client_infos[new_sid] = ci

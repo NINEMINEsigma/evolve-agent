@@ -18,7 +18,9 @@ import re
 import uuid
 from typing import Any, TYPE_CHECKING
 
-from pydantic import BaseModel, Field
+from entity.puretype import AgentResponse, WorkerResult
+from interface.session_manager import ISessionManager
+from system.session_goals.prompt import build_goal_state_block
 
 from entity.puretype import (
     Role,
@@ -57,37 +59,6 @@ if TYPE_CHECKING:
     from entity.puretype import LLMResponse
 
 logger = logging.getLogger(__name__)
-
-
-class AgentResponse(BaseModel):
-    """多 Agent 模式下单个 Agent 的解析后响应结构。"""
-
-    content: str = Field("", description="Agent 的自然语言回复文本（已剥离路由标签）")
-    visible_characters: list[str] = Field(default_factory=list, description="能看到此消息的角色名列表")
-    response_characters: list[str] = Field(default_factory=list, description="需要回复的角色名列表")
-    reasoning: str | None = Field(default=None, description="LLM 推理内容（仅在支持 thinking 的 provider 下存在）")
-
-
-class WorkerResult(BaseModel):
-    """Worker 执行结果，包含解析后的 DSL 路由元数据。"""
-
-    character_name: str = Field(..., description="当前 Agent 的角色名")
-    parsed_json: AgentResponse = Field(..., description="解析后的 Agent 响应")
-    raw_json: str = Field("", description="原始 LLM 文本")
-    stream_buffer: list[str] = Field(default_factory=list, description="流式 token 缓冲")
-    stream_id: str = Field("", description="Worker 的流式标识，用于前端关联元数据")
-    total_token_usage: int = Field(0, description="该 worker 本次执行累计消耗的 total_tokens")
-    last_prompt_tokens: int = Field(0, description="该 worker 最后一次 LLM 调用的 prompt_tokens")
-    reasoning: str | None = Field(default=None, description="LLM 推理内容（仅在支持 thinking 的 provider 下存在）")
-    context_over_limit: bool = Field(default=False, description="当前 Agent 上下文是否超限")
-    collected_metrics: list[tuple[str, int, MessageMetrics]] = Field(
-        default_factory=list,
-        description="tool_calls 轮次中已配对 (session_id, msg_index, metrics) 的列表",
-    )
-    last_metrics: MessageMetrics | None = Field(
-        default=None,
-        description="最终纯文本回复的 metrics（无 index，由 _cascade 配对）",
-    )
 
 
 class MultiAgentWorker:
@@ -279,13 +250,20 @@ class MultiAgentWorker:
         first_request_pending = require_tool_call
         while True:
             max_tool_turns = self._loop.loop.max_tool_turns
-            if self._turn_counter.value >= max_tool_turns:
+            if self._loop.loop.is_tool_turn_limit_reached(self._turn_counter.value):
                 break
             self._loop.loop.app.get_system(IRuntimeSystem).require_running()
             await self._loop.loop.prepare_mod_context()
             from system.mods import load_mod_catalog_block
             mod_catalog = load_mod_catalog_block()
             prompts = [*self._system_prompts, *([mod_catalog] if mod_catalog else [])]
+            from entity.constant.session_goals import GOAL_STATE_TEMPLATE
+            from util.templates import read_template
+            snapshot = self._loop.loop.app.get_system(ISessionManager).goals.prompt_snapshot(
+                self._loop.loop.session_id, self.character_name,
+            )
+            goal_block = build_goal_state_block(snapshot)
+            prompts.append(read_template(GOAL_STATE_TEMPLATE).replace("{{state}}", goal_block) if snapshot.can_manage else goal_block)
             full_messages = [
                 CharacterSystemMessage(role=Role.SYSTEM, character_name=self.character_name, content=prompt)
                 for prompt in prompts
@@ -629,6 +607,7 @@ class MultiAgentWorker:
                         self._loop.loop.session_id, self.character_name, turn,
                     )
                     return WorkerResult(
+                        stop_cascade=True,
                         character_name=self.character_name,
                         parsed_json=AgentResponse(content=""),
                         raw_json="",
@@ -707,6 +686,9 @@ class MultiAgentWorker:
         collected_metrics: list[tuple[str, int, MessageMetrics]] | None = None
         ) -> WorkerResult:
         """构造错误占位结果，同时推送错误文本到前端。"""
+        had_goal = self._loop.loop.app.get_system(ISessionManager).goals.is_running(self._loop.loop.session_id)
+        if had_goal and not self._loop.loop.is_interrupted():
+            self._loop.loop.fail_active_goal(error)
         text = f"[{self.character_name} 响应失败: {error}]"
         stream_id = stream_id or f"multi_{self.character_name}_{uuid.uuid4().hex[:8]}_error"
         self._loop.loop.set_main_session_activity_phase(
@@ -716,7 +698,10 @@ class MultiAgentWorker:
             character_name=self.character_name,
         )
         await self._emit_text(text, stream_id=stream_id, started_at=started_at)
+        if had_goal:
+            self._loop.loop.append_system_status(text, session_id=self._loop.loop.session_id)
         return WorkerResult(
+            stop_cascade=had_goal,
             character_name=self.character_name,
             parsed_json=AgentResponse(
                 content=text,

@@ -82,6 +82,23 @@ class LifecycleFailure(RuntimeError):
     """生命周期约定被破坏或资源未在期限内结束。"""
 
 
+class SessionGoalsRequestError(ValueError):
+    """An explicit goal operation rejection, not a storage failure."""
+
+    def __init__(self, message: str, *, code: str, current_revision: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.current_revision = current_revision
+
+
+class SessionGoalsStorageError(RuntimeError):
+    """Existing goal data cannot be read or does not satisfy its format."""
+
+
+class SessionGoalsPersistenceFailure(LifecycleFailure):
+    """A required goal state or continuation record could not be saved."""
+
+
 class ApplicationStoppingError(RuntimeError):
     """应用已停止接收新的业务工作。"""
 

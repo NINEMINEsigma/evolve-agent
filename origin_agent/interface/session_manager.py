@@ -20,10 +20,22 @@ from .runtime_system import IDPRuntimeSystem
 if TYPE_CHECKING:
     from entry.base_agent_loop import IMainSessionLoop
     from gateway.chat import SessionManager as ChatSessionManager
+    from system.session_goals.service import SessionGoalService
 
 
 class ISessionManager(IDPRuntimeSystem, ABC):
     """Declare session index, Loop ownership and shutdown coordination."""
+
+    @property
+    @abstractmethod
+    def goals(self) -> SessionGoalService:
+        """Return the unique session-owned goal service."""
+        ...
+
+    @abstractmethod
+    def close_active_goals_for_shutdown(self) -> None:
+        """Persist interruption of all goals after input admission closes."""
+        ...
 
     @property
     @abstractmethod
@@ -73,13 +85,14 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         role: Role = Role.USER,
-        loop_meta: LoopMeta | None = None
+        loop_meta: LoopMeta | None = None,
+        *, strict: bool = False,
         ) -> str:
         """Create a session with inherited context and initialized approval mode."""
         ...
 
     @abstractmethod
-    def archive(self, session_id: str) -> None:
+    def archive(self, session_id: str, *, strict: bool = False) -> None:
         """Archive one session without maintaining reverse relationship state."""
         ...
 
@@ -121,13 +134,14 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         self,
         parent_sid: str | None = None,
         parents: list[str] | None = None,
-        session_id: str | None = None
+        session_id: str | None = None,
+        *, strict: bool = False,
         ) -> str:
         """Create and index a new session."""
         ...
 
     @abstractmethod
-    def remove(self, session_id: str) -> None:
+    def remove(self, session_id: str, *, strict: bool = False) -> None:
         """Remove a session and its persistent runtime data."""
         ...
 

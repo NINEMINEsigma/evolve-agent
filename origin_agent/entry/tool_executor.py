@@ -34,7 +34,9 @@ from entity.messages import ToolResultMessage
 from entry.base_agent_loop import BaseAgentLoop, ToolContext, IMainSessionLoop
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
 from abstract.tools.tool import ToolExecution
-from entity.error import ApplicationStoppingError, LifecycleFailure, ToolInterrupted
+from entity.error import ApplicationStoppingError, LifecycleFailure, ToolInterrupted, SessionGoalsRequestError
+from interface.session_manager import ISessionManager
+
 from system.lifecycle import (
     contains_lifecycle_failure,
     requires_lifecycle_propagation,
@@ -242,6 +244,17 @@ class ToolExecutor:
             return PreparedToolResult(message=_interrupted_result(tc, char_name, "pending"))
 
         args["_session_id"] = session_id
+        goal_guard = None
+        initial_tool = tool_registry.get_tool(tc.name)
+        if initial_tool is not None and initial_tool.main_agent_only:
+            if not self._loop.loop.is_primary_agent(char_name):
+                complete_activity(ActivityEventStatus.failed)
+                return prepare_early({"error": "Only the main Agent can invoke this tool", "code": "goal_actor_forbidden"})
+            try:
+                goal_guard = self._loop.loop.app.get_system(ISessionManager).goals.capture_guard(self._loop, round_id)
+            except SessionGoalsRequestError as error:
+                complete_activity(ActivityEventStatus.failed)
+                return prepare_early({"error": str(error), "code": error.code})
 
         # 厌恶检查：不中断 LLM 生成，但拦截所有工具调用
         if self._loop.loop.is_disgusted():
@@ -434,6 +447,7 @@ class ToolExecutor:
                             stream_id=stream_id,
                             character_name=char_name,
                             llm_profile=llm_profile,
+                            goal_guard=goal_guard,
                         )
                         try:
                             if declared_tool is not None:
@@ -508,6 +522,11 @@ class ToolExecutor:
             character_name=char_name,
             field_injector=self._loop.get_result_field_injector(),
             execution=execution,
+        )
+
+        result_msg.stop_current_round = bool(
+            outcome.infrastructure_failure
+            and self._loop.loop.app.get_system(ISessionManager).goals.is_running(session_id)
         )
 
         # 工具成功执行后，检查是否需要重置循环计数器

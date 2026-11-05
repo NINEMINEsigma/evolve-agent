@@ -46,7 +46,8 @@ from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
 from system.prompt import build_dynamic_sandbox_spaces_block
 from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
-from entry.multi_agent_worker import WorkerResult, MultiAgentWorker
+from entry.multi_agent_worker import MultiAgentWorker
+from entity.puretype import WorkerResult
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
 from entry.stream_history_link import emit_stream_history_link
 from entry.agent_support.multimodal import content_to_text, summarize_message_for_log, blocks_from_dicts
@@ -303,6 +304,13 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         return self._session_rotated_notify.pop(old_sid)
 
     @property
+    def primary_agent_name(self) -> str:
+        return self._main_agent_name
+
+    def is_primary_agent(self, character_name: str) -> bool:
+        return character_name == self._main_agent_name
+
+    @property
     def current_character_agent(self) -> str:
         """返回当前 loop 的代表角色名。多 Agent 模式下返回首个 Agent。"""
         return self._agent_names[0] if self._agent_names else USER_CHARACTER_NAME
@@ -374,6 +382,12 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         return ToolAvailability.MULTI_AGENT
 
     async def terminate_session(self) -> SessionTerminationResult:
+        from interface.session_manager import ISessionManager
+        with self.app.get_system(ISessionManager).goals.termination_scope(self.session_id):
+            await self.interrupt_for_termination()
+            return await self._terminate_session_impl()
+
+    async def _terminate_session_impl(self) -> SessionTerminationResult:
         """终结多Agent会话；元数据失败只作为警告。"""
         logger.info("Terminating multi-agent session | session=%s", self.session_id)
         self.interrupt()
@@ -579,9 +593,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     self._disgust_event.clear()
                     self._history.remove_unpaired_tool_calls()
                     self.save_history(self.session_id)
+                    goal_input_valid = self.prepare_goal_inputs(items)
                     await self._commit_input_deliveries(items)
                     should_run = (
-                        not rotated
+                        goal_input_valid and not rotated
                         and not interrupted
                         and self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING
                     )
@@ -604,6 +619,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                                 selected_name,
                                 exc,
                             )
+                            self.fail_active_goal(f"LLM Profile selection failed: {exc}")
                             await self._sink.emit_system_message(
                                 sid, f"LLM Profile 切换失败：{exc}",
                             )
@@ -829,6 +845,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 )
                 raise
 
+            if result.stop_cascade:
+                return
+
             # ── 超限检查：任一 Agent 超限则立即中断级联 ──
             if result.context_over_limit:
                 logger.warning(
@@ -1006,7 +1025,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 self.session_id, character_name, len(system_prompts),
             )
 
-        effective_tools = self._get_effective_tool_definitions()
+        effective_tools = self.filter_tools_for_actor(self._get_effective_tool_definitions(), character_name)
         if character_name != self._main_agent_name:
             effective_tools = [
                 definition

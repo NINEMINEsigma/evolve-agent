@@ -1,5 +1,11 @@
 # util/ — 前置辅助模块
 
+## 类型保留模型的原子发布（2026-11-04，基础实施）
+
+新增`easysave_io.save_model_atomic(key: str, path: Path, data: BaseModel) -> None`，供目标存储后续提交复用。目标原字节复制到唯一同目录临时文件，保留其他key；仅目标缺失时初始化空JSON容器。直接把BaseModel传给easysave，嵌套保存和清理全部返回后再用已有replace_atomic发布，成功后不执行多余清理或日志。失败仅删除本次外层临时文件，主失败和清理失败以异常组同时保留；不扫描未知备份、不自动业务重试。
+
+新模块依赖easysave、pydantic、entity.constant、entity.typeref及util.atomic_io，不依赖System/Loop/Application。typeref经消息类型的既有util.templates路径不反向导入本模块；util包入口仍不聚合。现有Profile保存未迁移，不宣称跨文件事务、跨进程协调或外层目录fsync保证。未运行实际导入、测试、校验、构建或应用。
+
 ## 兼容原子替换的只读接口（2026-11-03，当前约定）
 
 `atomic_io.read_bytes_shared_delete(path: _PathT) -> bytes`提供物理路径字节读取。非Windows沿`Path.read_bytes`；Windows在既有kernel32条件绑定中增加CreateFileW/CloseHandle，完整声明ABI，以GENERIC_READ、FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE、OPEN_EXISTING和FILE_ATTRIBUTE_NORMAL打开。不创建、截断、写入或请求删除权限，不回退普通open、不重试、不绕过其他独占句柄；路径正规化与既有原子替换一致，不提供新长路径保证。

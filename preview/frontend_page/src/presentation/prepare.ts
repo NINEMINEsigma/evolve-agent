@@ -102,6 +102,15 @@ export async function preparePreviewScene(options: PreviewOptions, signal: Abort
       if (button.getAttribute("aria-current") !== "page") button.click();
       await waitFor(() => button.getAttribute("aria-current") === "page"
         && visible(document.querySelector(`[data-tab-panel="${options.tab}"]`)), local);
+      if (options.tab === "goals") {
+        await waitFor(() => {
+          const panel = document.querySelector('[data-tab-panel="goals"] [data-goals-load-state]');
+          if (panel?.getAttribute("data-goals-load-state") === "error") {
+            throw new Error(panel.querySelector(".goals-error")?.textContent ?? "Preview goal data failed to load");
+          }
+          return visible(panel) && panel.getAttribute("data-goals-load-state") === "ready";
+        }, local);
+      }
       root = document.querySelector(".app-layout")!;
     }
     await cancellable(document.fonts.ready, local);

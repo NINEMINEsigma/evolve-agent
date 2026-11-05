@@ -2,6 +2,7 @@ from enum import Enum
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Any, Literal
 
+from entity.constant.session_goals import SESSION_GOAL_ID_PATTERN
 from ._base import MessageContent, TypedMessageContent
 from .llm import MessageMetrics
 from .session_visual import SessionVisualResources
@@ -75,6 +76,7 @@ class MainSessionActivitySource(str, Enum):
     dynamic_endpoint = "dynamic_endpoint"
     subagent_feedback = "subagent_feedback"
     cron = "cron"
+    goal_continue = "goal_continue"
     regenerate = "regenerate"
     resume = "resume"
     other = "other"
@@ -406,6 +408,15 @@ class TokenUsageRecord(BaseModel):
 # Queued Message — 会话消息队列元素（SP-4）
 # ---------------------------------------------------------------------------
 
+class GoalExecutionTicket(BaseModel):
+    """Non-persistent identity for one automatically accepted goal input."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    goal_id: str = Field(strict=True, pattern=f"^{SESSION_GOAL_ID_PATTERN}$")
+    generation: int = Field(strict=True, ge=0)
+
+
 class QueuedMessage(BaseModel):
     """会话消息队列元素。content 保留原始 MessageContent，严禁扁平化。"""
     content: MessageContent
@@ -419,6 +430,8 @@ class QueuedMessage(BaseModel):
     llm_profile_name: str | None = None
     # 单次输入的生成要求，不投影到消息或工具结果正文。
     require_tool_call: StrictBool = False
+    # 仅进程内自动续行输入持有，不进入History存储模型。
+    goal_ticket: GoalExecutionTicket | None = None
     # SP-5 bugfix：回显移到消费侧，client_message_id 随消息携带供 _append_queued_messages 回显
     client_message_id: str | None = None
 

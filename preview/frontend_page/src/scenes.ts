@@ -1,5 +1,5 @@
 import { COLLOQUY_SID } from "@origin/constants/session";
-import { PREVIEW, TAB_IDS } from "./constants";
+import { GOAL_PREVIEW_SESSION_IDS, PREVIEW, TAB_IDS } from "./constants";
 import content from "./content/zh-CN.json";
 import type { PreviewOptions, PreviewScene } from "./types";
 
@@ -28,7 +28,7 @@ export function parsePreviewOptions(location: Pick<Location, "pathname" | "searc
   const seedSessionIds: readonly string[] = [
     PREVIEW.mainSession, PREVIEW.emptySession, PREVIEW.multiSession,
     PREVIEW.archivedSession, PREVIEW.approvalSession, PREVIEW.questionSession,
-    COLLOQUY_SID,
+    COLLOQUY_SID, ...Object.values(GOAL_PREVIEW_SESSION_IDS),
   ];
   if (!seedSessionIds.includes(sessionId)) throw new Error(content.errors.session);
 

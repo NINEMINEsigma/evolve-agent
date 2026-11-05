@@ -121,6 +121,7 @@ async def execute_with_approval(
     if approval.action == "deny":
         return ApprovalOutcome(
             denied=True,
+            infrastructure_failure=approval.infrastructure_failure,
             deny_result=build_denied_tool_result(approval),
             approved_args=args,
         )

@@ -4,6 +4,7 @@
  * selector performs requests, refreshes or mutations.
  */
 import type { CronTask, SubagentSession } from "../../types";
+import { goalLabels } from "../sessionGoals/labels";
 import { TAB_PREVIEW, TAB_PREVIEW_LABELS as L } from "../../constants/tabPreview";
 import type {
   TabPreviewInput, TabPreviewModel, TabPreviewNextEvent, TabPreviewRow, TabPreviewSection,
@@ -273,6 +274,21 @@ export function selectVariablesPreview(input: TabPreviewInput): TabPreviewModel 
   else if (variables.error !== null) notice = L.cachedSnapshot;
   else if (entries.length === 0) notice = L.variablesEmpty;
   return { sections: [section("variables", rows, null, notice)], nextEvent: null, footnote: L.openTabHint };
+}
+
+export function selectGoalsPreview(input: TabPreviewInput): TabPreviewModel {
+  const summary = input.goals;
+  if (summary === null) return { sections: [], nextEvent: null, footnote: L.previewUnavailable };
+  const counts = summary.todo_counts;
+  return { nextEvent: null, footnote: L.openTabHint, sections: [{
+    key: "goals", title: goalLabels.title, notice: summary.readonly ? goalLabels.readOnly : summary.waiting_for_cron ? goalLabels.waitingCron : null,
+    rows: [
+      { key: "active", label: goalLabels.previewTitle, value: summary.active_goal?.title ?? goalLabels.previewNone, tone: "normal" },
+      { key: "todos", label: goalLabels.previewTodos,
+        value: `${counts.completed + counts.cancelled}/${counts.pending + counts.in_progress + counts.completed + counts.cancelled}`, tone: "normal" },
+      { key: "journal", label: goalLabels.previewJournal, value: summary.latest_journal_at ?? goalLabels.none, tone: "muted" },
+    ],
+  }] };
 }
 
 export function selectFileChangesPreview(input: TabPreviewInput): TabPreviewModel {

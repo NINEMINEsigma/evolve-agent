@@ -151,6 +151,14 @@ class LoopSessionManager:
     # ------------------------------------------------------------------
 
     async def terminate_session(self) -> SessionTerminationResult:
+        manager = self._loop.session_manager
+        if manager is None:
+            return await self._terminate_session_impl()
+        with manager.goals.termination_scope(self._loop.session_id):
+            await self._loop.interrupt_for_termination()
+            return await self._terminate_session_impl()
+
+    async def _terminate_session_impl(self) -> SessionTerminationResult:
         """终结当前会话；元数据失败只作为警告，不阻止归档。"""
         session_id = self._loop.session_id
         sm = self._loop.session_manager
@@ -478,15 +486,24 @@ async def terminate_and_rotate_session(
             f"{exc}. Repair or move the affected files, finish pending writes, and retry."
         ) from exc
 
+    from entity.puretype import GoalContinuationTransfer
+    from entity.constant.session_goals import GOAL_DELETION_REASON
     new_sid: str | None = None
+    transfer: GoalContinuationTransfer | None = None
+    goals = session_manager.goals
+    track_goal_state = goals.summary(old_sid).revision > 0
     try:
         new_sid = session_manager.create_with_context(
             context,
             parent_sid=old_sid,
             role=Role.USER,
             loop_meta=loop_meta,
+            strict=track_goal_state,
         )
-        approval_mode_store.inherit_session(old_sid, new_sid)
+        if track_goal_state:
+            approval_mode_store.set_mode_strict(new_sid, approval_mode_store.get_mode(old_sid))
+        else:
+            approval_mode_store.inherit_session(old_sid, new_sid)
         with variable_service.install_inheritance(inheritance, new_sid):
             session_store.copy_active_profile_name(old_sid, new_sid)
             session_store.copy_loaded_toolsets(old_sid, new_sid)
@@ -505,10 +522,27 @@ async def terminate_and_rotate_session(
                 if not session_manager.exists(sid) or session_manager.is_session_deleting(sid):
                     raise SessionVariableConflictError("Session changed during initialization",
                                                        logical_path=variable_service.source_path(sid))
+        if track_goal_state:
+            transfer = goals.prepare_continuation(old_sid, new_sid)
+            goals.commit_continuation(transfer)
+            session_manager.archive(old_sid, strict=True)
+            transfer.index_committed = True
+            goals.publish_committed_continuation(transfer)
     except BaseException as failure:
+        if transfer is not None:
+            if transfer.index_committed:
+                try:
+                    goals.fail_continuation_handoff(old_sid, transfer.target_id, reason="Continuation failed after index commit.")
+                except BaseException as closure:
+                    raise BaseExceptionGroup("Continuation and goal closure failed", [failure, closure]) from None
+                raise
+            try:
+                goals.rollback_continuation(transfer)
+            except BaseException as rollback:
+                raise BaseExceptionGroup("Continuation and rollback failed", [failure, rollback]) from None
         if new_sid is not None:
             try:
-                session_manager.remove(new_sid)
+                session_manager.remove(new_sid, strict=track_goal_state)
             except BaseException as cleanup:
                 cleanup_failure = SessionVariableCleanupFailure("Failed to remove incomplete continuation session")
                 cleanup_failure.__cause__ = cleanup
@@ -522,39 +556,26 @@ async def terminate_and_rotate_session(
         # 取消、必要写盘/清理失败及意外错误保持原异常，不伪装为业务拒绝。
         raise
 
-    session_manager.archive(old_sid)
-
-    from system.application import Application
-    Application.current().get_system(ICronRouter).migrate_session_cron_jobs(old_sid, new_sid)
-
-    Application.current().get_system(IDynamicEndpointSystem).migrate_session_endpoints(old_sid, new_sid)
-
+    if new_sid is None:
+        raise RuntimeError("Continuation did not produce a target session")
+    if transfer is None:
+        session_manager.archive(old_sid)
     try:
-        from system.application import Application
-
-        migrated_shells = Application.current().get_system(IShellManager).migrate_session(
-            old_sid,
-            new_sid,
-        )
-        if migrated_shells:
-            logger.info(
-                "Migrated %d Shell session(s) | old=%s new=%s",
-                migrated_shells,
-                old_sid,
-                new_sid,
-            )
-    except Exception:
-        logger.exception(
-            "Failed to migrate Shell sessions from %s to %s; "
-            "they may remain owned by the archived session",
-            old_sid,
-            new_sid,
-        )
-
-    logger.info(
-        "Session terminated and rotated | old=%s new=%s summary=%d chars",
-        old_sid,
-        new_sid,
-        len(summary),
-    )
+        if transfer is not None:
+            goals.finish_continuation_record(transfer)
+        Application.current().get_system(ICronRouter).migrate_session_cron_jobs(old_sid, new_sid)
+        Application.current().get_system(IDynamicEndpointSystem).migrate_session_endpoints(old_sid, new_sid)
+        try:
+            Application.current().get_system(IShellManager).migrate_session(old_sid, new_sid)
+        except Exception:
+            if transfer is not None:
+                raise
+            logger.exception("Failed to migrate Shell sessions from %s to %s", old_sid, new_sid)
+    except BaseException as failure:
+        if transfer is not None:
+            try:
+                goals.fail_continuation_handoff(old_sid, new_sid, reason="Continuation resource handoff failed.")
+            except BaseException as closure:
+                raise BaseExceptionGroup("Continuation handoff and goal closure failed", [failure, closure]) from None
+        raise
     return new_sid

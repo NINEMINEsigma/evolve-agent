@@ -1,5 +1,13 @@
 # component/ — MCP、Cron 与动态端点服务
 
+## Cron 目标等待交接（2026-11-04）
+
+`ICronRouter` 新增 `has_pending_agent_notification(session_id)` 与 `try_when_no_agent_notification(session_id, action)`。等待范围包含待调度且通知Agent的任务，以及正在执行、结局尚未完成投递的任务；不通知Agent的任务不阻止目标续行。执行完到结果入队的交接窗口由_running保留，不能只看should_schedule。
+
+动作在Runtime admission→Cron锁内执行，仅允许目标队列内存准入，禁止I/O/await/反向资源查询，保持Runtime→Cron→InputBuffer锁序。调度、取消、清理、完成和迁移后在锁外通过既有主会话queue请求目标空闲检查，不引入Cron→SessionManager依赖或跨线程直接修改目标状态。
+
+原Cron执行、取消、Timer所有权及进程清理不变；目标关闭不额外取消Cron/子Agent/Shell，后台结果仍可触发普通回复但不重开旧目标。仅源码/文档修改与静态审阅，未运行校验、测试、构建或应用。
+
 `component/` 当前保留 MCP 管理入口、Cron 路由与任务模型、动态端点服务。审批系统已整体迁入 [`system/approval/`](../system/approval/DEV-README.md)；五个内置工具子包已整体迁至 [`buildin_tools/`](../buildin_tools/DEV-README.md)，工具发现、工具契约、Shell、文件操作、Read、多模态、LSP、会话视觉资源及 BrowserSystem 的约定统一见该文档。
 
 目录目标是承载架构 Component 相关实现，但当前仍保留 Cron、动态端点等历史服务，尚未完成最终 Component 专用整理。本次只迁审批，不搬迁 `ActivityLoggerComponent`，也不扩大为其他目录职责重构。

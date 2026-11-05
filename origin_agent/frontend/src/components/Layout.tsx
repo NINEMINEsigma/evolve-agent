@@ -208,6 +208,7 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     activeTab: tabSystem.activeTab,
     siteStatus: tabSystem.siteStatus,
     fileChanges: tabSystem.fileChanges,
+    goals: tabSystem.goals,
     sessionId: ws.sessionId,
     targetSessions,
     setTargetSessions,

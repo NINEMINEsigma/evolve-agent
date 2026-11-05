@@ -1,5 +1,13 @@
 # system/approval/ — 审批系统
 
+## 目标启动模式与基础设施失败（2026-11-04）
+
+`ApprovalModeStore.set_mode_strict`直接以BaseModel经原子保存后发布模式，供StartGoal及strict会话创建/自动延续使用；原set_mode尽力保存保留。目标启动非YOLO时要求审批Profile，手动先strict切脱手，目标保存失败显式恢复，双失败保留异常组；关闭目标不恢复审批模式。
+
+`ApprovalResult`和`ApprovalOutcome`新增默认false的`infrastructure_failure`，`_approval_model_failure`置true，executor透传。主会话目标活跃时ToolExecutor提交拒绝结果后停止本轮并关闭goal；无goal保持原流程。用户/model正常deny不标基础设施失败，工具业务失败不自动扩大为整轮失败。审批hooks移除保持，不能恢复旧extra_context/hooks_context参数。
+
+既有critical规则不变：StartGoal critical在手动/脱手由用户确认，YOLO免审批；其他critical仍由用户审批，不借目标模式扩权。仅源码/文档实施与只读审阅，未运行导入、校验、测试、构建或应用。
+
 ## 归属与目录迁移（2026-11-02，当前约定）
 
 审批业务整体由 `component/approval/` 迁至 `system/approval/`。核心 `ApprovalSystem` 是通过 `IApprovalSystem` 装配的业务 System，而不是架构 Component；模式存储、审批后端、白名单与公共审批流程继续按功能聚合在本包。旧 Python 导入路径 `component.approval` 退役，不保留转发、别名、重复实现或 `sys.modules` 注入。

@@ -49,6 +49,7 @@ class ApprovalOutcome(BaseModel):
     审批流程的最终结果。
     """
     denied: bool = False
+    infrastructure_failure: bool = False
     """
     审批结果为 deny
     """
@@ -64,6 +65,7 @@ class ApprovalResult(BaseModel):
     单次审批结果。与 ApprovalOutcome 不同，此类型直接对应审批后的 action 决策。
     """
     action: str
+    infrastructure_failure: bool = False
     """
     "allow_once" | "allow_always" | "deny"
     """

@@ -14,7 +14,8 @@ from abstract.tools.tool import BaseToolSet
 BUILTIN_TOOLSETS = (
     BaseToolSet(
         name="core",
-        description="Essential tools: ask questions, search sessions, compress history, show tool metadata, manage skills, load toolsets.",
+        description="Essential tools: ask questions, search sessions, compress history, manage session TODOs and goals, manage skills, load toolsets.",
+        usage_guide="The main Agent can use ReadTodos/UpdateTodos independently, or StartGoal to enter persistent goal mode; maintain progress notes and explicitly CloseGoal with a report.",
         loaded_by_default=True,
     ),
     BaseToolSet(

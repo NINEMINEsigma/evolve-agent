@@ -148,6 +148,22 @@ class ApprovalModeStore:
             self._persist_best_effort_unlocked(session_id, actual)
         return actual
 
+    def set_mode_strict(self, session_id: str, mode: ApprovalMode) -> ApprovalMode:
+        """Publish the mode only after its required persistent save succeeds."""
+        from util.easysave_io import save_model_atomic
+
+        self._validate_session_id(session_id)
+        if not isinstance(mode, ApprovalMode):
+            raise TypeError("Strict approval mode must be an ApprovalMode")
+        with self._lock:
+            save_model_atomic(
+                SESSION_APPROVAL_MODE_ES_KEY,
+                self._mode_path(session_id),
+                SessionApprovalModeState(mode=mode),
+            )
+            self._modes[session_id] = mode
+        return mode
+
     def forget_session(self, session_id: str) -> None:
         """永久删除会话后，幂等移除对应的内存缓存。"""
         self._validate_session_id(session_id)

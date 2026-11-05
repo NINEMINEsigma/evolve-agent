@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSessionSite } from "../../hooks/useSessionSite";
 import { useSessionFileChanges } from "../sessionFileChanges/useSessionFileChanges";
+import { useSessionGoals } from "../sessionGoals/useSessionGoals";
 import { useSessionTabCapabilities } from "./useSessionTabCapabilities";
 import type { WebSocketState } from "../../hooks/useWebSocket";
 import type { TabId } from "./registry";
@@ -26,6 +27,9 @@ export function useTabSystem(ws: WebSocketState) {
     ws.sessionId, activeTab === "changes", fileChangesRequestEnabled,
   );
   const tabCapabilities = useSessionTabCapabilities(ws.sessionId);
+  const currentSessionArchived = ws.sessions.find((session) => session.id === ws.sessionId)?.status === "archived";
+  const goals = useSessionGoals(ws.sessionId, activeTab === "goals", ws.sessionId !== "", currentSessionArchived,
+    ws.sessionId !== "" && ws.isReady && !ws.sessionLocked && !currentSessionArchived);
   const capabilitySnapshot = tabCapabilities.capabilities;
   const capabilitySessionMatches = capabilitySnapshot?.session_id === ws.sessionId;
   const capabilityConfirmed = capabilitySessionMatches
@@ -36,6 +40,7 @@ export function useTabSystem(ws: WebSocketState) {
   const enabledTabs = useMemo<Record<TabId, boolean>>(
     () => ({
       chat: true,
+      goals: true,
       activity: true,
       resources: true,
       changes: true,
@@ -71,5 +76,5 @@ export function useTabSystem(ws: WebSocketState) {
     [enabledTabs, ws.sessionId],
   );
 
-  return { activeTab, enabledTabs, switchTab, siteStatus, fileChanges };
+  return { activeTab, enabledTabs, switchTab, siteStatus, fileChanges, goals };
 }

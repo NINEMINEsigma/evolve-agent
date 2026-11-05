@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from entity.puretype.extools import CronTaskInfo
@@ -14,6 +15,16 @@ if TYPE_CHECKING:
 
 class ICronRouter(IDPRuntimeSystem, ABC):
     """Declare scheduled-task routing, persistence and shutdown operations."""
+
+    @abstractmethod
+    def has_pending_agent_notification(self, session_id: str) -> bool:
+        """Include scheduled tasks and running result-delivery handoffs."""
+        ...
+
+    @abstractmethod
+    def try_when_no_agent_notification(self, session_id: str, action: Callable[[], bool]) -> bool:
+        """Run a synchronous memory-only admission action under the Cron boundary."""
+        ...
 
     @property
     @abstractmethod

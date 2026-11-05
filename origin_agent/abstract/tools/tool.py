@@ -108,6 +108,7 @@ class BaseTool(ABC):
         availability: ToolAvailability = ToolAvailability.EVERY,
         resets_turn_counter: bool = False,
         accepts_following_calls: bool = True,
+        main_agent_only: bool = False,
         check_fn: Callable[[], bool] | None = None,
         requires_env: tuple[str, ...] = ()
         ) -> None:
@@ -123,6 +124,7 @@ class BaseTool(ABC):
         self.availability = availability
         self.resets_turn_counter = resets_turn_counter
         self.accepts_following_calls = accepts_following_calls
+        self.main_agent_only = main_agent_only
         self.check_fn = check_fn
         self.requires_env = tuple(requires_env)
 

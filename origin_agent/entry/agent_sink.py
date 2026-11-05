@@ -25,6 +25,7 @@ from entity.constant import (
 )
 from entity.puretype import (
     ApprovalProfileState,
+    ApprovalMode,
     ApprovalResult,
     AskAnswerItem,
     HistoryUpdatedEvent,
@@ -935,6 +936,12 @@ class FrontendSink(IFrontendSink):
             admission=self._admit_send,
             cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
         )
+
+    async def emit_approval_mode(self, session_id: str, mode: ApprovalMode) -> None:
+        await self._send_message_model(session_id, Message(
+            type=MessageType.HANDSFREE_MODE, session_id=session_id,
+            handsfree_mode=mode is ApprovalMode.HANDSFREE, approval_mode=mode.value,
+        ))
 
     async def _send_message_model(
         self,

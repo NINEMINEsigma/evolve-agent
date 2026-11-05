@@ -88,6 +88,31 @@ class CronRouter(ICronRouter):
         if self._frozen:
             raise ApplicationStoppingError("Cron scheduling has been frozen")
 
+    def _has_pending_notification_locked(self, session_id: str) -> bool:
+        return any(task.should_schedule and not task.skip_agent_notify
+                   for task in self._tasks.get(session_id, {}).values()) or any(
+                       task.session_id == session_id and not task.skip_agent_notify
+                       for task in self._running.values())
+
+    def has_pending_agent_notification(self, session_id: str) -> bool:
+        with self._lock:
+            return self._has_pending_notification_locked(session_id)
+
+    def try_when_no_agent_notification(self, session_id: str, action: Callable[[], bool]) -> bool:
+        with self.runtime.admission(), self._lock:
+            self._require_open()
+            if self._has_pending_notification_locked(session_id):
+                return False
+            return action()
+
+    def _notify_session_state_changed(self, session_id: str) -> None:
+        with self._lock:
+            if self._frozen:
+                return
+            loop = self._routes.get(session_id)
+        if loop is not None and loop.message_queue is not None:
+            loop.message_queue.request_idle_check()
+
     def register(
         self,
         session_id: str,
@@ -96,6 +121,7 @@ class CronRouter(ICronRouter):
         with self.runtime.admission(), self._lock:
             self._require_open()
             self._routes[session_id] = loop
+        self._notify_session_state_changed(session_id)
 
     def unregister(self, session_id: str) -> None:
         with self._lock:
@@ -280,6 +306,7 @@ class CronRouter(ICronRouter):
             if entered:
                 with self._lock:
                     self._running.pop(task.task_id, None)
+                self._notify_session_state_changed(task.session_id)
             # Timer在回调返回后才真正退出；由reap/join确认，不在这里清除。
 
     def _run_task(self, task: _CronTask) -> None:
@@ -428,6 +455,7 @@ class CronRouter(ICronRouter):
             tasks[tid] = task
         self._save_all_tasks()
         self._arm(task)
+        self._notify_session_state_changed(session_id)
         return {"success": True, "task_id": tid, "name": task.name,
                 "schedule_type": schedule_type, "schedule_value": schedule_value,
                 "next_run": _iso_time(next_run), "log_path": task.log_path}
@@ -458,6 +486,7 @@ class CronRouter(ICronRouter):
                 task.cancel_timer()
         if tasks:
             self._save_all_tasks()
+        self._notify_session_state_changed(session_id)
         return len(tasks)
 
     def migrate_session_cron_jobs(
@@ -484,6 +513,8 @@ class CronRouter(ICronRouter):
             self._save_all_tasks()
             for task in tasks.values():
                 self._arm(task)
+        self._notify_session_state_changed(old_sid)
+        self._notify_session_state_changed(new_sid)
         return len(tasks)
 
     def list_cron_tasks_for_session(self, session_id: str) -> list[CronTaskInfo]:
@@ -517,6 +548,7 @@ class CronRouter(ICronRouter):
             task.skip_agent_notify = True
             task.cancel_timer()
         self._save_all_tasks()
+        self._notify_session_state_changed(session_id)
         return {"success": True, "task_id": task_id, "name": task.name,
                 "message": f"Cancelled: {task.name or task_id}"}
 

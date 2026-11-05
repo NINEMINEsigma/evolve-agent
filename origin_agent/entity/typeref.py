@@ -22,18 +22,35 @@ from entity.constant import (
     SessionApprovalModeState_Type_Version,
     SessionFileChanges_Type_Version,
     AgentLoopSettings_Type_Version,
+    SESSION_GOALS_TYPE_VERSION, SESSION_GOAL_TRANSFER_TYPE_VERSION,
 )
 from entity.messages import History, ModTextBlock
 from entity.puretype.llm import LLMProfileData
 from entity.puretype.agent import AgentConfig
 from entity.puretype.agent_settings import AgentLoopSettingsData
 from entity.puretype.approval import SessionApprovalModeState
+from entity.puretype.session_goals import (
+    TodoStatus, GoalStatus, GoalJournalKind, GoalTransferState,
+    SessionTodoItem, GoalTodoSnapshot, SessionGoalRecord, GoalJournalEntry,
+    SessionGoalsData, GoalTransferDeletionAuthorization, GoalTransferRecord,
+)
 from entity.puretype.session_file_changes import (
     SessionFileChangesData, SessionFileChangeEntry, SessionFileChangeActor,
 )
 
 # Type → 稳定名（保存时使用）
 typespace: dict[Type, str] = {
+    TodoStatus: f"{SESSION_GOALS_TYPE_VERSION}::TodoStatus",
+    GoalStatus: f"{SESSION_GOALS_TYPE_VERSION}::GoalStatus",
+    GoalJournalKind: f"{SESSION_GOALS_TYPE_VERSION}::GoalJournalKind",
+    SessionTodoItem: f"{SESSION_GOALS_TYPE_VERSION}::SessionTodoItem",
+    GoalTodoSnapshot: f"{SESSION_GOALS_TYPE_VERSION}::GoalTodoSnapshot",
+    SessionGoalRecord: f"{SESSION_GOALS_TYPE_VERSION}::SessionGoalRecord",
+    GoalJournalEntry: f"{SESSION_GOALS_TYPE_VERSION}::GoalJournalEntry",
+    SessionGoalsData: f"{SESSION_GOALS_TYPE_VERSION}::SessionGoalsData",
+    GoalTransferState: f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferState",
+    GoalTransferDeletionAuthorization: f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferDeletionAuthorization",
+    GoalTransferRecord: f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferRecord",
     ModTextBlock: f"{ModTextBlock_Type_Version}::ModTextBlock",
     AgentLoopSettingsData: f"{AgentLoopSettings_Type_Version}::AgentLoopSettingsData",
     SessionFileChangesData: f"{SessionFileChanges_Type_Version}::SessionFileChangesData",
@@ -49,6 +66,17 @@ typespace: dict[Type, str] = {
 
 # 稳定名 → Type（加载时使用）
 namespace: dict[str, Type] = {
+    f"{SESSION_GOALS_TYPE_VERSION}::TodoStatus": TodoStatus,
+    f"{SESSION_GOALS_TYPE_VERSION}::GoalStatus": GoalStatus,
+    f"{SESSION_GOALS_TYPE_VERSION}::GoalJournalKind": GoalJournalKind,
+    f"{SESSION_GOALS_TYPE_VERSION}::SessionTodoItem": SessionTodoItem,
+    f"{SESSION_GOALS_TYPE_VERSION}::GoalTodoSnapshot": GoalTodoSnapshot,
+    f"{SESSION_GOALS_TYPE_VERSION}::SessionGoalRecord": SessionGoalRecord,
+    f"{SESSION_GOALS_TYPE_VERSION}::GoalJournalEntry": GoalJournalEntry,
+    f"{SESSION_GOALS_TYPE_VERSION}::SessionGoalsData": SessionGoalsData,
+    f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferState": GoalTransferState,
+    f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferDeletionAuthorization": GoalTransferDeletionAuthorization,
+    f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferRecord": GoalTransferRecord,
     f"{LEGACY_HISTORY_VERSION}::History": History,
     f"{ModTextBlock_Type_Version}::ModTextBlock": ModTextBlock,
     f"{AgentLoopSettings_Type_Version}::AgentLoopSettingsData": AgentLoopSettingsData,

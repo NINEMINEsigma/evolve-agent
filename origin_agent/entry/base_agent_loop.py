@@ -29,6 +29,7 @@ from pydantic import BaseModel, PrivateAttr
 
 from entity.puretype import (
     Role,
+    GoalMutationGuard, GoalStatus,
     ToolAvailability,
     ToolCallRequest,
     SessionMessageEntry,
@@ -235,6 +236,7 @@ class ToolContext(BaseModel):
     # 当前 agent 的 LLM 配置 — 多 agent 模式下各 agent 配置不同，
     # None = 未指定（modality_capability 等回退到 loop.active_llm_profile）
     llm_profile: LLMProfile | None = None
+    goal_guard: GoalMutationGuard | None = None
 
     _evolution_requested: bool = PrivateAttr(default=False)
 
@@ -661,6 +663,48 @@ class BaseAgentLoop(ABC):
         else:
             self._loaded_toolsets = {DEFAULT_LOADED_TOOLSET}
 
+    def is_primary_agent(self, character_name: str) -> bool:
+        """Private sub-sessions never inherit main-session management authority."""
+        return False
+
+    def filter_tools_for_actor(self, definitions: list[dict], character_name: str) -> list[dict]:
+        registry = self.app.get_system(IToolRegistry)
+        result = []
+        for definition in definitions:
+            tool = registry.get_tool((definition.get("function") or {}).get("name", ""))
+            if tool is None or not tool.main_agent_only or self.is_primary_agent(character_name):
+                result.append(definition)
+        return result
+
+    def is_tool_turn_limit_reached(self, turn_count: int) -> bool:
+        if isinstance(self, IMainSessionLoop):
+            from interface.session_manager import ISessionManager
+            if self.app.get_system(ISessionManager).goals.is_running(self.session_id):
+                return False
+        return turn_count >= self.max_tool_turns
+
+    def prepare_goal_inputs(self, items: list[InputDelivery[QueuedMessage]]) -> bool:
+        from interface.session_manager import ISessionManager
+        from entity.constant.session_goals import GOAL_STALE_INPUT_MESSAGE
+        valid = True
+        for delivery in items:
+            ticket = delivery.payload.goal_ticket
+            if ticket is not None:
+                if len(items) != 1:
+                    raise LifecycleFailure("Goal inputs require an isolated batch")
+                if not self.app.get_system(ISessionManager).goals.accepts_ticket(self.session_id, ticket):
+                    delivery.payload.content = GOAL_STALE_INPUT_MESSAGE
+                    valid = False
+        return valid
+
+    def fail_active_goal(self, reason: str) -> None:
+        if isinstance(self, IMainSessionLoop):
+            from interface.session_manager import ISessionManager
+            from entity.constant.session_goals import GOAL_NOTE_MAX_CHARS
+            self.app.get_system(ISessionManager).goals.end_for_loop_failure(
+                self.session_id, self.get_session_export_guard()[0], reason=reason[:GOAL_NOTE_MAX_CHARS],
+            )
+
     def _get_effective_tool_definitions(self) -> list[dict]:
         """根据当前 Loop 的 scope 和会话已加载工具集，计算有效工具 schema 列表。
 
@@ -1035,6 +1079,7 @@ class BaseAgentLoop(ABC):
         error: Exception
         ) -> None:
         """持久化并推送上下文超限旋转失败状态。"""
+        self.fail_active_goal(f"Context continuation failed: {error}")
         from entity.constant import CONTEXT_LIMIT_METADATA_FAILURE_STATUS
 
         logger.error(
@@ -1896,11 +1941,19 @@ class IMainSessionLoop(ABC):
                     queue.require_reply_admission()
                 entered = True
                 yield
+        except Exception as original:
+            try:
+                self.loop.fail_active_goal(f"Session reply failed: {original}")
+            except BaseException as closure:
+                raise BaseExceptionGroup("Session reply and goal closure failed", [original, closure]) from None
+            raise
         finally:
             queue = self.loop.message_queue
             if entered and queue is not None:
                 queue.abort_tool_reservations()
             self._reply_tasks.discard(task)
+            if queue is not None:
+                queue.request_idle_check()
 
     async def wait_reply_tasks(self) -> None:
         tasks = tuple(self._reply_tasks)
@@ -1955,16 +2008,41 @@ class IMainSessionLoop(ABC):
         if task is not None and self._active_round_task is task:
             self._active_round_task = None
 
+    @property
+    @abstractmethod
+    def primary_agent_name(self) -> str:
+        """Return the actual main Agent, not a representative participant."""
+        ...
+
+    def has_pending_replies(self) -> bool:
+        return bool(self._reply_tasks)
+
+    def active_round_task(self) -> asyncio.Task | None:
+        return self._active_round_task
+
     def has_active_round(self) -> bool:
         """以「是否存在登记的活动任务」判定主会话是否忙碌，而非 _processing。"""
         task = self._active_round_task
         return task is not None and not task.done()
 
+    async def interrupt_for_termination(self) -> None:
+        """Stop the captured reply before waiting for termination resources."""
+        task = self.active_round_task()
+        if task is asyncio.current_task():
+            return
+        result = await self.request_interrupt(
+            reason="goal_cancel", expected_round_task=task, match_expected_round=True,
+        )
+        if result.status not in ("idle", "cancelled") or self.has_active_round():
+            raise LifecycleFailure("Cannot terminate a session while its reply is still active")
+
     async def request_interrupt(
         self,
         *,
         reason: str = "user",
-        timeout: float = MAIN_SESSION_INTERRUPT_TIMEOUT
+        timeout: float = MAIN_SESSION_INTERRUPT_TIMEOUT,
+        expected_round_task: asyncio.Task | None = None,
+        match_expected_round: bool = False,
         ) -> MainSessionInterruptResult:
         """强制中断当前主会话轮次并等待收尾确认（权威结果）。
 
@@ -1972,9 +2050,17 @@ class IMainSessionLoop(ABC):
         终止活动子进程 → 协作式等待 → 超时后强制取消轮次 task。
         """
         sid = self.loop.session_id
+        if reason == "user":
+            from interface.session_manager import ISessionManager
+            from entity.constant.session_goals import GOAL_USER_CANCEL_REASON
+            goals = self.loop.app.get_system(ISessionManager).goals
+            goals.invalidate(sid)
+            goals.end_active(sid, status=GoalStatus.cancelled, reason=GOAL_USER_CANCEL_REASON)
         started = asyncio.get_running_loop().time()
         async with self._interrupt_lock:
             task = self._active_round_task
+            if match_expected_round and task is not expected_round_task:
+                return MainSessionInterruptResult(accepted=True, status="idle", session_id=sid, reason=reason)
             if task is None or task.done():
                 return MainSessionInterruptResult(
                     accepted=True, status="idle", session_id=sid, reason=reason,

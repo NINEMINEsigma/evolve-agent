@@ -1,12 +1,40 @@
 # Agent Loop 类关系图
 
+## 目标修订的调用与读取归属（2026-11-05）
+
+IMainSessionLoop新增公开async interrupt_for_termination(self) -> None，普通LoopSessionManager与MultiAgentLoop公共终结委托；Gateway在termination_scope内先等待该能力再停止子Agent，单次expected_loop属于调用局部，不放APIComponent或Application。捕获任务匹配、不能自等、真实停止结果及Loop变化拒绝由公共能力/HTTP边界分别负责，无新System/持久化字段/异常族。
+
+目标服务仍只持有原合并Handle；Cron拒绝准入不自行重排检查，真实Cron/队列/Loop事件负责下一次唤醒。前端useTabSystem持有单份目标hook，summary与五读取通道各持自身请求身份/取消控制/代际；前端历史headIds、日志覆盖区间和分页前缀是非持久调用状态，不替代服务端事实。图形和子组件只消费快照、不持有网络或业务执行；取消写权限与只读查询启用分开。GoalsPanel独立持有非持久的单条目展开状态，默认收起且不跟随hook自动选中展开；GoalsTab以ws.sessionId为面板key，切会话清除展开状态而不重建useTabSystem内的请求持有者。目标内嵌日志/全部会话日志的展开互斥，均经既有selectGoal/setJournalMode操作唯一hook，正文复核目标ID/日志范围后才渲染，不创建第二个hook或缓存。
+
+独立预览以PreviewGoalsData作为唯一内存目标根，内部模型在预览types定义，正式前端只提供查询DTO。没有从正式前端导入不存在的SessionGoalsData/SessionGoalRecord，也不为预览增加后端类型入口。目标/transfer easysave v1、History/Profile/审批版本和全部关系投影保持。仅源码/文档与只读核对，未运行类型检查、导入、构建或应用。
+
 ## 会话关系投影的模型与对象归属（2026-11-05，当前约定）
 
 `entity.puretype.session.SessionInfo` 仅持有内部会话元数据，移除continuation；parents为唯一持久化关系，parent仍是由parents[0]得到的旧冗余标量。新增无方法 `SessionView(SessionInfo)`，其continuations必需且仅属于调用局部响应；`SessionListResponse.sessions`显式保存这些投影，不是easysave类型，不进入typeref。
 
 `gateway.session_projection.project_session_views(Sequence[SessionInfo]) -> list[SessionView]` 在调用局部一次建边、分组排序，显式复制parents/tags/agents等可变列表，保持顶层会话顺序，不修改内部对象。底层ChatSessionManager持有唯一会话表，完整加载成功后替换；公开 `get_session_views(*, include_colloquy=False)` 经上层SessionManager和ISessionManager委托，默认普通列表先过滤再投影，显式全范围可用于扩展。get/get_all保持内部类型，无新增缓存、Loop字段、Application成员、System或跨类protected访问。
 
-归档接口只接受session_id，不维护反向字段；主/多会话的终结、合并和旋转仅同步调用参数，原摘要hook与生命周期所有权不变。索引实际写入失败传播，原上层边界与内存先变更不自动回滚的事实保持；正常索引写入剔除旧反向字段，启动不修复关系。前端与预览只保存各自职责内的视图/事实，不双写反向状态。仅源码与文档实施、只读审阅，未运行测试、导入、校验、构建或应用；见任务2026-11-04_2的部署与人工验收。
+归档接口接受session_id及可选strict关键字参数，只更新状态，不维护反向字段；strict用于目标自动延续先持久提交再发布内存。主/多会话的终结、合并和旋转均不传continuation_sid，原摘要hook与生命周期所有权不变。索引实际写入失败传播，原上层边界与内存先变更不自动回滚的事实保持；正常索引写入剔除旧反向字段，启动不修复关系。前端与预览只保存各自职责内的视图/事实，不双写反向状态。仅源码与文档实施、只读审阅，未运行测试、导入、校验、构建或应用；见任务2026-11-04_2的部署与人工验收。
+
+## 目标服务、调度与会话所有权（2026-11-04）
+
+`SessionManager` 持有唯一 `SessionGoalService` 叶服务，`ISessionManager.goals` 为访问入口；无新System/Application字段或独立Loop。服务拥有每会话目标根、转移记录、generation、Loop绑定、待检查Handle、终结scope及handoff事实，保存由`SessionGoalStore`执行，严格校验在`validation.py`。所有业务提交位于Runtime主循环；失败封闭会话写入并保留异常，非跨History事务。
+
+`ToolContext` 增加非持久 `goal_guard`，ToolExecutor审批前捕获，Core七个工具after_handle提交；`BaseTool.main_agent_only`由Loop主Agent身份、Executor和Registry共同检查。`QueuedMessage.goal_ticket`来自`session.py`的GoalExecutionTicket，session→session_goals单向，GoalCancelResponse复用MainSessionInterruptResult；AgentResponse/WorkerResult移至`puretype.multi_agent`，后者增加stop_cascade，运行Worker类仍由entry实现。
+
+`SessionMessageQueue`公开空闲判定、goal输入与合并检查，InputDeliveryBuffer增加accept_if_empty；`reply_scope`、轮次回调、Loop绑定及Cron状态变化触发检查。Cron增加has_pending_agent_notification/try_when_no_agent_notification，按Runtime→Cron→InputBuffer锁序接收；其他模块不直接访问私有任务表。
+
+`IMainSessionLoop`提供primary_agent_name、has_pending_replies、active_round_task与匹配捕获轮次的中断；用户中断先取消目标，目标REST取消先按ID关闭再停止原轮次。程序关闭经SessionManager.close_active_goals_for_shutdown按权威缓存逐会话持久中断。终结scope覆盖HTTP/普通/多Agent公共入口，阻止终结期间新goal与自动续行。
+
+`ChatSessionManager`持有启动`GoalRecoveryIndex`深快照与严格主索引读取，严格创建/归档/删除通过公开参数；prepared转移用来源归档状态、原主索引目标的parents与两端转移ID确认提交，退役continuation不参与。自动延续服务持有两根及逐次转移记录。S4严格归档后立即发布源/目标缓存并handoff blocked，S5记录持久成功后资源迁移，Loop/Cron改挂完成才解除；S5/S7异常按target/goal关闭。启动先只读prepared，存在时禁止旧索引备份/重建写回，全部恢复结束才允许随意聊聊初始化，关系修复保持移除。手动分支/合并保持空目标，合法永久删除授权在删除前写入关联committed记录。
+
+`AgentResponse`和`WorkerResult`属于消息前非持久类型，不迁移History格式；goal ticket/guard/handoff/recovery index不进easysave。仅源码/文档实施与静态审阅，未运行校验、测试、构建或应用；完整接口说明见[目标包文档](origin_agent/system/session_goals/DEV-README.md)。
+
+## 目标纯类型与存储基础（2026-11-04，实施中）
+
+新增消息前类型 `entity/puretype/session_goals.py`：会话TODO、目标根、日志、逐次转移记录及请求/响应/调用级材料。`GoalExecutionTicket`在`entity/puretype/session.py`定义；目标响应单向引用同模块的MainSessionInterruptResult，session模块不反向依赖目标模型，消息体系依赖方向保持。所有纯模型无方法，复杂校验在`system/session_goals/validation.py`。11个持久类型/枚举分别登记目标或转移v1稳定名，非持久ticket/guard/handoff不登记。
+
+SessionGoalStore目前仅持有sessions根路径，无缓存、Application查询或后台资源。`util.easysave_io.save_model_atomic`直接传BaseModel给easysave，临时文件属于单次调用；新异常集中entity/error/system.py，必要保存失败继承LifecycleFailure。尚未装配服务、修改Loop字段或注册System；该阶段不提供自动继续能力。后续计划因启动索引恢复衔接问题待修订，实施事实以任务文件为准；未运行实际导入、校验、测试、构建或应用。
 
 ## 摘要扩展与旋转回调归属（2026-11-04，含继承补充）
 

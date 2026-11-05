@@ -308,6 +308,7 @@ class Application(AsyncArchitecture):
         # 步骤 2：同一接收状态下封闭新工作；长连接与输出保留。
         gateway.stop_accepting()
         sessions.freeze_inputs()
+        sessions.close_active_goals_for_shutdown()
         orchestrator.freeze_inputs()
         cron.freeze()
         sink.close_admission()

@@ -1,5 +1,23 @@
 # Evolve Agent 独立前端预览
 
+## 目标页修订与展示地址（2026-11-05）
+
+目标Tab复用正式五读取通道和独立中性视觉组件，不加载Lieflat Charts模板、token、字体或图表库。预览以自有PreviewGoalsData唯一根维护TODO/目标/日志；七路查询显式投影正式DTO，summary先于动态目标路径，分页/冻结快照/双向日志游标及重复取消按正式契约处理。目标页首次必要数据ready才完成预览准备；这些均为源码约定，未实际构建、运行或截图验收。
+
+以下地址使用既有scene=showcase和明确的种子白名单，不接受未知Tab/会话：
+
+| 内容 | 地址 |
+|---|---|
+| 当前运行目标 | `/?scene=showcase&tab=goals` |
+| 真正空会话 | `/?scene=empty&tab=goals` |
+| 独立TODO和全会话日志 | `/?scene=showcase&session=preview-goals-todos&tab=goals` |
+| 120项TODO、61个历史目标、306条日志 | `/?scene=showcase&session=preview-goals-long&tab=goals` |
+| 归档报告与冻结待办 | `/?scene=archived&tab=goals` |
+| 可跳转延续来源快照 | `/?scene=showcase&session=preview-goals-source&tab=goals` |
+| 延续已删除的来源快照 | `/?scene=showcase&session=preview-goals-deleted&tab=goals` |
+
+所有条目均为有限固定展示数据，页面刷新恢复；不调用真实模型、不启动自动继续、不读写宿主文件。全量图形从模拟服务端摘要取得，取消不当作完成，取消空中断回执不表示真实进程已全部停止。用户自行在本预览目录安装/构建/运行；开发助手AI未执行。人工验收含任务V57—V76及COVERAGE，不能据预览成功推断生产持久化/故障恢复通过。
+
 ## 会话关系列表协议（2026-11-05）
 
 预览内部PreviewSessionInfo为正式SessionInfo去掉continuations的类型，不保存反向列表；种子只保留parents来源关系，旧continuation删除。PreviewStore.listSessions在可见会话中按全部parents派生延续、去重并按创建时间/ID升序，深拷贝响应且必含continuations，供原正式导航栏展示全部分支。新建/多源合并只存父ID，删除目标后下一响应自然更新，未改其他模拟端点或回执。
@@ -41,6 +59,7 @@ HTTP、聊天 WebSocket 与服务端事件订阅均由浏览器内固定演示�
 | 归档会话 | `/?scene=archived` |
 | 会话视觉定制 | `/?scene=visual` |
 | 初始引导 | `/?scene=onboarding` |
+| 目标与待办 | `/?scene=showcase&tab=goals` |
 | 活动大盘 | `/?scene=showcase&tab=activity` |
 | 资源/任务 | `/?scene=showcase&tab=resources` |
 | 文件修改 | `/?scene=showcase&tab=changes` |
@@ -101,6 +120,8 @@ HTTP、聊天 WebSocket 与服务端事件订阅均由浏览器内固定演示�
 源码复用意味着 origin组件更新会影响预览。适配映射仅登记五个明确模块，缺失协议或资源会显示错误，不回退到真实后端。版本升级后按 [COVERAGE.md](COVERAGE.md) 重新人工验收。
 
 目前仅完成源码编写与定向只读复核。视觉像素一致性、依赖解析、生产构建、CSP/Worker、音频与各场景的实际运行结果均须用户验收，不能用相同组件或相同CSS替代运行结论。
+
+- 会话 TODO 与目标页使用内存模拟的七路查询/取消协议，只展示演示记录；不调用真实目标服务、模型或无限自动继续。取消按钮只改变当前预览目标、日志和活动快照，不能证明正式审批或中断流程通过。
 
 ## HTTP协议同步（2026-10-31）
 

@@ -93,6 +93,7 @@ def _approval_model_failure(reason: str) -> ApprovalResult:
     detail = reason.strip() or "unavailable"
     return ApprovalResult(
         action="deny",
+        infrastructure_failure=True,
         deny_reason=(
             f"Approval model unavailable ({detail}). Stop the current tool-call chain, "
             "report that the approval model has failed, and ask the user to turn off "

@@ -168,6 +168,7 @@ export type MainSessionActivitySource =
   | "dynamic_endpoint"
   | "subagent_feedback"
   | "cron"
+  | "goal_continue"
   | "regenerate"
   | "resume"
   | "other"

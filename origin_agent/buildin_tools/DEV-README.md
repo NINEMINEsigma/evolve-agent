@@ -1,5 +1,13 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## 会话 TODO 与目标工具（2026-11-04）
+
+`tools/session_goals.py` 以core TOOLSET提供七个主Agent专用工具：ReadTodos/UpdateTodos、StartGoal/UpdateGoal/AppendGoalLog/CloseGoal/ReadGoal。StartGoal critical，写工具write，读取safe，MAIN|MULTI_AGENT，独立子/临时Agent不可调用。所有七工具main_agent_only；多Agent非主参与者在工具定义/审批前/Registry/服务提交一致拒绝。
+
+变更handle仅准备强类型请求，after_handle在History提交后核对goal_guard再写目标状态并回填真实receipt。StartGoal/CloseGoal不接受同批后续调用；StartGoal手动成功转脱手，非YOLO要求审批Profile，模式由既有HANDSFREE_MODE同步。关闭报告非空，成功需关联TODO均完成或有原因取消，失败可保留未完成项。计划/状态修改与Agent说明进入只追加日志，成功/失败关闭停止本轮，多Agent停止级联。
+
+不修改原进度条、原审批豁免、压缩或其他工具权限。独立TODO和目标状态与History不回滚，严格expected_revision避免陈旧写。服务契约见[目标包文档](../system/session_goals/DEV-README.md)。仅源码/文档修改与只读审阅，未运行校验、导入、测试、构建或应用。
+
 ## CompressHistory摘要上下文扩展（2026-11-04，当前约定）
 
 `CompressHistoryTool.after_handle` 在保留区链摘要全部准备成功、通过原中断检查且计算完移除调用ID后、第一次History替换/截断之前，调用公开 `loop.build_compression_summary_message(state.summary, session_id=session_id)` 构造唯一Role.USER会话摘要。构造时收集一次 `custom_hooks`，返回原system角色、原正文和原可见范围，并设置已有固定/动态后缀；不在handle、辅助摘要模型输入或各链摘要上执行钩子。构造后保持原逆序链替换、truncate_from、头部插入、保存、历史变更标记、token重置及公共后处理通知顺序。

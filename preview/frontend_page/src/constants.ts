@@ -24,4 +24,11 @@ export const DEMO_ASSETS = {
 } as const;
 export const PREVIEW_MEDIA_URLS = new Map<string, string>();
 
-export const TAB_IDS = ["chat", "activity", "resources", "changes", "media", "variables", "subagents", "characters", "site", "llm", "sandbox"] as const;
+export const TAB_IDS = ["chat", "goals", "activity", "resources", "changes", "media", "variables", "subagents", "characters", "site", "llm", "sandbox"] as const;
+
+export const GOAL_PREVIEW_SESSION_IDS = {
+  todos: "preview-goals-todos",
+  long: "preview-goals-long",
+  source: "preview-goals-source",
+  deleted: "preview-goals-deleted",
+} as const;

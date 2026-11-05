@@ -20,8 +20,10 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel
 
 from util.atomic_io import write_text_atomic
-from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, SessionView, Loop
+from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, SessionView, Loop, GoalRecoveryIndex
+from entity.error import SessionGoalsStorageError
 from gateway.session_projection import project_session_views
+from system.session_goals.validation import validate_session_id
 
 logger = logging.getLogger(__name__)
 
@@ -42,15 +44,17 @@ class SessionManager:
     Session 元数据持久化到 JSON 索引文件，使列表在 server 重启后仍然存在。
     """
 
-    def __init__(self, store_path: str | None = None) -> None:
+    def __init__(self, store_path: str | None = None, *, strict_startup: bool = False) -> None:
         import time
         self._sessions: dict[str, SessionInfo] = {}  # sid -> SessionInfo
         self._store_dir: Path | None = Path(store_path) if store_path else None
         self._index_lock: threading.Lock = threading.Lock()
         self._tags: list[str] = []
+        self._goal_recovery_index = GoalRecoveryIndex(primary_trusted=False)
         if self._store_dir:
-            self._store_dir.mkdir(parents=True, exist_ok=True)
-            self.load_from_disk()
+            if not strict_startup:
+                self._store_dir.mkdir(parents=True, exist_ok=True)
+            self.load_from_disk(strict_startup=strict_startup)
 
     # -- 持久化辅助方法 ------------------------------------------------
 
@@ -63,6 +67,40 @@ class SessionManager:
         """返回全局标签 JSON 文件的路径。"""
         assert self._store_dir is not None
         return self._store_dir / "tags.json"
+
+    def _read_primary_index_strict(self) -> list[dict]:
+        """Read original primary evidence without recovery, reconstruction or writes."""
+        try:
+            data = json.loads(self._index_path().read_text(encoding="utf-8"))
+            if not isinstance(data, list):
+                raise ValueError("Primary session index must be a list")
+            seen: set[str] = set()
+            for entry in data:
+                if not isinstance(entry, dict):
+                    raise ValueError("Session index entries must be objects")
+                sid = validate_session_id(entry.get("id"))
+                if sid in seen:
+                    raise ValueError("Duplicate session index identity")
+                seen.add(sid)
+                if type(entry.get("status")) is not str or entry["status"] not in ("active", "archived"):
+                    raise ValueError("Session status must be explicit and valid")
+                parents = entry.get("parents")
+                if not isinstance(parents, list):
+                    raise ValueError("Session parents must be an explicit list")
+                for parent in parents:
+                    validate_session_id(parent)
+                if len(set(parents)) != len(parents):
+                    raise ValueError("Duplicate session parents")
+                loop_type = entry.get("loop_type", "parent")
+                if type(loop_type) is not str or loop_type not in ("parent", "multi", "colloquy"):
+                    raise ValueError("Invalid session Loop type")
+            return data
+        except Exception as error:
+            raise SessionGoalsStorageError("Original primary session index is unavailable or invalid") from error
+
+    def get_goal_recovery_index(self) -> GoalRecoveryIndex:
+        """Return an isolated startup index snapshot before later initialization writes."""
+        return self._goal_recovery_index.model_copy(deep=True)
 
     def _read_index(self) -> list[dict]:
         """从磁盘读取持久化的 session 索引，损坏时尝试从 .bak 恢复。"""
@@ -148,9 +186,11 @@ class SessionManager:
                 entry["agents"] = None
         return entries
 
-    def _write_index(self, entries: list[dict]) -> None:
+    def _write_index(self, entries: list[dict], *, strict: bool = False) -> None:
         """将 session 索引持久化到磁盘（原子写入 + 备份）。"""
         if not self._store_dir:
+            if strict:
+                raise SessionGoalsStorageError("Strict index persistence requires a store directory")
             return
         idx = self._index_path()
         # 正常写入时剔除派生与退役字段，不迁移旧反向关系。
@@ -176,7 +216,7 @@ class SessionManager:
         with self._index_lock:
             self._write_index(entries)
 
-    def load_from_disk(self) -> None:
+    def load_from_disk(self, *, strict_startup: bool = False) -> None:
         """从磁盘加载持久化的 session 到内存。"""
         # 存储目录未显式设置时（例如在代码进化期间丢失），
         # 从 RuntimeContext 获取 workspace 路径。
@@ -192,7 +232,7 @@ class SessionManager:
                 logger.warning("Failed to resolve workspace sessions directory", exc_info=True)
         if not self._store_dir:
             return
-        entries: list[dict] = self._read_index()
+        entries: list[dict] = self._read_primary_index_strict() if strict_startup else self._read_index()
         self._tags = self._read_tags()
         sessions: dict[str, SessionInfo] = {}
         for entry in entries:
@@ -212,6 +252,10 @@ class SessionManager:
                     loop_type=entry.get("loop_type", "parent"),
                     agents=entry.get("agents"),
                 )
+        self._goal_recovery_index = GoalRecoveryIndex(
+            primary_trusted=strict_startup,
+            sessions=[info.model_copy(deep=True) for info in sessions.values()],
+        )
         self._sessions = sessions
         if entries:
             logger.info("Loaded %d sessions from disk", len(entries))
@@ -224,12 +268,54 @@ class SessionManager:
 
     # -- CRUD ----------------------------------------------------------------
 
+    def _create_strict(
+        self, *, parent_sid: str | None, parents: list[str] | None,
+        session_id: str | None, loop_meta: LoopMeta | None,
+    ) -> str:
+        import time
+        if self._store_dir is None:
+            raise SessionGoalsStorageError("Strict session creation requires a store directory")
+        sid = session_id if session_id is not None else uuid.uuid4().hex[:12]
+        validate_session_id(sid)
+        effective_parents = list(parents or [])
+        if parent_sid and parent_sid not in effective_parents:
+            effective_parents.insert(0, parent_sid)
+        for parent in effective_parents:
+            validate_session_id(parent)
+        now = time.time()
+        candidate = SessionInfo(
+            id=sid, created_at=now, last_activity_at=now, parents=effective_parents,
+            parent=effective_parents[0] if effective_parents else None,
+            loop_type=loop_meta.loopType if loop_meta else Loop.parent,
+            agents=loop_meta.agents if loop_meta else None,
+        )
+        directory = self._store_dir / sid
+        with self._index_lock:
+            entries = self._read_primary_index_strict()
+            if sid in self._sessions or any(entry["id"] == sid for entry in entries):
+                raise ValueError("Session identity already exists")
+            directory.mkdir(exist_ok=False)
+            try:
+                self._write_index([*entries, candidate.model_dump()], strict=True)
+            except BaseException as primary:
+                try:
+                    directory.rmdir()
+                except BaseException as cleanup:
+                    raise BaseExceptionGroup("Strict session creation and cleanup failed", [primary, cleanup]) from None
+                raise
+            self._sessions[sid] = candidate
+        return sid
+
     def create(
         self,
         parent_sid: str | None = None,
         parents: list[str] | None = None,
-        session_id: str | None = None
+        session_id: str | None = None,
+        *, strict: bool = False,
         ) -> str:
+        if strict:
+            return self._create_strict(parent_sid=parent_sid, parents=parents,
+                                       session_id=session_id, loop_meta=None)
         import time
         sid: str = session_id if session_id else uuid.uuid4().hex[:12]
         now: float = time.time()
@@ -254,8 +340,23 @@ class SessionManager:
         logger.debug("Session created | id=%s parents=%s", sid, effective_parents)
         return sid
 
-    def archive(self, sid: str) -> None:
+    def archive(self, sid: str, *, strict: bool = False) -> None:
         """将会话标记为已归档；延续关系只从子会话 parents 派生。"""
+        if strict:
+            with self._index_lock:
+                entries = self._read_primary_index_strict()
+                current = self._sessions.get(sid)
+                if current is None or not any(entry["id"] == sid for entry in entries):
+                    raise ValueError("Cannot archive an absent session")
+                candidate = current.model_copy(deep=True)
+                candidate.status = SessionStatus.archived
+                updated = [dict(entry) for entry in entries]
+                for entry in updated:
+                    if entry["id"] == sid:
+                        entry["status"] = SessionStatus.archived.value
+                self._write_index(updated, strict=True)
+                self._sessions[sid] = candidate
+            return
         if sid in self._sessions:
             self._sessions[sid].status = SessionStatus.archived
         if self._store_dir:
@@ -277,9 +378,13 @@ class SessionManager:
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         role: Role = Role.SYSTEM,
-        loop_meta: LoopMeta | None = None
+        loop_meta: LoopMeta | None = None,
+        *, strict: bool = False,
         ) -> str:
         """创建新会话并以指定角色的消息作为初始内容。支持多父合并。"""
+        if strict:
+            return self._create_strict(parent_sid=parent_sid, parents=parents,
+                                       session_id=None, loop_meta=loop_meta)
         new_sid: str = self.create(parent_sid=parent_sid, parents=parents)
         # 如果提供了 loop_meta，更新新 session 的 loop_type 和 agents
         if loop_meta is not None:
@@ -310,7 +415,22 @@ class SessionManager:
     def exists(self, sid: str) -> bool:
         return sid in self._sessions
 
-    def remove(self, sid: str) -> None:
+    def remove(self, sid: str, *, strict: bool = False) -> None:
+        if strict:
+            import shutil
+            validate_session_id(sid)
+            info = self._sessions.get(sid)
+            if info and info.loop_type.value == "colloquy":
+                raise ValueError("Colloquy session cannot be removed")
+            with self._index_lock:
+                entries = self._read_primary_index_strict()
+                self._write_index([entry for entry in entries if entry["id"] != sid], strict=True)
+                self._sessions.pop(sid, None)
+            if self._store_dir is not None:
+                directory = self._store_dir / sid
+                if directory.exists():
+                    shutil.rmtree(directory)
+            return
         # colloquy session 不可删除
         from entity.puretype import Loop
         info = self._sessions.get(sid)

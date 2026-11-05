@@ -1,5 +1,9 @@
 # entity/error/ — 异常定义包
 
+## 会话目标基础异常（2026-11-04）
+
+新增于system.py并由入口显式导出：`SessionGoalsRequestError(ValueError)`携code/current_revision，表示明确业务拒绝；`SessionGoalsStorageError(RuntimeError)`表示读取或格式不合法；`SessionGoalsPersistenceFailure(LifecycleFailure)`表示必要状态/转移记录保存失败。它们不依赖业务实现、不进入typeref，也不改变现有异常族。服务、七个工具及HTTP已接通：明确业务拒绝由工具结果/HTTP边界转换，未知存储和必要保存失败仍传播；R5修订不新增异常或改其继承/持久化语义。未运行导入、测试、校验或应用。
+
 本包是 origin仓库所有自定义异常的唯一定义位置，包括业务拒绝、生命周期失败、资源清理状态和内部控制信号。规范术语见根目录 `DEV-glossary.md`。本包集中定义类型，不集中执行错误处理，不引入统一捕获器、运行时服务或新的失败策略。
 
 ## 定义与导入约定

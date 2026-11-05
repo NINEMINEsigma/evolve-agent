@@ -4,7 +4,15 @@
 
 ISessionManager新增 `get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]`。默认生成普通会话的调用局部关系投影；显式True包含随意聊聊，供需要完整关系的调用方使用。get/get_all签名与内部SessionInfo类型保持，continuations只属于SessionView，不在内部状态或索引中保存；输出复制可变列表、按创建时间/ID排序延续。
 
-`archive(self, session_id: str) -> None` 移除continuation_sid，只归档状态；关系只认子会话parents。实现、上层委托、HTTP和主/多Loop调用方配套更新，旧签名/单值字段不保留兼容。新增纯类型在entity.puretype显式导出，无反向业务依赖或新System。未运行测试、导入、校验、构建或应用；部署与人工验收见任务2026-11-04_2。
+`archive(self, session_id: str, *, strict: bool = False) -> None` 移除continuation_sid，只归档状态；关系只认子会话parents，目标自动延续保留严格提交选项。实现、上层委托、HTTP和主/多Loop调用方配套更新，旧签名/单值字段不保留兼容。新增纯类型在entity.puretype显式导出，无反向业务依赖或新System。未运行测试、导入、校验、构建或应用；部署与人工验收见任务2026-11-04_2。
+
+## 目标服务、审批事件与Cron边界（2026-11-04）
+
+`ISessionManager.goals`公开唯一SessionGoalService叶服务，具体类仅TYPE_CHECKING导入；`close_active_goals_for_shutdown`由Application在冻结业务后关闭目标。`create/create_with_context/archive/remove`新增默认false的strict参数，严格索引创建/归档/删除由目标服务与真实主索引提交协调，普通调用保持原行为。
+
+`IFrontendSink.emit_approval_mode(session_id, ApprovalMode)`复用既有HANDSFREE_MODE消息，StartGoal和原MessageRouter共用，不增加WS类型。`ICronRouter`新增无待通知任务检查与同步准入方法，锁内只运行内存队列action，真实资源所有权不变。
+
+System槽位/依赖图、APIComponent发现、第三方依赖和原History存储不变。仅源码/文档修改与只读审阅，未运行导入、校验、构建或应用。
 
 ## 审批叶类型注解来源（2026-11-02）
 

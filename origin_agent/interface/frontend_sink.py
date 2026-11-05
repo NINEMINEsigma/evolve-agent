@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 
 from entity.puretype import (
     ApprovalProfileState,
+    ApprovalMode,
     AskAnswerItem,
     MetadataProfileState,
     ModalityProfileStates,
@@ -20,6 +21,11 @@ class IFrontendSink(IDPRuntimeSystem, IAgentSink, ABC):
     The upward event contract comes from ``IAgentSink``; this interface only adds
     the WebSocket connection ownership and Profile broadcast operations.
     """
+
+    @abstractmethod
+    async def emit_approval_mode(self, session_id: str, mode: ApprovalMode) -> None:
+        """Publish the authoritative session approval mode using the existing event."""
+        ...
 
     @abstractmethod
     def close_admission(self) -> None:

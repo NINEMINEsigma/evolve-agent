@@ -14,6 +14,9 @@ import VariablesTab from "./VariablesTab";
 import MediaInputTab from "./MediaInputTab";
 import FileChangesTab from "./FileChangesTab";
 import ActivityDashboardTab from "../activity/ActivityDashboardTab";
+import GoalsTab from "./GoalsTab";
+import type { UseSessionGoalsState } from "../sessionGoals/useSessionGoals";
+
 import { mediaInputLabels } from "../sessionMedia/labels";
 import { fileChangesLabels } from "../sessionFileChanges/labels";
 import type { UseSessionFileChangesState } from "../sessionFileChanges/types";
@@ -21,11 +24,11 @@ import type { TabPreviewInput, TabPreviewModel } from "./tabPreviewTypes";
 import {
   selectChatPreview, selectCharactersPreview, selectFileChangesPreview, selectLlmPreview,
   selectMediaPreview, selectResourcesPreview, selectSandboxPreview, selectSitePreview,
-  selectSubagentsPreview, selectVariablesPreview,
+  selectSubagentsPreview, selectVariablesPreview, selectGoalsPreview,
 } from "./tabPreviewSelectors";
 
 /** Tab id union. Adding a future tab = one registry entry + one enabled derivation in useTabSystem. */
-export type TabId = "chat" | "activity" | "resources" | "changes" | "media" | "variables" | "subagents" | "characters" | "site" | "llm" | "sandbox";
+export type TabId = "chat" | "goals" | "activity" | "resources" | "changes" | "media" | "variables" | "subagents" | "characters" | "site" | "llm" | "sandbox";
 
 /** Shared render context handed to every tab content layer. */
 export interface TabRenderContext {
@@ -33,6 +36,7 @@ export interface TabRenderContext {
   activeTab: TabId;
   siteStatus: ReturnType<typeof useSessionSite>;
   fileChanges: UseSessionFileChangesState;
+  goals: UseSessionGoalsState;
   sessionId: string;
   // chat tab
   inputTourPinned: boolean;
@@ -156,8 +160,15 @@ const sandboxIcon = (
 );
 
 /** Declarative tab registry. The rail and the stage both render from this list. */
+const goalsIcon = (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+  </svg>
+);
+
 export const TAB_REGISTRY: readonly TabDefinition[] = [
   { id: "chat", title: "聊天", icon: chatIcon, render: (ctx) => <ChatTab ctx={ctx} />, preview: selectChatPreview },
+  { id: "goals", title: "目标", icon: goalsIcon, render: (ctx) => <GoalsTab ctx={ctx} />, preview: selectGoalsPreview },
   { id: "activity", title: "活动大盘", icon: activityIcon, render: (ctx) => <ActivityDashboardTab ctx={ctx} /> },
   { id: "resources", title: "资源 / 任务", icon: resourcesIcon, render: (ctx) => <ResourcesTab ctx={ctx} />, preview: selectResourcesPreview },
   { id: "changes", title: fileChangesLabels.title, icon: changesIcon, render: (ctx) => <FileChangesTab ctx={ctx} />, preview: selectFileChangesPreview },

@@ -49,6 +49,7 @@ Retained public pre-message types are explicitly re-exported here, preserving
 not re-exported here; import them from entity.puretype_after.
 """
 
+from .multi_agent import AgentResponse, WorkerResult
 from .mods import ModMetadata, ModCatalog, ModDocument, ModRenderContext, ModReadRequest
 from .http import HTTPErrorDetail
 from .agent_settings import (
@@ -204,9 +205,22 @@ from .session import (
     SessionHistoryResourcesResponse,
     SessionMessageEntry,
     TokenUsageRecord,
+    GoalExecutionTicket,
     QueuedMessage,
     MainSessionInterruptResult,
     ToolChainSpan,
+)
+from .session_goals import (
+    TodoStatus, GoalStatus, GoalJournalKind, GoalTransferState,
+    SessionTodoItem, GoalTodoSnapshot, SessionGoalRecord, GoalJournalEntry,
+    SessionGoalsData, GoalTransferDeletionAuthorization, GoalTransferRecord,
+    TodoCreateInput, TodoUpdateInput, TodoMutationRequest,
+    GoalStartRequest, GoalUpdateRequest, GoalLogRequest, GoalCloseRequest, ReadTodosRequest, ReadGoalRequest,
+    GoalMutationReceipt, TodoStatusCounts, GoalSummary, SessionGoalsSummary,
+    SessionTodoView, SessionTodosPage, SessionGoalsPage, GoalDetailInfo,
+    GoalDetailResponse, GoalTodosPage, GoalJournalPage,
+    GoalCancelRequest, GoalCancelResponse, GoalMutationGuard,
+    GoalPromptSnapshot, GoalContinuationTransfer, GoalContinuationHandoff, GoalRecoveryIndex,
 )
 from .activity import (
     ActivityEventKind,
@@ -298,6 +312,17 @@ from .agentspace import (
 )
 
 __all__ = [
+    "AgentResponse", "WorkerResult",
+    "GoalExecutionTicket", "TodoStatus", "GoalStatus", "GoalJournalKind", "GoalTransferState",
+    "SessionTodoItem", "GoalTodoSnapshot", "SessionGoalRecord", "GoalJournalEntry",
+    "SessionGoalsData", "GoalTransferDeletionAuthorization", "GoalTransferRecord",
+    "TodoCreateInput", "TodoUpdateInput", "TodoMutationRequest",
+    "GoalStartRequest", "GoalUpdateRequest", "GoalLogRequest", "GoalCloseRequest", "ReadTodosRequest", "ReadGoalRequest",
+    "GoalMutationReceipt", "TodoStatusCounts", "GoalSummary", "SessionGoalsSummary",
+    "SessionTodoView", "SessionTodosPage", "SessionGoalsPage", "GoalDetailInfo",
+    "GoalDetailResponse", "GoalTodosPage", "GoalJournalPage",
+    "GoalCancelRequest", "GoalCancelResponse", "GoalMutationGuard",
+    "GoalPromptSnapshot", "GoalContinuationTransfer", "GoalContinuationHandoff", "GoalRecoveryIndex",
     "ModMetadata", "ModCatalog", "ModDocument", "ModRenderContext", "ModReadRequest",
     "HTTPErrorDetail",
     "AgentLoopSettingsData",

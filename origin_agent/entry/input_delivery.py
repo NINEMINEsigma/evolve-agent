@@ -44,6 +44,18 @@ class InputDeliveryBuffer(Generic[PayloadT]):
             self._accepted += 1
             return sequence
 
+    def accept_if_empty(self, payload: PayloadT, *, ready: bool = True) -> int | None:
+        """Atomically register a background input only if no input is pending."""
+        with self._runtime.admission(), self._lock:
+            if self._frozen:
+                raise ApplicationStoppingError("Input delivery has been frozen")
+            if self._records:
+                return None
+            sequence = self._runtime.next_input_sequence()
+            self._records[sequence] = InputDelivery(sequence=sequence, payload=payload, ready=ready)
+            self._accepted += 1
+            return sequence
+
     def freeze(self) -> None:
         # 与accept使用同一记录锁；不要求Runtime仍在RUNNING。
         with self._lock:
@@ -219,7 +231,7 @@ class ToolInputReservation:
         self._called = True
         self._items = self._buffer.reserve_pending(
             reservation_id=self.reservation_id,
-            stop_before=lambda item: item.require_tool_call,
+            stop_before=lambda item: item.require_tool_call or item.goal_ticket is not None,
         )
         if not self._items:
             return None

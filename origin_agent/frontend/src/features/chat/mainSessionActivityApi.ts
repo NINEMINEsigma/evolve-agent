@@ -19,7 +19,7 @@ export async function fetchMainSessionStatus(
         const activity = status.activity as Record<string, unknown>;
         if (typeof activity.activity_id !== "string" || !activity.activity_id || !Number.isSafeInteger(activity.revision)
           || (activity.revision as number) < 0
-          || !["user_message", "dynamic_endpoint", "subagent_feedback", "cron", "regenerate", "resume", "other", "mixed"].includes(String(activity.source))
+          || !["user_message", "dynamic_endpoint", "subagent_feedback", "cron", "goal_continue", "regenerate", "resume", "other", "mixed"].includes(String(activity.source))
           || !["queued", "preparing", "waiting_first_token", "streaming", "waiting_approval", "waiting_tool"].includes(String(activity.phase))
           || (activity.stream_id !== undefined && activity.stream_id !== null && typeof activity.stream_id !== "string")
           || (activity.character_name !== undefined && activity.character_name !== null && typeof activity.character_name !== "string")) throw new Error("Invalid main session activity snapshot");

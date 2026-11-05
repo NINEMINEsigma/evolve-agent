@@ -1,9 +1,11 @@
 import { COLLOQUY_SID } from "@origin/constants/session";
 import type { HistoryContentRowDto } from "@origin/features/chat/types";
 import type { MessageContent } from "@origin/types";
-import { DEMO_ASSETS, PREVIEW } from "../constants";
+import { DEMO_ASSETS, GOAL_PREVIEW_SESSION_IDS, PREVIEW } from "../constants";
 import content from "../content/zh-CN.json";
-import type { PreviewSession } from "../types";
+import { previewGoal, previewGoalId, previewJournalEntry, previewTodo } from "./goals";
+import goalLabels from "./goalsLabels.json";
+import type { PreviewGoalRecord, PreviewSession } from "../types";
 
 function createSession(id: string, title: string): PreviewSession {
   return {
@@ -23,6 +25,7 @@ function createSession(id: string, title: string): PreviewSession {
     },
     shells: [], cronTasks: [], subagents: {}, taskProgress: {}, endpoints: [],
     confirm: null, ask: null,
+    goalState: { session_id: id, revision: 0, next_sequence: 1, todos: [], goals: [], journal: [], active_goal_id: null, continuation_session_id: null, incoming_transfer_id: null, outgoing_transfer_id: null },
   };
 }
 
@@ -322,6 +325,29 @@ function createArchived(): PreviewSession {
   return session;
 }
 
+function addGoalStart(session: PreviewSession, goal: PreviewGoalRecord): void {
+  const root = session.goalState;
+  const entry = previewJournalEntry(root.next_sequence++, goal.id, "started", goalLabels.startNote);
+  goal.created_sequence = entry.sequence;
+  goal.started_at = entry.timestamp;
+  entry.after_title = goal.title; entry.after_objective = goal.objective;
+  entry.after_todos = root.todos.filter((item) => goal.todo_ids.includes(item.id))
+    .map((item) => ({ todo_id: item.id, content: item.content, status: item.status, cancel_reason: item.cancel_reason }));
+  root.goals.push(goal); root.journal.push(entry); root.revision++;
+}
+function addGoalClose(session: PreviewSession, goal: PreviewGoalRecord): void {
+  const root = session.goalState;
+  const entry = previewJournalEntry(root.next_sequence++, goal.id, "closed", goalLabels.closedReason);
+  entry.after_todos = structuredClone(goal.final_todos);
+  goal.ended_at = entry.timestamp;
+  root.journal.push(entry); root.revision++;
+}
+function addIndependentTodos(session: PreviewSession): void {
+  const root = session.goalState;
+  const entry = previewJournalEntry(root.next_sequence++, null, "todos_changed", goalLabels.independentNote);
+  entry.after_todos = root.todos.map((item) => ({ todo_id: item.id, content: item.content, status: item.status, cancel_reason: item.cancel_reason }));
+  root.journal.push(entry); root.revision++;
+}
 export function createSeedSessions(): PreviewSession[] {
   const empty = createSession(PREVIEW.emptySession, content.sessions.emptyTitle);
   empty.info.tags = [];
@@ -332,5 +358,55 @@ export function createSeedSessions(): PreviewSession[] {
   addMessage(colloquy, "assistant", content.sessions.colloquyReply);
   colloquy.tokenUsage = 860;
   colloquy.contextTokens = 420;
-  return [createShowcase(), empty, createMulti(), createApproval(), createQuestion(), createArchived(), colloquy];
+
+  const showcase = createShowcase();
+  showcase.goalState.todos = [previewTodo(previewGoalId(1), goalLabels.showcaseTodos[0], "completed"),
+    previewTodo(previewGoalId(2), goalLabels.showcaseTodos[1], "in_progress"), previewTodo(previewGoalId(3), goalLabels.showcaseTodos[2])];
+  const goal = previewGoal(previewGoalId(100), goalLabels.showcaseTitle, goalLabels.showcaseObjective, showcase.goalState.todos);
+  addGoalStart(showcase, goal);
+  showcase.goalState.active_goal_id = goal.id;
+  showcase.goalState.journal.push(previewJournalEntry(showcase.goalState.next_sequence++, goal.id, "note", goalLabels.progressNote));
+  showcase.goalState.revision++;
+
+  const independent = createSession(GOAL_PREVIEW_SESSION_IDS.todos, goalLabels.independentTitle);
+  independent.goalState.todos = [previewTodo(previewGoalId(201), goalLabels.independentTodo, "in_progress"),
+    previewTodo(previewGoalId(202), goalLabels.showcaseTodos[2])];
+  addIndependentTodos(independent);
+
+  const long = createSession(GOAL_PREVIEW_SESSION_IDS.long, goalLabels.longTitle);
+  long.goalState.todos = Array.from({ length: 120 }, (_, index) => previewTodo(previewGoalId(1000 + index), `${goalLabels.longTodo} ${index + 1}`, "completed"));
+  addIndependentTodos(long);
+  for (let index = 0; index < 61; ++index) {
+    const record = previewGoal(previewGoalId(10000 + index), `${goalLabels.longGoal} ${index + 1}`, goalLabels.longObjective, long.goalState.todos, "succeeded");
+    addGoalStart(long, record);
+    for (const note of goalLabels.longNotes) {
+      long.goalState.journal.push(previewJournalEntry(long.goalState.next_sequence++, record.id, "note", note));
+      long.goalState.revision++;
+    }
+    addGoalClose(long, record);
+  }
+
+  const archived = createArchived();
+  archived.goalState.todos = [previewTodo(previewGoalId(301), goalLabels.showcaseTodos[0], "completed"),
+    previewTodo(previewGoalId(302), goalLabels.showcaseTodos[1], "completed")];
+  const closed = previewGoal(previewGoalId(300), goalLabels.archivedTitle, goalLabels.archivedObjective, archived.goalState.todos, "succeeded");
+  addGoalStart(archived, closed); addGoalClose(archived, closed);
+
+  const source = createSession(GOAL_PREVIEW_SESSION_IDS.source, goalLabels.sourceTitle);
+  source.info.status = "archived";
+  source.goalState = structuredClone(showcase.goalState);
+  source.goalState.session_id = source.info.id;
+  source.goalState.active_goal_id = null;
+  source.goalState.continuation_session_id = showcase.info.id;
+  source.goalState.outgoing_transfer_id = previewGoalId(90000);
+  const transfer = previewJournalEntry(source.goalState.next_sequence++, goal.id, "transferred", goalLabels.transferNote);
+  transfer.actor = "system";
+  source.goalState.journal.push(transfer); source.goalState.revision++;
+  const deleted = createSession(GOAL_PREVIEW_SESSION_IDS.deleted, goalLabels.deletedTitle);
+  deleted.info.status = "archived";
+  deleted.goalState = structuredClone(source.goalState);
+  deleted.goalState.session_id = deleted.info.id;
+  deleted.goalState.continuation_session_id = "preview-removed-continuation";
+  deleted.goalState.outgoing_transfer_id = previewGoalId(90001);
+  return [showcase, empty, createMulti(), createApproval(), createQuestion(), archived, colloquy, independent, long, source, deleted];
 }

@@ -161,7 +161,7 @@ export interface SessionStore {
 export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionStore {
   const [pendingConfirms, setPendingConfirms] = useState<ConfirmRequest[]>([]);
   const [pendingAsks, setPendingAsks] = useState<AskRequest[]>([]);
-  const [sessionId, setSessionIdState] = useState("");
+  const [sessionId, setSessionIdState] = useState(() => new URLSearchParams(window.location.search).get("session") ?? "");
   const [tokenUsage, setTokenUsage] = useState(0);
   const [contextTokens, setContextTokens] = useState(0);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -199,8 +199,8 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   const callbacksRef = useRef(callbacks);
   const ignoreStaleRef = useRef(false);
   // 会话资源归属：sid 与单调代际；effect 同步 ref，用 sidRef 在 render 期判定真实变化。
-  const resourceScopeRef = useRef<SessionResourceScope>({ sessionId: "", generation: 0 });
-  const sidRef = useRef("");
+  const resourceScopeRef = useRef<SessionResourceScope>({ sessionId, generation: 0 });
+  const sidRef = useRef(sessionId);
   const shellResource = useSessionResourceSnapshot<ShellInfo[]>(resourceScopeRef);
   const cronResource = useSessionResourceSnapshot<CronTask[]>(resourceScopeRef);
   const dynamicEndpointResource = useSessionResourceSnapshot<DynamicEndpoint[]>(resourceScopeRef);
@@ -241,6 +241,12 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   );
   useEffect(() => { callbacksRef.current = callbacks; }, [callbacks]);
   useEffect(() => { sidRef.current = sessionId; }, [sessionId]);
+
+  useEffect(() => {
+    const initialSid = new URLSearchParams(window.location.search).get("session");
+    if (initialSid) switchSession(initialSid);
+    // Only initialize the selected session on the initial mount, not each URL rewrite.
+  }, []);
 
   const submitInteraction = useCallback(async (
     kind: InteractionKind, requestId: string, payload: string,

@@ -38,6 +38,7 @@ class PreparedToolResult(BaseModel):
     message: ToolResultMessage
     notification: ToolResultNotification | None = None
     execution: ToolExecution | None = None
+    stop_current_round: bool = False
     _injector: ResultFieldInjector | None = PrivateAttr(default=None)
 
     def bind_injector(self, injector: ResultFieldInjector | None) -> None:
@@ -118,6 +119,10 @@ class ToolPostprocessor:
     ) -> ToolPostprocessEffect:
         execution = prepared.execution
         effect = ToolPostprocessEffect()
+        if prepared.stop_current_round:
+            self._loop.fail_active_goal("Approval infrastructure failed; the goal was stopped.")
+            effect.stop_current_round = True
+            effect.completion_message = "The goal failed because the approval service was unavailable."
         if execution is not None and execution.body_completed_normally:
             if execution.result_message is not prepared.message or execution.history_index is None:
                 raise RuntimeError("Tool postprocessing requires a committed result")

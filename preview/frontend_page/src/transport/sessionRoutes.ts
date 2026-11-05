@@ -1,5 +1,6 @@
 import type { MessageContent } from "@origin/types";
 import type { SessionMediaListResponseDto } from "@origin/features/sessionMedia/types";
+import type { GoalDetailResponse, GoalJournalPage, GoalTodosPage, SessionGoalsPage, SessionTodosPage } from "@origin/features/sessionGoals/types";
 import type { PreviewRuntime } from "../types";
 import { COLLOQUY_SID } from "@origin/constants/session";
 import { SESSION_MEDIA } from "@origin/constants/sessionMedia";
@@ -66,6 +67,8 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
     throw new PreviewHttpError(404, "interaction_not_found", "Interaction not found or already answered", { request_id: id });
   }
   const interrupt = path.match(/^\/api\/(interrupt|disgust)\/([^/]+)$/);
+  const cancel = path.match(/^\/api\/sessions\/([^/]+)\/goals\/([^/]+)\/cancel$/);
+  if (cancel && method === "POST") return jsonResponse(store.cancelGoal(decodeURIComponent(cancel[1]), decodeURIComponent(cancel[2])));
   if (interrupt && method === "POST") {
     const id = decodeURIComponent(interrupt[2]);
     const session = store.session(id);
@@ -90,6 +93,35 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
     return jsonResponse({ deleted: true });
   }
   if (method === "GET") {
+    if (suffix === "goals/summary") return jsonResponse(store.goalSummary(id));
+    const goalDetail = suffix.match(/^goals\/([^/]+)$/);
+    if (goalDetail) {
+      const goal = session.goalState.goals.find((item) => item.id === decodeURIComponent(goalDetail[1]));
+      if (!goal) throw new PreviewHttpError(404, "goal_not_found", "Preview goal does not exist");
+      const todos = store.getGoalTodos(id, goal.id);
+      return jsonResponse({ session_id: id, revision: session.goalState.revision, goal: {
+        id: goal.id, title: goal.title, objective: goal.objective, status: goal.status, created_sequence: goal.created_sequence,
+        started_at: goal.started_at, ended_at: goal.ended_at, report: goal.report, close_reason: goal.close_reason,
+        todo_counts: {
+          pending: todos.filter((item) => item.status === "pending").length, in_progress: todos.filter((item) => item.status === "in_progress").length,
+          completed: todos.filter((item) => item.status === "completed").length, cancelled: todos.filter((item) => item.status === "cancelled").length,
+        },
+      }, journal_before_sequence: session.goalState.next_sequence, continuation_session_id: session.goalState.continuation_session_id,
+      continuation_available: session.goalState.continuation_session_id ? store.sessions.has(session.goalState.continuation_session_id) : null,
+      readonly: goal.status !== "running" || session.info.status === "archived" || session.goalState.continuation_session_id !== null } satisfies GoalDetailResponse);
+    }
+    const goalTodos = suffix.match(/^goals\/([^/]+)\/todos$/);
+    if (goalTodos) {
+      const goal = session.goalState.goals.find((item) => item.id === decodeURIComponent(goalTodos[1]));
+      if (!goal) throw new PreviewHttpError(404, "goal_not_found", "Preview goal does not exist");
+      const immutable = goal.status !== "running" || session.goalState.continuation_session_id !== null;
+      const expected = queryInteger(url, "expected_revision", session.goalState.revision);
+      if (!immutable && expected !== session.goalState.revision) throw new PreviewHttpError(409, "goal_revision_conflict", "Preview goal TODO revision changed");
+      const items = store.getGoalTodos(id, goal.id);
+      const offset = queryInteger(url, "offset", 0), limit = queryInteger(url, "limit", 50, ["query", "limit"], 1, 100);
+      return jsonResponse({ session_id: id, goal_id: goal.id, revision: session.goalState.revision, offset, limit, total: items.length,
+        items: items.slice(offset, offset + limit), immutable } satisfies GoalTodosPage);
+    }
     switch (suffix) {
       case "llm-profile": return jsonResponse({ session_id: id, profile_name: session.profileName, available: store.profiles.some((item) => item.name === session.profileName) });
       case "history/skeleton": {
@@ -105,6 +137,47 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       case "subagents": return jsonResponse({ session_id: id, subagents: session.subagents });
       case "tab-capabilities": return jsonResponse({ session_id: id, media_count: session.media.length, variables_available: session.variables.variables.length > 0 || session.variables.issues.length > 0 });
       case "variables": return jsonResponse(session.variables);
+      case "todos": {
+        const revision = queryInteger(url, "expected_revision", session.goalState.revision);
+        if (revision !== session.goalState.revision) throw new PreviewHttpError(409, "goal_revision_conflict", "Preview TODO revision changed");
+        const offset = queryInteger(url, "offset", 0), limit = queryInteger(url, "limit", 50, ["query", "limit"], 1, 100);
+        return jsonResponse({ session_id: id, revision: session.goalState.revision, offset, limit, total: session.goalState.todos.length,
+          items: session.goalState.todos.slice(offset, offset + limit).map((todo) => ({ todo,
+            in_active_goal: session.goalState.goals.some((goal) => goal.id === session.goalState.active_goal_id && goal.todo_ids.includes(todo.id)) })) } satisfies SessionTodosPage);
+      }
+      case "goal-journal": {
+        const before = url.searchParams.has("before_sequence") ? queryInteger(url, "before_sequence", 0, ["query", "before_sequence"], 1) : null;
+        const after = url.searchParams.has("after_sequence") ? queryInteger(url, "after_sequence", 0) : null;
+        const through = url.searchParams.has("through_sequence") ? queryInteger(url, "through_sequence", 0) : null;
+        const limit = queryInteger(url, "limit", 50, ["query", "limit"], 1, 100), goalId = url.searchParams.get("goal_id");
+        if ((before !== null && after !== null) || (through !== null && after === null)) {
+          throw new PreviewHttpError(422, "goal_invalid_request", "Journal cursor directions are mutually exclusive; through requires after");
+        }
+        if (goalId !== null) store.getGoalSummary(id, goalId);
+        const items = session.goalState.journal.filter((item) => goalId === null || item.goal_id === goalId);
+        if (after !== null) {
+          const bound = through ?? session.goalState.next_sequence - 1;
+          if (bound >= session.goalState.next_sequence || bound < after) throw new PreviewHttpError(422, "goal_invalid_request", "Journal interval is outside the committed range");
+          const matches = items.filter((item) => item.sequence > after && item.sequence <= bound);
+          const page = matches.slice(0, limit), hasMore = matches.length > limit;
+          return jsonResponse({ session_id: id, revision: session.goalState.revision, goal_id: goalId, items: page, direction: "after", through_sequence: bound,
+            next_after_sequence: hasMore ? page[page.length - 1].sequence : bound, next_before_sequence: null, has_more: hasMore } satisfies GoalJournalPage);
+        }
+        const matches = [...items].reverse().filter((item) => before === null || item.sequence < before);
+        const page = matches.slice(0, limit), hasMore = matches.length > limit;
+        return jsonResponse({ session_id: id, revision: session.goalState.revision, goal_id: goalId, items: page, direction: "before",
+          next_before_sequence: hasMore ? page[page.length - 1].sequence : null, next_after_sequence: null, through_sequence: null, has_more: hasMore } satisfies GoalJournalPage);
+      }
+      case "goals": {
+        const before = url.searchParams.has("before_sequence") ? queryInteger(url, "before_sequence", 0, ["query", "before_sequence"], 1) : null;
+        const limit = queryInteger(url, "limit", 50, ["query", "limit"], 1, 100);
+        const matches = [...session.goalState.goals].sort((left, right) => right.created_sequence - left.created_sequence)
+          .filter((goal) => before === null || goal.created_sequence < before);
+        const page = matches.slice(0, limit);
+        return jsonResponse({ session_id: id, revision: session.goalState.revision,
+          items: page.map((goal) => store.getGoalSummary(id, goal.id)),
+          next_before_sequence: matches.length > limit ? page[page.length - 1].created_sequence : null } satisfies SessionGoalsPage);
+      }
       case "file-changes/summary": return jsonResponse(store.summary(id));
       case "file-changes": {
         const offset = queryInteger(url, "offset", 0), limit = queryInteger(url, "limit", 100, ["query", "limit"], 1, 200);

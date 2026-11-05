@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from entity.constant import ApplicationState, SYSTEM_CHARACTER_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS
 from entity.puretype import (
-    InputDelivery, MainSessionActivityPhase, MainSessionActivitySource,
+    InputDelivery, GoalExecutionTicket, MainSessionActivityPhase, MainSessionActivitySource,
     MessageContent, QueuedMessage, ShutdownInputReport,
 )
 from entry.input_delivery import InputDeliveryBuffer, ToolInputReservation
+from entity.constant.session_goals import GOAL_MESSAGE_SOURCE
+from interface.session_manager import ISessionManager
 from entity.error import ApplicationStoppingError, LifecycleFailure
 
 if TYPE_CHECKING:
@@ -26,6 +28,7 @@ _QUEUE_ACTIVITY_SOURCES: dict[str, MainSessionActivitySource] = {
     "dynamic-endpoint": MainSessionActivitySource.dynamic_endpoint,
     "subagent": MainSessionActivitySource.subagent_feedback,
     "cron": MainSessionActivitySource.cron,
+    GOAL_MESSAGE_SOURCE: MainSessionActivitySource.goal_continue,
 }
 
 
@@ -55,6 +58,31 @@ class SessionMessageQueue:
         self._handoff_ready.set()
         self.last_known_sid = loop.loop.session_id
 
+    def is_idle_for_background_input(self) -> bool:
+        return (not self._input_buffer.frozen and not self._handoff_pending
+                and not self._input_buffer.uncommitted() and not self._round_tasks
+                and not self._tool_reservations)
+
+    def request_idle_check(self) -> None:
+        self._loop.loop.app.get_system(ISessionManager).goals.request_idle_check(self.last_known_sid)
+
+    def try_accept_goal_message(self, ticket: GoalExecutionTicket, content: str,
+                               primary_agent_name: str) -> bool:
+        if asyncio.get_running_loop() is not self._event_loop:
+            raise LifecycleFailure("Goal input must be accepted on its owning event loop")
+        if not self.is_idle_for_background_input():
+            return False
+        item = QueuedMessage(
+            content=content, character_name=SYSTEM_CHARACTER_NAME, source=GOAL_MESSAGE_SOURCE,
+            timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
+            response_characters=[primary_agent_name], goal_ticket=ticket,
+        )
+        sequence = self._input_buffer.accept_if_empty(item)
+        if sequence is None:
+            return False
+        self._wake_on_loop()
+        return True
+
     def push(
         self,
         content: MessageContent,
@@ -82,6 +110,8 @@ class SessionMessageQueue:
         *,
         ready: bool = True
         ) -> int:
+        if (item.source == GOAL_MESSAGE_SOURCE) != (item.goal_ticket is not None):
+            raise LifecycleFailure("Goal input source and execution ticket must agree")
         sequence = self._input_buffer.accept(item, ready=ready)
         try:
             self._event_loop.call_soon_threadsafe(self._wake_on_loop)
@@ -138,6 +168,7 @@ class SessionMessageQueue:
                 and (self._input_buffer.frozen or self._runtime.state is not ApplicationState.RUNNING)
             ):
                 self._record_failure(error)
+        self.request_idle_check()
 
     async def _consume_loop(self) -> None:
         while not self._input_buffer.frozen and self._runtime.state is ApplicationState.RUNNING:
@@ -145,7 +176,7 @@ class SessionMessageQueue:
             reservation_id = uuid.uuid4().hex
             items = self._input_buffer.reserve_pending(
                 reservation_id=reservation_id,
-                isolate=lambda item: item.require_tool_call,
+                isolate=lambda item: item.require_tool_call or item.goal_ticket is not None,
             )
             if not items:
                 await self._wakeup.wait()
@@ -203,6 +234,7 @@ class SessionMessageQueue:
         target._handoff_pending = False
         target._handoff_ready.set()
         target._wake_on_loop()
+        target.request_idle_check()
 
     def abort_tool_reservations(self) -> None:
         for reservation in self._tool_reservations:

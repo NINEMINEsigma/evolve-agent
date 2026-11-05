@@ -2,6 +2,7 @@
  * Pure summary types for the right-tab hover preview. No React elements, no
  * request methods: selectors only read already-loaded snapshots carried here.
  */
+import type { SessionGoalsSummary } from "../sessionGoals/types";
 import type {
   CharacterProfileEntryDto,
   CronTask,
@@ -139,6 +140,7 @@ export interface TabPreviewInput {
   media: TabPreviewMediaStats;
   variables: TabPreviewVariableStats;
   fileChanges: TabPreviewFileChangesInput;
+  goals: SessionGoalsSummary | null;
   now: number;
 }
 

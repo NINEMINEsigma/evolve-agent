@@ -1,10 +1,28 @@
 # entry/ — Agent 主循环
 
+## 终结中断共享入口（2026-11-05，当前约定）
+
+`IMainSessionLoop.interrupt_for_termination(self) -> None`同步捕获活动回复任务，复用request_interrupt的expected_round_task匹配；只接受idle/cancelled且没有另一活动轮次，内部当前任务不自等，超时/失败按LifecycleFailure传播。普通LoopSessionManager和MultiAgentLoop的公共终结在termination_scope内委托同一能力，消除两份复制逻辑。
+
+HTTP终结先await这一入口，再停止子Agent、生成摘要和归档，并在耗时边界核对原Loop身份。不把目标状态cancelled当作实际工具已停止，不对迟到的新轮次取消进行无身份匹配降级；取消API仍保持按goal ID及原轮次的独立规则。普通输入接收/关闭保存责任不变，不承诺摘要期排他事务。目标空闲检查等待Cron时不自调度，由既有队列/Cron真实事件重新唤醒。无新增System/异常/持久化版本；仅源码与文本核对，未运行导入、校验、构建或应用，验收见目标任务V57—V59。
+
 ## 归档只更新状态（2026-11-05，当前约定）
 
-BaseAgentLoop.merge_sessions、LoopSessionManager.terminate_session、terminate_and_rotate_session及MultiAgentLoop.terminate_session统一调用不带continuation_sid的archive(session_id)。延续关系只由新会话创建时的parents表达；同一父的多次分支/合并不相互覆盖，完整延续列表由公开会话关系投影提供。
+BaseAgentLoop.merge_sessions、LoopSessionManager.terminate_session、terminate_and_rotate_session及MultiAgentLoop.terminate_session统一调用不带continuation_sid的archive(session_id, *, strict=False)，目标自动延续保留strict=True提交边界，其余调用沿用默认值。延续关系只由新会话创建时的parents表达；同一父的多次分支/合并不相互覆盖，完整延续列表由公开会话关系投影提供。
 
 本次只更新四处归档调用，保留以new_sid扩展摘要、Profile/变量/History初始化、初始保存成功后归档来源、资源迁移及运行Loop切换的原顺序；失败清理/取消、元数据警告和Shell收尾不变。不新增Loop字段、关系缓存或跨文件事务；索引实际写失败从存储层传播，现有上层捕获边界保持。用户须配套部署接口/manager/Loop与前端及宿主消费者，保护进化内容并备份；未运行测试、校验、导入、构建或应用，验收见任务2026-11-04_2 V14/V15及完整矩阵。
+
+## 会话目标调度与循环上限（2026-11-04）
+
+主会话的 `IMainSessionLoop` 提供主Agent身份、待回复任务及捕获轮次中断接口。`BaseTool.main_agent_only` 在定义过滤、Executor与Registry阻止非主Agent管理TODO/goal。`ToolContext.goal_guard` 在审批前捕获当前Loop/generation/round，七个core目标工具在after提交，防止取消后迟到批准启动。
+
+`SessionMessageQueue` 使用 `InputDeliveryBuffer.accept_if_empty` 接收单条Role.USER/system角色续行输入，source=goal，携带goal_ticket，独立批次且不能嵌入工具结果。Parent/Multi在真正模型执行前验证ticket，过期输入保存说明但不调用模型。`reply_scope`、队列轮次结束/交接及Loop绑定触发目标服务合并空闲检查，回复中的审批、工具与未ready输入不算空闲。服务与Cron协调无待通知任务条件，浏览器不参与业务唤醒。
+
+`BaseAgentLoop.is_tool_turn_limit_reached` 在目标活跃时动态豁免主会话工具轮次上限，普通/随意聊聊和多Agent参与者共享会话规则，独立子Agent仍受限。多Agent自动续行仅主Agent初始响应，CloseGoal成功经WorkerResult.stop_cascade结束级联。审批模型基础设施失败有显式标记，提交拒绝工具结果后关闭goal并配对未执行项，普通拒绝不机械等同整轮故障。
+
+用户中断在第一个await前取消goal；目标取消绑定捕获轮次，不误伤后续轮。普通/多Agent手动终结使用termination_scope。自动延续经`terminate_and_rotate_session`接入目标提交记录，仍调用必需summary_context_extender并保留最近摘要扩展、Profile/变量复制及History责任；S4后目标缓存先发布但handoff blocked，实际Loop/Cron接管才恢复。失败按target/goal关闭，不回写旧来源。
+
+`WorkerResult`和`AgentResponse`已迁entity/puretype/multi_agent.py并公开导出，不属于持久存储迁移。仅源码/文档修改与静态审阅，未运行校验、导入、测试、构建或应用；完整服务说明见[目标包文档](../system/session_goals/DEV-README.md)。
 
 ## 摘要上下文扩展（2026-11-04，含旋转与继承补充）
 

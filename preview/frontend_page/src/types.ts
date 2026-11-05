@@ -4,6 +4,7 @@ import type {
   TaskProgress, WSMessage, DynamicSandboxSpaceWithAvailability,
 } from "@origin/types";
 import type { HistoryContentRowDto } from "@origin/features/chat/types";
+import type { GoalDetailInfo, GoalJournalEntry, GoalTodoSnapshot, SessionTodoItem } from "@origin/features/sessionGoals/types";
 import type { SessionMediaItemDto } from "@origin/features/sessionMedia/types";
 import type { SessionFileChangeEntryDto } from "@origin/features/sessionFileChanges/types";
 import type { SessionVariablePoolResponseDto } from "@origin/features/sessionVariables/types";
@@ -21,6 +22,22 @@ export interface PreviewOptions {
 }
 export interface PreviewScene { id: PreviewSceneId; label: string; sessionId: string }
 export type PreviewSessionInfo = Omit<SessionInfo, "continuations">;
+export interface PreviewGoalRecord extends Omit<GoalDetailInfo, "todo_counts"> {
+  todo_ids: string[];
+  final_todos: GoalTodoSnapshot[];
+}
+export interface PreviewGoalsData {
+  session_id: string;
+  revision: number;
+  next_sequence: number;
+  todos: SessionTodoItem[];
+  goals: PreviewGoalRecord[];
+  journal: GoalJournalEntry[];
+  active_goal_id: string | null;
+  continuation_session_id: string | null;
+  incoming_transfer_id: string | null;
+  outgoing_transfer_id: string | null;
+}
 export interface PreviewSession {
   info: PreviewSessionInfo;
   rows: HistoryContentRowDto[];
@@ -42,6 +59,7 @@ export interface PreviewSession {
   endpoints: DynamicEndpoint[];
   confirm: ConfirmRequest | null;
   ask: AskRequest | null;
+  goalState: PreviewGoalsData;
 }
 export interface PreviewCatalog {
   profiles: LlmProfile[];

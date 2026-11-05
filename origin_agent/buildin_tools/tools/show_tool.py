@@ -100,6 +100,9 @@ def _handle_show_tool(args: dict[str, Any], context: ToolContext | None = None) 
 
     visible: set[str] = _visible_tool_names(context)
     tool_registry = _get_registry()
+    if context is not None and not context.loop.is_primary_agent(context.character_name):
+        visible = {name for name in visible
+                   if (tool := tool_registry.get_tool(name)) is not None and not tool.main_agent_only}
     results: dict[str, Any] = {}
 
     for raw in names:

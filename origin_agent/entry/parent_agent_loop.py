@@ -220,7 +220,19 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         mod_catalog = load_mod_catalog_block()
         if mod_catalog:
             prompts.append(mod_catalog)
+        from interface.session_manager import ISessionManager
+        from system.session_goals.prompt import build_goal_state_block
+        from entity.constant.session_goals import GOAL_STATE_TEMPLATE
+        snapshot = self.app.get_system(ISessionManager).goals.prompt_snapshot(self.session_id, self.current_character_agent)
+        prompts.append(read_template(GOAL_STATE_TEMPLATE).replace("{{state}}", build_goal_state_block(snapshot)))
         return prompts
+
+    @property
+    def primary_agent_name(self) -> str:
+        return self.current_character_agent
+
+    def is_primary_agent(self, character_name: str) -> bool:
+        return character_name == self.primary_agent_name
 
     def get_tool_availability_scope(self) -> ToolAvailability:
         return ToolAvailability.MAIN
@@ -311,6 +323,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 logger.warning("No LLM client available | session=%s", sid)
                 err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
                 # NOTE: 错误文本以系统状态消息显示（对 LLM 不可见），持久化进历史。
+                self.fail_active_goal(err_text)
                 self.append_system_status(err_text, session_id=sid)
                 return err_text
 
@@ -378,6 +391,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         try:
             if self._llm is None:
                 err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
+                self.fail_active_goal(err_text)
                 self.append_system_status(err_text, session_id=sid)
                 return err_text
 
@@ -448,7 +462,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         try:
             while True:
                 max_tool_turns = self.max_tool_turns
-                if turn.value >= max_tool_turns:
+                if self.is_tool_turn_limit_reached(turn.value):
                     break
                 if self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING:
                     return ""
@@ -950,9 +964,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     interrupted: bool = self._cancel_event.is_set()
                     self._cancel_event.clear()
                     self._disgust_event.clear()
+                    goal_input_valid = self.prepare_goal_inputs(items)
                     await self._commit_input_deliveries(items)
                     should_run = (
-                        not rotated and not interrupted
+                        goal_input_valid and not rotated and not interrupted
                         and self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING
                     )
                     # 取最后一条非 None 的 llm_profile_name；None 表示沿用当前配置。
@@ -963,6 +978,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     )
                     if should_run and self._llm is None and selected_name is None:
                         err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
+                        self.fail_active_goal(err_text)
                         self.append_system_status(err_text, session_id=sid)
                         await self._frontend_sink.emit_system_message(sid, err_text)
                         should_run = False
@@ -981,6 +997,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                                 selected_name,
                                 exc,
                             )
+                            self.fail_active_goal(err_text)
                             self.append_system_status(err_text, session_id=sid)
                             await self._frontend_sink.emit_system_message(sid, err_text)
                             should_run = False
@@ -1204,6 +1221,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         text: str
         ) -> int:
         """持久化系统状态并按同一索引实时发送。"""
+        self.fail_active_goal(text)
         index = self.append_system_status(text, session_id=session_id)
         await self._frontend_sink.emit_system_message(
             session_id,

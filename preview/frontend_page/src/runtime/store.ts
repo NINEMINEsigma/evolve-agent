@@ -12,6 +12,8 @@ import { createCatalog } from "../data/catalog";
 import { createSeedFiles } from "../data/files";
 import { DEMO_ASSETS, PREVIEW, PREVIEW_MEDIA_URLS } from "../constants";
 import { PreviewHttpError, PreviewValidationError } from "../transport/contracts";
+import type { GoalSummary, GoalTodoSnapshot } from "@origin/features/sessionGoals/types";
+import goalLabels from "../data/goalsLabels.json";
 import labels from "../content/zh-CN.json";
 
 interface StoredTrash { entry: TrashEntry; files: PreviewFile[] }
@@ -49,6 +51,65 @@ export class PreviewStore {
       audio: this.profiles[1]?.name ?? null, video: this.profiles[1]?.name ?? null };
   }
   nextId(prefix: string): string { return `${prefix}-${++this.sequence}`; }
+  getGoalTodos(sessionId: string, goalId: string): GoalTodoSnapshot[] {
+    const root = this.session(sessionId).goalState;
+    const goal = root.goals.find((item) => item.id === goalId);
+    if (!goal) throw new PreviewHttpError(404, "goal_not_found", "Preview goal does not exist", { goal_id: goalId });
+    if (goal.status !== "running") return structuredClone(goal.final_todos);
+    const todos = new Map(root.todos.map((item) => [item.id, item]));
+    return goal.todo_ids.map((id) => {
+      const item = todos.get(id);
+      if (!item) throw new Error("Invalid preview goal association");
+      return { todo_id: item.id, content: item.content, status: item.status, cancel_reason: item.cancel_reason };
+    });
+  }
+  getGoalSummary(sessionId: string, goalId: string): GoalSummary {
+    const goal = this.session(sessionId).goalState.goals.find((item) => item.id === goalId);
+    if (!goal) throw new PreviewHttpError(404, "goal_not_found", "Preview goal does not exist", { goal_id: goalId });
+    const todos = this.getGoalTodos(sessionId, goalId);
+    return { id: goal.id, title: goal.title, status: goal.status, created_sequence: goal.created_sequence,
+      started_at: goal.started_at, ended_at: goal.ended_at, todo_count: todos.length,
+      completed_count: todos.filter((item) => item.status === "completed").length,
+      cancelled_count: todos.filter((item) => item.status === "cancelled").length };
+  }
+  goalSummary(id: string): import("@origin/features/sessionGoals/types").SessionGoalsSummary {
+    const session = this.session(id), root = session.goalState;
+    const active = root.active_goal_id === null ? null : this.getGoalSummary(id, root.active_goal_id);
+    const count = (status: string) => root.todos.filter((item) => item.status === status).length;
+    const journal = root.journal[root.journal.length - 1];
+    return { session_id: id, revision: root.revision,
+      todo_counts: { pending: count("pending"), in_progress: count("in_progress"), completed: count("completed"), cancelled: count("cancelled") },
+      goal_count: root.goals.length, active_goal: active,
+      latest_journal_sequence: journal?.sequence ?? null, latest_journal_at: journal?.timestamp ?? null,
+      readonly: session.info.status === "archived" || root.continuation_session_id !== null,
+      continuation_session_id: root.continuation_session_id,
+      continuation_available: root.continuation_session_id === null ? null : this.sessions.has(root.continuation_session_id),
+      waiting_for_cron: active !== null && session.cronTasks.some((task) => task.should_schedule && task.skip_agent_notify !== true),
+    };
+  }
+  cancelGoal(sessionId: string, goalId: string): import("@origin/features/sessionGoals/types").GoalCancelResponse {
+    const session = this.session(sessionId), root = session.goalState;
+    const goal = root.goals.find((item) => item.id === goalId);
+    if (!goal) throw new PreviewHttpError(404, "goal_not_found", "Preview goal does not exist", { goal_id: goalId });
+    if (goal.status !== "running") return { session_id: sessionId, goal_id: goalId, revision: root.revision,
+      changed: false, status: goal.status, interrupt: null };
+    if (session.info.status === "archived" || root.continuation_session_id !== null) {
+      throw new PreviewHttpError(403, "session_archived", "Preview goal state is read-only");
+    }
+    if (root.active_goal_id !== goalId) throw new PreviewHttpError(409, "goal_not_running", "Preview goal is not active");
+    goal.final_todos = this.getGoalTodos(sessionId, goalId);
+    goal.status = "cancelled"; goal.close_reason = goalLabels.cancelledByUser;
+    goal.ended_at = "2026-11-05T10:00:00+00:00";
+    root.active_goal_id = null;
+    root.revision++;
+    root.journal.push({ sequence: root.next_sequence++, goal_id: goalId, kind: "closed",
+      timestamp: goal.ended_at, actor: "system", note: goal.close_reason, before_todos: [], after_todos: goal.final_todos,
+      before_title: null, after_title: null, before_objective: null, after_objective: null, before_order: [], after_order: [] });
+    const busy = session.activity !== null;
+    session.activity = null;
+    return { session_id: sessionId, goal_id: goalId, revision: root.revision, changed: true, status: goal.status,
+      interrupt: busy ? { accepted: true, status: "cancelled", session_id: sessionId, reason: "goal_cancel", error: null } : null };
+  }
   session(id: string): PreviewSession {
     const session = this.sessions.get(id);
     if (!session) throw new PreviewHttpError(404, "session_not_found", "Preview session does not exist", { session_id: id });
@@ -88,6 +149,7 @@ export class PreviewStore {
     const id = this.nextId("preview-session");
     empty.info = { id, title: sources.length ? labels.script.title : "", status: "active", created_at: PREVIEW.epochMs / 1000, parents: sources };
     empty.variables.session_id = id;
+    empty.goalState.session_id = id;
     this.sessions.set(id, empty);
     return empty;
   }

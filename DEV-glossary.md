@@ -98,6 +98,20 @@
 
 ---
 
+## 会话待办与目标（2026-11-04）
+
+以下为已接入源码的功能口径，实际运行验收以任务 `2026-11-03_4_session-todo-goal-mode` 为准；源码完成不等于运行通过。
+
+| 规范称谓 | 定义 | 英文锚点 |
+|---|---|---|
+| 会话待办清单 | 主会话独立维护的有序单层 TODO，具有稳定 ID 和待办、进行中、已完成、已取消状态；可在未启动目标模式时使用 | session TODO list |
+| 目标模式 | 每个主会话至多一个未关闭目标，关联部分 TODO；真正空闲且无待通知定时任务时注入 Role.USER、角色名 system 的消息继续。活跃期间忽略该主会话工具循环轮次上限，不改变独立子会话上限；用户中断和程序关闭均结束目标 | goal mode |
+| 目标执行日志 | 会话 TODO 与目标变更的只追加事实记录，含 Agent 进展说明或明确标注的系统原因，不等同于程序诊断日志或完整聊天 History | goal journal |
+| 目标总结报告 | Agent 主动成功/失败关闭目标时提交的非空报告；成功要求关联 TODO 全部完成或有原因取消，系统强制关闭不伪造报告 | goal report |
+| 目标 Tab | 右侧 Tab 栏中的整合只读页面，展示 TODO、当前及历史目标、日志和报告，仅提供取消目标的写操作 | goals tab |
+
+目标模式不是审批模式。启动工具为 critical，Agent 可自行申请；手动模式成功启动后转脱手，YOLO保持，关闭不恢复原模式。非YOLO缺少可用审批Profile时拒绝启动。目标模式不增加总时长、token或无进展上限，也不隐含清理全部后台资源。
+
 ## §5 编排与进化
 
 | 规范称谓 | 指代 | 英文锚点 |
@@ -276,7 +290,7 @@
 |---|---|---|---|
 | 会话 Tab 能力探测 | `useSessionTabCapabilities` / `GET /api/sessions/{id}/tab-capabilities` | 不读取完整媒体载荷或变量正文的只读能力链路；返回当前 History 媒体实例数量和变量 Tab 是否有可展示内容。首次未知、会话切换或失败时目标 Tab 禁用；同一会话后台 refreshing 保留已确认快照，成功确认空内容后禁用 | session tab capability probe |
 | 右侧 Tab 栏 | `TabRail` / `.tab-rail-column` | 屏幕右缘 44px 常驻竖排 Tab 列（移动端 40px），由可滚动图标区和固定底部控制区组成；图标无内容或能力未确认时为禁用态不可点击，底部控制区仅保留命令菜单 | tab rail |
-| Tab 注册表 | `features/tabs/registry.tsx::TAB_REGISTRY` | 声明式注册表（id/标题/图标/render）；当前共十一个 Tab，顺序为聊天、活动大盘、资源、文件修改、媒体输入、会话变量、子会话、角色档案、会话网页、模型配置、动态沙盒空间；新增 tab 需要注册条目、`useTabSystem` 启用派生、必要的数据能力来源及初始引导分组 | tab registry |
+| Tab 注册表 | `features/tabs/registry.tsx::TAB_REGISTRY` | 声明式注册表（id/标题/图标/render）；当前共十二个 Tab，顺序为聊天、目标、活动大盘、资源、文件修改、媒体输入、会话变量、子会话、角色档案、会话网页、模型配置、动态沙盒空间；新增 tab 需要注册条目、`useTabSystem` 启用派生、必要的数据能力来源及初始引导分组 | tab registry |
 | 主界面区域 | `TabStage` / `.tab-stage` | `.tab-body` 内的 grid 叠放容器，全部 tab 外层常驻挂载、`visibility` 切换（禁用 `display:none`，保护聊天滚动与已加载 iframe 生命周期）；会话网页内部 iframe 首次激活才创建，SiteTab 按 sessionId key 重置 | tab stage |
 | 聊天 Tab | `ChatTab` / `[data-tab-panel="chat"]` | 默认激活 tab；ChatArea、倒计时条与输入栏全部归属此 tab，随 tab 隐藏（保持挂载） | chat tab |
 | 文件修改 Tab | `FileChangesTab` / `[data-tab-panel="changes"]` | 按主会话汇总内置五种文件工具成功目标操作的只读目录树；显示当前可见文件和目录条目，父目录仅为结构节点；首次创建绿色、已有路径修改黄色、已有路径删除红色，会话新增路径删除后隐藏；每个可见条目附最后操作徽章 | session file changes tab |
