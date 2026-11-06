@@ -1,5 +1,11 @@
 # system/approval/ — 审批系统
 
+## 审批与工具结果时间的表示（2026-11-06）
+
+工具执行层采集ToolCallMeta，非本审批System另建时间记录：application_time_ms是绝对整数毫秒，application_time从同一捕获值派生为带三位毫秒及UTC偏移的本地日期文本；approval_duration_ms是审批耗时，其余调用耗时／相对偏移也有明确毫秒单位，不能当成日期格式化。主会话在审批前采样，子／临时Agent保持获批后执行前的原口径及0审批耗时，不补造此前等待。
+
+正式工具消息为模型读取生成_meta副本，只提供可读绝对时刻、不重复绝对毫秒；权威content、after重附meta与前端独立tool_call_meta仍保留机器字段。该变化不修改审批允许／拒绝判定、三种模式、Profile、白名单、批准标记、模式存储或任何审批System源码；不升级持久化key，不回写旧History。前端继续显示string时间及number耗时，不新增兼容类型。需配套部署消息／辅助模块和执行层后重启；未运行导入、审批模型、测试、校验、构建或应用，人工验收见任务2026-11-06_3。
+
 ## 目标启动模式与基础设施失败（2026-11-04）
 
 `ApprovalModeStore.set_mode_strict`直接以BaseModel经原子保存后发布模式，供StartGoal及strict会话创建/自动延续使用；原set_mode尽力保存保留。目标启动非YOLO时要求审批Profile，手动先strict切脱手，目标保存失败显式恢复，双失败保留异常组；关闭目标不恢复审批模式。

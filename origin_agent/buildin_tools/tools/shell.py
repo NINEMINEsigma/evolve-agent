@@ -15,8 +15,9 @@ from entity.constant import (
     SHELL_SUPPORTED_TYPES,
     SHELL_WAIT_TIMEOUT_SECONDS,
 )
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ShellInfo, ToolAvailability, ToolDangerLevel
 from entity.error import ShellAccessError, ShellError
+from util.time_format import format_unix_timestamp
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -31,6 +32,13 @@ def _context_identity(context: ToolContext | None) -> tuple[str, str]:
     if context is None:
         raise ShellError("ToolContext is required for Shell operations")
     return context.resource_session_id, context.character_name
+
+
+def _shell_info_to_result(info: ShellInfo) -> dict[str, Any]:
+    result = info.model_dump()
+    result["started_at"] = format_unix_timestamp(info.started_at)
+    result["last_activity_at"] = format_unix_timestamp(info.last_activity_at)
+    return result
 
 
 async def _handle_start_shell(
@@ -56,7 +64,7 @@ async def _handle_start_shell(
         )
         return tool_result(
             shell_id=info.shell_id,
-            shell=info.model_dump(),
+            shell=_shell_info_to_result(info),
             output=output.model_dump(),
             namespace_env=namespace_env,
             message=(
@@ -169,7 +177,7 @@ async def _handle_stop_shell(
             stopped=info.stopped,
             termination=info.shell.termination,
             exit_code=info.shell.exit_code,
-            shell=info.shell.model_dump(),
+            shell=_shell_info_to_result(info.shell),
             cleanup=info.cleanup.model_dump(),
         )
     except (ShellError, ShellAccessError) as exc:
@@ -204,7 +212,9 @@ _START_SHELL_SCHEMA = {
 
 {_COMMON_USAGE}
 
-Supported shell values: {', '.join(sorted(SHELL_SUPPORTED_TYPES))}. The command must be one line without CR/LF. Starting a Shell and executing arbitrary commands can have irreversible effects.""",
+Supported shell values: {', '.join(sorted(SHELL_SUPPORTED_TYPES))}. The command must be one line without CR/LF. Starting a Shell and executing arbitrary commands can have irreversible effects.
+
+The returned shell.started_at and shell.last_activity_at are host-local time strings with explicit UTC offsets (YYYY-MM-DD HH:MM:SS +HH:MM).""",
     "parameters": {
         "type": "object",
         "properties": {
@@ -288,7 +298,9 @@ _STOP_SHELL_SCHEMA = {
 
 {_COMMON_USAGE}
 
-This destroys the persistent Shell environment and can corrupt work performed by a running foreground process. Use only when intentionally shutting down the entire Shell, not as routine cleanup after a command or response turn; keep a reusable Shell alive while the task is unfinished. A successful tool result has `stopped=true`; `termination="forced"` describes the Shell termination mode, while `exit_code` is only the process exit code and may be non-zero after forced termination. The process exit code does not make the StopShell operation fail.""",
+This destroys the persistent Shell environment and can corrupt work performed by a running foreground process. Use only when intentionally shutting down the entire Shell, not as routine cleanup after a command or response turn; keep a reusable Shell alive while the task is unfinished. A successful tool result has `stopped=true`; `termination="forced"` describes the Shell termination mode, while `exit_code` is only the process exit code and may be non-zero after forced termination. The process exit code does not make the StopShell operation fail.
+
+The returned shell.started_at and shell.last_activity_at are host-local time strings with explicit UTC offsets (YYYY-MM-DD HH:MM:SS +HH:MM).""",
     "parameters": {
         "type": "object",
         "properties": {

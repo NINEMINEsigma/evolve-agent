@@ -1,5 +1,11 @@
 # abstract/ — 抽象层
 
+## 工具时间元信息的正式模型接口（2026-11-06）
+
+OpenAI／Anthropic转换器沿既有get_content／as_content读取正式ToolResultMessage，不直接将权威content当作最终Provider文本。工具消息在该读取边界为框架_meta生成局部副本，application_time为带三位毫秒和UTC偏移的本地文本，不重复发送application_time_ms；数值耗时／偏移及其他键保留。辅助to_summary_dict也通过工具get_content取得同一规则的正文，不在各Provider重复实现格式化。
+
+权威机器meta及持久content仍保留数值绝对毫秒，前端通知／历史提取从权威值读取。外部客户端插件应遵守正式消息接口，直接发送content绕过投影不属于本次已核实路径。没有工具注册、schema参数、Provider转换源码或第三方依赖变化；消息对dict、旧JSON及媒体尾部普通TextBlock的投影契约见util与entry文档。未运行实际导入、模型、测试、校验、构建或应用，用户人工验收见任务2026-11-06_3。
+
 ## 主Agent专用工具元数据（2026-11-04）
 
 `BaseTool` 新增默认 `main_agent_only=False`；现有工具保持原语义，七项目标工具显式开启。`ToolRegistry._assert_execution_allowed` 在执行前通过公开 `loop.is_primary_agent(context.character_name)` 拒绝非主调用，不能只靠工具schema隐藏。`BaseAgentLoop.filter_tools_for_actor` 供多AgentWorker按真实角色过滤，ShowTool对非主参与者也隐藏管理工具。

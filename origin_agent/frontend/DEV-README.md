@@ -1,5 +1,15 @@
 # frontend/ — Web 前端
 
+## 工具日期文本与前端数值协议（2026-11-06）
+
+会话／Shell／端点四个Agent工具的结果正文改为本地日期时间与UTC偏移：ListSessions.last_activity_at为string或null，StartShell／StopShell的嵌套起始／活动时间和ListDynamicEndpoints.created_at为string。ToolCallCard经MessageBody／parseToolResult按通用JSON展示，不把这些正文写入导航栏或资源状态，故不增加前端日期解析器或number|string联合类型。
+
+Cron补齐：ScheduleCron、ListCronJobs、RescheduleCronJob及WaitCron的工具next_run／列表last_run及message内嵌时刻也按本地秒级文本展示，null保留。但GET /api/sessions/{id}/cron-tasks继续返回带时区ISO string／null，保留服务时间精度；CronCountdown、tabPreviewSelectors及资源Tab继续按new Date解析该REST值，不能将工具展示字符串当作可跨浏览器解析的日期协议。前端解码只检查string／null不足以证明日期有效，需用户核对网络响应与实际倒计时。原duration、调度／取消／立即触发及提醒正文保持，预览种子无变化。
+
+前端REST协议保持：SessionInfo.created_at／last_activity_at用于useSessionStore的数值排序、会话簇比较与Math.max；资源Tab的Shell和端点时间仍是Unix秒number并乘1000构造Date；useWebSocket对端点created_at仍要求有限number，Shell停止解码及cleanup真实状态保持。独立tool_call_meta中的application_time_ms及耗时／偏移仍为number，application_time仍是string，只增加毫秒文本的明确UTC偏移，可直接显示；权威History／离线导出元信息结构保持。模型读取时才移除重复绝对毫秒的副本，不改变这些机器通道。
+
+旧工具正文保留原值，新旧JSON结果可以共存，旧Cron业务正文仍可为ISO；旧元信息可能在模型读取时本地化，原History及前端权威文本不回写。独立预览数值种子保持。仅后端与开发文档调整，无前端源码、依赖、HTTP／WS结构变化，无需因本次单独构建前端。用户应人工核对导航栏、资源Tab、实时／历史卡片、停止、离线导出及Cron倒计时，特别留意日期NaN／Invalid Date；未运行类型检查、测试、校验、构建或应用。部分原工具场景已有用户转述Agent通过记录，新增Cron验收V43—V56仍待执行，见任务2026-11-06_3。
+
 ## 目标页读取、审计与独立视觉（2026-11-05，当前约定）
 
 本节覆盖下文2026-11-04目标页早期实现的请求/布局细节。useSessionGoals(sessionId, active, enabled, archived, canCancel)仍由useTabSystem唯一持有，只以ws.sessionId归属；读取enabled保持非空sid，取消独立要求连接ready、未锁定/归档及服务端可写。E24确认成功的会话身份与首次/关闭后自动历史显示约定保持。

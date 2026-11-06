@@ -15,7 +15,6 @@ from interface.tool_registry import IToolRegistry
 import asyncio
 import logging
 import time
-from datetime import datetime
 from typing import Any, Awaitable
 
 from entity.puretype import (
@@ -43,6 +42,7 @@ from system.lifecycle import (
 )
 from entry.tool_pairing import interrupted_tool_result as _interrupted_result
 from collections.abc import Callable
+from util.time_format import format_unix_milliseconds
 
 logger = logging.getLogger(__name__)
 
@@ -224,9 +224,7 @@ class ToolExecutor:
         # -- 记录申请时间（审批流程之前） --
         start_mono: float = time.monotonic()
         application_time_ms: int = int(time.time() * 1000)
-        application_time: str = datetime.fromtimestamp(
-            time.time()
-        ).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        application_time: str = format_unix_milliseconds(application_time_ms)
 
         def prepare_early(result: dict) -> PreparedToolResult:
             return prepare_tool_result(

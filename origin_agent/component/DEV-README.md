@@ -1,5 +1,11 @@
 # component/ — MCP、Cron 与动态端点服务
 
+## Cron服务ISO与工具展示文本（2026-11-06）
+
+CronRouter._iso_time、schedule_task／reschedule_task及_build_task_info继续提供带时区ISO文本，CronTaskInfo.next_run／last_run保持string或None，内部_CronTask继续保存数值Unix秒及原精度。前端REST、倒计时／资源Tab／Tab预览从原ISO解析真实瞬间；不将人类展示文本送入这些通道。
+
+ScheduleCron／ListCronJobs／RescheduleCronJob／WaitCron只在buildin_tools/extools/cron_tools.py中复制结果并本地化next_run／last_run，message引用同一个转换值；原业务错误提前返回，null保留，不修改服务对象或任务快照。展示精度到秒，微秒仍在服务／存储中，不改变Timer、任务创建、执行、取消、通知与目标续行。格式化失败可能发生在创建副作用之后，不保证回滚或自动重试。无组件实现、接口、HTTP／WS或持久化格式变化；人工验收见任务2026-11-06_3的V43—V56，开发助手AI未运行导入、测试、校验、构建或应用。
+
 ## Cron 目标等待交接（2026-11-04）
 
 `ICronRouter` 新增 `has_pending_agent_notification(session_id)` 与 `try_when_no_agent_notification(session_id, action)`。等待范围包含待调度且通知Agent的任务，以及正在执行、结局尚未完成投递的任务；不通知Agent的任务不阻止目标续行。执行完到结果入队的交接窗口由_running保留，不能只看should_schedule。

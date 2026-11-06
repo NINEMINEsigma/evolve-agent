@@ -1,12 +1,24 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## 工具业务时间与公共元信息（2026-11-06，当前约定）
+
+ListSessions返回的`last_activity_at`、StartShell／StopShell返回的`shell.started_at`／`shell.last_activity_at`及ListDynamicEndpoints的`created_at`在工具适配层生成独立副本，显示运行机器本地时间与明确UTC偏移，精确到秒，例如`2026-11-06 14:30:00 +08:00`。仅ListSessions原活动值0表示未知并展示null，不回退创建时间；其排序／分页先按原始数值进行，同秒不同小数值不因展示精度而重排。Shell／端点的0仍是合法纪元。
+
+ScheduleCron、ListCronJobs、RescheduleCronJob及WaitCron也在`extools/cron_tools.py`适配层转换next_run，列表同时转换last_run；null保持，格式同为本地秒级日期与UTC偏移。创建／重调度／WaitCron先转换成功结果副本，再从同一字段构造message，不再内嵌UTC ISO。列表显式读取CronTaskInfo字段投影，服务结果／任务快照不改；原error分支先返回，非法成功时间真实失败、不跳过坏条目或自动重试安排任务。CronRouter、CronTaskInfo和前端REST仍保持ISO string／None及微秒精度，Timer和持久化不改；取消／立即触发没有时间字段，用户wait_message及[cron-result]正文不做替换。
+
+公共工具元信息不局限于上述工具：正式`ToolResultMessage.get_content`为模型及辅助摘要生成只读副本，`_meta.application_time`为带三位毫秒和偏移的文本，移除模型副本中的重复`application_time_ms`；数值耗时／相对偏移保持。主／子执行层的可读文本从各自同一个绝对毫秒快照派生，原计时口径保持。after替换、旧JSON结果和媒体尾部普通TextBlock沿同一消息入口投影，不修改媒体、ModTextBlock或附加类型化正文。
+
+共享SessionQueryPage／ShellInfo／DynamicEndpointInfo、服务及公开端点适配函数仍使用数值；导航栏、Shell REST、tool-resources及独立前端`tool_call_meta`的数值字段不变，不增加number|string兼容。原History业务正文不回填，旧元信息仅在模型读取时有副本，权威content不回写；机器存储、key／typeref不变。非法时间真实失败，Shell／Cron原错误与已发生副作用边界保持，不承诺回滚。目标／上传已有时间文本、任意用户正文和数值时长不做猜测转换。
+
+用户保护进化内容并备份后须成组部署两个新增util模块、四个工具模块（含Cron适配）、正式messages、两执行层及元信息说明模型，再完整重启可能运行／提升／修复的版本；已有fast普通重启不自动同步origin，force_init不是无损部署。仅补齐Cron时配套同步time_format.py和cron_tools.py即可，保留既有其他成果。无需因本次单独构建前端，开发助手AI不操作运行时副本。仅源码／文档实施和只读审阅，未运行导入、测试、校验、构建或应用；已有部分场景的Agent反馈通过，见任务E4，不代表全部验收。新增Cron验收V43—V56仍待用户执行，原V20有关Cron工具保持ISO的要求由补充方案替代，前端ISO倒计时约束保持。
+
 ## 主会话列表工具（2026-11-06）
 
 `tools/session_query.py`以唯一TOOLSET声明`ListSessions`（core／safe／MAIN | MULTI_AGENT、is_async=True）。普通模式、随意聊聊及多Agent主会话的参与Agent可用；不对普通子Agent／临时Agent开放，不使用主Agent目标变更guard。模块导入只创建无连接工具对象，按既有AST流程发现，无新增System或注册路径。
 
 省略参数列出导航栏可进入的全部主会话，含随意聊聊及已归档记录。`loaded_only=true`只保留已加载主会话 Loop，含空闲Loop；`status`省略／null查询全部，active仅未归档，archived仅已归档。offset默认0且非负，limit默认20且范围1—100，均为严格整数，loaded_only为严格bool；未知字段和非法值拒绝，不转换／夹取。模型schema与执行校验共用SessionQueryRequest，通用reason与已登记内部注入键剥离后才校验，不忽略任意下划线参数。
 
-返回sessions、筛选后total、原offset／limit及next_offset，每项只含id、title、last_activity_at、status、loop_type、loaded、processing、phase。按最后活动时间降序、同时间ID升序，置顶不影响顺序，0时间不改用创建时间；现有last_activity_at在用户消息路径更新，不表示最近模型／工具／后台活动。已加载时类型为实际实例类型，未加载时为索引类型；processing沿用is_active，phase取快照或null。调用者自身和仍有Loop的归档会话均如实显示。
+返回sessions、筛选后total、原offset／limit及next_offset，每项只含id、title、last_activity_at、status、loop_type、loaded、processing、phase。按原始最后活动数值时间降序、同时间ID升序，置顶不影响顺序，0时间不改用创建时间、对外展示null，其他时间按上节展示为本地日期时间与偏移；现有last_activity_at在用户消息路径更新，不表示最近模型／工具／后台活动。已加载时类型为实际实例类型，未加载时为索引类型；processing沿用is_active，phase取快照或null。调用者自身和仍有Loop的归档会话均如实显示。
 
 无参查询默认第一页；仅查已加载可传`{"loaded_only": true}`；继续翻页传前次next_offset及相同筛选，null表示结束。零匹配／越界offset返回空页，不伪造错误。跨页没有固定快照，期间变化可导致重复／遗漏；全索引投影与排序成本不因返回上限而消失。正文按需将id作为session_id交给ReadSession，不在此工具读取History。
 

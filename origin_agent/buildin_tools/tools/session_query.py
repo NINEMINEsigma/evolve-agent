@@ -6,6 +6,7 @@ from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandle
 from entity.constant import SESSION_QUERY_DEFAULT_LIMIT, SESSION_QUERY_MAX_LIMIT, TOOL_INTERNAL_ARG_KEYS
 from entity.puretype import SessionQueryRequest, ToolAvailability, ToolDangerLevel
 from interface.session_manager import ISessionManager
+from util.time_format import format_unix_timestamp
 
 
 def _parse_list_sessions_arguments(arguments: dict[str, Any]) -> SessionQueryRequest:
@@ -39,11 +40,13 @@ class ListSessionsTool(BaseTool):
                     f"limit defaults to {SESSION_QUERY_DEFAULT_LIMIT} and must be an integer from 1 to "
                     f"{SESSION_QUERY_MAX_LIMIT}. Unknown fields and invalid types or bounds are rejected, "
                     "not silently converted or clipped.\n\n"
-                    "Results are ordered by last_activity_at descending, then session ID ascending "
-                    "for equal timestamps; pinned state does not affect the order. last_activity_at "
-                    "is the existing Unix timestamp updated by the user-message handling path, not "
+                    "Results are ordered by the original numeric last_activity_at descending, then "
+                    "session ID ascending for equal timestamps; pinned state does not affect the order. "
+                    "last_activity_at reflects the existing user-message handling path, not "
                     "the time of the most recent model output, tool call, or background activity. "
-                    "A zero timestamp stays zero.\n\n"
+                    "It is returned as host-local time with an explicit UTC offset "
+                    "(YYYY-MM-DD HH:MM:SS +HH:MM), or null when the original timestamp is zero. "
+                    "Zero still sorts as zero and never falls back to creation time.\n\n"
                     "Returns sessions, total after filtering, offset, limit, and next_offset. Each "
                     "session has id, title, last_activity_at, status, loop_type, loaded, processing, "
                     "and phase. For loaded sessions, loop_type is the actual runtime type; otherwise "
@@ -71,7 +74,16 @@ class ListSessionsTool(BaseTool):
     async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
         request = _parse_list_sessions_arguments(execution.arguments)
         page = execution.context.app.get_system(ISessionManager).query_sessions(request)
-        return ToolHandlerResult(page.model_dump(mode="json"))
+        sessions: list[dict[str, Any]] = []
+        for item in page.sessions:
+            result = item.model_dump(mode="json")
+            result["last_activity_at"] = (
+                None if item.last_activity_at == 0 else format_unix_timestamp(item.last_activity_at)
+            )
+            sessions.append(result)
+        payload = page.model_dump(mode="json")
+        payload["sessions"] = sessions
+        return ToolHandlerResult(payload)
 
 
 TOOLSET = BaseToolSet(name="core", tools=(ListSessionsTool(),))

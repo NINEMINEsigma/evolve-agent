@@ -1,5 +1,15 @@
 # Agent Loop 类关系图
 
+## 工具时间展示与模型读取副本（2026-11-06，当前约定）
+
+继承关系、System槽位、Application所有权、protected字段及跨类私有访问均不新增。四个工具模块各自拥有本次返回dict的展示副本：ListSessions在数值排序分页之后转换活动时间，Shell启动／停止共用_shell_info_to_result，端点只投影handler结果、不改公开服务适配函数；Cron由_format_cron_schedule_result／_format_cron_task_info复制成功结果与强类型任务快照，message和结构化next_run共用本地化字段，列表同时转换last_run。SessionQueryItem、ShellInfo、DynamicEndpointInfo的数值字段及CronTaskInfo的ISO字段仍属于原服务／存储；无类型镜像或第二份业务真相。
+
+util.time_format提供秒／毫秒及带时区ISO到本地时间与偏移的无状态函数，ISO入口用UTC timedelta整日／整秒再委托原秒入口，不经浮点timestamp；Cron只依赖该公开函数和既有CronTaskInfo，无服务实现反向依赖。util.tool_result_metadata只依赖标准库及time_format，不反向引入entity或业务实现。正式ToolResultMessage.get_content调用它们生成模型可读正文，顶层dict／原JSON／媒体尾部普通TextBlock发生变化时创建局部副本，再按原序追加result_text_blocks；原content、原块与mod身份保持。模型副本的_meta去掉绝对毫秒重复字段，权威content及ToolResultNotification里的ToolCallMeta仍保持原机器字段，两个实例用途不得混用。
+
+ToolExecutor与SubAgentLoop在原采样位置取得唯一绝对毫秒，格式化同一值为application_time；审批与执行耗时仍依原单调时钟和归属，不改时长定义。prepare_tool_result、after替换、Sink和前端meta提取继续读权威值；OpenAI／Anthropic、摘要和工具链体积估算通过get_content读模型副本。体积阈值附近的判断可能因投影长度改变，算法／阈值本身未改。
+
+没有新类、字段、持久化类型、type token或easysave key；旧History不回写，不迁移数值或Cron ISO存储。前端原REST／独立WS协议保持：会话等仍用数值，Cron仍用带时区ISO及原精度，工具展示文本不回灌日期计算。无需仅因本次单独前端构建。仅源码与文档实施及只读审阅，未运行导入、测试、校验、构建或应用；完整用户验收／配套部署见任务2026-11-06_3及根开发文档。
+
 ## 主会话查询与实际类型公开契约（2026-11-06）
 
 现有调用链新增`ListSessionsTool → ISessionManager.query_sessions(SessionQueryRequest) → SessionManager → SessionQueryPage`，请求／概况／分页模型集中在`entity/puretype/session_query.py`，不持久化，不依赖正式消息或后期纯类型。工具通过调用局部ToolContext取得唯一System，未新增服务镜像、System、缓存、锁或后台任务。

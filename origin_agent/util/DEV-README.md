@@ -1,5 +1,17 @@
 # util/ — 前置辅助模块
 
+## 工具时间文本与元信息副本（2026-11-06，当前约定）
+
+`time_format.py`提供`format_unix_timestamp(timestamp: float) -> str`与`format_unix_milliseconds(timestamp_ms: int | float) -> str`，单位分别固定为Unix秒／毫秒，不猜单位或解析字符串。运行机器本地时区按原瞬间从UTC转换，不缓存当前偏移；文本为`YYYY-MM-DD HH:MM:SS ±HH:MM`，毫秒入口增加固定三位`.mmm`，历史偏移中的秒完整保留。秒入口先取数学下界到整秒，毫秒入口先取数学下界到整毫秒后用整数商余拆分，防止负小数向零截断及微秒舍入进位。两入口共用私有`_format_local_datetime`，0是合法纪元，缺失值语义由工具承担。
+
+上述两个Unix入口只接受有限int／float，bool和其他类型抛TypeError，非有限float抛ValueError；平台日期／时区范围错误原样传播，不回退当前时间或伪造默认日期。模块只依赖标准库datetime／math，无业务依赖、I/O、时区配置或全局缓存，格式字面量只私用于格式函数。
+
+`format_iso_timestamp(timestamp: str | None) -> str | None`用于已有带时区ISO的工具展示：None保持，其他非str类型TypeError；标准库fromisoformat解析失败或utcoffset为None时ValueError，不猜时区。解析后转UTC并减去Unix纪元，以timedelta整日及非负整秒取得所在秒，再复用format_unix_timestamp；不用浮点timestamp／total_seconds，不把负小数向零截断或将微秒舍入进下一秒。Z／正负偏移表示同一瞬间时产生同一宿主本地文本，0仍是合法纪元，超出平台支持范围真实失败。Cron工具只将此函数用于输出副本，服务ISO及其微秒不改，新增人工验收见任务2026-11-06_3的V43—V56。
+
+`tool_result_metadata.py`的`project_tool_result_time_metadata(payload: dict[str, Any]) -> dict[str, Any]`仅对顶层`_meta`字典中明确存在的`application_time_ms`生成独立顶层／元信息副本：模型副本以带偏移的`application_time`表达绝对时刻，移除重复的绝对毫秒键，时长、相对偏移及其他键保持。输入原字典不改；没有该键或元信息不是字典时原样返回，不推断未知数据。`project_tool_result_time_text(text: str) -> str`只解析完整JSON对象，解析失败、非对象或无变化保留原文；仅捕获JSONDecodeError，非法日期／类型／范围错误传播。
+
+元信息模块只依赖标准库json／typing及time_format，不导入entity、正式消息或业务实现，供`ToolResultMessage.get_content`生成模型读取副本，不作为HTTP／持久化编码器。两个模块均不导入Application、不拥有生命周期，util包入口保持空。权威content、前端机器元信息及easysave版本保持；配套部署及V01—V42人工验收见任务2026-11-06_3。未运行实际导入、测试、校验、构建或应用。
+
 ## 类型保留模型的原子发布（2026-11-04，基础实施）
 
 新增`easysave_io.save_model_atomic(key: str, path: Path, data: BaseModel) -> None`，供目标存储后续提交复用。目标原字节复制到唯一同目录临时文件，保留其他key；仅目标缺失时初始化空JSON容器。直接把BaseModel传给easysave，嵌套保存和清理全部返回后再用已有replace_atomic发布，成功后不执行多余清理或日志。失败仅删除本次外层临时文件，主失败和清理失败以异常组同时保留；不扫描未知备份、不自动业务重试。

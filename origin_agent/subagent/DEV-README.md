@@ -1,5 +1,11 @@
 # subagent/ — 子代理与多代理系统
 
+## 子／临时Agent工具时间元信息（2026-11-06）
+
+SubAgentLoop在工具获批后的原执行前位置只采样一次application_time_ms，再经util.time_format.format_unix_milliseconds生成带毫秒及UTC偏移的本地文本。TaskAgentLoop继承此执行路径。审批此前已完成，原approval_duration_ms为0及执行开始口径保持，不把本次采样宣称为此前父Agent审批申请时刻；调用耗时与偏移仍用原单调时钟。
+
+prepare／History／前端通知继续持有完整数值ToolCallMeta。所有工具消息get_content在模型读取时生成框架_meta副本，可读application_time保留并去掉重复绝对毫秒，时长／偏移仍为数值；媒体尾部普通TextBlock单独复制，不改媒体身份、ModTextBlock、附加正文或反馈展示内容。旧History权威content不回写，未知缺源时刻不猜测。没有存储版本、审批策略、工具权限或反馈协议变化，需配套部署消息和辅助模块；未运行导入、测试、校验、构建或应用，人工验收见任务2026-11-06_3。
+
 ## 完整实例配置与运行期资源（2026-11-05，当前约定）
 
 SubRuntimeContext迁至entity/puretype，仅保存必需完整llm_profile、system_prompts和tool_timeout，不再复制模型标量。普通构造函数同步接收CharacterProfile、parent_ctx、ProfileStore并完整捕获；Task同步构造接收工具执行时已经捕获的完整副本。RunSubAgent.temperature及编排参数移除，误传明确拒绝；不保留旧类型/参数兼容。

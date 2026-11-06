@@ -1,5 +1,11 @@
 # interface/ — System与事件、端点组件契约
 
+## 工具时间投影与机器接口（2026-11-06）
+
+`ISessionManager.query_sessions`返回的SessionQueryItem.last_activity_at保持float，IShellManager的ShellInfo起始／活动时间及IDynamicEndpointSystem的端点created_at仍为数值Unix秒。ListSessions、StartShell／StopShell、ListDynamicEndpoints各自在工具结果副本转换日期文本；该行为不修改接口签名、服务对象、REST或导航栏排序。
+
+`IAgentSink.emit_tool_result`的独立tool_call_meta仍携带数值application_time_ms及int耗时／相对偏移，application_time文本可带毫秒与UTC偏移。正式工具消息get_content为模型生成另一个只读元信息副本，保留可读时刻并移除重复的绝对毫秒，不把模型副本传回Sink或存储。无新增System、接口字段或持久化版本；未运行导入、校验、构建或应用，用户人工验收见任务2026-11-06_3。
+
 ## 主会话列表查询契约（2026-11-06）
 
 `ISessionManager.query_sessions(self, request: SessionQueryRequest) -> SessionQueryPage` 为同步只读接口，必须在所属Runtime事件循环内连续捕获，不得从同步工具线程调用或在捕获中await。请求／概况／分页三个类型定义于`entity/puretype/session_query.py`，经包入口显式导出；不依赖正式消息、后期纯类型或Gateway实现，不持久化。

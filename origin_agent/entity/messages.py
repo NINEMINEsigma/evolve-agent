@@ -12,6 +12,7 @@ from entity.constant import (
     MOD_FIXATOR_START, MOD_FIXATOR_END,
 )
 from util.templates import read_template
+from util.tool_result_metadata import project_tool_result_time_metadata, project_tool_result_time_text
 from threading import Lock
 
 logger = logging.getLogger(__name__)
@@ -375,12 +376,24 @@ class ToolResultMessage(CharacterMessage):
     result_text_blocks: list[TextBlock] = Field(default_factory=list)
 
     def get_content(self) -> str | dict[str, Any] | list[MessageBlock]:
+        content = self.content
+        if isinstance(content, dict):
+            content = project_tool_result_time_metadata(content)
+        elif isinstance(content, str):
+            content = project_tool_result_time_text(content)
+        elif content:
+            # 框架媒体元信息仅位于末尾普通TextBlock，不触碰媒体及mod正文。
+            tail = content[-1]
+            if type(tail) is TextBlock:
+                projected_text = project_tool_result_time_text(tail.text)
+                if projected_text != tail.text:
+                    content = [*content[:-1], tail.model_copy(update={"text": projected_text})]
         if not self.result_text_blocks:
-            return self.content
-        if isinstance(self.content, list):
-            blocks = list(self.content)
+            return content
+        if isinstance(content, list):
+            blocks = list(content)
         else:
-            text = self.content if isinstance(self.content, str) else json.dumps(self.content, ensure_ascii=False)
+            text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
             blocks = [TextBlock(text=text)]
         return [*blocks, *self.result_text_blocks]
 

@@ -1,5 +1,13 @@
 # entry/ — Agent 主循环
 
+## 工具元信息的单次采样与读取副本（2026-11-06）
+
+ToolExecutor在原审批前位置只捕获一次绝对整数毫秒application_time_ms，经util.time_format.format_unix_milliseconds派生带三位毫秒与UTC偏移的本地application_time。审批等待、调用耗时及相对偏移继续由原单调时钟计量；safe／拒绝／早退等已有分支仍按原管线准备元信息，不改变审批决定或补造计时。
+
+prepare_tool_result、PreparedToolResult.update_result_payload及emit保持完整机器ToolCallMeta：权威ToolResultMessage.content、after重附_meta、通知及前端tool_call_meta仍含数值绝对毫秒。正式消息get_content为模型读取生成副本，以可读application_time代替重复绝对毫秒；仅在顶层dict／完整JSON／媒体最后一个普通TextBlock转换，原content、媒体、mod、附加块与预订材料不改。
+
+正式Provider及辅助摘要经get_content／as_content读取，工具链体积估算也随投影后文本长度改变，因此阈值附近的链选择可能不同，但阈值、配对及压缩算法保持。旧History只在模型读取时投影，未知缺源时刻不猜测；无持久化字段／key变更，无前端协议变更。用户须配套部署两个util模块、messages及全部调用方并重启；未运行导入、测试、校验、构建或应用，人工验收见任务2026-11-06_3的V29—V42。
+
 ## 主会话实际Loop类型（2026-11-06）
 
 `IMainSessionLoop.loop_type -> Loop` 为只读抽象属性，ParentAgentLoop返回parent，MultiAgentLoop返回multi，ColloquyLoop显式覆写为colloquy。该契约表达实际运行实例，不读取会话索引，也不保存类型镜像字段。多Agent恢复回退为普通Loop时，实际类型可能与索引登记类型不同；本次仅准确提供查询事实，不改写索引或调整恢复流程。

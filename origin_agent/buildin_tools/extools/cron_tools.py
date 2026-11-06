@@ -28,8 +28,9 @@ from abstract.tools.tool import (
     tool_result,
 )
 from component.cron_tasks import next_cron_time
-from entity.puretype import ToolDangerLevel
+from entity.puretype import CronTaskInfo, ToolDangerLevel
 from entity.constant import CRON_MIN_INTERVAL_SECONDS
+from util.time_format import format_iso_timestamp
 
 
 # ── CronRouter 获取辅助 ──────────────────────────────────────
@@ -39,6 +40,21 @@ def _get_cr() -> ICronRouter:
     """获取 Application 的 CronRouter 实例。"""
     from system.application import Application
     return Application.current().get_system(ICronRouter)
+
+
+def _format_cron_schedule_result(result: dict[str, Any]) -> dict[str, Any]:
+    """Copy one successful scheduling result for tool display."""
+    formatted = dict(result)
+    formatted["next_run"] = format_iso_timestamp(result["next_run"])
+    return formatted
+
+
+def _format_cron_task_info(task: CronTaskInfo) -> dict[str, Any]:
+    """Copy a task snapshot without changing the shared ISO time fields."""
+    result = task.model_dump()
+    result["next_run"] = format_iso_timestamp(task.next_run)
+    result["last_run"] = format_iso_timestamp(task.last_run)
+    return result
 
 
 # ── 工具 handler ─────────────────────────────────────────────
@@ -92,6 +108,7 @@ async def _handle_schedule_cron(args: dict[str, Any]) -> dict:
     )
     if "error" in result:
         return result
+    result = _format_cron_schedule_result(result)
     result["message"] = (
         f"One-shot cron job scheduled (task_id={result['task_id']}, next_run={result['next_run']}). "
         "After it finishes, a [cron-result] message will wake the Agent. "
@@ -104,7 +121,7 @@ async def _handle_list_cron_jobs(args: dict[str, Any]) -> dict:
     """列出当前会话的所有定时任务。"""
     session_id: str = str(args.get("_session_id", ""))
 
-    tasks = [task.model_dump() for task in _get_cr().list_cron_tasks_for_session(session_id)]
+    tasks = [_format_cron_task_info(task) for task in _get_cr().list_cron_tasks_for_session(session_id)]
 
     return tool_result(success=True, count=len(tasks), tasks=tasks)
 
@@ -150,6 +167,7 @@ async def _handle_reschedule_cron_job(args: dict[str, Any]) -> dict:
     result = _get_cr().reschedule_task(session_id, task_id)
     if "error" in result:
         return result
+    result = _format_cron_schedule_result(result)
     result["message"] = (
         f"Rescheduled cron job (new task_id={result['task_id']}, next_run={result['next_run']})"
     )
@@ -176,6 +194,7 @@ async def _handle_wait_cron(args: dict[str, Any]) -> dict:
     )
     if "error" in result:
         return result
+    result = _format_cron_schedule_result(result)
     return tool_result(
         success=True, task_id=result["task_id"], duration=duration_sec, next_run=result["next_run"],
         message=(f"Wait task scheduled (task_id={result['task_id']}, duration={duration_sec}s, "
@@ -207,8 +226,10 @@ Schedules the task to run once at a future time. After execution, a [cron-result
 
 ## Returns
 ```json
-{"success": true, "task_id": "...", "name": "...", "schedule_type": "interval", "schedule_value": "300", "next_run": "...", "log_path": "ws:logs/cron/.../....log", "message": "..."}
+{"success": true, "task_id": "...", "name": "...", "schedule_type": "interval", "schedule_value": "300", "next_run": "2026-11-06 15:30:58 +08:00", "log_path": "ws:logs/cron/.../....log", "message": "..."}
 ```
+
+next_run is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:MM:SS +HH:MM), or null when absent. The message embeds the same formatted next_run value.
 
 ## When to Use
 - Delay execution of a command.
@@ -276,8 +297,10 @@ Returns metadata for all cron jobs in the current session, including schedule in
 
 ## Returns
 ```json
-{"success": true, "count": 2, "tasks": [{"task_id": "...", "name": "...", "schedule_type": "interval", "schedule_value": "300", "command": ["..."], "should_schedule": true, "next_run": "...", "run_count": 0, "last_run": null, "log_path": "..."}]}
+{"success": true, "count": 2, "tasks": [{"task_id": "...", "name": "...", "schedule_type": "interval", "schedule_value": "300", "command": ["..."], "should_schedule": true, "next_run": "2026-11-06 15:30:58 +08:00", "run_count": 0, "last_run": null, "log_path": "..."}]}
 ```
+
+next_run and last_run are host-local time strings with explicit UTC offsets (YYYY-MM-DD HH:MM:SS +HH:MM), or null when absent. A task that has never run keeps last_run=null.
 
 ## When to Use
 - Check what cron jobs are currently scheduled.
@@ -413,8 +436,10 @@ Copies schedule, command, cwd, and other parameters from the source task, create
 
 ## Returns
 ```json
-{"success": true, "task_id": "...", "name": "...", "schedule_type": "interval", "schedule_value": "300", "next_run": "...", "log_path": "...", "message": "..."}
+{"success": true, "task_id": "...", "name": "...", "schedule_type": "interval", "schedule_value": "300", "next_run": "2026-11-06 15:30:58 +08:00", "log_path": "...", "message": "..."}
 ```
+
+next_run is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:MM:SS +HH:MM), or null when absent. The message embeds the same formatted next_run value.
 
 ## When to Use
 - Continue running the same command after receiving a [cron-result].
@@ -461,8 +486,10 @@ Waits non-blockingly for the specified number of seconds, then sends a [cron-res
 
 ## Returns
 ```json
-{"success": true, "task_id": "...", "duration": 60, "next_run": "...", "message": "..."}
+{"success": true, "task_id": "...", "duration": 60, "next_run": "2026-11-06 15:30:58 +08:00", "message": "..."}
 ```
+
+next_run is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:MM:SS +HH:MM), or null when absent. The message embeds the same formatted next_run value. duration remains a numeric number of seconds; the reminder text is not rewritten.
 
 ## When to Use
 - Resume processing something after a delay.

@@ -108,11 +108,11 @@ class ToolCallMeta(BaseModel):
     """工具调用的时间元信息。
 
     在 ToolExecutor 中自动收集并注入到工具返回结果的 ``_meta`` 字段。
-    ``application_time`` 为人类可读的本地时间字符串，精确到毫秒；
-    其余字段均为相对于 ``application_time_ms`` 的毫秒偏移。
+    ``application_time`` 为带UTC偏移的本地时间字符串，精确到毫秒；
+    ``application_time_ms`` 保留绝对毫秒，其他字段为耗时或相对偏移。
     """
     application_time: str
-    """人类可读的申请时间，格式 ``YYYY-MM-DD HH:MM:SS.mmm``。"""
+    """人类可读的申请时间，格式 ``YYYY-MM-DD HH:MM:SS.mmm ±HH:MM``。"""
     application_time_ms: int
     """申请时间的绝对毫秒时间戳，供机器计算使用。"""
     approval_duration_ms: int

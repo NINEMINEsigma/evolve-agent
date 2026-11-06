@@ -18,7 +18,6 @@ import json
 import logging
 import time as _time_module
 import uuid
-from datetime import datetime
 from contextvars import ContextVar
 from pathlib import Path
 from typing import * # type: ignore
@@ -57,6 +56,7 @@ from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prep
 from entry.tool_executor import _interrupted_result, cancel_tool_wait
 from system.lifecycle import requires_lifecycle_propagation
 from system.prompt import build_dynamic_sandbox_spaces_block
+from util.time_format import format_unix_milliseconds
 
 logger = logging.getLogger(__name__)
 
@@ -932,9 +932,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         # 记录申请时间（审批已在 _queue_for_approval 中完成，此处不计量审批耗时）
         start_mono: float = _time_module.monotonic()
         application_time_ms: int = int(_time_module.time() * 1000)
-        application_time: str = datetime.fromtimestamp(
-            _time_module.time()
-        ).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        application_time: str = format_unix_milliseconds(application_time_ms)
 
         timeout: int = self._ctx.tool_timeout
         invocation_start: float = start_mono

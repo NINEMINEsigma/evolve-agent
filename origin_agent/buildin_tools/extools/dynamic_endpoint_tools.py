@@ -49,6 +49,8 @@ from entity.puretype import ToolAvailability, ToolDangerLevel, DynamicEndpointIn
 from system.application import Application
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
 
+from util.time_format import format_unix_timestamp
+
 logger = logging.getLogger(__name__)
 
 # 动态端点状态由 DynamicEndpointSystem 唯一持有；本模块只保留工具协议适配。
@@ -200,7 +202,11 @@ async def _handle_list_dynamic_endpoints(
         except Exception:
             logger.warning("Failed to get agent name from context", exc_info=True)
 
-    endpoints = list_session_endpoints(session_id, agent_name=character_name or None)
+    endpoints: list[dict[str, Any]] = []
+    for endpoint in list_session_endpoints(session_id, agent_name=character_name or None):
+        result = dict(endpoint)
+        result["created_at"] = format_unix_timestamp(endpoint["created_at"])
+        endpoints.append(result)
 
     return tool_result(success=True, count=len(endpoints), endpoints=endpoints)
 
@@ -407,7 +413,7 @@ class ListDynamicEndpointsTool(BaseTool):
             #
             # ## 返回
             # ```json
-            # {"success": true, "count": 2, "endpoints": [{"name": "...", "url": "/dynamic/sid/agent/eid", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/eid", "agent_name": "...", "created_at": 1234567890}]}
+            # {"success": true, "count": 2, "endpoints": [{"name": "...", "url": "/dynamic/sid/agent/eid", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/eid", "agent_name": "...", "created_at": "2026-11-06 14:30:00 +08:00"}]}
             # ```
             #
             # ## 何时使用
@@ -423,11 +429,11 @@ class ListDynamicEndpointsTool(BaseTool):
 None.
 
 ## Effect
-Returns metadata for all dynamic endpoints registered by the current agent, including endpoint_id, name, url, agent_name, and created_at. In multi-agent mode, only the current agent's own endpoints are returned; other agents' endpoints are not visible.
+Returns metadata for all dynamic endpoints registered by the current agent, including endpoint_id, name, url, agent_name, and created_at. created_at is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:MM:SS +HH:MM). In multi-agent mode, only the current agent's own endpoints are returned; other agents' endpoints are not visible.
 
 ## Returns
 ```json
-{"success": true, "count": 2, "endpoints": [{"name": "...", "url": "/dynamic/sid/agent/eid", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/eid", "agent_name": "...", "created_at": 1234567890}]}
+{"success": true, "count": 2, "endpoints": [{"name": "...", "url": "/dynamic/sid/agent/eid", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/eid", "agent_name": "...", "created_at": "2026-11-06 14:30:00 +08:00"}]}
 ```
 
 ## When to Use

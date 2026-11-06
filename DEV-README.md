@@ -1,5 +1,17 @@
 # Evolve Agent — 开发者文档
 
+## 工具时间格式与模型元信息（2026-11-06，当前约定）
+
+ListSessions.last_activity_at、StartShell／StopShell的Shell起始／活动时间及ListDynamicEndpoints.created_at只在工具结果副本转换为运行机器本地日期时间与UTC偏移，精确到秒。ListSessions内部0仍按0排序、不回退创建时间，对外显示null；其他必需时间的0为合法纪元。上述共享模型、服务、会话索引和REST继续保持数值Unix秒，前端导航栏排序、会话簇及资源日期计算不改，不能把工具文本反向送入这些机器通道。
+
+Cron工具亦统一展示：ScheduleCron／ListCronJobs／RescheduleCronJob／WaitCron的next_run及列表last_run经带时区ISO转换为本地秒级副本，message引用同一值，null保留。CronRouter、CronTaskInfo及REST继续交付原ISO精度供前端倒计时／资源Tab／Tab预览解析，调度／存储／提醒正文不改。ISO输入无时区或非法时真实失败，转换用UTC timedelta整日／整秒避免微秒转浮点进位，不猜时区、不回退原ISO。格式化若发生在任务创建之后失败，不承诺回滚或自动重试。
+
+公共ToolResultMessage.get_content覆盖所有经框架交付的工具元信息，为主／辅助模型生成独立副本：_meta.application_time显示带三位毫秒与偏移的时间，不再重复附带绝对application_time_ms；数值审批／调用耗时及相对偏移保留。权威content、prepare／after重附元信息及前端独立tool_call_meta仍保存原数值字段；两执行层只采集一次绝对毫秒再派生文本，主会话审批前／子Agent执行前的原计时口径不变。dict、旧JSON和媒体末尾普通TextBlock分别投影，媒体、mod及附加类型化正文不改。
+
+两个前置辅助模块仅依赖标准库及彼此，无新System、业务缓存或第三方依赖。时区按原瞬间转换，不缓存当前偏移；数学下界防止负小数／精度舍入进位，非法输入和平台范围错误真实失败。历史正文不迁移，旧框架元信息只在模型读取有副本，未知缺源时间不猜测；持久化字段、key／typeref及HTTP／WS结构保持。工具链大小估算随get_content文本长度变化，极接近原阈值的压缩选择可能不同，阈值／配对算法未改。
+
+用户保护进化内容、备份后，完整时间改动须配套部署util/time_format.py、util/tool_result_metadata.py、四个工具模块（含Cron）、entity/messages.py、entry/tool_executor.py、subagent/loop.py及元信息模型说明；仅补齐Cron时同步time_format.py和cron_tools.py，保留原成果，再完整重启所有可能运行／提升／修复的版本。已有fast普通重启不自动同步origin，force_init不是无损部署；回滚本轮只恢复Cron消费者及ISO入口，不删除既有辅助模块或History。无需仅因本次单独构建前端；开发助手AI不操作workspace或代跑验证。仅源码／文档实施与只读审阅，未运行实际导入、测试、校验、构建或应用。原部分场景已有用户转述Agent通过记录，不证明全部调度路径正确；新增V43—V56待用户人工验收，原V20的Cron工具ISO排除口径已被替代，详见任务2026-11-06_3。
+
 ## 主会话列表与已加载Loop查询（2026-11-06）
 
 主Agent可通过core中的safe工具ListSessions查询导航栏主会话，覆盖普通模式、多Agent模式及随意聊聊；多Agent主会话参与Agent可用，普通子Agent与临时Agent不开放。默认包含归档会话，status省略／null表示全部、active仅未归档、archived仅已归档；loaded_only=true仅返回已加载主会话 Loop，含空闲实例。加载、归档、浏览器连接和当前忙碌是独立事实。
