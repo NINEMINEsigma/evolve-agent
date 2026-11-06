@@ -293,7 +293,6 @@ export default function InputBar({
     && !hasPendingAttachments
     && !uploading
     && !recordingActive
-    && Object.keys(taskProgress).length === 0
     && pendingMessageCount === 0
     && !actionsMenu;
   const inputBarAtBottom = followMode === "following";
