@@ -29,6 +29,7 @@ from pydantic import BaseModel, PrivateAttr
 
 from entity.puretype import (
     Role,
+    Loop,
     GoalMutationGuard, GoalStatus,
     ToolAvailability,
     ToolCallRequest,
@@ -1927,6 +1928,12 @@ class IMainSessionLoop(ABC):
     不继承 BaseAgentLoop，以避免与 BasePrivateChatAgentLoop 形成菱形继承。
     子 Agent 的 loop 不应继承此类。
     """
+
+    @property
+    @abstractmethod
+    def loop_type(self) -> Loop:
+        """Return the actual runtime type independently of indexed metadata."""
+        ...
 
     # -- 主会话活动任务管理（强制中断基础）---------------------------------
 

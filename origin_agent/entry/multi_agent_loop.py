@@ -277,6 +277,11 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         return self._session_rotated_notify.pop(old_sid)
 
     @property
+    def loop_type(self) -> Loop:
+        """Return the actual multi-Agent main-session Loop type."""
+        return Loop.multi
+
+    @property
     def primary_agent_name(self) -> str:
         return self._main_agent_name
 

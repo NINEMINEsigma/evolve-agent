@@ -1,5 +1,17 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## 主会话列表工具（2026-11-06）
+
+`tools/session_query.py`以唯一TOOLSET声明`ListSessions`（core／safe／MAIN | MULTI_AGENT、is_async=True）。普通模式、随意聊聊及多Agent主会话的参与Agent可用；不对普通子Agent／临时Agent开放，不使用主Agent目标变更guard。模块导入只创建无连接工具对象，按既有AST流程发现，无新增System或注册路径。
+
+省略参数列出导航栏可进入的全部主会话，含随意聊聊及已归档记录。`loaded_only=true`只保留已加载主会话 Loop，含空闲Loop；`status`省略／null查询全部，active仅未归档，archived仅已归档。offset默认0且非负，limit默认20且范围1—100，均为严格整数，loaded_only为严格bool；未知字段和非法值拒绝，不转换／夹取。模型schema与执行校验共用SessionQueryRequest，通用reason与已登记内部注入键剥离后才校验，不忽略任意下划线参数。
+
+返回sessions、筛选后total、原offset／limit及next_offset，每项只含id、title、last_activity_at、status、loop_type、loaded、processing、phase。按最后活动时间降序、同时间ID升序，置顶不影响顺序，0时间不改用创建时间；现有last_activity_at在用户消息路径更新，不表示最近模型／工具／后台活动。已加载时类型为实际实例类型，未加载时为索引类型；processing沿用is_active，phase取快照或null。调用者自身和仍有Loop的归档会话均如实显示。
+
+无参查询默认第一页；仅查已加载可传`{"loaded_only": true}`；继续翻页传前次next_offset及相同筛选，null表示结束。零匹配／越界offset返回空页，不伪造错误。跨页没有固定快照，期间变化可导致重复／遗漏；全索引投影与排序成本不因返回上限而消失。正文按需将id作为session_id交给ReadSession，不在此工具读取History。
+
+handler在应用事件循环内同步调用ISessionManager.query_sessions，无await、磁盘或线程转交，不为查询创建Loop、不更改业务存储；正常工具History仍由原管线记录。参数前置错误和运行失败沿既有边界，不伪空。配套部署要求见根开发文档；未运行实际导入、测试、校验、构建或应用，人工验收见任务2026-11-06_1的V01—V27。
+
 ## 窗口矩形与独立Win32绑定（2026-11-06）
 
 `automation/_win32.py` 只依赖标准库ctypes/wintypes，以独立`ctypes.WinDLL("user32", use_last_error=True)`包装固定十项API签名。窗口查找、子窗口枚举及截图矩形读取共用标准`wintypes.RECT`；两种枚举共用stdcall、BOOL/HWND/LPARAM的WNDENUMPROC。签名仅在辅助模块导入时显式设置，消费者不得改写，不使用旧`ctypes.windll.user32`的签名副作用。独立的是Python函数包装及签名缓存，不是另一份user32实现或进程隔离。
@@ -64,11 +76,11 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 ## 文件结构与边界
 
-五包共 62 个 Python 文件、50 个声明 `TOOLSET` 的模块。本次仅按原表61个文件增加`automation/_win32.py`更新计数，不重新声称已核实全部历史数量；下面的数量不是运行校验结果，不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
+沿用既有62个Python文件／50个TOOLSET模块的登记基线，本次仅因新增`tools/session_query.py`各加一，登记为63／51；此前automation/_win32.py的增加已包含在基线中。未重新核对全部历史数量，下面的数量不是运行校验结果，不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
 
 | 子包 | 完整文件名 | 文件数 | TOOLSET 声明模块数 |
 |---|---|---:|---:|
-| `tools/` | `__init__.py`、`_file_changes.py`、`_history_compression.py`、`ask_question.py`、`code.py`、`compress_history.py`、`compress_tool_chains.py`、`filesystem.py`、`frontend.py`、`list_uploads.py`、`load_toolset.py`、`lsp.py`、`progress_tools.py`、`refresh_identity.py`、`sandbox_spaces.py`、`session_search.py`、`session_variables.py`、`shell.py`、`show_tool.py`、`skills.py` | 20 | 17 |
+| `tools/` | `__init__.py`、`_file_changes.py`、`_history_compression.py`、`ask_question.py`、`code.py`、`compress_history.py`、`compress_tool_chains.py`、`filesystem.py`、`frontend.py`、`list_uploads.py`、`load_toolset.py`、`lsp.py`、`progress_tools.py`、`refresh_identity.py`、`sandbox_spaces.py`、`session_query.py`、`session_search.py`、`session_variables.py`、`shell.py`、`show_tool.py`、`skills.py` | 21 | 18 |
 | `multiagenttools/` | `__init__.py`、`agents_group.py`、`approval_subagent.py`、`chat_subagent.py`、`enter_multi_agent.py`、`exit_multi_agent.py`、`list_subagents.py`、`profile_builder.py`、`run_subagent.py`、`run_taskagent.py`、`stop_subagent.py`、`stop_taskagent.py` | 12 | 9 |
 | `extools/` | `__init__.py`、`archive_tools.py`、`cron_tools.py`、`diff_tools.py`、`dynamic_endpoint_tools.py`、`web_fetch.py` | 6 | 5 |
 | `browser/` | `__init__.py`、`_connection.py`、`close.py`、`connect.py`、`interact.py`、`launch.py`、`list_tabs.py`、`navigate.py`、`query.py`、`screenshot.py`、`system.py`、`tab.py`、`wait.py` | 13 | 10 |
@@ -92,7 +104,7 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 ### 注册与发现
 
-`buildin_tools/` 下全部工具来源（`tools/` 17、`extools/` 5、`multiagenttools/` 9、`browser/` 10、`automation/` 9 个模块）均已迁移为 `BaseTool` 子类与顶层 `TOOLSET = BaseToolSet(...)` 声明；每个模块导入只创建无连接工具对象，不取得 Application、不注册、不创建运行时连接。自定义工具与 MCP 来源使用同一对象契约。来源迁移与静态复核仍在收尾，完整任务复核与用户验收待完成，不能启动中间源码。
+`buildin_tools/` 下全部工具来源（沿用登记基线加本次新模块：`tools/` 18、`extools/` 5、`multiagenttools/` 9、`browser/` 10、`automation/` 9 个模块）均使用 `BaseTool` 子类与顶层 `TOOLSET = BaseToolSet(...)` 声明；每个模块导入只创建无连接工具对象，不取得 Application、不注册、不创建运行时连接。自定义工具与 MCP 来源使用同一对象契约。历史来源迁移与完整用户验收不因本次数量登记被宣称完成，不能启动中间源码。
 
 `ToolRegistry` 是依赖 RuntimeSystem 的 AsyncSystem，运行期通过 `get_system(IToolRegistry)` 取得唯一实例；注册期由 `ToolDiscoverySystem` 按 AST 识别顶层 `TOOLSET` 后，以 `register_toolset(toolset, merge=True)` 装载并执行一次 `preheat()`。模块级 registry 单例、函数式 `register`、`ToolEntry`/`ToolsetEntry` 镜像、`HandlerToolAdapter` 与 `UIEventRouter` 均已移除；AST 发现对退役的 `register_tools`、旧全局注册表导入与导入期注册直接失败。
 
@@ -134,7 +146,8 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 | `compress_history.py` | `CompressHistory`（`CompressHistoryTool` + `TOOLSET`） | 会话历史压缩：`handle` 只校验参数并把 `summary`、保留轮次起点登记为调用态材料；结果提交后的 `after_handle` 重新扫描历史，把旧轮次替换为 Agent 撰写的会话摘要，并把保留轮次内的完整工具链重打包为伪造的 `CompressedToolChain` 调用 + 工具链摘要 Profile 生成的链摘要（`no_timeout`）。摘要模型调用前发「正在压缩历史...」，替换、`save_history()` 与 `reset_context_tokens()` 成功后发「压缩完成」；链摘要任一步失败直接传播、历史不变。排除当前调用所在链，故当前轮不被压缩 |
 | `compress_tool_chains.py` | `CompressToolChains`（`CompressToolChainsTool` + `TOOLSET`） | 无业务参数；`after_handle` 在自身结果提交后扫描全部历史中的完整工具链并替换为链摘要，不截断轮次或插入会话摘要；普通用户消息与不带工具调用的回复保留，未完成链及纯压缩占位链跳过；本次调用自身所在链此时已完整，可一并被压缩（D11）。`core` / `MAIN` / `critical` / `no_timeout`，无符合条件链时更新已保存结果为零计数且不写历史 |
 | `session_variables.py` | `ReadSessionVariables` | filesystem工具集的safe整池只读工具；按ToolContext.resource_session_id读取全部数字/字符串、meta和问题，写入仍使用通用文件工具 |
-| `session_search.py` | `SessionSearch` | 会话内容搜索；`RecallSession` 通过 `ToolRegistry` 的同步工具线程池执行全会话 History 读取与 BM25/RRF 计算，避免长时间检索占用事件循环，结果协议不变 |
+| `session_search.py` | `ReadSession`、`RecallSession` | 会话区间读取与内容搜索；`RecallSession` 通过 `ToolRegistry` 的同步工具线程池执行全会话 History 读取与 BM25/RRF 计算，避免长时间检索占用事件循环，结果协议不变 |
+| `session_query.py` | `ListSessions` | 在主事件循环只读查询主会话概况或已加载主会话Loop，按最后活动时间分页；不读取History或创建Loop |
 | `lsp.py` | LSP 诊断 | LSP 服务器进程管理与代码诊断 |
 
 ### 文件工具的只读空间（2026-11-02）

@@ -1,5 +1,13 @@
 # interface/ — System与事件、端点组件契约
 
+## 主会话列表查询契约（2026-11-06）
+
+`ISessionManager.query_sessions(self, request: SessionQueryRequest) -> SessionQueryPage` 为同步只读接口，必须在所属Runtime事件循环内连续捕获，不得从同步工具线程调用或在捕获中await。请求／概况／分页三个类型定义于`entity/puretype/session_query.py`，经包入口显式导出；不依赖正式消息、后期纯类型或Gateway实现，不持久化。
+
+请求支持归档状态与loaded_only筛选，默认全部主会话（含随意聊聊），最后活动时间降序、同时间ID升序，默认20条／最多100条。返回ID、标题、时间、状态、类型、loaded、processing、phase及筛选后total和next_offset；未加载时processing=false、phase=null。运行类型通过`IMainSessionLoop.loop_type`读取，活动沿用is_active和公开快照，不将归档或连接状态作为加载依据。停止沿ApplicationStoppingError传播，无loop／外来loop为现有LifecycleFailure，未知失败不伪空。
+
+不新增System、HTTP／WS协议、存储key或业务状态；原get_all／get_session_views契约与导航栏排序保持。源码与文档已实施，未运行导入、校验、构建或应用；用户人工验收见任务2026-11-06_1的V01—V27。
+
 ## Profile选择与LLM资源契约（2026-11-05）
 
 IRuntimeSystem增加只读llm_cleanup_producer: CleanupProducer，具体类型只在TYPE_CHECKING导入；共享唯一资源预留者，不新增System。ILLMProfileStore.snapshot_profile签名保持，明确根身份校验与完整图复制。

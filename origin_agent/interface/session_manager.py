@@ -11,6 +11,8 @@ from entity.puretype import (
     Role,
     SessionInfo,
     SessionView,
+    SessionQueryRequest,
+    SessionQueryPage,
     ShutdownInputReport,
     SubAgentFeedbackDelivery,
 )
@@ -76,6 +78,11 @@ class ISessionManager(IDPRuntimeSystem, ABC):
     @abstractmethod
     def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
         """Project current visible metadata with all derived continuations."""
+        ...
+
+    @abstractmethod
+    def query_sessions(self, request: SessionQueryRequest) -> SessionQueryPage:
+        """Capture a read-only session page synchronously on the runtime loop."""
         ...
 
     @abstractmethod

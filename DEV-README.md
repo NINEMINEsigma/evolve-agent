@@ -1,5 +1,17 @@
 # Evolve Agent — 开发者文档
 
+## 主会话列表与已加载Loop查询（2026-11-06）
+
+主Agent可通过core中的safe工具ListSessions查询导航栏主会话，覆盖普通模式、多Agent模式及随意聊聊；多Agent主会话参与Agent可用，普通子Agent与临时Agent不开放。默认包含归档会话，status省略／null表示全部、active仅未归档、archived仅已归档；loaded_only=true仅返回已加载主会话 Loop，含空闲实例。加载、归档、浏览器连接和当前忙碌是独立事实。
+
+列表按现有last_activity_at降序、同时间ID升序，置顶不影响，0值不回退创建时间；时间沿用用户消息处理路径的更新口径，不代表最新模型、工具或后台活动。默认每页20条、最多100条，返回筛选后total和next_offset；空匹配／越界offset为合法空页，跨页变化可能重复／遗漏，没有固定快照。结果只含ID、标题、时间、归档状态、Loop类型、loaded、processing和phase，正文仍用ReadSession。
+
+ISessionManager.query_sessions复用全索引SessionView投影，在所属主事件循环同步捕获元数据与现有Loop；只读当前页活动，不加载／创建Loop，不读取History或写业务状态。IMainSessionLoop新增只读loop_type，由普通、多Agent、随意聊聊实现实际运行类型，避免恢复回退后误报索引类型；未加载时返回索引类型。processing沿用is_active包含排队窗口，phase取现有快照或null。全索引关系投影与排序成本仍随数据规模增长，返回分页上限不限制总扫描成本。
+
+新增SessionQueryRequest／Item／Page为消息前纯类型，常量独立登记20／100；无新System、第三方依赖、前端、HTTP／WS协议或持久化key变化。现有导航栏排序、会话关系和ReadSession／RecallSession保持；正常工具调用／结果仍沿既有History记录。
+
+用户须备份并保护本地进化修改，配套部署全部新增／修改后端及可能运行、提升或修复的版本，完整重启Python进程；新抽象属性与三个实现必须同步，未知IMainSessionLoop扩展须适配。已有fast普通重启不自动同步origin，force_init不是无损部署；开发助手AI不操作工作空间。无需因本次单独构建前端，无旧数据迁移；回滚须成组恢复后端与进程，不能只移除新模块而遗留导入。仅源码／文档实施和只读差异审阅，未运行实际导入、校验、测试、构建或应用，V01—V27及较大索引／故障场景均待用户人工验收，见任务2026-11-06_1。
+
 ## 自动化窗口矩形绑定修复（2026-11-06）
 
 WindowFind、WindowEnumChild和ScreenCapture共用`buildin_tools/automation/_win32.py`的标准`wintypes.RECT`及独立WinDLL函数包装，消除不同本地RECT类型与旧共享user32签名修改造成的冲突。两个枚举共用BOOL/HWND/LPARAM回调类型；回调异常返回Python调用栈后原样传播，不返回部分列表。必要矩形读取失败抛标准WinError，EnumWindows失败明确报错，无子窗口仍正常成功。截图入口IsWindow也迁移至独立绑定，内部GDI/DPI和截图算法保持；不保证所有游戏截图、GDI句柄或窗口关闭竞争均成功。

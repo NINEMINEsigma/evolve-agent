@@ -1,5 +1,13 @@
 # entry/ — Agent 主循环
 
+## 主会话实际Loop类型（2026-11-06）
+
+`IMainSessionLoop.loop_type -> Loop` 为只读抽象属性，ParentAgentLoop返回parent，MultiAgentLoop返回multi，ColloquyLoop显式覆写为colloquy。该契约表达实际运行实例，不读取会话索引，也不保存类型镜像字段。多Agent恢复回退为普通Loop时，实际类型可能与索引登记类型不同；本次仅准确提供查询事实，不改写索引或调整恢复流程。
+
+SessionManager的只读列表查询通过此属性、is_active与get_main_session_activity获取当前页概况；没有新增外部protected访问、主轮次状态或生命周期所有者。普通子Agent和临时Agent不实现该主会话契约。调用者自身正在执行列表工具时可以被报告为忙碌／等待工具，不机械排除。
+
+三个实现与新增抽象属性须配套部署并重启；未知IMainSessionLoop扩展须实现该属性，不提供空兼容。未运行实际导入、测试、校验、构建或应用，人工验收见任务2026-11-06_1的V01—V27及根开发文档部署边界。
+
 ## 终结中断共享入口（2026-11-05，当前约定）
 
 `IMainSessionLoop.interrupt_for_termination(self) -> None`同步捕获活动回复任务，复用request_interrupt的expected_round_task匹配；只接受idle/cancelled且没有另一活动轮次，内部当前任务不自等，超时/失败按LifecycleFailure传播。普通LoopSessionManager和MultiAgentLoop的公共终结在termination_scope内委托同一能力，消除两份复制逻辑。

@@ -31,7 +31,7 @@ from typing import Any, Dict, List, TYPE_CHECKING
 from system.llm_clients import LLMClientScope
 from entity.puretype import (
     InputDelivery,
-    LLMResponse, ToolCallRequest, Role, ToolAvailability, TokenUsageRecord,
+    LLMResponse, ToolCallRequest, Role, Loop, ToolAvailability, TokenUsageRecord,
     MessageContent, LLMProfile, MessageMetrics, QueuedMessage, HistoryRowLink,
     SessionHistoryRowKind, MainSessionActivitySource, MainSessionActivityPhase,
     ActivityEventKind, ActivityEventPhase, ActivityEventStatus,
@@ -214,6 +214,11 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         snapshot = self.app.get_system(ISessionManager).goals.prompt_snapshot(self.session_id, self.current_character_agent)
         prompts.append(read_template(GOAL_STATE_TEMPLATE).replace("{{state}}", build_goal_state_block(snapshot)))
         return prompts
+
+    @property
+    def loop_type(self) -> Loop:
+        """Return the actual ordinary main-session Loop type."""
+        return Loop.parent
 
     @property
     def primary_agent_name(self) -> str:

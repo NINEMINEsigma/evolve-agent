@@ -24,3 +24,9 @@ SESSION_SEARCH_READ_LENGTH_LIMIT: int = 100
 
 # RecallSession 结果预览/摘要截断长度（字符数）
 SESSION_SEARCH_PREVIEW_LENGTH: int = 200
+
+# ListSessions 每页默认返回的会话条数。
+SESSION_QUERY_DEFAULT_LIMIT: int = 20
+
+# ListSessions 每页允许返回的会话条数硬上限。
+SESSION_QUERY_MAX_LIMIT: int = 100

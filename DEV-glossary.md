@@ -78,6 +78,7 @@
 | 规范称谓 | 指代 | 代码锚点 |
 |---|---|---|
 | 主会话 | 三种 loop 承载的顶层会话统称 | — |
+| 已加载主会话 Loop | 已登记在 SessionManager 当前主会话 Loop 映射中的运行实例，覆盖普通模式、多Agent模式和随意聊聊；包含空闲实例，不等同于浏览器已连接、未归档或正在处理，不包含退役 Loop、普通子Agent及临时Agent | loaded main-session Loop |
 | 普通模式主会话 | `ParentAgentLoop` 的会话 | `Loop.parent` |
 | 多Agent模式主会话 | `MultiAgentLoop` 的会话 | `Loop.multi` |
 | 随意聊聊会话 | `ColloquyLoop` 的内置会话 | `Loop.colloquy` / `COLLOQUY_SESSION_ID` |

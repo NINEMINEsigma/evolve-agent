@@ -14,7 +14,7 @@ from interface.tool_registry import IToolRegistry
 import logging
 from typing import Any
 
-from entity.puretype import LLMProfile, ToolAvailability, SessionTerminationResult
+from entity.puretype import LLMProfile, Loop, ToolAvailability, SessionTerminationResult
 from entity.constant import (
     COLLOQUY_COMPRESS_RATIO,
     COLLOQUY_TOOLSET_WHITELIST,
@@ -31,6 +31,11 @@ class ColloquyLoop(ParentAgentLoop):
     继承 ParentAgentLoop 的全部工具循环、流式 LLM 和 hooks 能力，
     仅覆写工具过滤、超限处理和 session 保护逻辑。
     """
+
+    @property
+    def loop_type(self) -> Loop:
+        """Return the actual built-in Colloquy main-session Loop type."""
+        return Loop.colloquy
 
     # ========================================================================
     # 工具过滤

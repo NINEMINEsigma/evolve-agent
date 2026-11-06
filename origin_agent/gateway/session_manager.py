@@ -27,6 +27,7 @@ from interface.tool_registry import IToolRegistry
 from entity.puretype import (
     Loop, LoopMeta, Role, SessionInfo, SessionView, ClientInfo, ShutdownInputReport,
     QueuedMessage, SubAgentFeedbackDelivery, LLMProfile, ApprovalMode, GoalStatus, GoalTransferState,
+    SessionQueryRequest, SessionQueryItem, SessionQueryPage,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import close_resources
@@ -156,6 +157,52 @@ class SessionManager(ISessionManager):
 
     def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
         return self._chat_sm.get_session_views(include_colloquy=include_colloquy)
+
+    def query_sessions(self, request: SessionQueryRequest) -> SessionQueryPage:
+        """Capture indexed main-session metadata and existing Loop state without yielding."""
+        runtime = self.runtime
+        runtime.require_running()
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError as error:
+            raise LifecycleFailure("Session queries require the runtime loop") from error
+        if current_loop is not runtime.loop:
+            raise LifecycleFailure("Session queries cannot run on a foreign loop")
+
+        metadata = self.get_session_views(include_colloquy=True)
+        loops = self.get_all_loops()
+        with self._deleting_sessions_lock:
+            deleting = frozenset(self._deleting_sessions)
+        candidates = [
+            info for info in metadata
+            if info.id not in deleting
+            and (request.status is None or info.status == request.status)
+            and (not request.loaded_only or info.id in loops)
+        ]
+        candidates.sort(key=lambda info: (-info.last_activity_at, info.id))
+        total = len(candidates)
+        items: list[SessionQueryItem] = []
+        for info in candidates[request.offset:request.offset + request.limit]:
+            managed_loop = loops.get(info.id)
+            activity = managed_loop.get_main_session_activity() if managed_loop is not None else None
+            items.append(SessionQueryItem(
+                id=info.id,
+                title=info.title,
+                last_activity_at=info.last_activity_at,
+                status=info.status,
+                loop_type=managed_loop.loop_type if managed_loop is not None else info.loop_type,
+                loaded=managed_loop is not None,
+                processing=managed_loop.is_active() if managed_loop is not None else False,
+                phase=activity.phase if activity is not None else None,
+            ))
+        page_end = request.offset + len(items)
+        return SessionQueryPage(
+            sessions=items,
+            total=total,
+            offset=request.offset,
+            limit=request.limit,
+            next_offset=page_end if page_end < total else None,
+        )
 
     def create_with_context(
         self,

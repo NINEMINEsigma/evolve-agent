@@ -27,6 +27,7 @@ The original puretype.py module is split by responsibility:
                   SessionRegenerateResult, SessionToolResources,
                   SessionRuntimeResourceTransferResult, SessionMergeResult,
                   History skeleton/page/resource DTO, SessionMessageEntry, TokenUsageRecord, QueuedMessage
+    session_query : SessionQueryRequest, SessionQueryItem, SessionQueryPage
     subagent    : SubAgentStatus, SubAgentFeedback, SubAgentPendingApproval,
                   SubAgentLaunchResult, SubAgentChatResult, SubAgentApprovalResult,
                   SubAgentStopResult, SubAgentSnapshot, SubAgentSnapshotResponse,
@@ -210,6 +211,7 @@ from .session import (
     MainSessionInterruptResult,
     ToolChainSpan,
 )
+from .session_query import SessionQueryRequest, SessionQueryItem, SessionQueryPage
 from .session_goals import (
     TodoStatus, GoalStatus, GoalJournalKind, GoalTransferState,
     SessionTodoItem, GoalTodoSnapshot, SessionGoalRecord, GoalJournalEntry,
@@ -441,6 +443,9 @@ __all__ = [
     "SessionInfo",
     "SessionView",
     "SessionListResponse",
+    "SessionQueryRequest",
+    "SessionQueryItem",
+    "SessionQueryPage",
     "SessionTerminationResult",
     "SessionTagsUpdateRequest",
     "SessionTitleUpdateRequest",

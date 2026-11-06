@@ -1,5 +1,15 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 主会话概况与已加载Loop查询（2026-11-06）
+
+现有SessionManager实现`query_sessions(request: SessionQueryRequest) -> SessionQueryPage`，在require_running后核对当前事件循环身份，以同步无await段捕获元数据、当前Loop映射与删除标记。复用`get_session_views(include_colloquy=True)`取得独立主索引投影，排除正在永久删除的会话，再按status及loaded_only筛选；孤立或退役Loop、普通子Agent和临时Agent不作为主会话返回。已归档但仍登记Loop的会话如实表达两种状态。
+
+筛选后按last_activity_at降序、同值ID升序排序，置顶不参与，不回退创建时间；total在分页前计算，默认20／最多100条，只读取当前页Loop的公开类型与活动状态。未加载时类型取索引、processing=false、phase=null；已加载时类型取实际loop_type，processing取is_active，phase取活动快照或null，不按连接或归档状态推断。
+
+空匹配／越界offset返回合法空页与真实total，offset／limit保持请求值。next_offset为本页结束位置或null；跨次调用没有固定快照，新增活动、归档、删除或Loop替换可能使翻页重复／遗漏。全索引关系投影与排序仍随索引／关系规模增长，分页限制返回数量，不限制捕获扫描数量；不向线程池传递活动Loop，不新增索引、缓存或后台任务。
+
+查询业务不创建／加载／更改Loop，不读取History、不调用模型、不写索引或其他业务存储；工具调用与结果的正常History记录仍由原流水线负责。停止抛ApplicationStoppingError，无loop／外来loop抛LifecycleFailure，投影或状态读取的未知失败传播，不返回部分成功或伪空。原GET /api/sessions、导航栏排序、父子关系、最后活动时间更新口径保持，无新增HTTP／WS协议、System、字段或存储key。未运行导入、校验、测试、构建或应用，运行与性能验收由用户执行任务2026-11-06_1的V01—V27。
+
 ## 手动终结先停止父轮次（2026-11-05，当前约定）
 
 TerminateSessionAPI在取得真实Loop、拒绝随意聊聊及重复终结后进入termination_scope，第一个业务await为loop.interrupt_for_termination。确认捕获轮次停止后才调用私有_terminate(session_id, expected_loop)，经公开require_session_loop在子Agent停止前后核对身份，再继续原摘要/归档流程。中断失败、删除/旋转/替换拒绝不伪造成功；已取消目标不恢复。APIComponent不持有单次请求Loop或结果。

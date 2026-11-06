@@ -1,5 +1,15 @@
 # Agent Loop 类关系图
 
+## 主会话查询与实际类型公开契约（2026-11-06）
+
+现有调用链新增`ListSessionsTool → ISessionManager.query_sessions(SessionQueryRequest) → SessionManager → SessionQueryPage`，请求／概况／分页模型集中在`entity/puretype/session_query.py`，不持久化，不依赖正式消息或后期纯类型。工具通过调用局部ToolContext取得唯一System，未新增服务镜像、System、缓存、锁或后台任务。
+
+`IMainSessionLoop.loop_type -> Loop`为只读抽象属性，ParentAgentLoop返回parent，MultiAgentLoop返回multi，ColloquyLoop显式覆写colloquy；继承关系保持，不增加类型字段。该属性反映实际实例，已加载时查询用它而非索引类型，未加载时才使用索引值；多Agent恢复回退普通Loop的原有行为和索引保持。
+
+SessionManager只在所属Runtime事件循环同步无await执行查询：调用既有get_session_views(include_colloquy=True)、get_all_loops，在自身已有删除锁内复制局部删除集合，过滤后排序分页；只对当前页调用公开loop_type、is_active及get_main_session_activity。所有元数据投影、Loop映射、删除集合及返回模型均为调用局部，不跨线程传递活动Loop，不向输出暴露可变内部引用；无新增外部protected访问或业务状态所有权。
+
+最后活动时间、归档与关系持久语义不变，无新存储版本或typeref登记，正常工具History管线保持。新增抽象契约与全部实现须配套部署，未运行导入、校验、测试、构建或应用；单次连续捕获不承诺跨页或任意外部线程的全局事务快照，完整人工验收与部署说明见任务2026-11-06_1及根开发文档。
+
 ## 自动化窗口ABI与调用级状态归属（2026-11-06）
 
 `buildin_tools/automation/window_find.py`、`window_enum_child.py`及`screen_capture.py`显式依赖同包`_win32.py`，后者只依赖标准库ctypes/wintypes。模块级独立WinDLL及函数包装只承载Windows ABI签名缓存，无Application查询或业务生命周期，不新增System、业务单例、客户端池、工具对象或Application字段，不持有窗口/DC/位图/线程/会话资源。截图内部旧GDI与DPI路径不迁移。
