@@ -95,7 +95,11 @@ from typing import IO, Any, Callable, Coroutine, TYPE_CHECKING
 
 from urllib.parse import urlparse
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
+from entity.messages import MessageBlock, StructuredDataBlock, TextBlock
+from entity.puretype import JSONObject, JSONValue
+from entity.puretype_after import ToolOutput
+from util.tool_results import error_output, output_from_data
 from util.convert import as_bool
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import (
@@ -632,7 +636,7 @@ LATEST_PROTOCOL_VERSION = "2025-03-26"
 try:
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters
-    from mcp.types import TextContent, ImageContent, TextResourceContents, BlobResourceContents
+    from mcp.types import TextContent, ImageContent
     _MCP_AVAILABLE = True
     try:
         from mcp.client.streamable_http import streamablehttp_client
@@ -2095,9 +2099,9 @@ def _handle_auth_error_and_retry(
     core: MCPCore,
     server_name: str,
     exc: BaseException,
-    retry_call,
+    retry_call: Callable[[], ToolOutput],
     op_description: str
-    ):
+    ) -> ToolOutput | None:
     """Attempt auth recovery and one retry; return None to fall through.
 
     Called by the 5 MCP tool handlers when ``session.<op>()`` raises an
@@ -2110,8 +2114,8 @@ def _handle_auth_error_and_retry(
          tears down the current MCP session and rebuilds it with fresh
          credentials. Wait briefly for ``_ready`` to re-fire.
       3. Retry the operation once. Return the retry result if it produced
-         a non-error JSON payload. Otherwise return the ``needs_reauth``
-         error dict so the model stops hallucinating manual refresh.
+         a non-error ToolOutput. Otherwise return the ``needs_reauth``
+         error output so the model stops hallucinating manual refresh.
       4. Return None if ``exc`` is not an auth error, signalling the
          caller to use the generic error path.
 
@@ -2119,11 +2123,11 @@ def _handle_auth_error_and_retry(
         server_name: Name of the MCP server that raised.
         exc: The exception from the failed tool call.
         retry_call: Zero-arg callable that re-runs the tool call, returning
-            the same dict format as the handler.
+            the same ToolOutput format as the handler.
         op_description: Human-readable name of the operation (for logs).
 
     Returns:
-        A dict if auth recovery was attempted, or None to fall
+        A ToolOutput if auth recovery was attempted, or None to fall
         through to the caller's generic error path.
     """
     if not _is_auth_error(exc):
@@ -2160,7 +2164,7 @@ def _handle_auth_error_and_retry(
 
         try:
             result = retry_call()
-            if not isinstance(result, dict) or "error" not in result:
+            if not result.is_error:
                 _reset_server_error(core, server_name)
                 return result
         except Exception as retry_exc:
@@ -2174,16 +2178,13 @@ def _handle_auth_error_and_retry(
     # needs_reauth error. Bumps the circuit breaker so the model stops
     # retrying the tool.
     _bump_server_error(core, server_name)
-    return {
-        "error": (
-            f"MCP server '{server_name}' requires re-authentication. "
-            f"Delete the tokens file under agentspace/mcp-tokens/ and "
-            f"restart the agent. Do NOT retry this tool — ask the user "
-            f"to re-authenticate."
-        ),
-        "needs_reauth": True,
-        "server": server_name,
-    }
+    return error_output(
+        f"MCP server '{server_name}' requires re-authentication. "
+        f"Delete the tokens file under agentspace/mcp-tokens/ and "
+        f"restart the agent. Do NOT retry this tool — ask the user "
+        f"to re-authenticate.",
+        needs_reauth=True, server=server_name,
+    )
 
 
 # Substrings (lower-cased match) that indicate the MCP server rejected
@@ -2236,9 +2237,9 @@ def _handle_session_expired_and_retry(
     core: MCPCore,
     server_name: str,
     exc: BaseException,
-    retry_call,
+    retry_call: Callable[[], ToolOutput],
     op_description: str
-    ):
+    ) -> ToolOutput | None:
     """Trigger a transport reconnect and retry once on session expiry.
 
     Unlike :func:`_handle_auth_error_and_retry`, this does **not** call
@@ -2253,11 +2254,11 @@ def _handle_session_expired_and_retry(
         server_name: Name of the MCP server that raised.
         exc: The exception from the failed call.
         retry_call: Zero-arg callable that re-runs the operation,
-            returning the same dict format as the handler.
+            returning the same ToolOutput format as the handler.
         op_description: Human-readable name of the operation (logs).
 
     Returns:
-        A dict if reconnect + retry was attempted and produced
+        A ToolOutput if reconnect + retry was attempted and produced
         a response, or ``None`` to fall through to the caller's
         generic error path (not a session-expired error, no server
         record, reconnect didn't ready in time, or retry also failed).
@@ -2279,7 +2280,7 @@ def _handle_session_expired_and_retry(
 
     try:
         result = retry_call()
-        if not isinstance(result, dict) or "error" not in result:
+        if not result.is_error:
             _reset_server_error(core, server_name)
             return result
     except Exception as retry_exc:
@@ -2312,11 +2313,9 @@ def _run_on_mcp_loop(
 
 
 
-def _interrupted_call_result() -> dict:
-    """Standardized error dict for a user-interrupted MCP tool call."""
-    return {
-        "error": "MCP call interrupted: user sent a new message"
-    }
+def _interrupted_call_result() -> ToolOutput:
+    """Standardized error output for a user-interrupted MCP tool call."""
+    return error_output("MCP call interrupted: user sent a new message")
 
 
 # ---------------------------------------------------------------------------
@@ -2351,7 +2350,7 @@ class MCPToolSet(BaseToolSet):
         super().__init__(name=f"mcp-{server_name}", description=f"MCP server: {server_name}")
 
 
-class MCPTool(BaseTool):
+class MCPTool(TypedTool[None]):
     """Bridge an MCP operation into the shared invocation lifecycle."""
 
     def __init__(
@@ -2360,18 +2359,19 @@ class MCPTool(BaseTool):
         name: str,
         toolset: str,
         schema: dict[str, Any],
-        operation: Callable[[dict[str, Any]], dict[str, Any]],
+        operation: Callable[[dict[str, Any]], ToolOutput],
         check_fn: Callable[[], bool]
         ) -> None:
         super().__init__(
+            state_type=type(None),
             name=name, toolset=toolset, schema=schema,
             description=schema["description"], check_fn=check_fn,
         )
         # 远端操作由动态发现构造；连接、重连、超时和原生资源仍由 MCPCore 持有。
         self._operation = operation
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=self._operation(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=self._operation(execution.arguments))
 
 
 def _make_tool_handler(
@@ -2379,10 +2379,13 @@ def _make_tool_handler(
     server_name: str,
     tool_name: str,
     tool_timeout: float
-    ):
+    ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync MCP operation used by MCPTool on the Registry's executor."""
 
-    def _handler(args: dict, **_kwargs) -> dict:
+    # 仅在启用 MCP 操作时加载 SDK 内容边界；缺少必需类型时明确兼容失败。
+    from .content import mcp_tool_output
+
+    def _handler(args: dict[str, Any]) -> ToolOutput:
         # Strip framework-internal keys (injected upstream by the tool
         # executor and the approval executor) before handing arguments to
         # the external MCP server. Strict servers validate against their
@@ -2410,78 +2413,38 @@ def _make_tool_handler(
             age = time.monotonic() - opened_at
             if age < MCP_CIRCUIT_BREAKER_COOLDOWN_SECONDS:
                 remaining = max(1, int(MCP_CIRCUIT_BREAKER_COOLDOWN_SECONDS - age))
-                return {
-                    "error": (
-                        f"MCP server '{server_name}' is unreachable after "
-                        f"{error_count} consecutive "
-                        f"failures. Auto-retry available in ~{remaining}s. "
-                        f"Do NOT retry this tool yet — use alternative "
-                        f"approaches or ask the user to check the MCP server."
-                    )
-                }
+                return error_output(
+                    f"MCP server '{server_name}' is unreachable after "
+                    f"{error_count} consecutive "
+                    f"failures. Auto-retry available in ~{remaining}s. "
+                    f"Do NOT retry this tool yet — use alternative "
+                    f"approaches or ask the user to check the MCP server."
+                )
             # Cooldown elapsed → fall through as a half-open probe.
 
         with core.lock:
             server = core.servers.get(server_name)
         if not server or not server.session:
             _bump_server_error(core, server_name)
-            return {
-                "error": f"MCP server '{server_name}' is not connected"
-            }
+            return error_output(f"MCP server '{server_name}' is not connected")
 
-        async def _call():
+        async def _call() -> ToolOutput:
             async with server._rpc_lock:
                 result = await server.require_session().call_tool(tool_name, arguments=args)
-            # MCP CallToolResult has .content (list of content blocks) and .isError
-            if result.isError:
-                error_text = ""
-                for block in (result.content or []):
-                    if isinstance(block, TextContent):
-                        error_text += block.text
-                return {
-                    "error": _sanitize_error(
-                        error_text or "MCP tool returned an error"
-                    )
-                }
+            try:
+                return mcp_tool_output(result)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"MCP {server_name}/tools/call {tool_name}: {exc}"
+                ) from None
 
-            # Collect text from content blocks. MCP tool results can also
-            # include ImageContent blocks (screenshot / Blockbench / Playwright
-            # etc.); cache those via the gateway's image-cache helper so they
-            # flow through the agent's MEDIA: tag convention and out to messaging
-            # adapters that render images natively. Without this, image blocks
-            # were silently dropped and the agent got an empty response.
-            #
-            # Distilled from #17915 (c3115644151) and #10848 (gnanirahulnutakki),
-            # both too stale to cherry-pick. #10848's approach (integrate with
-            # the MEDIA tag + cache_image_from_bytes) was the cleaner of
-            # the two — plugs into existing infrastructure.
-            parts: list[str] = []
-            for block in (result.content or []):
-                if isinstance(block, TextContent) and block.text:
-                    parts.append(block.text)
-            text_result = "\n".join(parts) if parts else ""
-
-            # Combine content + structuredContent when both are present.
-            # MCP spec: content is model-oriented (text), structuredContent
-            # is machine-oriented (JSON metadata).  For an AI agent, content
-            # is the primary payload; structuredContent supplements it.
-            structured = result.structuredContent
-            if structured is not None:
-                if text_result:
-                    return {
-                        "result": text_result,
-                        "structuredContent": structured,
-                    }
-                return {"result": structured}
-            return {"result": text_result}
-
-        def _call_once():
+        def _call_once() -> ToolOutput:
             return _run_on_mcp_loop(core, _call, timeout=tool_timeout, server=server)
 
         try:
             result = _call_once()
             # Check if the MCP tool itself returned an error
-            if isinstance(result, dict) and "error" in result:
+            if result.is_error:
                 _bump_server_error(core, server_name)
             else:
                 _reset_server_error(core, server_name)  # success — reset
@@ -2515,11 +2478,11 @@ def _make_tool_handler(
                 "MCP tool %s/%s call failed: %s",
                 server_name, tool_name, exc,
             )
-            return {
-                "error": _sanitize_error(
+            return error_output(
+                _sanitize_error(
                     f"MCP call failed: {type(exc).__name__}: {_exc_str(exc)}"
                 )
-            }
+            )
 
     return _handler
 
@@ -2528,33 +2491,31 @@ def _make_list_resources_handler(
     core: MCPCore,
     server_name: str,
     tool_timeout: float
-    ):
+    ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that lists resources from an MCP server."""
 
-    def _handler(_args: dict, **_kwargs) -> dict:
+    def _handler(_args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
         with core.lock:
             server = core.servers.get(server_name)
         if not server or not server.session:
-            return {
-                "error": f"MCP server '{server_name}' is not connected"
-            }
+            return error_output(f"MCP server '{server_name}' is not connected")
 
-        async def _call():
+        async def _call() -> ToolOutput:
             async with server._rpc_lock:
                 result = await server.require_session().list_resources()
-            resources = []
+            resources: list[JSONValue] = []
             for r in result.resources:
-                entry = {"uri": str(r.uri), "name": r.name}
+                entry: JSONObject = {"uri": str(r.uri), "name": r.name}
                 if r.description:
                     entry["description"] = r.description
                 if r.mimeType:
                     entry["mimeType"] = r.mimeType
                 resources.append(entry)
-            return {"resources": resources}
+            return output_from_data({"resources": resources})
 
-        def _call_once():
+        def _call_once() -> ToolOutput:
             return _run_on_mcp_loop(core, _call, timeout=tool_timeout, server=server)
 
         try:
@@ -2576,11 +2537,11 @@ def _make_list_resources_handler(
             logger.error(
                 "MCP %s/list_resources failed: %s", server_name, exc,
             )
-            return {
-                "error": _sanitize_error(
+            return error_output(
+                _sanitize_error(
                     f"MCP call failed: {type(exc).__name__}: {_exc_str(exc)}"
                 )
-            }
+            )
 
     return _handler
 
@@ -2589,36 +2550,38 @@ def _make_read_resource_handler(
     core: MCPCore,
     server_name: str,
     tool_timeout: float
-    ):
+    ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that reads a resource by URI from an MCP server."""
 
-    def _handler(args: dict, **_kwargs) -> dict:
+    from .content import mcp_resource_to_blocks, mcp_result_meta_blocks
+
+    def _handler(args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
         with core.lock:
             server = core.servers.get(server_name)
         if not server or not server.session:
-            return {
-                "error": f"MCP server '{server_name}' is not connected"
-            }
+            return error_output(f"MCP server '{server_name}' is not connected")
 
         uri = args.get("uri")
         if not uri:
-            return {"error": f"Missing required parameter 'uri'"}
+            return error_output("Missing required parameter 'uri'")
 
-        async def _call():
+        async def _call() -> ToolOutput:
             async with server._rpc_lock:
                 result = await server.require_session().read_resource(uri)
-            # read_resource returns ReadResourceResult with .contents list
-            parts: list[str] = []
-            for block in result.contents:
-                if isinstance(block, TextResourceContents):
-                    parts.append(block.text)
-                elif isinstance(block, BlobResourceContents):
-                    parts.append(f"[binary data, {len(block.blob)} bytes]")
-            return {"result": "\n".join(parts) if parts else ""}
+            blocks: list[MessageBlock] = []
+            try:
+                for resource in result.contents:
+                    blocks.extend(mcp_resource_to_blocks(resource))
+                blocks.extend(mcp_result_meta_blocks(result.meta))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"MCP {server_name}/resources/read: {exc}"
+                ) from None
+            return ToolOutput(blocks=tuple(blocks))
 
-        def _call_once():
+        def _call_once() -> ToolOutput:
             return _run_on_mcp_loop(core, _call, timeout=tool_timeout, server=server)
 
         try:
@@ -2640,11 +2603,11 @@ def _make_read_resource_handler(
             logger.error(
                 "MCP %s/read_resource failed: %s", server_name, exc,
             )
-            return {
-                "error": _sanitize_error(
+            return error_output(
+                _sanitize_error(
                     f"MCP call failed: {type(exc).__name__}: {_exc_str(exc)}"
                 )
-            }
+            )
 
     return _handler
 
@@ -2653,40 +2616,39 @@ def _make_list_prompts_handler(
     core: MCPCore,
     server_name: str,
     tool_timeout: float
-    ):
+    ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that lists prompts from an MCP server."""
 
-    def _handler(_args: dict, **_kwargs) -> dict:
+    def _handler(_args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
         with core.lock:
             server = core.servers.get(server_name)
         if not server or not server.session:
-            return {
-                "error": f"MCP server '{server_name}' is not connected"
-            }
+            return error_output(f"MCP server '{server_name}' is not connected")
 
-        async def _call():
+        async def _call() -> ToolOutput:
             async with server._rpc_lock:
                 result = await server.require_session().list_prompts()
-            prompts = []
+            prompts: list[JSONValue] = []
             for p in result.prompts:
-                entry = {"name": p.name}
+                entry: JSONObject = {"name": p.name}
                 if p.description:
                     entry["description"] = p.description
                 if p.arguments:
-                    entry["arguments"] = [
-                        {
-                            "name": a.name,
-                            **({"description": a.description} if a.description else {}),
-                            "required": a.required,
+                    arguments: list[JSONValue] = []
+                    for argument in p.arguments:
+                        argument_data: JSONObject = {
+                            "name": argument.name, "required": argument.required,
                         }
-                        for a in p.arguments
-                    ]
+                        if argument.description:
+                            argument_data["description"] = argument.description
+                        arguments.append(argument_data)
+                    entry["arguments"] = arguments
                 prompts.append(entry)
-            return {"prompts": prompts}
+            return output_from_data({"prompts": prompts})
 
-        def _call_once():
+        def _call_once() -> ToolOutput:
             return _run_on_mcp_loop(core, _call, timeout=tool_timeout, server=server)
 
         try:
@@ -2708,11 +2670,11 @@ def _make_list_prompts_handler(
             logger.error(
                 "MCP %s/list_prompts failed: %s", server_name, exc,
             )
-            return {
-                "error": _sanitize_error(
+            return error_output(
+                _sanitize_error(
                     f"MCP call failed: {type(exc).__name__}: {_exc_str(exc)}"
                 )
-            }
+            )
 
     return _handler
 
@@ -2721,40 +2683,42 @@ def _make_get_prompt_handler(
     core: MCPCore,
     server_name: str,
     tool_timeout: float
-    ):
+    ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that gets a prompt by name from an MCP server."""
 
-    def _handler(args: dict, **_kwargs) -> dict:
+    from .content import mcp_content_to_blocks, mcp_result_meta_blocks
+
+    def _handler(args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
         with core.lock:
             server = core.servers.get(server_name)
         if not server or not server.session:
-            return {
-                "error": f"MCP server '{server_name}' is not connected"
-            }
+            return error_output(f"MCP server '{server_name}' is not connected")
 
         name = args.get("name")
         if not name:
-            return {"error": f"Missing required parameter 'name'"}
+            return error_output("Missing required parameter 'name'")
         arguments = args.get("arguments", {})
 
-        async def _call():
+        async def _call() -> ToolOutput:
             async with server._rpc_lock:
                 result = await server.require_session().get_prompt(name, arguments=arguments)
-            # GetPromptResult has .messages list
-            messages = []
-            for msg in result.messages:
-                content = msg.content
-                entry = {"role": msg.role}
-                entry["content"] = content.text if isinstance(content, TextContent) else str(content)
-                messages.append(entry)
-            resp = {"messages": messages}
+            blocks: list[MessageBlock] = []
             if result.description:
-                resp["description"] = result.description
-            return resp
+                blocks.append(StructuredDataBlock(data={"description": result.description}))
+            try:
+                for msg in result.messages:
+                    blocks.append(TextBlock(text=f"[MCP prompt message: {msg.role}]"))
+                    blocks.extend(mcp_content_to_blocks((msg.content,)))
+                blocks.extend(mcp_result_meta_blocks(result.meta))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"MCP {server_name}/prompts/get: {exc}"
+                ) from None
+            return ToolOutput(blocks=tuple(blocks))
 
-        def _call_once():
+        def _call_once() -> ToolOutput:
             return _run_on_mcp_loop(core, _call, timeout=tool_timeout, server=server)
 
         try:
@@ -2776,11 +2740,11 @@ def _make_get_prompt_handler(
             logger.error(
                 "MCP %s/get_prompt failed: %s", server_name, exc,
             )
-            return {
-                "error": _sanitize_error(
+            return error_output(
+                _sanitize_error(
                     f"MCP call failed: {type(exc).__name__}: {_exc_str(exc)}"
                 )
-            }
+            )
 
     return _handler
 

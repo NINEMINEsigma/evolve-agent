@@ -1,5 +1,11 @@
 # system/ — 基础设施与异步生命周期
 
+## History v3与正式工具媒体（2026-11-07，当前约定）
+
+SessionStore.read_history先共享版本化只读加载/内存迁移，再执行原未配对工具调用清理。write_history在原HistoryPersistenceError包装范围内验证完整新版图，再直接保存History模型到v3，不提前model_dump；保留v1/v2冻结key，不自动恢复备份、不在加载时迁移磁盘。普通子Agent停止保存同样使用新版验证；目标、Profile、审批和其他存储版本不变。
+
+ModalityCapabilitySystem六路探针仅补齐正式ToolResultMessage字段，能力事实、缓存和调用资源所有权不变。新工具及嵌入媒体进入共享请求准备和描述提交，实例发送控制仍由既有History媒体管理负责；不新增System、全局缓存或后台迁移任务。未运行探针、导入、校验、应用或持久化验收。
+
 ## 会话 TODO 与目标服务（2026-11-04，当前约定）
 
 `SessionManager` 持有 `SessionGoalService`，通过 `ISessionManager.goals` 访问，不增加System槽位。服务在主循环维护目标状态、持久化、自动继续、取消/终结及自动延续，详细契约见[session_goals文档](session_goals/DEV-README.md)。目标根与独立转移记录均使用新v1、直接BaseModel原子保存，不修改History/审批既有key。

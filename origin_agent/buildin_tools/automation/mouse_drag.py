@@ -21,7 +21,8 @@ import logging
 import time
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 # 复用 mouse_click 的按键→Win32消息映射表
@@ -311,9 +312,10 @@ Uses `PostMessage` to send a sequence of `WM_LBUTTONDOWN` → `WM_MOUSEMOVE` × 
 # 注册
 # ---------------------------------------------------------------------------
 
-class MouseDragTool(BaseTool):
+class MouseDragTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="MouseDrag",
             toolset="automation",
             schema=_MOUSE_DRAG_SCHEMA,
@@ -323,8 +325,8 @@ class MouseDragTool(BaseTool):
             check_fn=_check_pyautogui,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_mouse_drag(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_mouse_drag(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(MouseDragTool(),))

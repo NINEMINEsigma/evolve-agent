@@ -1,5 +1,13 @@
 # subagent/ — 子代理与多代理系统
 
+## 类型化工具媒体与持久化（2026-11-07，当前约定）
+
+普通子Agent与临时Agent通过工具工厂创建执行，使用ToolOutput/PreparedToolResult和正式工具消息；Read后续user输入仍在原批次出口交付一次。每次chat前使用实例固定Profile及当前round_id构造ToolContext，只对工具正文/嵌入媒体执行共享能力与转发准备，传入隔离的messages与对应last_user_message，避免动态后缀重复或修改原History。
+
+媒体身份与可信描述只提交当前匹配的子History内存，不调用主会话persist。普通子Agent维持停止时保存，保存前验证并直接写v3；临时Agent不持久化。显式恢复共享v3/v2/v1选择、冻结旧类型解码与内存转换，坏新key不回退，失败拒绝启动。工具失败反馈读取is_error，原success=false语义仅检查StructuredDataBlock，不解析生成后的整段文字。
+
+ParentAgentSink、SubAgentFeedback、实时事件、快照和恢复回放传递正式is_error；前端按角色/调用ID合并并更新错误标志。工具媒体正文与ModTextBlock通过共享展示投影保留，其他用户/助手展示策略不扩大。本节覆盖早期附加文本及History v2描述；未运行校验、模型调用、保存迁移或应用。
+
 ## 完整实例配置与运行期资源（2026-11-05，当前约定）
 
 SubRuntimeContext迁至entity/puretype，仅保存必需完整llm_profile、system_prompts和tool_timeout，不再复制模型标量。普通构造函数同步接收CharacterProfile、parent_ctx、ProfileStore并完整捕获；Task同步构造接收工具执行时已经捕获的完整副本。RunSubAgent.temperature及编排参数移除，误传明确拒绝；不保留旧类型/参数兼容。

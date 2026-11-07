@@ -1,5 +1,23 @@
 # Agent Loop 类关系图
 
+## 类型化工具执行与冻结旧类型（2026-11-07，当前约定）
+
+本节覆盖下文历史记录中的字典结果、`result_text_blocks` 和History v2描述。依赖方向保持 `puretype → messages → puretype_after`，`messages` 不反向导入消息后包；纯类型不持有运行服务。
+
+| 所有者 | 字段及公开边界 | 生命周期 |
+|---|---|---|
+| `TypedTool[S]` | `_state_type`，通过只读 `state_type` 声明具体模型或NoneType；`create_execution` 创建关联执行 | 注册表共享工具声明 |
+| `TypedToolExecution[S]` | `typed_tool`、`state: S \| None`；阶段 `invoke_*`、`clear_body_result`；公共注册表不读取state | 单次调用，不持久化 |
+| `ToolHandlerResult[S]` | `output: ToolOutput`、`state: S \| None`；带构造校验的泛型BaseModel，位于业务模块 | 单次主体返回，不持久化 |
+| `PreparedToolResult` | 正式消息、follow-up、输入预订、通知及执行关联；after只替换正文与错误标志 | 单次提交/通知 |
+| `ToolResultMessage` | 正文、错误标志、调用元信息、嵌入用户消息；不持有state或follow-up | History v3 |
+
+四个具体状态为 `HistoryCompressionState`、`GoalMutationToolState`、`EnterMultiAgentState`、`ExitMultiAgentState`；目标读取工具仍为None。多Agent切换从ToolContext确认当前Loop身份，状态模型不保存Loop引用。Application、System槽位及原生任务所有权不新增。
+
+冻结的 `LegacyHistoryV1/V2`、`LegacyToolResultV1/V2` 仅属于消息后纯类型，由版本化解码namespace引用，不继承新版运行模型，不进入新保存typespace。共享加载器以memo连接旧根/消息与新版对象，复用未变消息/媒体及last_user_message身份；完整图验证不重建对象图。主存储与普通子Agent保存前验证并直接写v3；辅助读取只做内存转换和媒体占位。新工具消息、结构化数据块、嵌入用户消息使用v3稳定名，ToolCallMeta使用v1稳定名。
+
+两层 `MessageBlockLocation` 贯通媒体控制、请求快照、描述提交与资源展示；嵌入媒体使用工具能力，不另建用户轮次。普通子Agent只提交内存描述，停止时保存；临时Agent不保存。Sink、WS、子快照和前端均携带正式错误标志。源码与文档已迁移，未运行导入、类型检查、测试、构建或应用；用户验收仍待完成。
+
 ## 主会话查询与实际类型公开契约（2026-11-06）
 
 现有调用链新增`ListSessionsTool → ISessionManager.query_sessions(SessionQueryRequest) → SessionManager → SessionQueryPage`，请求／概况／分页模型集中在`entity/puretype/session_query.py`，不持久化，不依赖正式消息或后期纯类型。工具通过调用局部ToolContext取得唯一System，未新增服务镜像、System、缓存、锁或后台任务。
@@ -1587,11 +1605,11 @@ ParentAgentLoop每轮消费独立request.messages，不覆盖原messages。Multi
 
 **运行时类与四阶段**
 
-- `abstract/tools/tool.py` 新增运行时类，均为带方法/显式构造的非持久化对象，不进入 easysave，也不是 `BaseModel`：
-  - `BaseTool`（ABC）：声明 `name`、`toolset`、`schema`、`is_async`、`description`、`max_result_size_chars`、`dynamic_schema_overrides`、`danger_level`、`no_timeout`、`availability`、`resets_turn_counter`、`accepts_following_calls`、`check_fn`、`requires_env`；阶段方法为 `before_handle(execution)`（工具调用前）、抽象 `handle(execution)`（工具主体，返回 `ToolHandlerResult`）、`after_handle(execution)`（工具调用后处理，默认返回空 `ToolPostprocessEffect`），另有 `ensure_arguments()`。
+- `abstract/tools/tool.py` 的工具与执行对象不进入 easysave；其中 `ToolHandlerResult[S]` 为带校验的BaseModel，其他运行类按职责使用普通类：
+  - `BaseTool`（ABC）：持有共同声明、`ensure_arguments()` 与抽象执行工厂；`TypedTool[S]` 关联具体状态及 before/handle/after 三阶段，handle返回 `ToolHandlerResult[S]`。
   - `BaseToolSet`：工具集对象，持有 `tools: tuple[BaseTool, ...]`、`description`、`usage_guide`、`loaded_by_default`、`check_fn`、`requires_env`；构造时校验每个工具的 `toolset` 与集合名一致；`preheat()` 在注册时对每个声明执行一次可用性检查，不启动浏览器/语言服务器等重量资源。
-  - `ToolExecution`：单次调用材料，字段为 `tool`、`arguments`、`context`、`tool_call_id`、`result`、`state`、`body_executed`、`body_completed_normally`、`history_index`、`result_message`；材料属于单次调用，禁止写入共享工具实例、Application 或持久化存储。
-  - `ToolHandlerResult(result, state)`、`ToolPostprocessEffect`（`suppress_tool_result_event`、`discarded_tool_call_ids`、`replacement_result`、`stop_current_round`、`loop_replaced`、`evolution_requested`、`completion_message`）。
+  - `ToolExecution`：公开共同调用材料与invoke接口；具体state仅由 `TypedToolExecution[S]` 持有，材料不进入共享对象或持久化存储。
+  - `ToolHandlerResult[S](output=ToolOutput(...), state=...)`；`ToolPostprocessEffect.replacement_result` 也使用ToolOutput，其余调度效果保持。
 - `entity/puretype/tool.py::ToolBatchDecision`（消息前纯类型）承载 `accepted`、`discarded`、`cutoff_tool_call_id`；由 `ToolRegistry.plan_tool_batch()` 生成，声明边界在审批与执行前确定。
 - `entity/puretype/tool.py::ToolsetCatalogEntry`（消息前纯类型，frozen）承载系统提示词的一行工具集目录：`name`、`description`（未加载为简述、已加载为 `usage_guide`）、`loaded`、`tools`（当前 scope 下可见成员名）；由 `ToolRegistry.get_toolset_catalog()` 生成并经 `IToolRegistry` 声明为 `list[ToolsetCatalogEntry]`，调用方按属性读取而不再按下标取 dict。
 

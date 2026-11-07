@@ -1,5 +1,13 @@
 # abstract/ — 抽象层
 
+## 类型化工具结果与MCP内容（2026-11-07，当前约定）
+
+`BaseTool.create_execution()` 是异构工具的共同工厂，`TypedTool[S]` 将具体状态声明与 `TypedToolExecution[S]` 的before/handle/after关联。`ToolHandlerResult[S]` 是位于tools/tool.py的泛型BaseModel，构造前拒绝字典/非模型state，执行发布时核对精确状态类型；错误结果必须无state。无状态声明用 `TypedTool[None]` / `state_type=type(None)`。Registry只调用公共invoke接口，普通错误转换前清空正文/state，保留真实同步Future、TaskOwner及取消所有权。
+
+`ToolOutput` 位于消息后纯类型包，提供有序正式blocks、is_error和Read专用user_blocks；`ToolPostprocessEffect.replacement_result` 同样为ToolOutput。普通数据使用util/tool_results.output_from_data，原样文字/媒体直接构造正式块，不用字典传输暗约定。`ModTextBlock` 已进入正文；本节替代下文早期附加文本字段描述。
+
+MCPTool为无状态类型化工具，五个操作工厂和认证/会话重试统一返回ToolOutput。content.py按原顺序映射文字、图片、音频、资源链接和嵌入资源，之后附加structuredContent及独立顶层_meta；外部annotations/_meta只作为JSON数据，不影响权限。Base64非空严格校验；图片支持png/jpeg/webp/gif/bmp/tiff/svg+xml，音频wav或mpeg/mp3，资源blob另支持mp4；MIME精确匹配，不转码、不抓取URI、不把未知binary降为文本。isError独立保留，失败不返回部分成功。转换模块仅在启用相应操作时加载，缺必需SDK类型明确失败；sampling范围、超时、重连和一次重试政策保持。未运行SDK、类型检查或服务验收。
+
 ## 主Agent专用工具元数据（2026-11-04）
 
 `BaseTool` 新增默认 `main_agent_only=False`；现有工具保持原语义，七项目标工具显式开启。`ToolRegistry._assert_execution_allowed` 在执行前通过公开 `loop.is_primary_agent(context.character_name)` 拒绝非主调用，不能只靠工具schema隐藏。`BaseAgentLoop.filter_tools_for_actor` 供多AgentWorker按真实角色过滤，ShowTool对非主参与者也隐藏管理工具。
@@ -24,7 +32,7 @@ StreamConsumer改为每次consume显式接收ManagedLLMClient，不再持有共�
 
 新增`mods/`纯本地加载包，严格解析同级meta、可环关联先序遍历、区分大小写关键词与受控模板；完整契约见[mods/DEV-README.md](mods/DEV-README.md)。不复用技能中的宽松路径、脚本展开或未知变量置空行为，技能既有机制不变。
 
-ToolHandlerResult和ToolExecution新增默认空的`result_text_blocks: tuple[TextBlock, ...]`，同步/异步invoke仅在完整正常返回后发布。ToolResultMessage保存原结果字典和独立类型化文本列表，失败不交付残留块。接口不认识具体mod工具，不新增注册器或System；默认空块的既有工具语义保持。
+mod正文使用ToolOutput.blocks中的ModTextBlock，与结构化数据同序保存到ToolResultMessage.content；旧附加文本字段仅留在冻结旧模型和迁移器。接口不认识具体mod工具，不新增注册器或System。
 
 功能目录不等于工具定义/权限，主动读取走现有core工具与同步执行器。目录发现或自动准备失败沿现有Loop/队列传播，可能导致主队列FAILURE关闭；没有新恢复器。仅源码实施与只读审阅，未运行校验、构建、导入或应用。
 
@@ -185,7 +193,7 @@ ToolRegistry 的 `_tools` 直接保存 `BaseTool` 对象，工具集元数据直
 
 - `registry.register_tool(tool: BaseTool, *, replace=False)`：按名注册 `BaseTool` 对象，声明 schema、危险等级、`availability` 位掩码等；MCP 动态刷新用 `replace=True` 原子替换同名工具。
 - `registry.register_toolset(toolset: BaseToolSet, *, merge=False)`：注册 `BaseToolSet` 对象（名称、描述、usage_guide、是否默认加载）；分布式声明用 `merge=True` 合并元数据，每个声明对象只预热一次。
-- `registry.dispatch(execution)` / `registry.async_dispatch(execution)`：接收已创建的 `ToolExecution`，按 `tool.is_async` 执行工具调用前 `before_handle` 与工具主体 `handle` 并写回 `body_executed`/`body_completed_normally`/`result`/`state`；同步入口仅允许在非事件循环线程调用，两者在分发前统一拦截未加载工具（`is_toolset_loaded`）。`registry.async_postprocess(execution)` 在结果提交 History 后托管 `after_handle`，与 dispatch 复用同一 TaskOwner 与真实同步 Future。
+- `registry.dispatch(execution)` / `registry.async_dispatch(execution)`：接收工具工厂创建的公共执行对象，经invoke接口按同步/异步声明调度，类型化执行内部发布结果和state；同步入口仅允许在非事件循环线程调用，分发前拦截未加载工具。`registry.async_postprocess(execution)` 在History提交后调度after，复用同一TaskOwner与真实同步Future，不读取具体state。
 - `registry.get_definitions_for_loaded_toolsets(scope, loaded_toolsets)`：按已加载工具集和 scope 返回工具 schema（渐进式加载核心方法）。
 - `registry.get_toolset_catalog(scope, loaded_toolsets)`：返回按当前 Loop 过滤后的工具集目录 `list[ToolsetCatalogEntry]`（`entity/puretype/tool.py` 的只读字段模型：`name`/`description`/`loaded`/`tools`），供系统提示词渲染。
 - toolset 别名、schema 覆盖、动态 schema（`check_fn` + 30s TTL 缓存）。

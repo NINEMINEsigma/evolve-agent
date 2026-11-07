@@ -8,18 +8,20 @@ from typing import Any
 
 from abstract.mods.loader import discover_mods, read_mod_documents, resolve_related_names
 from abstract.mods.render import render_mod_document
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult
 from entity.constant import MOD_MAX_REQUEST_NAMES, MOD_NAME_PATTERN, MOD_MAX_RENDERED_BYTES
 from entity.error import ModRequestError, ModBudgetExceededError
-from entity.messages import ModTextBlock, ToolResultMessage
-from entity.puretype import ModReadRequest, Role, ToolAvailability, ToolDangerLevel
+from entity.messages import ModTextBlock, StructuredDataBlock
+from entity.puretype import JSONObject, ModReadRequest, ToolAvailability, ToolDangerLevel
+from entity.puretype_after import ToolOutput
+from util.tool_results import error_output, make_tool_result_message, output_from_data
 from system.mods import get_mods_root, build_mod_render_context
 
 
-class RecallModTool(BaseTool):
+class RecallModTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="RecallMod", toolset="core", availability=ToolAvailability.EVERY,
+            state_type=type(None), name="RecallMod", toolset="core", availability=ToolAvailability.EVERY,
             danger_level=ToolDangerLevel.safe,
             schema={
                 "description": (
@@ -52,20 +54,20 @@ class RecallModTool(BaseTool):
                 raise ModRequestError(f"Invalid mod name: {name!r}")
         return {"names": list(names)}
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         root = get_mods_root()
         catalog = discover_mods(root)
         request = ModReadRequest(
             names=tuple(execution.arguments["names"]) if "names" in execution.arguments else None,
         )
         if request.names is None:
-            return ToolHandlerResult({
-                "mods": [entry.model_dump() for entry in catalog.entries], "total": len(catalog.entries),
-            })
+            return ToolHandlerResult[None](output=output_from_data({
+                "mods": [entry.model_dump(mode="json") for entry in catalog.entries], "total": len(catalog.entries),
+            }))
         try:
             order = resolve_related_names(catalog, request.names)
         except ModRequestError as error:
-            return ToolHandlerResult(tool_error(str(error)))
+            return ToolHandlerResult[None](output=error_output(str(error)))
         context = execution.context
         character = context.character_name or context.loop.current_character_agent
         render_context = build_mod_render_context(context.runtime_context, context.resource_session_id)
@@ -74,16 +76,16 @@ class RecallModTool(BaseTool):
             text=render_mod_document(document, render_context), mod_name=document.metadata.name,
             resource_session_id=context.resource_session_id, visible_characters=(character,),
         ) for document in documents)
-        result = {"success": True, "requested": list(dict.fromkeys(request.names)), "order": list(order)}
-        transient = ToolResultMessage(
-            role=Role.TOOL, character_name=character, tool_call_id=execution.tool_call_id,
-            content=result, result_text_blocks=list(blocks),
+        result: JSONObject = {"success": True, "requested": list(dict.fromkeys(request.names)), "order": list(order)}
+        output = ToolOutput(blocks=(StructuredDataBlock(data=result), *blocks))
+        transient = make_tool_result_message(
+            output, character_name=character, tool_call_id=execution.tool_call_id, call_meta=None,
         )
         content = transient.as_content(character)
         size = len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
         if size > MOD_MAX_RENDERED_BYTES:
             raise ModBudgetExceededError("Complete mod result exceeds its encoded content budget")
-        return ToolHandlerResult(result, result_text_blocks=blocks)
+        return ToolHandlerResult[None](output=output)
 
 
 TOOLSET = BaseToolSet(name="core", tools=(RecallModTool(),))

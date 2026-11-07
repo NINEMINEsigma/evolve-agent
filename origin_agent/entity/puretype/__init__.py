@@ -50,6 +50,11 @@ Retained public pre-message types are explicitly re-exported here, preserving
 not re-exported here; import them from entity.puretype_after.
 """
 
+from .json_value import JSONObject, JSONValue
+from .tool_state import (
+    EnterMultiAgentState, ExitMultiAgentState, GoalMutationToolState,
+    HistoryCompressionState,
+)
 from .multi_agent import AgentResponse, WorkerResult
 from .mods import ModMetadata, ModCatalog, ModDocument, ModRenderContext, ModReadRequest
 from .http import HTTPErrorDetail
@@ -315,6 +320,9 @@ from .agentspace import (
 )
 
 __all__ = [
+    "JSONObject", "JSONValue",
+    "EnterMultiAgentState", "ExitMultiAgentState", "GoalMutationToolState",
+    "HistoryCompressionState",
     "AgentResponse", "WorkerResult",
     "GoalExecutionTicket", "TodoStatus", "GoalStatus", "GoalJournalKind", "GoalTransferState",
     "SessionTodoItem", "GoalTodoSnapshot", "SessionGoalRecord", "GoalJournalEntry",

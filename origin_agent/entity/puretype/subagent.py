@@ -3,7 +3,7 @@
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from ._base import MessageContent
 
@@ -24,6 +24,7 @@ class SubAgentFeedback(BaseModel):
     tool_name: str | None = None
     tool_call_id: str | None = None
     tool_args: dict[str, Any] | None = None
+    is_error: StrictBool | None = None
     reasoning: str | None = None
     character_name: str | None = None
 

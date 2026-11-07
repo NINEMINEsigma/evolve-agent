@@ -13,10 +13,11 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, ToolPostprocessEffect,
-    tool_error, tool_result,
+    TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, ToolPostprocessEffect,
+    tool_result,
 )
-from entity.puretype import Role, ToolAvailability, ToolDangerLevel
+from entity.puretype import ExitMultiAgentState, Role, ToolAvailability, ToolDangerLevel
+from util.tool_results import error_output, output_from_data
 from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.messages import CharacterConversationMessage
 from entry.multi_agent_loop import MultiAgentLoop
@@ -26,7 +27,7 @@ from system.application import Application
 logger = logging.getLogger(__name__)
 
 
-async def _prepare_exit_multi_agent(execution: ToolExecution) -> ToolHandlerResult:
+async def _prepare_exit_multi_agent(execution: TypedToolExecution[ExitMultiAgentState]) -> ToolHandlerResult[ExitMultiAgentState]:
     """退出多 Agent 协作模式，回到普通模式。
 
     预期参数: 无
@@ -37,26 +38,27 @@ async def _prepare_exit_multi_agent(execution: ToolExecution) -> ToolHandlerResu
     # 获取当前 MultiAgentLoop
     _multi_loop = app.get_system(ISessionManager).get_loop(session_id)
     if _multi_loop is None:
-        return ToolHandlerResult(tool_error(f"No active loop found for session {session_id}"))
+        return ToolHandlerResult[ExitMultiAgentState](output=error_output(f"No active loop found for session {session_id}"))
     elif isinstance(_multi_loop.loop, MultiAgentLoop):
         multi_loop = _multi_loop.loop
     else:
-        return ToolHandlerResult(tool_error(f"Current loop is not {MultiAgentLoop.__name__}; already in normal mode"))
+        return ToolHandlerResult[ExitMultiAgentState](output=error_output(f"Current loop is not {MultiAgentLoop.__name__}; already in normal mode"))
 
     # 目标Loop构造和真实替换必须晚于本工具结果的严格保存。
-    return ToolHandlerResult(
-        result=tool_result(
+    return ToolHandlerResult[ExitMultiAgentState](
+        output=output_from_data(tool_result(
             success=True,
             mode="normal",
             message=f"Session {session_id} exited multi-agent mode, back to normal mode",
-        ),
-        state=multi_loop,
+        )),
+        state=ExitMultiAgentState(),
     )
 
 
-class ExitMultiAgentTool(BaseTool):
+class ExitMultiAgentTool(TypedTool[ExitMultiAgentState]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=ExitMultiAgentState,
         name="ExitMultiAgent",
         toolset="multiagent",
         availability=ToolAvailability.MULTI_AGENT,
@@ -123,14 +125,16 @@ class ExitMultiAgentTool(BaseTool):
         is_async=True,
     )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[ExitMultiAgentState]) -> ToolHandlerResult[ExitMultiAgentState]:
         return await _prepare_exit_multi_agent(execution)
 
-    async def after_handle(self, execution: ToolExecution) -> ToolPostprocessEffect:
+    async def after_handle(self, execution: TypedToolExecution[ExitMultiAgentState]) -> ToolPostprocessEffect:
         if execution.state is None:
             return ToolPostprocessEffect()
-        multi_loop = execution.state
         context = execution.context
+        multi_loop = context.loop
+        if not isinstance(multi_loop, MultiAgentLoop):
+            raise TypeError("Exiting multi-Agent mode requires the original multi-Agent Loop")
         manager = context.app.get_system(ISessionManager)
         current = manager.get_loop(context.session_id)
         if current is None or current.loop is not multi_loop:

@@ -7,7 +7,8 @@ from interface.session_manager import ISessionManager
 
 from typing import TYPE_CHECKING, Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error
+from util.tool_results import output_from_data
 from entity.constant import SESSION_VARIABLES_READ_TOOL_NAME, SESSION_VARIABLES_READ_TOOL_RESULT_MAX_CHARS
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
@@ -52,9 +53,10 @@ _READ_SESSION_VARIABLES_SCHEMA = {
 }
 
 
-class ReadSessionVariablesTool(BaseTool):
+class ReadSessionVariablesTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name=SESSION_VARIABLES_READ_TOOL_NAME,
             toolset="filesystem",
             schema=_READ_SESSION_VARIABLES_SCHEMA,
@@ -64,8 +66,8 @@ class ReadSessionVariablesTool(BaseTool):
             max_result_size_chars=SESSION_VARIABLES_READ_TOOL_RESULT_MAX_CHARS,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_read_session_variables(execution.arguments, execution.context))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_read_session_variables(execution.arguments, execution.context)))
 
 
 TOOLSET = BaseToolSet(name="filesystem", tools=(ReadSessionVariablesTool(),))

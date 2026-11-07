@@ -23,6 +23,7 @@ from easysave import save
 from entity.typeref import make_config
 
 from util.atomic_io import write_text_atomic
+from util.history_storage import validate_current_history
 from entity.error import (
     HistoryPersistenceError,
     LifecycleFailure,
@@ -117,6 +118,7 @@ class SessionStore:
         """
         path = self.history_path(session_id)
         try:
+            validate_current_history(history)
             path.parent.mkdir(parents=True, exist_ok=True)
             save(__SessionStore_Version__, make_config(path), history)
         except Exception as exc:

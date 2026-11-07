@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult
+from util.tool_results import output_from_data
 from entity.constant import SESSION_QUERY_DEFAULT_LIMIT, SESSION_QUERY_MAX_LIMIT, TOOL_INTERNAL_ARG_KEYS
 from entity.puretype import SessionQueryRequest, ToolAvailability, ToolDangerLevel
 from interface.session_manager import ISessionManager
@@ -16,9 +17,10 @@ def _parse_list_sessions_arguments(arguments: dict[str, Any]) -> SessionQueryReq
     return SessionQueryRequest.model_validate(public)
 
 
-class ListSessionsTool(BaseTool):
+class ListSessionsTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ListSessions",
             toolset="core",
             is_async=True,
@@ -68,10 +70,10 @@ class ListSessionsTool(BaseTool):
         _parse_list_sessions_arguments(arguments)
         return dict(arguments)
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         request = _parse_list_sessions_arguments(execution.arguments)
         page = execution.context.app.get_system(ISessionManager).query_sessions(request)
-        return ToolHandlerResult(page.model_dump(mode="json"))
+        return ToolHandlerResult[None](output=output_from_data(page.model_dump(mode="json")))
 
 
 TOOLSET = BaseToolSet(name="core", tools=(ListSessionsTool(),))

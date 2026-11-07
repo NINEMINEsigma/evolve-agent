@@ -358,11 +358,12 @@ interface NonStreamWSMessageBase {
   character_name?: string;
   index?: number;
   is_system_status?: boolean;
+  is_error?: boolean | null;
   client_message_id?: string;
   message_suffix?: string;                // USER_MESSAGE：持久化上下文扩展块
   dynamic_message_suffix?: string;        // USER_MESSAGE：当轮动态上下文扩展块
   tool_call_meta?: ToolCallMeta;   // TOOL_RESULT：工具调用时间元信息
-  embedded_messages?: EmbeddedToolMessage[]; // TOOL_RESULT：工具结果中的隐藏嵌入消息
+  embedded_messages?: EmbeddedToolMessage[]; // TOOL_RESULT：独立投影的嵌入用户消息
   consumed_client_message_ids?: string[];   // TOOL_RESULT：被工具链消费的用户消息 client_message_id 列表（用于移除已排队徽章）
   danger_level?: string;           // CONFIRM_REQUEST：工具危险等级
   client_info?: Record<string, string>;   // USER_MESSAGE：前端客户端信息
@@ -402,7 +403,7 @@ interface NonStreamWSMessageBase {
 
 /** 仅工具结果的 result 可携带媒体；其他非流式事件仍传字符串。 */
 export type NonStreamWSMessage = NonStreamWSMessageBase & (
-  | { type: "tool_result"; result?: MessageContent }
+  | { type: "tool_result"; result?: MessageContent; is_error: boolean }
   | { type: Exclude<NonStreamMessageType, "tool_result">; result?: string }
 );
 
@@ -643,6 +644,7 @@ export interface SubagentMessage {
   tool_name?: string;
   tool_call_id?: string;
   tool_args?: Record<string, unknown>;
+  is_error?: boolean | null;
   reasoning?: string;
   character_name?: string;
 }

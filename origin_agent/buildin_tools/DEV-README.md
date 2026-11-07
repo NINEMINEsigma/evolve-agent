@@ -1,5 +1,13 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## 类型化工具输出（2026-11-07，当前约定）
+
+全部内置工具改用TypedTool[S]及关联TypedToolExecution[S]/ToolHandlerResult[S]；普通工具固定None并显式包装ToolOutput。四种调用状态分别用于历史压缩、目标变更、进入/退出多Agent；目标读取无状态，Loop身份从ToolContext与管理器确认。错误无state，状态不持久化。
+
+Read的三种媒体沿原路由返回正式ImageBlock/AudioBlock/VideoBlock与StructuredDataBlock元数据；原_blocks出口对应ToolOutput.blocks，原_user_blocks出口对应ToolOutput.user_blocks。force_read_media_as_user、能力判断、转发、权限、额度及批次后续用户消息时机保持，运行期已取消旧特殊字段。RecallMod的完整ModTextBlock与轻量数据同序进入blocks，来源/可见性/预算保留。进度工具after显式读取单结构化正文；压缩after回填ToolOutput，保存/通知边界保持。
+
+自动化及浏览器工具只迁移返回契约：ScreenCapture/BrowserScreenshot仍保存文件并返回路径，不新增内联媒体；不改变浏览器连接、窗口操作、进程或Sandbox权限。此节覆盖下文早期结果传输字段；未执行工具、导入、检查、构建或应用。
+
 ## 主会话列表工具（2026-11-06）
 
 `tools/session_query.py`以唯一TOOLSET声明`ListSessions`（core／safe／MAIN | MULTI_AGENT、is_async=True）。普通模式、随意聊聊及多Agent主会话的参与Agent可用；不对普通子Agent／临时Agent开放，不使用主Agent目标变更guard。模块导入只创建无连接工具对象，按既有AST流程发现，无新增System或注册路径。

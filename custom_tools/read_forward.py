@@ -44,13 +44,14 @@ from entity.puretype import Role, ToolDangerLevel
 
 # ── 工具注册 ──
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
+from util.tool_results import output_from_data
 
 # ── 沙箱与运行时上下文 ──
 from entity.error import SandboxError
@@ -323,10 +324,11 @@ async def _handle_read_forward(
 # Registration
 # ---------------------------------------------------------------------------
 
-class ReadForwardTool(BaseTool):
+class ReadForwardTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
         name="ReadForward",
+        state_type=type(None),
         toolset="read_forward",
         schema={
             # 按 paths 顺序读取多个图片/音频/视频文件，通过同一条 user 消息和一次
@@ -389,9 +391,9 @@ On error: `{"error": "..."}`. File-specific errors also identify the 1-based ind
         danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(
-            result=await _handle_read_forward(execution.arguments, execution.context)
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_read_forward(execution.arguments, execution.context))
         )
 
 

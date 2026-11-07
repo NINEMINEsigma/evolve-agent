@@ -21,7 +21,6 @@ from typing import Any, Callable
 
 from framework import AsyncSystem
 
-from entity.messages import TextBlock
 from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS
 from entity.puretype import (
     ToolAvailability, ToolDangerLevel, ToolBatchDecision, ToolCallRequest,
@@ -30,8 +29,9 @@ from entity.puretype import (
 from entity.puretype.lifecycle import SyncToolCallRecord
 from .tool import (
     BaseTool, BaseToolSet, ToolExecution,
-    ToolHandlerResult, ToolPostprocessEffect,
+    ToolPostprocessEffect,
 )
+from util.tool_results import error_output
 from system.cleanup_errors import split_cleanup_timeouts
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import (
@@ -695,14 +695,15 @@ class ToolRegistry(IToolRegistry):
     def _assert_execution_allowed(self, execution: ToolExecution) -> bool:
         tool = execution.tool
         if tool.main_agent_only and not execution.context.loop.is_primary_agent(execution.context.character_name):
-            execution.result = {"error": "Only the main Agent can invoke this tool", "code": "goal_actor_forbidden"}
+            execution.clear_body_result()
+            execution.result = error_output("Only the main Agent can invoke this tool", code="goal_actor_forbidden")
             return False
         if not execution.context.loop.is_toolset_loaded(tool.toolset):
-            execution.result = {
-                "error": f"Tool '{tool.name}' belongs to toolset '{tool.toolset}' which is not loaded. Call LoadToolset with the toolset name first.",
-                "_toolset_not_loaded": True,
-                "_toolset": tool.toolset,
-            }
+            execution.clear_body_result()
+            execution.result = error_output(
+                f"Tool '{tool.name}' belongs to toolset '{tool.toolset}' which is not loaded. Call LoadToolset with the toolset name first.",
+                _toolset_not_loaded=True, _toolset=tool.toolset,
+            )
             return False
         if execution.context.is_interrupted:
             raise asyncio.CancelledError
@@ -726,32 +727,18 @@ class ToolRegistry(IToolRegistry):
         except Exception as error:
             if requires_lifecycle_propagation(error):
                 raise
-            execution.result = {"error": f"Tool execution failed: {type(error).__name__}: {error}"}
-            execution.body_completed_normally = False
+            execution.clear_body_result()
+            execution.result = error_output(f"Tool execution failed: {type(error).__name__}: {error}")
             return execution
         finally:
             self._release_sync(record, cancelled=False)
 
     @staticmethod
     def _invoke_sync_object(execution: ToolExecution) -> ToolExecution:
-        tool = execution.tool
-        before_result = tool.before_handle(execution)
+        before_result = execution.invoke_before()
         if inspect.isawaitable(before_result):
             raise LifecycleFailure("Synchronous tool phase returned an awaitable")
-        execution.body_executed = True
-        result = tool.handle(execution)
-        if inspect.isawaitable(result):
-            raise LifecycleFailure("Synchronous tool body returned an awaitable")
-        if not isinstance(result, ToolHandlerResult) or not isinstance(result.result, dict):
-            raise TypeError(f"Tool {tool.name} must return ToolHandlerResult with a dict payload")
-        if (not isinstance(result.result_text_blocks, tuple)
-                or any(not isinstance(block, TextBlock) for block in result.result_text_blocks)
-                or (result.result_text_blocks and result.result.get("error"))):
-            raise TypeError("Invalid typed tool text result")
-        execution.result = result.result
-        execution.state = result.state
-        execution.result_text_blocks = result.result_text_blocks
-        execution.body_completed_normally = True
+        execution.invoke_body_sync()
         return execution
 
     async def _invoke_object(self, execution: ToolExecution) -> ToolExecution:
@@ -764,23 +751,10 @@ class ToolRegistry(IToolRegistry):
         if tool.is_async:
             with self._admit_dispatch():
                 pass
-            before_result = tool.before_handle(execution)
+            before_result = execution.invoke_before()
             if inspect.isawaitable(before_result):
                 await before_result
-            execution.body_executed = True
-            result = tool.handle(execution)
-            if inspect.isawaitable(result):
-                result = await result
-            if not isinstance(result, ToolHandlerResult) or not isinstance(result.result, dict):
-                raise TypeError(f"Tool {tool.name} must return ToolHandlerResult with a dict payload")
-            if (not isinstance(result.result_text_blocks, tuple)
-                    or any(not isinstance(block, TextBlock) for block in result.result_text_blocks)
-                    or (result.result_text_blocks and result.result.get("error"))):
-                raise TypeError("Invalid typed tool text result")
-            execution.result = result.result
-            execution.state = result.state
-            execution.result_text_blocks = result.result_text_blocks
-            execution.body_completed_normally = True
+            await execution.invoke_body_async()
             return execution
 
         record = self._submit_sync(lambda: self._invoke_sync_object(execution))
@@ -815,8 +789,8 @@ class ToolRegistry(IToolRegistry):
             if requires_lifecycle_propagation(error):
                 raise
             logger.exception("Object tool %s dispatch error", execution.tool.name)
-            execution.result = {"error": f"Tool execution failed: {type(error).__name__}: {error}"}
-            execution.body_completed_normally = False
+            execution.clear_body_result()
+            execution.result = error_output(f"Tool execution failed: {type(error).__name__}: {error}")
             return execution
 
     async def async_postprocess(self, execution: ToolExecution) -> ToolPostprocessEffect:
@@ -827,15 +801,17 @@ class ToolRegistry(IToolRegistry):
             if execution.context.is_interrupted:
                 raise asyncio.CancelledError
             if execution.tool.is_async:
-                effect = execution.tool.after_handle(execution)
+                effect = execution.invoke_after()
                 if inspect.isawaitable(effect):
                     effect = await effect
             else:
                 def after_sync() -> ToolPostprocessEffect:
-                    effect = execution.tool.after_handle(execution)
+                    effect = execution.invoke_after()
+                    if isinstance(effect, ToolPostprocessEffect):
+                        return effect
                     if inspect.isawaitable(effect):
                         raise LifecycleFailure("Synchronous tool after_handle returned an awaitable")
-                    return effect
+                    raise TypeError("Tool after_handle must return ToolPostprocessEffect")
 
                 record = self._submit_sync(after_sync)
                 cancelled = False

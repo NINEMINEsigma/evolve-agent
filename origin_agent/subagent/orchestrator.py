@@ -574,6 +574,7 @@ class _OrchestratorContext:
                         role="tool_result",
                         tool_call_id=msg.tool_call_id,
                         content=project_message_display_content(msg),
+                        is_error=msg.is_error,
                         character_name=character_name,
                     ))
             status = (
@@ -831,6 +832,7 @@ class _OrchestratorContext:
                         "role": "tool_result",
                         "tool_call_id": msg.tool_call_id,
                         "content": project_message_display_content(msg),
+                        "is_error": msg.is_error,
                     })
             logger.info(
                 "Subagent history loaded | session=%s entries=%d",

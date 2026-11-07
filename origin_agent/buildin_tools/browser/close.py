@@ -14,7 +14,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -41,7 +42,7 @@ async def _handle_browser_close(args: dict[str, Any]) -> dict:
         cdp_disconnected=connection.complete,
         headless_killed=headless.killed,
         endpoint=endpoint,
-        cleanup=headless.cleanup.model_dump(),
+        cleanup=headless.cleanup.model_dump(mode="json"),
     )
 
 
@@ -96,12 +97,13 @@ _BROWSER_CLOSE_SCHEMA = {
 }
 
 
-class BrowserCloseTool(BaseTool):
+class BrowserCloseTool(TypedTool[None]):
     """断开 CDP 连接并终止无头浏览器进程。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserClose",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_CLOSE_SCHEMA,
             is_async=True,
@@ -109,8 +111,10 @@ class BrowserCloseTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_close(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_close(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserCloseTool(),))

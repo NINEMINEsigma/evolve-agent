@@ -8,7 +8,11 @@
 # 后旧文件仍可通过 namespace 别名加载。命名以 _Type_Version 结尾避免与
 # ES key 常量混淆。
 
-History_Type_Version = "v2"
+History_Type_Version = "v3"  # 正式多模态工具结果的 History 根稳定名。
+ToolResultMessage_Type_Version = "v3"  # 正式工具正文、元信息与嵌入消息。
+StructuredDataBlock_Type_Version = "v3"  # 结构化 JSON 数据块稳定名。
+EmbeddedUserMessage_Type_Version = "v3"  # 工具结果内嵌入用户消息稳定名。
+ToolCallMeta_Type_Version = "v1"  # 调用元信息字段未变，仅登记稳定名。
 ModTextBlock_Type_Version = "v1"  # 含正文和加载来源的正式消息块。
 LLMProfileData_Type_Version = "v2.1"  # 含 Read 媒体路由策略的 Profile 根稳定名版本。
 LEGACY_LLM_PROFILE_DATA_TYPE_VERSION = "v2"  # 旧 Profile 根稳定名，只读兼容。

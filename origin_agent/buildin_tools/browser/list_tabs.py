@@ -10,7 +10,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -100,12 +101,13 @@ Flattens tabs across all browser windows, numbered 0-based in enumeration order.
 }
 
 
-class BrowserListTabsTool(BaseTool):
+class BrowserListTabsTool(TypedTool[None]):
     """枚举已接管浏览器中的全部标签页。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserListTabs",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_LIST_TABS_SCHEMA,
             is_async=True,
@@ -113,8 +115,10 @@ class BrowserListTabsTool(BaseTool):
             danger_level=ToolDangerLevel.write,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_list_tabs(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_list_tabs(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserListTabsTool(),))

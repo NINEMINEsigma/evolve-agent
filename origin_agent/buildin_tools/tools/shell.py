@@ -6,8 +6,9 @@ from interface.shell_manager import IShellManager
 from typing import TYPE_CHECKING, Any
 
 from abstract.tools.tool import (
-    BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result,
+    TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result,
 )
+from util.tool_results import output_from_data
 from entity.constant import (
     SHELL_DEFAULT_TYPE,
     SHELL_READ_DEFAULT_CHARS,
@@ -56,8 +57,8 @@ async def _handle_start_shell(
         )
         return tool_result(
             shell_id=info.shell_id,
-            shell=info.model_dump(),
-            output=output.model_dump(),
+            shell=info.model_dump(mode="json"),
+            output=output.model_dump(mode="json"),
             namespace_env=namespace_env,
             message=(
                 "Shell session started. Keep shell_id and output.next_offset for "
@@ -95,7 +96,7 @@ async def _handle_read_shell(
             limit,
             timeout,
         )
-        return tool_result(**output.model_dump())
+        return tool_result(**output.model_dump(mode="json"))
     except (ShellError, ShellAccessError) as exc:
         return tool_error(str(exc), shell_id=shell_id)
     except Exception as exc:
@@ -121,7 +122,7 @@ async def _handle_write_shell(
             shell_id,
             text,
         )
-        return tool_result(**output.model_dump())
+        return tool_result(**output.model_dump(mode="json"))
     except (ShellError, ShellAccessError) as exc:
         return tool_error(str(exc), shell_id=shell_id)
     except Exception as exc:
@@ -143,7 +144,7 @@ async def _handle_interrupt_shell(
             character_name,
             shell_id,
         )
-        return tool_result(**output.model_dump())
+        return tool_result(**output.model_dump(mode="json"))
     except (ShellError, ShellAccessError) as exc:
         return tool_error(str(exc), shell_id=shell_id)
     except Exception as exc:
@@ -169,8 +170,8 @@ async def _handle_stop_shell(
             stopped=info.stopped,
             termination=info.shell.termination,
             exit_code=info.shell.exit_code,
-            shell=info.shell.model_dump(),
-            cleanup=info.cleanup.model_dump(),
+            shell=info.shell.model_dump(mode="json"),
+            cleanup=info.cleanup.model_dump(mode="json"),
         )
     except (ShellError, ShellAccessError) as exc:
         return tool_error(str(exc), shell_id=shell_id)
@@ -302,64 +303,64 @@ This destroys the persistent Shell environment and can corrupt work performed by
 
 # ── 注册 ─────────────────────────────────────────────────────
 
-class StartShellTool(BaseTool):
+class StartShellTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="StartShell", toolset="shell", schema=_START_SHELL_SCHEMA,
+            state_type=type(None), name="StartShell", toolset="shell", schema=_START_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
             danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_start_shell(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_start_shell(execution.arguments, execution.context)))
 
 
-class ReadShellTool(BaseTool):
+class ReadShellTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="ReadShell", toolset="shell", schema=_READ_SHELL_SCHEMA,
+            state_type=type(None), name="ReadShell", toolset="shell", schema=_READ_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
             danger_level=ToolDangerLevel.safe, availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_read_shell(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_read_shell(execution.arguments, execution.context)))
 
 
-class WriteShellTool(BaseTool):
+class WriteShellTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="WriteShell", toolset="shell", schema=_WRITE_SHELL_SCHEMA,
+            state_type=type(None), name="WriteShell", toolset="shell", schema=_WRITE_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
             danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_write_shell(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_write_shell(execution.arguments, execution.context)))
 
 
-class InterruptShellTool(BaseTool):
+class InterruptShellTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="InterruptShell", toolset="shell", schema=_INTERRUPT_SHELL_SCHEMA,
+            state_type=type(None), name="InterruptShell", toolset="shell", schema=_INTERRUPT_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
             danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_interrupt_shell(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_interrupt_shell(execution.arguments, execution.context)))
 
 
-class StopShellTool(BaseTool):
+class StopShellTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="StopShell", toolset="shell", schema=_STOP_SHELL_SCHEMA,
+            state_type=type(None), name="StopShell", toolset="shell", schema=_STOP_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
             danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_stop_shell(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_stop_shell(execution.arguments, execution.context)))
 
 
 TOOLSET = BaseToolSet(

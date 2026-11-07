@@ -98,7 +98,7 @@ DEV 文档和 README（包括 `custom_*` 目录自身的 README）只说明扩�
 
 ### custom_tools
 
-在 `custom_tools/` 目录下编写 `.py` 文件, 声明模块顶层固定名称 `TOOLSET = BaseToolSet(...)`, 其中持有 `BaseTool` 子类实例; 启动时由 AST 扫描顶层 `TOOLSET` 自动发现并注册（`abstract/tools/discover.py`）.
+在 `custom_tools/` 目录下编写 `.py` 文件, 声明模块顶层固定名称 `TOOLSET = BaseToolSet(...)`, 其中持有 `TypedTool[S]` 实例; 启动时由 AST 扫描顶层 `TOOLSET` 自动发现并注册（`abstract/tools/discover.py`）.
 
 **发现规则**：
 
@@ -108,11 +108,12 @@ DEV 文档和 README（包括 `custom_*` 目录自身的 README）只说明扩�
 - 跳过文件名以 `_` 开头的文件（如教学文件名 `_shared.py`, 用作共享逻辑）、`__init__.py` 与 `registry.py`.
 - 沙盒命名空间 `custom_tools:` 对 agent 只读.
 
-**`BaseTool` 主要参数**（模块级 `TOOLSET` 中的每个工具实例）:
+**`TypedTool[S]` 主要参数**（模块级 `TOOLSET` 中的每个工具实例）:
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
 | `name` | `str` | — | 工具唯一名称 |
+| `state_type` | `type[S]` | — | 具体状态模型类；无状态工具为 `type(None)` |
 | `toolset` | `str` | — | 工具集分类，由扩展自行命名; 必须与所属 `BaseToolSet.name` 一致 |
 | `schema` | `dict` | — | OpenAI 格式, 含 `description`（英文）与 `parameters` |
 | `is_async` | `bool` | `False` | 为 `True` 时工具主体与后处理用 `async def`, 由事件循环 await |
@@ -121,34 +122,36 @@ DEV 文档和 README（包括 `custom_*` 目录自身的 README）只说明扩�
 | `accepts_following_calls` | `bool` | `True` | 同批后续调用接收声明; `False` 时同一模型响应中其后的 tool calls 在审批与执行前视为未发生 |
 | `no_timeout` | `bool` | `False` | 长阻塞工具设为 `True` |
 
-**四阶段方法**（定义在工具实例上, 每次调用收到独立的 `ToolExecution`）:
+**四阶段方法**（定义在工具实例上, 每次调用由工厂创建独立的 `TypedToolExecution[S]`）:
 
 - `before_handle(execution)` — 工具调用前, 在审批通过后、主体之前准备本次调用（默认空实现）.
-- `handle(execution) -> ToolHandlerResult` — 工具主体, 执行实际业务操作（抽象方法, 必须实现）.
+- `handle(execution) -> ToolHandlerResult[S]` — 工具主体，显式返回output及可选具体state（抽象方法，必须实现）。
 - `after_handle(execution) -> ToolPostprocessEffect` — 工具调用后处理, 仅在结果提交 History 后执行（默认空效果）.
 - `BaseToolSet.preheat()` — 工具集注册时对每个声明执行一次的可用性检查, 不启动重量资源.
 
 工具对象在导入期只创建无连接、无 Application 查询的实例; 需要在执行时取运行时服务, 通过 `execution.context.app.get_system(...)` 取得.
 
-**结果辅助函数**（`abstract/tools/tool.py`）：
+**结果辅助函数**（`util/tool_results.py`）：
 
-- `tool_result(data=None, **kwargs)` — 返回成功结果 dict.
-- `tool_error(message, **extra)` — 返回 `{"error": message, **extra}`.
+- `output_from_data(data: JSONObject)` — 将普通数据包装为结构化数据块，仅在模型/传输边界编码。
+- `error_output(message, **extra)` — 生成明确错误标志及结构化诊断。
+- 原样文字/媒体直接构造 `ToolOutput(blocks=(...))`。旧业务辅助tool_result/tool_error仍可产生字典，但不能直接充当handle返回值；旧媒体特殊字段协议已移除。
 
 **完整示例**：
 
 ```python
-from typing import Any
-
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
+from entity.messages import TextBlock
 from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype_after import ToolOutput
 
 
 # 将给定文本翻译为目标语言
-class TranslateTool(BaseTool):
+class TranslateTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
             name="translate",
+            state_type=type(None),
             toolset="custom",
             schema={
                 # 将给定文本翻译为目标语言。
@@ -166,18 +169,22 @@ class TranslateTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        args: dict[str, Any] = execution.arguments
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        args = execution.arguments
         text = args["text"]
         target = args.get("target_lang", "en")
         # ... 翻译逻辑 ...
-        return ToolHandlerResult(tool_result(success=True, translated=f"[{target}] {text}"))
+        return ToolHandlerResult[None](
+            output=ToolOutput(blocks=(TextBlock(text=f"[{target}] {text}"),))
+        )
 
 
 TOOLSET = BaseToolSet(name="custom", tools=(TranslateTool(),))
 ```
 
 > 工具 schema 的 `description` 用英文, 紧邻其上的注释用中文. 上面的工具仅为接口教学示例, 不代表当前已安装扩展.
+
+有状态工具使用具体BaseModel并令handle/after共用同一泛型，状态只属于单次调用；错误结果不能携带状态。正式媒体可以和文字、StructuredDataBlock混合返回，不需要Base64 JSON正文。History正常保存使用v3，v1/v2只读解码后在内存转换；旧key保留冻结快照。升级须备份会话、配套更新全部工具扩展及前后端并重启；回滚旧软件不能读取v3新增消息，完整回滚须恢复升级前备份。
 
 ### custom_llm_client
 

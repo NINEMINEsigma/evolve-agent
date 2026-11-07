@@ -23,6 +23,9 @@
 | 术语双锁定 | 中文规范称谓 + 英文锚点；prompt 模板使用规范英文形态 |
 | 异常定义包 | 英文锚点：exception definitions package。`origin_agent/entity/error/` 是 origin仓库所有自定义异常（含内部控制信号）的唯一定义位置，按职责子模块组织；公共异常由 `__init__.py` 显式导出，调用方使用 `from entity.error import X`。私有 `_SourceUnavailable` 仅从 `entity.error.session_export` 显式导入，不纳入公共导出。标准库与第三方异常继续从原来源导入；保留原 Exception 家族、抛出/捕获策略及快速失败语义，不作为 BaseModel 或持久化类型。 |
 | 前置辅助模块 | 英文锚点：pre-runtime utility module。`origin_agent/util/` 中无需 Application 装配即可导入和复用的辅助函数模块；项目内依赖限于已核实无反向业务依赖的 `entity/`、`interface/` 子模块及其他前置辅助模块。不依赖具体 System、Agent Loop 或业务实现，不拥有业务生命周期；不等于无 I/O 纯函数，也不要求早于全部 entity 模块统一导入。 |
+| 结构化数据块 | 英文锚点：structured data block。`StructuredDataBlock` 保存普通 JSON 对象，仅在模型或传输边界编码为文字；不从其中猜测媒体，也不重复保存 JSON 文本。 |
+| 嵌入用户消息 | 英文锚点：embedded user message。`EmbeddedUserMessage` 保存工具链期间到达的用户正文、正式媒体块及来源信息，由承载工具结果展开，不产生新的顶层用户轮次。不同于 Read 显式选择的后续用户消息。 |
+| 类型化工具执行 | 英文锚点：typed tool execution。`TypedToolExecution[S]` 将单次调用的工具、结果和具体状态类型关联；异构注册表经公共执行接口调度，状态不落入共享工具实例或 History。 |
 
 ---
 
@@ -177,7 +180,7 @@
 | 流式事件 | 前端实时输出的 `StreamDeltaEvent` / `StreamDoneEvent`；按 `type` 区分的纯数据模型，进程内保留工具载荷与计时模型，WebSocket发送边界才序列化；不同于 Provider 产生的 `StreamChunk`（英文锚点：stream event） |
 | 空响应（empty LLM response） | LLM正常返回但正文长度为零且没有工具调用的异常结果；思考内容不构成有效完成。正式客户端加载入口对这类结果最多尝试3次（初次加2次重试，等待1秒、2秒），耗尽明确失败，不写空assistant消息。纯工具调用合法，非零长度空白正文保持原语义；已有工具参数增量但没有完整工具调用且无正文时明确失败、不重试。流式重试保留同一流标识与连续思考展示，不把失败尝试加入重试输入；其usage和结束原因不作为成功终态。辅助模型调用同样适用，能力探针持续空时失败而不缓存支持/不支持。 |
 | 思考内容 | reasoning_content / reasoning_delta，模型响应中的思考正文或流式思考增量 |
-| 工具结果嵌入消息 | 工具调用期间排队、随后被下一个工具结果携带展示的用户消息；内部以 `_queued_messages` 保存，通过 `embedded_messages` 独立传输，在工具调用卡片结果区特殊渲染，不作为普通 JSON 正文显示。工具媒体结果的独立字段从原始内容末尾元数据 TextBlock 只读提取，正文过滤后仍可在历史交接与刷新时展示（2026-11-02） | embedded tool message |
+| 嵌入用户消息 | 规范定义见§1；正式存储为 `EmbeddedUserMessage`，通过 `embedded_messages` 独立展示，媒体进入承载工具的多模态路径。旧称“工具结果嵌入消息”及 `_queued_messages` 仅用于旧History兼容说明 | embedded user message |
 
 ---
 

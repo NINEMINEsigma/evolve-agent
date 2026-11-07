@@ -16,7 +16,6 @@
   - fast 模式还可使用 Sandbox 单例全局注册的动态命名空间；动态列表不是固定闭集，
     每个空间按自身配置提供工具层只读或读写权限。
 """
-# TODO: _blocks构建应该具有一个公用的工厂
 from __future__ import annotations
 
 from interface.agentspace_service import IAgentspaceService
@@ -33,9 +32,12 @@ import re
 from typing import Any, Dict, Literal, TYPE_CHECKING
 
 from abstract.tools.tool import (
-    BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result,
+    TypedTool, BaseToolSet, ToolExecution, TypedToolExecution, ToolHandlerResult, tool_error, tool_result,
 )
-from entity.puretype import ModalityCapability, ModalityType, ToolDangerLevel, SessionFileChangeOperation
+from entity.puretype import JSONObject, ModalityCapability, ModalityType, ToolDangerLevel, SessionFileChangeOperation
+from entity.messages import AudioBlock, ImageBlock, MessageBlock, StructuredDataBlock, VideoBlock
+from entity.puretype_after import ToolOutput
+from util.tool_results import output_from_data
 from ._file_changes import FileChangeRecorder
 from entity.constant import (
     EDIT_FILE_MAX_CHARS,
@@ -89,7 +91,7 @@ def _read_meta_fields(
     path: str,
     is_directory: bool,
     context: ToolContext | None = None
-    ) -> dict[str, dict[str, str] | str]:
+    ) -> JSONObject:
     """读取已校验目标的同级元数据；缺失省略字段，失败不影响正文。"""
     namespace, relative = path.split(":", 1)
     # 原目标已经过 resolve_read 校验；这里只统一分隔符和当前目录写法，
@@ -127,7 +129,8 @@ def _read_meta_fields(
             )
             if state.redirect_error:
                 metadata = {**metadata, VISUAL_REDIRECT_KEY: state.redirect_error}
-        return {"meta": metadata}
+        json_metadata: JSONObject = {key: value for key, value in metadata.items()}
+        return {"meta": json_metadata}
     except MetaFormatError as exc:
         if visual_source is not None:
             return {"meta": {VISUAL_REDIRECT_KEY: f"元数据格式错误（第 {exc.line_number} 行）"}}
@@ -300,7 +303,14 @@ def _select_read_media_route(
     return "forward"
 
 
-async def _handle_read(args: dict[str, Any], context: ToolContext | None = None) -> dict:
+def _read_media_output(data: JSONObject, block: MessageBlock, *, as_user: bool) -> ToolOutput:
+    metadata = StructuredDataBlock(data=data)
+    if as_user:
+        return ToolOutput(blocks=(metadata,), user_blocks=(block,))
+    return ToolOutput(blocks=(block, metadata))
+
+
+async def _handle_read(args: dict[str, Any], context: ToolContext | None = None) -> dict | ToolOutput:
     path: str = str(args.get("path", "")).strip()
     if not path:
         return tool_error("path is required", path=path)
@@ -459,7 +469,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     "read_image | path=%s mime=%s size=%d w=%s h=%s (user-message route, force_user=%s)",
                     path, mime_type, file_size, width, height, force_user,
                 )
-                return {
+                return _read_media_output({
                     "type": "image",
                     "path": path,
                     "absolute_path": str(resolved.real),
@@ -467,7 +477,6 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     "size": file_size,
                     "width": width,
                     "height": height,
-                    "_user_blocks": [{"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}}],
                     "_note": (
                         "Image content will be delivered as a user message after this tool round. "
                         "Do NOT call any more tools — respond directly to receive the image. "
@@ -481,8 +490,8 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     "entries": [],
                     "count": None,
                     **_read_meta_fields(path, is_directory=False, context=context),
-                }
-            # route 为 tool → 返回 _blocks 载荷
+                }, ImageBlock(image_url=f"data:{mime_type};base64,{b64}", source_path=path), as_user=True)
+            # route 为 tool → 直接返回正式媒体块。
             # 大小检查
             file_size = resolved.real.stat().st_size
             if file_size > _MAX_IMAGE_SIZE:
@@ -502,7 +511,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                 "read_image | path=%s mime=%s size=%d w=%s h=%s",
                 path, mime_type, file_size, width, height,
             )
-            return {
+            return _read_media_output({
                 "type": "image",
                 "path": path,
                 "absolute_path": str(resolved.real),
@@ -510,7 +519,6 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                 "size": file_size,
                 "width": width,
                 "height": height,
-                "_blocks": [{"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}}],
                 "_note": (
                     "Image metadata returned. width/height are parsed via Pillow "
                     "(None for SVG or on failure). The image content is attached "
@@ -524,7 +532,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                 "entries": [],
                 "count": None,
                 **_read_meta_fields(path, is_directory=False, context=context),
-            }
+            }, ImageBlock(image_url=f"data:{mime_type};base64,{b64}", source_path=path), as_user=False)
         # --- 音频分支（MIME 自动检测）---
         if mime_type in _SUPPORTED_AUDIO_MIMES:
             model_name, _, _profile = resolve_active_model_base_url(context)
@@ -620,13 +628,12 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     "read_audio | path=%s mime=%s size=%d format=%s (user-message route, force_user=%s)",
                     path, mime_type, file_size, audio_format, force_user,
                 )
-                return {
+                return _read_media_output({
                     "type": "audio",
                     "path": path,
                     "absolute_path": str(resolved.real),
                     "mime_type": mime_type,
                     "size": file_size,
-                    "_user_blocks": [{"type": "input_audio", "input_audio": {"data": b64, "format": audio_format}}],
                     "_note": (
                         "Audio content will be delivered as a user message after this tool round. "
                         "Do NOT call any more tools — respond directly to receive the audio."
@@ -639,8 +646,8 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                     "entries": [],
                     "count": None,
                     **_read_meta_fields(path, is_directory=False, context=context),
-                }
-            # route 为 tool → 返回 _blocks 载荷
+                }, AudioBlock(data=b64, format=audio_format, source_path=path), as_user=True)
+            # route 为 tool → 直接返回正式媒体块。
             file_size = resolved.real.stat().st_size
             if file_size > _MAX_AUDIO_SIZE:
                 return tool_error(
@@ -658,13 +665,12 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                 "read_audio | path=%s mime=%s size=%d format=%s",
                 path, mime_type, file_size, audio_format,
             )
-            return {
+            return _read_media_output({
                 "type": "audio",
                 "path": path,
                 "absolute_path": str(resolved.real),
                 "mime_type": mime_type,
                 "size": file_size,
-                "_blocks": [{"type": "input_audio", "input_audio": {"data": b64, "format": audio_format}}],
                 "_note": (
                     "Audio content attached as a multimodal block for direct analysis."
                 ),
@@ -676,7 +682,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                 "entries": [],
                 "count": None,
                 **_read_meta_fields(path, is_directory=False, context=context),
-            }
+            }, AudioBlock(data=b64, format=audio_format, source_path=path), as_user=False)
         # --- 视频分支（MIME 自动检测）---
         if mime_type in _SUPPORTED_VIDEO_MIMES:
             model_name, _, _profile = resolve_active_model_base_url(context)
@@ -749,7 +755,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                         path=path, model=model_name,
                     )
                 if route == "user":
-                    # user 能力支持且策略选择该路径 → _user_blocks 载荷
+                    # user 能力支持且策略选择该路径 → 显式后续用户块。
                     file_size = resolved.real.stat().st_size
                     if file_size > _MAX_VIDEO_SIZE:
                         return tool_error(
@@ -765,13 +771,12 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                         "read_video | path=%s mime=%s size=%d (user-message route, force_user=%s)",
                         path, mime_type, file_size, force_user,
                     )
-                    return {
+                    return _read_media_output({
                         "type": "video",
                         "path": path,
                         "absolute_path": str(resolved.real),
                         "mime_type": mime_type,
                         "size": file_size,
-                        "_user_blocks": [{"type": "video_url", "video_url": {"url": f"data:{mime_type};base64,{b64}"}}],
                         "_note": (
                             "Video content will be delivered as a user message after this tool round. "
                             "Do NOT call any more tools — respond directly to receive the video."
@@ -784,8 +789,8 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                         "entries": [],
                         "count": None,
                         **_read_meta_fields(path, is_directory=False, context=context),
-                    }
-            # route 为 tool → 返回 _blocks 载荷
+                    }, VideoBlock(video_url=f"data:{mime_type};base64,{b64}", source_path=path), as_user=True)
+            # route 为 tool → 直接返回正式媒体块。
             file_size = resolved.real.stat().st_size
             if file_size > _MAX_VIDEO_SIZE:
                 return tool_error(
@@ -801,13 +806,12 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                 "read_video | path=%s mime=%s size=%d",
                 path, mime_type, file_size,
             )
-            return {
+            return _read_media_output({
                 "type": "video",
                 "path": path,
                 "absolute_path": str(resolved.real),
                 "mime_type": mime_type,
                 "size": file_size,
-                "_blocks": [{"type": "video_url", "video_url": {"url": f"data:{mime_type};base64,{b64}"}}],
                 "_note": "Video content attached as a multimodal block for direct analysis.",
                 "total_lines": 0,
                 "content": "",
@@ -817,7 +821,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
                 "entries": [],
                 "count": None,
                 **_read_meta_fields(path, is_directory=False, context=context),
-            }
+            }, VideoBlock(video_url=f"data:{mime_type};base64,{b64}", source_path=path), as_user=False)
         # --- 文本分支：先按原文统计分页，再截断长行用于展示 ---
         try:
             content: str = _s().read(path, offset=offset, limit=limit)
@@ -1305,14 +1309,14 @@ _READ_SCHEMA = {
         # ## 图片/音频/视频分支（MIME 自动检测）
         # 当文件 MIME 类型命中图片白名单（PNG/JPEG/WebP/GIF/BMP/TIFF/SVG）、音频白名单（WAV/MP3）或视频白名单（MP4）时自动走对应分支。
         # 多模态能力自动探测：首次读图/音频/视频时六路探测并缓存，无需手动探查。
-        # 默认策略：tool 支持返回 _blocks；否则 user 支持返回 _user_blocks。
+        # 默认策略：tool 支持时直接交付正式媒体块；否则 user 支持时使用后续用户消息。
         # Profile.force_read_media_as_user 开启时跳过真实媒体的 tool 交付，仍尊重 user 能力。
-        # _user_blocks 在当前批次工具调用完成后通过 follow_up 用户消息注入上下文。
+        # 显式后续用户块在当前批次工具调用完成后通过 follow_up 用户消息交付。
         # 可用路径均不支持时按活动引用优先、全局回退次之转发描述，无引用则返回错误、不读媒体。
         # 开关只影响新 Read，不修改历史、其他工具或六路能力缓存。
         # 支持最大图片 20MB、音频 25MB、视频 50MB。
-        # _blocks 载荷由 tool_result_to_content 提取并构造为 ImageBlock/AudioBlock/VideoBlock + TextBlock（元数据）。
-        # _user_blocks 载荷由 tool_result_to_follow_up 提取并构造为 CharacterConversationMessage
+        # 工具正文使用 ImageBlock/AudioBlock/VideoBlock 与独立结构化元数据块。
+        # 后续用户块由提交管线构造为 CharacterConversationMessage
         # （role=USER, character_name=system, visible_characters=[当前角色]）。
         # offset/limit 在图片/音频/视频分支中被忽略（固定填充为 0）。
         #
@@ -1328,11 +1332,11 @@ _READ_SCHEMA = {
         # 每行正文以 Python str 的 Unicode 码点计数；孤立 CR、空格和制表符均计入，LF/CRLF 行尾除外。
         # **目录分支**：返回条目名称列表，目录条目以 "/" 后缀标识。
         # offset/limit 在目录分支中被忽略（固定填充为 0）。
-        # **图片分支**：按 MIME 自动检测。默认 tool 支持时返回 _blocks，否则 user 支持则返回 _user_blocks。
-        # force_read_media_as_user 开启时不走 tool，user 支持才返回 _user_blocks。
+        # **图片分支**：按 MIME 自动检测。默认 tool 支持时交付正式工具媒体，否则 user 支持则使用后续用户消息。
+        # force_read_media_as_user 开启时不走 tool，user 支持才交付后续用户媒体。
         # 当前策略下无可用路径则按活动/全局引用转发描述，无引用返回错误；批次交付时机不变。
         # **音频分支**：与图片分支对称。
-        # **视频分支**：与图片分支对称，使用 _blocks/_user_blocks/vision_video_profile。
+        # **视频分支**：与图片分支对称，使用工具媒体、后续用户媒体或 vision_video_profile 描述。
         # offset/limit 在图片/音频/视频分支中被忽略（固定填充为 0）。
         #
         # ## 返回
@@ -1359,7 +1363,7 @@ _READ_SCHEMA = {
         # - 文件不存在或沙箱拒绝访问返回描述性错误。
         # - 图片/音频/视频无可用交付路径且无引用时返回错误，不读取目标媒体载荷。
         # - 当前策略下无可用交付路径但有活动/全局引用时，单跳转发并返回 description 字段。
-        # - user 能力支持且默认回退或强制策略选择 user 时，返回 _user_blocks 而非 _blocks；
+        # - user 能力支持且默认回退或强制策略选择 user 时，媒体在当前工具批次后通过用户消息交付；
         #   媒体仍在当前批次工具完成后注入，六路探测和旧历史不因开关改变。
         "description": """Read file text with per-line truncation (preserving original line endings), list directory entries, or read an image/audio/video file (auto-detected by MIME type). Returns total lines and absolute path separately. Supports namespace prefixes: ws:, fork:, fix:, skills:, and read-only namespaces.
 
@@ -1375,17 +1379,17 @@ Text results also include max_line_chars (effective value), truncated (whether a
 max_line_chars is validated before any target/metadata read or media probe for ALL branches. A valid value is only applied to text content, not directory entries, media payloads/descriptions, or automatically attached metadata; those branches do not gain the three text truncation fields.
 **Directory branch**: Returns entry names; directory entries suffixed with '/'. Files ending in `.meta` (case-insensitive) are hidden; directories with that suffix remain visible. `count` is the filtered entry count. offset and limit are ignored for directories (filled as 0).
 **Image branch**: Auto-detected by MIME type (PNG, JPEG, WebP, GIF, BMP, TIFF, SVG; max 20 MB). With the default Profile policy:
-- Tool-message support is true: deliver directly in the tool message as a `_blocks` payload.
-- Tool-message support is false but user-message support is true: deliver via a follow-up user message after the current tool round completes. The tool result uses `_user_blocks` and a note advising you NOT to call any more tools; the media is appended after the current tool batch.
+- Tool-message support is true: deliver media blocks directly in the tool message, followed by the metadata below.
+- Tool-message support is false but user-message support is true: deliver via a follow-up user message after the current tool round completes. The metadata includes a note advising you NOT to call any more tools; the media is appended after the current tool batch.
 - Neither path is supported: forward to the active `vision_image_profile`, or the global image reference when the active reference is unset, and return a `description` without raw media blocks. An explicitly configured active reference never falls back to the global reference on failure.
 - Neither path is supported and no reference is configured: return an error without reading the target media payload.
 
-When the active Profile has `force_read_media_as_user=true`, new Read calls never deliver raw media in tool messages, even when tool-message support is true. User-message support must still be true to use `_user_blocks`; otherwise use the same reference-forwarding or error path, never fall back to tool delivery. This policy applies to images, audio and video. It does not change existing History, other tools, media-instance sending controls, or the six capability probes (which may still send tool-message test media). The policy is not a Read argument.
+When the active Profile has `force_read_media_as_user=true`, new Read calls never deliver raw media in tool messages, even when tool-message support is true. User-message support must still be true to use follow-up delivery; otherwise use the same reference-forwarding or error path, never fall back to tool delivery. This policy applies to images, audio and video. It does not change existing History, other tools, media-instance sending controls, or the six capability probes (which may still send tool-message test media). The policy is not a Read argument.
 offset and limit are ignored for images (filled as 0).
 
-**Audio branch**: Auto-detected by MIME type (WAV, MP3; max 25 MB). Same four-state delivery as the image branch, using `_blocks` / `_user_blocks` / `description` (forwarded) / error. offset and limit are ignored for audio (filled as 0).
+**Audio branch**: Auto-detected by MIME type (WAV, MP3; max 25 MB). Same four-state delivery as the image branch: tool media, follow-up user media, forwarded description, or error. offset and limit are ignored for audio (filled as 0).
 
-**Video branch**: Auto-detected by MIME type (MP4; max 50 MB). Same four-state delivery as the image branch, using `_blocks` / `_user_blocks` / `description` (forwarded, via `vision_video_profile`) / error. offset and limit are ignored for video (filled as 0).
+**Video branch**: Auto-detected by MIME type (MP4; max 50 MB). Same four-state delivery as the image branch: tool media, follow-up user media, forwarded description (via `vision_video_profile`), or error. offset and limit are ignored for video (filled as 0).
 
 All branches return absolute_path (resolved absolute path), total_lines (line count; 0 for directories/images/audio/video), entries (directory entries; empty array for files/images/audio/video), and a type discriminant ("file", "directory", "image", "audio", or "video").
 
@@ -1395,7 +1399,7 @@ After a successful read, the complete target name plus `.meta` is read as a sibl
 - Duplicate keys, invalid bracketed key lines and non-whitespace text before the first key are format errors. Empty/whitespace-only files yield an empty object; an empty field yields an empty string. There is no escape syntax for a standalone `[key]` line inside a value.
 - A valid metadata file adds `meta` as a flat string-to-string object. A missing file omits `meta`. A read/access/format failure adds `meta` as an error string without failing the original read. Metadata file access uses the same sandbox checks and workspace file access registration.
 - Automatically attached metadata is read in full, independently of the target's offset/limit/max_line_chars, including for images/audio/video. When a `.meta` file is explicitly the Read target, its text content is subject to pagination and max_line_chars, without looking for `.meta.meta`. Metadata is returned only as data; it does not configure or execute any application behavior, and reading never creates or updates it.
-- Example fields in an otherwise unchanged successful result: `"meta": {"title": "Example"}`; on failure: `"meta": "元数据存在但解析失败（ws:a.py.meta）：line 3: duplicate metadata key: title"`. This is distinct from the internal `_meta` tool timing field.
+- Example fields in an otherwise unchanged successful result: `"meta": {"title": "Example"}`; on failure: `"meta": "元数据存在但解析失败（ws:a.py.meta）：line 3: duplicate metadata key: title"`. Tool timing metadata is delivered independently.
 
 ## Returns
 File branch:
@@ -1410,23 +1414,23 @@ Directory branch:
 ```json
 {"type": "directory", "path": "ws:src", "absolute_path": "...", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": ["a.py", "sub/"], "count": 2}
 ```
-Image branch (tool-message path):
+Image branch metadata (the tool-message path also includes the image block):
 ```json
-{"type": "image", "path": "ws:uploads/screenshot.png", "absolute_path": "...", "mime_type": "image/png", "size": 12345, "width": 800, "height": 600, "_blocks": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}], "_note": "Image metadata returned...", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
+{"type": "image", "path": "ws:uploads/screenshot.png", "absolute_path": "...", "mime_type": "image/png", "size": 12345, "width": 800, "height": 600, "_note": "Image metadata returned...", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
 ```
 Image branch (user-message fallback path):
 ```json
-{"type": "image", "path": "ws:uploads/screenshot.png", "absolute_path": "...", "mime_type": "image/png", "size": 12345, "width": 800, "height": 600, "_user_blocks": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}], "_note": "Image content will be delivered as a user message after this tool round. Do NOT call any more tools...", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
+{"type": "image", "path": "ws:uploads/screenshot.png", "absolute_path": "...", "mime_type": "image/png", "size": 12345, "width": 800, "height": 600, "_note": "Image content will be delivered as a user message after this tool round. Do NOT call any more tools...", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
 ```
 `width`/`height` are parsed via Pillow; `null` for SVG or on parse failure.
 
-Video branch (tool-message path):
+Video branch metadata (the tool-message path also includes the video block):
 ```json
-{"type": "video", "path": "ws:uploads/demo.mp4", "absolute_path": "...", "mime_type": "video/mp4", "size": 123456, "_blocks": [{"type": "video_url", "video_url": {"url": "data:video/mp4;base64,..."}}], "_note": "Video content attached as a multimodal block for direct analysis.", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
+{"type": "video", "path": "ws:uploads/demo.mp4", "absolute_path": "...", "mime_type": "video/mp4", "size": 123456, "_note": "Video content attached as a multimodal block for direct analysis.", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
 ```
 Video branch (user-message fallback path):
 ```json
-{"type": "video", "path": "ws:uploads/demo.mp4", "absolute_path": "...", "mime_type": "video/mp4", "size": 123456, "_user_blocks": [{"type": "video_url", "video_url": {"url": "data:video/mp4;base64,..."}}], "_note": "Video content will be delivered as a user message after this tool round. Do NOT call any more tools...", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
+{"type": "video", "path": "ws:uploads/demo.mp4", "absolute_path": "...", "mime_type": "video/mp4", "size": 123456, "_note": "Video content will be delivered as a user message after this tool round. Do NOT call any more tools...", "total_lines": 0, "content": "", "remaining": 0, "offset": 0, "limit": 0, "entries": [], "count": null}
 ```
 
 ## When to Use
@@ -2000,70 +2004,71 @@ Fallback results include warning and engine="python".
 # register
 # ---------------------------------------------------------------------------
 
-class ReadTool(BaseTool):
+class ReadTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="Read", toolset="filesystem", schema=_READ_SCHEMA, no_timeout=True, is_async=True,
+            state_type=type(None), name="Read", toolset="filesystem", schema=_READ_SCHEMA, no_timeout=True, is_async=True,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_read(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        result = await _handle_read(execution.arguments, execution.context)
+        return ToolHandlerResult[None](output=result if isinstance(result, ToolOutput) else output_from_data(result))
 
 
-class WriteTool(BaseTool):
+class WriteTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="Write", toolset="filesystem", schema=_WRITE_SCHEMA, danger_level=ToolDangerLevel.write)
+        super().__init__(state_type=type(None), name="Write", toolset="filesystem", schema=_WRITE_SCHEMA, danger_level=ToolDangerLevel.write)
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_write(execution))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_write(execution)))
 
 
-class DeleteTool(BaseTool):
+class DeleteTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="Delete", toolset="filesystem", schema=_DELETE_SCHEMA, danger_level=ToolDangerLevel.write)
+        super().__init__(state_type=type(None), name="Delete", toolset="filesystem", schema=_DELETE_SCHEMA, danger_level=ToolDangerLevel.write)
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_delete(execution))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_delete(execution)))
 
 
-class PatchEditTool(BaseTool):
+class PatchEditTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="PatchEdit", toolset="filesystem", schema=_PATCHEDIT_SCHEMA, danger_level=ToolDangerLevel.write)
+        super().__init__(state_type=type(None), name="PatchEdit", toolset="filesystem", schema=_PATCHEDIT_SCHEMA, danger_level=ToolDangerLevel.write)
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_edit(execution))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_edit(execution)))
 
 
-class CopyTool(BaseTool):
+class CopyTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="Copy", toolset="filesystem", schema=_COPY_SCHEMA, danger_level=ToolDangerLevel.write)
+        super().__init__(state_type=type(None), name="Copy", toolset="filesystem", schema=_COPY_SCHEMA, danger_level=ToolDangerLevel.write)
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_copy(execution))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_copy(execution)))
 
 
-class MoveTool(BaseTool):
+class MoveTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="Move", toolset="filesystem", schema=_MOVE_SCHEMA, danger_level=ToolDangerLevel.write)
+        super().__init__(state_type=type(None), name="Move", toolset="filesystem", schema=_MOVE_SCHEMA, danger_level=ToolDangerLevel.write)
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_move(execution))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_move(execution)))
 
 
-class SearchFilesTool(BaseTool):
+class SearchFilesTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="SearchFiles", toolset="filesystem", schema=_SEARCHFILES_SCHEMA, is_async=True)
+        super().__init__(state_type=type(None), name="SearchFiles", toolset="filesystem", schema=_SEARCHFILES_SCHEMA, is_async=True)
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_search_files(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_search_files(execution.arguments, execution.context)))
 
 
-class GrepTool(BaseTool):
+class GrepTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="Grep", toolset="filesystem", schema=_GREP_SCHEMA, is_async=True)
+        super().__init__(state_type=type(None), name="Grep", toolset="filesystem", schema=_GREP_SCHEMA, is_async=True)
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_grep(execution.arguments, execution.context))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_grep(execution.arguments, execution.context)))
 
 
 TOOLSET = BaseToolSet(

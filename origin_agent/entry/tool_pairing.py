@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from entity.messages import CharacterConversationMessage, History, ToolResultMessage
-from entity.puretype import Role, ToolCallRequest
+from entity.puretype import ToolCallRequest
+from util.tool_results import error_output, make_tool_result_message
 
 
 def interrupted_tool_result(
@@ -12,15 +13,13 @@ def interrupted_tool_result(
     phase: str
     ) -> ToolResultMessage:
     """Build a paired result for an accepted tool call that did not execute."""
-    return ToolResultMessage(
-        role=Role.TOOL,
+    return make_tool_result_message(
+        error_output(
+            "Tool call interrupted by user", _interrupted=True, _interrupted_phase=phase,
+        ),
         character_name=character_name,
         tool_call_id=tool_call.id,
-        content={
-            "error": "Tool call interrupted by user",
-            "_interrupted": True,
-            "_interrupted_phase": phase,
-        },
+        call_meta=None,
     )
 
 

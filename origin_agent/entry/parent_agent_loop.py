@@ -83,7 +83,7 @@ from entry.session_message_queue import SessionMessageQueue, activity_source_for
 if TYPE_CHECKING:
     from system.application import Application
     from system.context import RuntimeContext
-    from entry.tool_post_dispatch import ResultFieldInjector
+    from entry.tool_post_dispatch import PreparedToolResult, ToolInputInjector
 
 logger = logging.getLogger(__name__)
 
@@ -708,7 +708,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 postprocessing = False
                 committed_tool_ids: set[str] = set()
                 try:
-                    _executed_tool_msgs: list[ToolResultMessage] = []
+                    _executed_tool_results: list[PreparedToolResult] = []
                     for tc in resp.tool_calls:
                         prepared = await self._tool_executor.execute(
                             tc, sid,
@@ -731,7 +731,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         if not effect.suppress_tool_result_event:
                             await emit_tool_card_result_link(tool_msg)
                         await self._push_usage_update(sid)
-                        _executed_tool_msgs.append(tool_msg)
+                        _executed_tool_results.append(prepared)
 
                         if effect.stop_current_round or effect.loop_replaced:
                             self.complete_unexecuted_tool_calls(
@@ -744,11 +744,11 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
 
                     # 延迟注入 follow_up 消息（当前轮所有工具调用完成后）
-                    for tm in _executed_tool_msgs:
-                        if tm._follow_up_messages:
-                            for fu_msg in tm._follow_up_messages:
-                                self._history.add_message(fu_msg)
-                                self.save_history(sid)
+                    for tool_result in _executed_tool_results:
+                        for fu_msg in tool_result.follow_up_messages:
+                            self._history.add_message(fu_msg)
+                            self.save_history(sid)
+                        tool_result.follow_up_messages.clear()
                 except asyncio.CancelledError:
                     # 已被 after 压缩移除的结果也属于已提交，禁止重新补回。
                     _assistant_ids = {t.id for t in resp.tool_calls}
@@ -911,7 +911,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
     # -- SP-4 会话消息队列接入 ------------------------------------------------
 
-    def get_result_field_injector(self) -> "ResultFieldInjector | None":
+    def get_tool_input_injector(self) -> "ToolInputInjector | None":
         """SP-4：返回队列的链中注入回调。"""
         return self._message_queue.new_tool_reservation()
 

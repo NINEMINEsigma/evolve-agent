@@ -13,7 +13,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -234,12 +235,13 @@ _BROWSER_FORWARD_SCHEMA = {
 }
 
 
-class BrowserGotoTool(BaseTool):
+class BrowserGotoTool(TypedTool[None]):
     """导航当前标签页到指定 URL。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserGoto",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_GOTO_SCHEMA,
             is_async=True,
@@ -247,16 +249,19 @@ class BrowserGotoTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_goto(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_goto(execution.arguments))
+        )
 
 
-class BrowserRefreshTool(BaseTool):
+class BrowserRefreshTool(TypedTool[None]):
     """刷新当前页面并等待网络空闲。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserRefresh",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_REFRESH_SCHEMA,
             is_async=True,
@@ -264,16 +269,19 @@ class BrowserRefreshTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_refresh(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_refresh(execution.arguments))
+        )
 
 
-class BrowserBackTool(BaseTool):
+class BrowserBackTool(TypedTool[None]):
     """历史后退。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserBack",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_BACK_SCHEMA,
             is_async=True,
@@ -281,16 +289,19 @@ class BrowserBackTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_back(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_back(execution.arguments))
+        )
 
 
-class BrowserForwardTool(BaseTool):
+class BrowserForwardTool(TypedTool[None]):
     """历史前进。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserForward",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_FORWARD_SCHEMA,
             is_async=True,
@@ -298,8 +309,10 @@ class BrowserForwardTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_forward(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_forward(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(

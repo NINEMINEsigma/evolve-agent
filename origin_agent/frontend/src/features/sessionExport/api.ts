@@ -73,6 +73,10 @@ function assertRow(value: unknown): asserts value is HistoryContentRowDto {
   if (row.response_characters != null) strings(row.response_characters);
   if (row.requires_response != null && typeof row.requires_response !== "boolean") throw new Error("Invalid response flag");
   if (row.tool_args != null) record(row.tool_args);
+  if (row.tool_call_meta != null) record(row.tool_call_meta);
+  embedded(row.embedded_messages);
+  if (row.is_error != null && typeof row.is_error !== "boolean") throw new Error("Invalid tool error flag");
+  if (row.role === "tool" && row.tool_card == null && typeof row.is_error !== "boolean") throw new Error("Missing tool error flag");
   metrics(row.metrics);
   if (row.tool_card != null) {
     const card = record(row.tool_card);

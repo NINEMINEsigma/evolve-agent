@@ -439,7 +439,10 @@ export function useWebSocket() {
     }
     if (message.type === WS_IN.TOOL_RESULT) {
       frameBufferRef.current?.flush();
-      const parsed = parseToolResult(message.result ?? "", message.tool);
+      if (typeof message.is_error !== "boolean") {
+        throw new Error("tool_result requires a boolean is_error");
+      }
+      const parsed = parseToolResult(message.result ?? "", message.tool, message.is_error);
       if (!message.tool_call_id) {
         const liveId = generateUUID();
         console.error("TOOL_RESULT缺少tool_call_id", { liveId });
@@ -452,7 +455,7 @@ export function useWebSocket() {
           imageMarkdown: parsed.imageMarkdown,
           downloadInfo: parsed.downloadInfo,
           toolCallMeta: message.tool_call_meta,
-          embeddedMessages: message.embedded_messages ?? parsed.embeddedMessages,
+          embeddedMessages: message.embedded_messages,
           isError: parsed.isError,
         });
       } else {
@@ -464,7 +467,7 @@ export function useWebSocket() {
             imageMarkdown: parsed.imageMarkdown,
             downloadInfo: parsed.downloadInfo,
             toolCallMeta: message.tool_call_meta,
-            embeddedMessages: message.embedded_messages ?? parsed.embeddedMessages,
+            embeddedMessages: message.embedded_messages,
             isError: parsed.isError,
           },
           message.character_name,

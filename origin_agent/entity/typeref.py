@@ -16,6 +16,9 @@ from easysave import EasySaveConfig
 
 from entity.constant import (
     History_Type_Version, ModTextBlock_Type_Version, LEGACY_HISTORY_VERSION,
+    History_Version, LEGACY_HISTORY_V2_VERSION,
+    ToolResultMessage_Type_Version, StructuredDataBlock_Type_Version,
+    EmbeddedUserMessage_Type_Version, ToolCallMeta_Type_Version,
     LLMProfileData_Type_Version,
     LEGACY_LLM_PROFILE_DATA_TYPE_VERSION,
     SessionApprovalModeState_Type_Version,
@@ -23,10 +26,11 @@ from entity.constant import (
     AgentLoopSettings_Type_Version,
     SESSION_GOALS_TYPE_VERSION, SESSION_GOAL_TRANSFER_TYPE_VERSION,
 )
-from entity.messages import History, ModTextBlock
+from entity.messages import EmbeddedUserMessage, History, ModTextBlock, StructuredDataBlock, ToolResultMessage
+from entity.puretype_after import LegacyHistoryV1, LegacyHistoryV2, LegacyToolResultV1, LegacyToolResultV2
 from entity.puretype.llm import LLMProfileData
 from entity.puretype.agent_settings import AgentLoopSettingsData
-from entity.puretype.approval import SessionApprovalModeState
+from entity.puretype.approval import SessionApprovalModeState, ToolCallMeta
 from entity.puretype.session_goals import (
     TodoStatus, GoalStatus, GoalJournalKind, GoalTransferState,
     SessionTodoItem, GoalTodoSnapshot, SessionGoalRecord, GoalJournalEntry,
@@ -55,6 +59,10 @@ typespace: dict[Type, str] = {
     SessionFileChangeEntry: f"{SessionFileChanges_Type_Version}::SessionFileChangeEntry",
     SessionFileChangeActor: f"{SessionFileChanges_Type_Version}::SessionFileChangeActor",
     History: f"{History_Type_Version}::{History.__name__}",
+    ToolResultMessage: f"{ToolResultMessage_Type_Version}::ToolResultMessage",
+    StructuredDataBlock: f"{StructuredDataBlock_Type_Version}::StructuredDataBlock",
+    EmbeddedUserMessage: f"{EmbeddedUserMessage_Type_Version}::EmbeddedUserMessage",
+    ToolCallMeta: f"{ToolCallMeta_Type_Version}::ToolCallMeta",
     LLMProfileData: f"{LLMProfileData_Type_Version}::{LLMProfileData.__name__}",
     SessionApprovalModeState: (
         f"{SessionApprovalModeState_Type_Version}::{SessionApprovalModeState.__name__}"
@@ -74,13 +82,16 @@ namespace: dict[str, Type] = {
     f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferState": GoalTransferState,
     f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferDeletionAuthorization": GoalTransferDeletionAuthorization,
     f"{SESSION_GOAL_TRANSFER_TYPE_VERSION}::GoalTransferRecord": GoalTransferRecord,
-    f"{LEGACY_HISTORY_VERSION}::History": History,
     f"{ModTextBlock_Type_Version}::ModTextBlock": ModTextBlock,
     f"{AgentLoopSettings_Type_Version}::AgentLoopSettingsData": AgentLoopSettingsData,
     f"{SessionFileChanges_Type_Version}::SessionFileChangesData": SessionFileChangesData,
     f"{SessionFileChanges_Type_Version}::SessionFileChangeEntry": SessionFileChangeEntry,
     f"{SessionFileChanges_Type_Version}::SessionFileChangeActor": SessionFileChangeActor,
     f"{History_Type_Version}::{History.__name__}": History,
+    f"{ToolResultMessage_Type_Version}::ToolResultMessage": ToolResultMessage,
+    f"{StructuredDataBlock_Type_Version}::StructuredDataBlock": StructuredDataBlock,
+    f"{EmbeddedUserMessage_Type_Version}::EmbeddedUserMessage": EmbeddedUserMessage,
+    f"{ToolCallMeta_Type_Version}::ToolCallMeta": ToolCallMeta,
     f"{LLMProfileData_Type_Version}::{LLMProfileData.__name__}": LLMProfileData,
     f"{LEGACY_LLM_PROFILE_DATA_TYPE_VERSION}::LLMProfileData": LLMProfileData,
     f"{SessionApprovalModeState_Type_Version}::{SessionApprovalModeState.__name__}": (
@@ -96,3 +107,20 @@ def make_config(path: str | Path) -> EasySaveConfig:
         typespace=typespace,
         namespace=namespace,
     )
+
+
+def make_history_read_config(path: str | Path, stored_key: str) -> EasySaveConfig:
+    """Decode each History version into its own shape without changing save mappings."""
+    if stored_key not in (History_Version, LEGACY_HISTORY_V2_VERSION, LEGACY_HISTORY_VERSION):
+        raise ValueError(f"Unsupported History key: {stored_key}")
+    read_namespace = dict(namespace)
+    read_namespace[f"{LEGACY_HISTORY_VERSION}::History"] = LegacyHistoryV1
+    read_namespace[f"{LEGACY_HISTORY_V2_VERSION}::History"] = LegacyHistoryV2
+    # v3 中的旧模块 token 仍解到冻结模型，之后由完整图验证拒绝混入。
+    if stored_key == LEGACY_HISTORY_VERSION:
+        read_namespace["entity.messages, History"] = LegacyHistoryV1
+        read_namespace["entity.messages, ToolResultMessage"] = LegacyToolResultV1
+    else:
+        read_namespace["entity.messages, History"] = LegacyHistoryV2
+        read_namespace["entity.messages, ToolResultMessage"] = LegacyToolResultV2
+    return EasySaveConfig(path=str(path), typespace=dict(typespace), namespace=read_namespace)

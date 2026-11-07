@@ -699,6 +699,9 @@ def _build_tool_probe_messages(blocks: list[MessageBlock]) -> list[BaseMessage]:
             character_name="",
             tool_call_id="probe_tool_1",
             content=blocks,
+            is_error=False,
+            call_meta=None,
+            embedded_messages=[],
         ),
     ]
 

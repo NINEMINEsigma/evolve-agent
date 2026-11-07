@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from system.application import Application
     from interface.agent_sink import IAgentSink
     from entity.messages import ToolResultMessage
-    from entry.tool_post_dispatch import ResultFieldInjector
+    from entry.tool_post_dispatch import ToolInputInjector
 
 logger = logging.getLogger(__name__)
 
@@ -477,7 +477,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     # -- SP-4 会话消息队列接入 ------------------------------------------------
 
-    def get_result_field_injector(self) -> "ResultFieldInjector | None":
+    def get_tool_input_injector(self) -> "ToolInputInjector | None":
         """SP-4：返回队列的链中注入回调。"""
         return self._message_queue.new_tool_reservation()
 

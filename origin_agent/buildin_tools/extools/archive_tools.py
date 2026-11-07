@@ -18,14 +18,15 @@ from pathlib import Path
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from entity.puretype import ToolDangerLevel
+from util.tool_results import output_from_data
 from entity.error import SandboxError
 
 logger = logging.getLogger(__name__)
@@ -233,11 +234,12 @@ def _handle_decompress(args: dict[str, Any]) -> dict:
 # Tool object declaration
 # ---------------------------------------------------------------------------
 
-class CompressTool(BaseTool):
+class CompressTool(TypedTool[None]):
     """将文件或目录压缩为指定格式的压缩包；output 已存在时先删除重建。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="Compress",
             toolset="archive",
             danger_level=ToolDangerLevel.safe,
@@ -316,16 +318,17 @@ Compresses the source (file or directory) into an archive at the output path. If
         },
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """压缩文件或目录。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=_handle_compress(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(_handle_compress(execution.arguments)))
 
 
-class DecompressTool(BaseTool):
+class DecompressTool(TypedTool[None]):
     """将压缩包解压到指定目录；format 留空时按文件名后缀自动推断。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="Decompress",
             toolset="archive",
             danger_level=ToolDangerLevel.safe,
@@ -400,9 +403,9 @@ Decompresses the archive into the target directory. The target directory is auto
         },
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """解压压缩包。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=_handle_decompress(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(_handle_decompress(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

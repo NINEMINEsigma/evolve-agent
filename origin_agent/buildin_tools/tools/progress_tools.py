@@ -17,15 +17,15 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     ToolPostprocessEffect,
-    tool_error,
     tool_result,
 )
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import JSONObject, ToolAvailability, ToolDangerLevel
+from util.tool_results import error_output, output_from_data, require_single_data
 
 logger = logging.getLogger(__name__)
 
@@ -170,18 +170,23 @@ If `task_id` is provided and non-empty, removes only that specific bar. If omitt
 # ── 工具类 ─────────────────────────────────────────────────────────
 
 
-class _TaskProgressTool(BaseTool):
+class _TaskProgressTool(TypedTool[None]):
     """进度条工具共享的对象契约；``after_handle`` 只推送提交后的结果 payload。"""
 
-    async def after_handle(self, execution: ToolExecution) -> ToolPostprocessEffect:
+    async def after_handle(self, execution: TypedToolExecution[None]) -> ToolPostprocessEffect:
         result = execution.result
+        if result is None:
+            raise RuntimeError("Task progress postprocessing requires a completed output")
         # 业务错误正常返回也进入 after，但不发送成功 UI 更新。
-        if result is not None and "error" in result:
+        if result.is_error:
+            return ToolPostprocessEffect()
+        payload = require_single_data(result)
+        if "error" in payload:
             return ToolPostprocessEffect()
         await execution.context.sink.emit_progress(
             execution.context.session_id,
             self.name,
-            json.dumps(result, ensure_ascii=False),
+            json.dumps(payload, ensure_ascii=False),
         )
         return ToolPostprocessEffect()
 
@@ -191,6 +196,7 @@ class SetTaskProgressTool(_TaskProgressTool):
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="SetTaskProgress",
             toolset="progress",
             schema=_SET_TASK_PROGRESS_SCHEMA,
@@ -199,7 +205,7 @@ class SetTaskProgressTool(_TaskProgressTool):
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """创建或更新前端进度条。
 
         参数：
@@ -218,15 +224,15 @@ class SetTaskProgressTool(_TaskProgressTool):
         session_id: str = execution.context.session_id
 
         if not task_id:
-            return ToolHandlerResult(result=tool_error("'task_id' is required"))
+            return ToolHandlerResult[None](output=error_output("'task_id' is required"))
         if total <= 0:
-            return ToolHandlerResult(result=tool_error("'total' must be > 0"))
+            return ToolHandlerResult[None](output=error_output("'total' must be > 0"))
         if current < 0:
             current = 0
 
         percent: float = min(100.0, (current / total) * 100.0) if total else 0.0
 
-        info: dict[str, Any] = {
+        info: JSONObject = {
             "task_id": task_id,
             "label": label or task_id,
             "current": current,
@@ -249,7 +255,7 @@ class SetTaskProgressTool(_TaskProgressTool):
         logger.info("Task progress updated | session=%s task=%s %d/%d (%.1f%%)",
                     session_id, task_id, current, total, percent)
 
-        return ToolHandlerResult(result=tool_result(**info))
+        return ToolHandlerResult[None](output=output_from_data(info))
 
 
 class ClearTaskProgressTool(_TaskProgressTool):
@@ -257,6 +263,7 @@ class ClearTaskProgressTool(_TaskProgressTool):
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ClearTaskProgress",
             toolset="progress",
             schema=_CLEAR_TASK_PROGRESS_SCHEMA,
@@ -265,7 +272,7 @@ class ClearTaskProgressTool(_TaskProgressTool):
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """清除前端指定进度条。
 
         参数：
@@ -294,11 +301,11 @@ class ClearTaskProgressTool(_TaskProgressTool):
 
         logger.info("Task progress cleared | session=%s tasks=%s", session_id, cleared)
 
-        return ToolHandlerResult(result=tool_result(
+        return ToolHandlerResult[None](output=output_from_data(tool_result(
             success=True,
             cleared=cleared,
             message=f"Cleared progress: {', '.join(cleared) if cleared else 'none'}"
-        ))
+        )))
 
 
 # ── 工具集对象声明 ──────────────────────────────────────────────────

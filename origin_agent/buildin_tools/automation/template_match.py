@@ -13,7 +13,8 @@ from interface.sandbox import ISandbox
 import logging
 from typing import * # type: ignore
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from entity.error import SandboxError
 
@@ -368,9 +369,10 @@ Optional `roi` parameter limits the search area to `[x, y, w, h]` within the sou
 # 注册
 # ---------------------------------------------------------------------------
 
-class TemplateMatchTool(BaseTool):
+class TemplateMatchTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="TemplateMatch",
             toolset="automation",
             schema=_TEMPLATE_MATCH_SCHEMA,
@@ -380,8 +382,8 @@ class TemplateMatchTool(BaseTool):
             check_fn=_check_cv2,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_template_match(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_template_match(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(TemplateMatchTool(),))

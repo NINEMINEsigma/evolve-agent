@@ -1,5 +1,11 @@
 # interface/ — System与事件、端点组件契约
 
+## 正式工具结果契约（2026-11-07，当前约定）
+
+`IAgentSink.emit_tool_result(..., *, is_error: bool)` 的错误标志为必需关键字；FrontendSink与ParentAgentSink同签名，工具正文仍为MessageContent，耗时、嵌入消息和消费回执独立传输。Message与SubAgentFeedback的通用字段允许其他事件缺省，但所有tool_result生产入口提供真实bool，前端校验后消费，不从块数组猜测成功。
+
+IToolRegistry复用puretype中的JSONObject/JSONValue，调度BaseTool工厂创建的公共执行对象；具体state由TypedToolExecution[S]独占。IMainSessionLoop提供类型化输入预订器，预订返回正式嵌入消息而不改写工具业务字典。没有新System或生命周期所有者，原准入、保存和取消边界保持；未运行校验或应用。
+
 ## 主会话列表查询契约（2026-11-06）
 
 `ISessionManager.query_sessions(self, request: SessionQueryRequest) -> SessionQueryPage` 为同步只读接口，必须在所属Runtime事件循环内连续捕获，不得从同步工具线程调用或在捕获中await。请求／概况／分页三个类型定义于`entity/puretype/session_query.py`，经包入口显式导出；不依赖正式消息、后期纯类型或Gateway实现，不持久化。

@@ -14,7 +14,8 @@ import ctypes
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 logger = logging.getLogger(__name__)
@@ -177,9 +178,10 @@ Restores the window (if minimized/maximized) and brings it to the foreground usi
 # 注册
 # ---------------------------------------------------------------------------
 
-class WindowFocusTool(BaseTool):
+class WindowFocusTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="WindowFocus",
             toolset="automation",
             schema=_WINDOW_FOCUS_SCHEMA,
@@ -188,8 +190,8 @@ class WindowFocusTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_window_focus(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_window_focus(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(WindowFocusTool(),))

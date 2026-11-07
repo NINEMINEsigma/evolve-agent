@@ -12,7 +12,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -135,12 +136,13 @@ _BROWSER_WAIT_SCHEMA = {
 }
 
 
-class BrowserWaitTool(BaseTool):
+class BrowserWaitTool(TypedTool[None]):
     """等待页面或元素达到指定状态。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserWait",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_WAIT_SCHEMA,
             is_async=True,
@@ -148,8 +150,10 @@ class BrowserWaitTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_wait(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_wait(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserWaitTool(),))

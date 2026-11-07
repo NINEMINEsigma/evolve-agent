@@ -30,14 +30,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from system.sandbox import Access
+from util.tool_results import output_from_data
 
 logger = logging.getLogger(__name__)
 
@@ -436,34 +437,36 @@ Generates a unified diff between fast_agent_space and fork. After writing evolve
 }
 
 
-class DiffOriginFastTool(BaseTool):
+class DiffOriginFastTool(TypedTool[None]):
     """比较 origin_agent/（基准） 与 fast_agent_space/（运行副本）的代码差异。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="DiffOriginFast",
             toolset="extools",
             schema=_DIFF_ORIGIN_FAST_SCHEMA,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """比较 origin_agent 与 fast_agent_space。复用模块级无状态 handler。"""
-        return ToolHandlerResult(result=_handle_diff_origin_fast(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(_handle_diff_origin_fast(execution.arguments)))
 
 
-class DiffFastForkTool(BaseTool):
+class DiffFastForkTool(TypedTool[None]):
     """比较 fast_agent_space/（运行副本） 与 fork（slow 目录）的代码差异。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="DiffFastFork",
             toolset="extools",
             schema=_DIFF_FAST_FORK_SCHEMA,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """比较 fast_agent_space 与 fork。复用模块级无状态 handler。"""
-        return ToolHandlerResult(result=_handle_diff_fast_fork(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(_handle_diff_fast_fork(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

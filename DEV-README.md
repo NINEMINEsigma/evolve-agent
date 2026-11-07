@@ -1,5 +1,17 @@
 # Evolve Agent — 开发者文档
 
+## 类型化工具结果与History v3（2026-11-07，当前约定）
+
+本节覆盖下文早期工具字典、附加文本和History v2的约定。全部内置、自定义及MCP工具使用 `TypedTool[S]`，由工具工厂创建 `TypedToolExecution[S]`；`handle` 返回 `ToolHandlerResult[S](output=ToolOutput(...), state=...)`。无状态工具固定 `None`；有状态工具声明具体模型，构造与发布均验证，错误结果不能携带状态。异构注册表仅调用公共执行接口，不读取具体状态；调用态不持久化。
+
+正式 `ToolResultMessage` 独立保存有序块正文、`is_error`、`call_meta` 和 `embedded_messages`。普通数据为 `StructuredDataBlock`，文字和媒体直接使用正式块，mod正文保留 `ModTextBlock`；不再使用 `result_text_blocks`、`_blocks` 或 `_user_blocks` 作为运行期结果协议。忙碌期间的用户输入转为 `EmbeddedUserMessage`，仍属于当前工具结果，不另开顶层用户轮次。Read单独选择的 `ToolOutput.user_blocks` 仍在原批次末尾交付。
+
+主/子/临时Agent请求按正式位置遍历正文及嵌入媒体；嵌入媒体按承载工具的能力判断，支持则发送，否则用受控引用Profile生成描述，原媒体留在History，无法转发时明确失败。快照、开关、身份和描述提交覆盖嵌入位置，普通子Agent仍停止时保存，临时Agent不持久化。摘要仅输出无载荷引用；展示与导出保留正式媒体，实时/历史/子会话以明确错误标志定状态。MCP有序内容、结构化数据和元信息分别映射，不抓取资源链接，不把未知二进制发成文字。
+
+History保存key及根稳定名为 `v3` / `v3::History`。`make_history_read_config` 按key分别解码冻结的v1/v2旧根及旧工具消息，`normalize_loaded_history` 只在内存迁移，保留对象引用及末用户引用；正常保存前调用 `validate_current_history`，直接保存正式模型。逐key contains，优先v3/v2/v1；坏v3不回退，未知版本不伪空。旧key保留冻结快照，不双写、不删key、不自动恢复备份。仅兼容明确旧嵌入协议，冲突字段、未知块及遗留 `_user_blocks` 明确拒绝。
+
+用户须先备份会话和进化内容，再配套部署后端、工具扩展、客户端及前端到全部可能执行/提升/修复版本，完整重启并自行在既有运行时前端目录构建刷新。已有fast仓库不会随普通重启同步origin，force_init不是无损部署方式。旧软件只看到旧key的冻结快照；完整回滚须恢复升级前备份。开发助手AI仅修改源码/文档并只读审阅，未执行导入、校验、构建、应用或迁移验收。
+
 ## 主会话列表与已加载Loop查询（2026-11-06）
 
 主Agent可通过core中的safe工具ListSessions查询导航栏主会话，覆盖普通模式、多Agent模式及随意聊聊；多Agent主会话参与Agent可用，普通子Agent与临时Agent不开放。默认包含归档会话，status省略／null表示全部、active仅未归档、archived仅已归档；loaded_only=true仅返回已加载主会话 Loop，含空闲实例。加载、归档、浏览器连接和当前忙碌是独立事实。

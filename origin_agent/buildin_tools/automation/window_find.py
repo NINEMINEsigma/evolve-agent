@@ -16,7 +16,8 @@ import ctypes
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.automation._win32 import WNDENUMPROC, get_client_rect, get_window_rect, user32
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
@@ -225,9 +226,10 @@ Inspect the `matches` array to pick the correct window by its full title, then p
 # 注册
 # ---------------------------------------------------------------------------
 
-class WindowFindTool(BaseTool):
+class WindowFindTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="WindowFind",
             toolset="automation",
             schema=_WINDOW_FIND_SCHEMA,
@@ -236,8 +238,8 @@ class WindowFindTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_window_find(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_window_find(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(WindowFindTool(),))

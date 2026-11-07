@@ -14,7 +14,8 @@ import logging
 import uuid
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -137,12 +138,13 @@ Tab location follows the same rules as BrowserScreenshot (0-based index, or URL/
 }
 
 
-class BrowserScreenshotTool(BaseTool):
+class BrowserScreenshotTool(TypedTool[None]):
     """对已接管浏览器中的指定标签页截图。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserScreenshot",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_SCREENSHOT_SCHEMA,
             is_async=True,
@@ -150,8 +152,10 @@ class BrowserScreenshotTool(BaseTool):
             danger_level=ToolDangerLevel.write,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_screenshot(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_screenshot(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserScreenshotTool(),))

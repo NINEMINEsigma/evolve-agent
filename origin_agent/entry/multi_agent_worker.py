@@ -55,6 +55,7 @@ from entry.agent_support.multimodal import prepare_main_multimodal_request
 import asyncio
 
 if TYPE_CHECKING:
+    from entry.tool_post_dispatch import PreparedToolResult
     from interface.agent_sink import IAgentSink
     from entity.puretype import LLMResponse
 
@@ -517,7 +518,7 @@ class MultiAgentWorker:
                 committed_tool_ids: set[str] = set()
                 stop_current_round = False
                 try:
-                    _executed_tool_msgs: list[ToolResultMessage] = []
+                    _executed_tool_results: list[PreparedToolResult] = []
                     for tc in resp.tool_calls:
                         prepared = await self._tool_executor.execute(
                             tc, self._loop.loop.session_id,
@@ -540,7 +541,7 @@ class MultiAgentWorker:
                             await emit_tool_card_result_link(tool_msg)
 
                         full_messages.append(tool_msg)
-                        _executed_tool_msgs.append(tool_msg)
+                        _executed_tool_results.append(prepared)
                         if effect.stop_current_round or effect.loop_replaced:
                             self._loop.loop.complete_unexecuted_tool_calls(
                                 resp.tool_calls, committed_tool_ids, self.character_name, "postprocess",
@@ -554,12 +555,12 @@ class MultiAgentWorker:
                             break
 
                     # 延迟注入 follow_up 消息
-                    for tm in _executed_tool_msgs:
-                        if tm._follow_up_messages:
-                            for fu_msg in tm._follow_up_messages:
-                                self._loop.loop.history.add_message(fu_msg)
-                                self._loop.loop.save_history(self._loop.loop.session_id)
-                                full_messages.append(fu_msg)
+                    for tool_result in _executed_tool_results:
+                        for fu_msg in tool_result.follow_up_messages:
+                            self._loop.loop.history.add_message(fu_msg)
+                            self._loop.loop.save_history(self._loop.loop.session_id)
+                            full_messages.append(fu_msg)
+                        tool_result.follow_up_messages.clear()
                 except asyncio.CancelledError:
                     # 强制取消仍需补齐共享 History 中未执行的已接受调用。
                     _assistant_ids = {t.id for t in resp.tool_calls}

@@ -14,9 +14,9 @@ import asyncio
 import logging
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     ToolPostprocessEffect,
     tool_result,
@@ -27,6 +27,7 @@ from buildin_tools.tools._history_compression import (
 )
 from entity.constant import COMPRESSED_TOOL_CHAIN_CALL_NAME, TOOL_CHAIN_COMPRESS_MIN_CHARS
 from entity.puretype import ToolAvailability, ToolDangerLevel
+from util.tool_results import output_from_data
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +75,10 @@ _COMPRESS_TOOL_CHAINS_SCHEMA = {
 }
 
 
-class CompressToolChainsTool(BaseTool):
+class CompressToolChainsTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="CompressToolChains",
             toolset="core",
             schema=_COMPRESS_TOOL_CHAINS_SCHEMA,
@@ -87,11 +89,11 @@ class CompressToolChainsTool(BaseTool):
             accepts_following_calls=False,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         del execution  # 此工具不接收业务参数；扫描与替换发生在结果提交后的 after。
-        return ToolHandlerResult(result=tool_result(success=True, _compression_pending=True))
+        return ToolHandlerResult[None](output=output_from_data(tool_result(success=True, _compression_pending=True)))
 
-    async def after_handle(self, execution: ToolExecution) -> ToolPostprocessEffect:
+    async def after_handle(self, execution: TypedToolExecution[None]) -> ToolPostprocessEffect:
         context = execution.context
         loop = context.loop
         session_id = context.session_id
@@ -114,12 +116,12 @@ class CompressToolChainsTool(BaseTool):
         # 无符合条件链：更新已保存结果为零计数，不改历史、不重置计数、不发完成通知。
         if not replacements:
             return ToolPostprocessEffect(
-                replacement_result=tool_result(
+                replacement_result=output_from_data(tool_result(
                     success=True,
                     tool_chains_compressed=0,
                     messages_removed=0,
                     remaining=history.count,
-                )
+                ))
             )
 
         messages_removed = sum(
@@ -149,12 +151,12 @@ class CompressToolChainsTool(BaseTool):
         # 会因找不到消息而失败）；未替换自身时才把占位结果更新为计数结果。
         suppressed = execution.tool_call_id in discarded_ids
         return ToolPostprocessEffect(
-            replacement_result=None if suppressed else tool_result(
+            replacement_result=None if suppressed else output_from_data(tool_result(
                 success=True,
                 tool_chains_compressed=len(replacements),
                 messages_removed=messages_removed,
                 remaining=history.count,
-            ),
+            )),
             suppress_tool_result_event=suppressed,
             discarded_tool_call_ids=discarded_ids,
             system_message="Tool chain compression complete",

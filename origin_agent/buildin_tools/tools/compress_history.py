@@ -16,12 +16,11 @@ import asyncio
 import logging
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     ToolPostprocessEffect,
-    tool_error,
     tool_result,
 )
 from buildin_tools.tools._history_compression import (
@@ -34,26 +33,10 @@ from entity.constant import (
     COMPRESS_HISTORY_MIN_KEEP_ROUNDS,
     COMPRESS_HISTORY_MIN_MESSAGES,
 )
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import HistoryCompressionState, ToolAvailability, ToolDangerLevel
+from util.tool_results import error_output, output_from_data
 
 logger = logging.getLogger(__name__)
-
-
-class _PendingHistoryCompression:
-    """handle 与 after_handle 之间携带的已校验参数。
-
-    单次调用独占的非持久化业务运行时对象：不写回共享工具实例，不进入 easysave，
-    也不属于 ``entity.puretype``（不引入消息依赖）。
-    """
-
-    def __init__(
-        self,
-        *,
-        summary: str,
-        keep_start_idx: int
-        ) -> None:
-        self.summary = summary
-        self.keep_start_idx = keep_start_idx
 
 
 # ── schema 常量 ─────────────────────────────────────────────
@@ -120,9 +103,10 @@ _COMPRESS_HISTORY_SCHEMA = {
 }
 
 
-class CompressHistoryTool(BaseTool):
+class CompressHistoryTool(TypedTool[HistoryCompressionState]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=HistoryCompressionState,
             name="CompressHistory",
             toolset="core",
             schema=_COMPRESS_HISTORY_SCHEMA,
@@ -133,7 +117,7 @@ class CompressHistoryTool(BaseTool):
             accepts_following_calls=False,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[HistoryCompressionState]) -> ToolHandlerResult[HistoryCompressionState]:
         args = execution.arguments
         summary = str(args.get("summary", "")).strip()
         keep_recent_rounds = int(
@@ -143,19 +127,19 @@ class CompressHistoryTool(BaseTool):
 
         # 边界保护（summary 为空、rounds 越界、历史过短）
         if not summary:
-            return ToolHandlerResult(result=tool_error("'summary' must not be empty"))
+            return ToolHandlerResult[HistoryCompressionState](output=error_output("'summary' must not be empty"))
         if not COMPRESS_HISTORY_MIN_KEEP_ROUNDS <= keep_recent_rounds <= COMPRESS_HISTORY_MAX_KEEP_ROUNDS:
-            return ToolHandlerResult(result=tool_error(
+            return ToolHandlerResult[HistoryCompressionState](output=error_output(
                 f"'keep_recent_rounds' must be between {COMPRESS_HISTORY_MIN_KEEP_ROUNDS} and {COMPRESS_HISTORY_MAX_KEEP_ROUNDS}, got {keep_recent_rounds}"
             ))
         if history.count < COMPRESS_HISTORY_MIN_MESSAGES:
-            return ToolHandlerResult(result=tool_error(
+            return ToolHandlerResult[HistoryCompressionState](output=error_output(
                 f"History is too short to compress (need at least {COMPRESS_HISTORY_MIN_MESSAGES} messages)"
             ))
 
         # 定位截断位置（保护本轮对话不被压缩）。
         if history.find_last_user_message_index(count=1) is None:
-            return ToolHandlerResult(result=tool_error("No user message found in history"))
+            return ToolHandlerResult[HistoryCompressionState](output=error_output("No user message found in history"))
         keep_start_idx = history.find_last_user_message_index(count=keep_recent_rounds)
         if keep_start_idx is None:
             # 不足 keep_recent_rounds 轮时全部保留。
@@ -166,19 +150,19 @@ class CompressHistoryTool(BaseTool):
         # 当 keep_recent_rounds=1 时 keep_start_idx 恰好等于 last_user_idx，
         # 但此时 last_user_idx 之前仍有更早的消息可以压缩，属于合法场景。
         if keep_start_idx == 0:
-            return ToolHandlerResult(result=tool_error(
+            return ToolHandlerResult[HistoryCompressionState](output=error_output(
                 "Cannot compress: keep_recent_rounds covers the entire history. "
                 "Try reducing keep_recent_rounds."
             ))
 
         # 只登记调用态材料；本次调用的配对结果写入并保存后才执行替换。
-        return ToolHandlerResult(
-            result=tool_result(success=True, _compression_pending=True),
-            state=_PendingHistoryCompression(summary=summary, keep_start_idx=keep_start_idx),
+        return ToolHandlerResult[HistoryCompressionState](
+            output=output_from_data(tool_result(success=True, _compression_pending=True)),
+            state=HistoryCompressionState(summary=summary, keep_start_idx=keep_start_idx),
         )
 
-    async def after_handle(self, execution: ToolExecution) -> ToolPostprocessEffect:
-        state: _PendingHistoryCompression|None = execution.state
+    async def after_handle(self, execution: TypedToolExecution[HistoryCompressionState]) -> ToolPostprocessEffect:
+        state = execution.state
         # handle 返回业务错误时没有调用态材料：空 after，不扫描、不调用模型、不保存。
         if state is None:
             return ToolPostprocessEffect()
@@ -243,12 +227,12 @@ class CompressHistoryTool(BaseTool):
         )
 
         return ToolPostprocessEffect(
-            replacement_result=tool_result(
+            replacement_result=output_from_data(tool_result(
                 success=True,
                 compressed=state.keep_start_idx,
                 remaining=history.count,
                 tool_chains_compressed=len(replacements),
-            ),
+            )),
             discarded_tool_call_ids=discarded_ids,
             system_message="压缩完成",
         )

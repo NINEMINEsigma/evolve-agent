@@ -1,5 +1,11 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 工具结果独立字段与嵌入媒体（2026-11-07，当前约定）
+
+通用Message增加可选StrictBool错误字段，所有tool_result生产入口必须提供真实is_error；其他事件可缺省。工具正文仍为MessageContent，调用元信息、嵌入用户消息和队列消费回执分别传输，不从正文尾部提取。历史卡片/孤立结果提供相同正式错误及嵌入内容，子Agent快照/回放保持错误标志。
+
+正文与嵌入媒体在History中均为正式块，媒体控制API的block_index继续为正文后接嵌入正文的连续序号，嵌入媒体显示发送者而Role/调用ID属于承载工具。离线导出复用原只读捕获、身份guard、digest与资源限制，包含隔离复制的新字段，不增加抓取任意资源的能力。History正常保存升级v3，加载转换由共享util完成，Gateway不启动批量迁移。未运行HTTP/WS、导出、构建或应用验收。
+
 ## 主会话概况与已加载Loop查询（2026-11-06）
 
 现有SessionManager实现`query_sessions(request: SessionQueryRequest) -> SessionQueryPage`，在require_running后核对当前事件循环身份，以同步无await段捕获元数据、当前Loop映射与删除标记。复用`get_session_views(include_colloquy=True)`取得独立主索引投影，排除正在永久删除的会话，再按status及loaded_only筛选；孤立或退役Loop、普通子Agent和临时Agent不作为主会话返回。已归档但仍登记Loop的会话如实表达两种状态。

@@ -1,5 +1,11 @@
 # component/ — MCP、Cron 与动态端点服务
 
+## MCP管理工具的类型化结果（2026-11-07，当前约定）
+
+MCPRefreshTool继承TypedTool[None]，使用TypedToolExecution[None]与ToolHandlerResult[None]，将原refresh结构化数据显式包装为ToolOutput。连接、刷新、准入与资源所有权仍由MCPSystem/MCPCore承担；不在导入期创建连接。
+
+远端工具和四种资源/提示词辅助操作由abstract/mcp的正式内容映射接入同一契约，isError、媒体及独立元信息均保留，不将二进制降为文字占位；详见abstract开发文档。Cron、动态端点业务不变，无新服务或持久化key。未执行刷新、校验或应用。
+
 ## Cron 目标等待交接（2026-11-04）
 
 `ICronRouter` 新增 `has_pending_agent_notification(session_id)` 与 `try_when_no_agent_notification(session_id, action)`。等待范围包含待调度且通知Agent的任务，以及正在执行、结局尚未完成投递的任务；不通知Agent的任务不阻止目标续行。执行完到结果入队的交接窗口由_running保留，不能只看should_schedule。

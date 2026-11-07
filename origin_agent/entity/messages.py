@@ -1,20 +1,52 @@
 import json
+import math
+import re
 from typing import * # type: ignore
 import logging
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StrictBool, field_validator, model_validator
 from entity.puretype import (
     Role,
+    JSONObject,
     MessageContent,
     SessionMessageDeletionResult,
+    ToolCallMeta,
 )
 from entity.constant import (
     USER_CHARACTER_NAME, ALL_AGENTS_CHARACTER_REF_NAME, AUDIO_FORMAT_MIME_SUBTYPE,
     MOD_FIXATOR_START, MOD_FIXATOR_END,
+    MOD_NAME_PATTERN, SESSION_MEDIA_ID_PATTERN,
+    EMBEDDED_USER_MESSAGE_START, EMBEDDED_USER_MESSAGE_END, TOOL_CALL_META_PREFIX,
 )
 from util.templates import read_template
 from threading import Lock
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_json_value(value: object, active_containers: set[int]) -> None:
+    if value is None or type(value) in (str, bool, int):
+        return
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError("JSON numbers must be finite")
+        return
+    if not isinstance(value, (list, dict)):
+        raise TypeError("Structured data must contain only JSON values")
+    identity = id(value)
+    if identity in active_containers:
+        raise ValueError("Structured data must not contain cycles")
+    active_containers.add(identity)
+    try:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise TypeError("JSON object keys must be strings")
+                _validate_json_value(item, active_containers)
+        else:
+            for item in value:
+                _validate_json_value(item, active_containers)
+    finally:
+        active_containers.remove(identity)
 
 
 class MessageBlock(BaseModel):
@@ -30,6 +62,29 @@ class TextBlock(MessageBlock):
 
     def to_text(self) -> str:
         return self.text
+
+    def as_object(self) -> dict[str, str]:
+        return {"type": "text", "text": self.to_text()}
+
+
+class StructuredDataBlock(MessageBlock):
+    """Keep JSON data typed until the model or transport boundary."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", revalidate_instances="never")
+
+    data: JSONObject
+
+    @field_validator("data", mode="before")
+    @classmethod
+    def _validate_data(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            raise TypeError("Structured data must be a JSON object")
+        _validate_json_value(value, set())
+        return value
+
+    def to_text(self) -> str:
+        self._validate_data(self.data)
+        return json.dumps(self.data, ensure_ascii=False, allow_nan=False)
 
     def as_object(self) -> dict[str, str]:
         return {"type": "text", "text": self.to_text()}
@@ -54,7 +109,6 @@ class ModTextBlock(TextBlock):
 
     def as_fixator_text(self) -> str:
         return f"{MOD_FIXATOR_START}\n{self.to_text()}\n{MOD_FIXATOR_END}"
-
 
 
 class MediaBlock(MessageBlock):
@@ -104,6 +158,87 @@ class AudioBlock(MediaBlock):
                 "format": self.format,
             }
         }
+
+
+def validate_formal_blocks(blocks: object) -> None:
+    """Validate existing instances without coercing or rebuilding their graph."""
+    if not isinstance(blocks, (list, tuple)):
+        raise TypeError("Formal content must be a block sequence")
+    for block in blocks:
+        if type(block) not in (
+            TextBlock, ModTextBlock, StructuredDataBlock, ImageBlock, AudioBlock, VideoBlock,
+        ):
+            raise TypeError("Unsupported formal content block")
+        if block.forward_result_content is not None and not isinstance(block.forward_result_content, str):
+            raise TypeError("Invalid media description text")
+        if isinstance(block, StructuredDataBlock):
+            StructuredDataBlock._validate_data(block.data)
+        if isinstance(block, TextBlock) and not isinstance(block.text, str):
+            raise TypeError("Invalid formal text content")
+        if isinstance(block, ModTextBlock):
+            if not isinstance(block.mod_name, str) or re.fullmatch(MOD_NAME_PATTERN, block.mod_name) is None:
+                raise ValueError("Invalid mod name")
+            if not isinstance(block.resource_session_id, str) or not block.resource_session_id.strip():
+                raise ValueError("Invalid mod resource owner")
+            audience = block.visible_characters
+            if (
+                not isinstance(audience, tuple) or not audience
+                or any(not isinstance(name, str) or not name.strip() for name in audience)
+                or ALL_AGENTS_CHARACTER_REF_NAME in audience or len(set(audience)) != len(audience)
+                or not block.text.strip()
+            ):
+                raise ValueError("Invalid mod content or audience")
+        if isinstance(block, MediaBlock):
+            if type(block.send_multimodal) is not bool or type(block.forward_result_verified) is not bool:
+                raise TypeError("Media controls must be booleans")
+            if not isinstance(block.media_id, str):
+                raise TypeError("Media identity must be a string")
+            if block.media_id and re.fullmatch(SESSION_MEDIA_ID_PATTERN, block.media_id) is None:
+                raise ValueError("Invalid media identity")
+            if block.source_path is not None and not isinstance(block.source_path, str):
+                raise TypeError("Invalid media source path")
+            if block.source_tool_call_id is not None and not isinstance(block.source_tool_call_id, str):
+                raise TypeError("Invalid media tool call identity")
+        if isinstance(block, ImageBlock) and (not isinstance(block.image_url, str) or not block.image_url.strip()):
+            raise ValueError("Image content must not be empty")
+        if isinstance(block, VideoBlock) and (not isinstance(block.video_url, str) or not block.video_url.strip()):
+            raise ValueError("Video content must not be empty")
+        if isinstance(block, AudioBlock):
+            if not isinstance(block.data, str) or not block.data.strip() or block.data.startswith("data:"):
+                raise ValueError("Audio content must be nonempty bare Base64")
+            if not isinstance(block.format, str) or not block.format.strip():
+                raise ValueError("Audio format must not be empty")
+
+
+class EmbeddedUserMessage(BaseModel):
+    """A user input carried by a tool result, without a new top-level turn."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", revalidate_instances="never")
+
+    role: Literal[Role.USER] = Role.USER
+    character_name: str
+    source: str
+    timestamp: str
+    content: list[MessageBlock]
+    visible_characters: list[str] | None = None
+    response_characters: list[str] | None = None
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _validate_content(cls, value: object) -> object:
+        if not isinstance(value, list):
+            raise TypeError("Embedded user content must be a formal block list")
+        validate_formal_blocks(value)
+        return value
+
+    def as_content_blocks(self) -> list[MessageBlock]:
+        validate_formal_blocks(self.content)
+        header = EMBEDDED_USER_MESSAGE_START.format(
+            character_name=self.character_name, source=self.source, timestamp=self.timestamp,
+            visible_characters=json.dumps(self.visible_characters, ensure_ascii=False),
+            response_characters=json.dumps(self.response_characters, ensure_ascii=False),
+        )
+        return [TextBlock(text=header), *self.content, TextBlock(text=EMBEDDED_USER_MESSAGE_END)]
 
 
 class BaseMessage(BaseModel):
@@ -368,39 +503,58 @@ class CharacterConversationMessage(CharacterMessage):
 
 
 class ToolResultMessage(CharacterMessage):
-    '''
-    工具调用结果
-    '''
+    """A formal tool body, independent call metadata and embedded user inputs."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", revalidate_instances="never")
+
     tool_call_id: str = Field(description="The id of the tool call")
-    result_text_blocks: list[TextBlock] = Field(default_factory=list)
+    is_error: StrictBool
+    call_meta: ToolCallMeta | None
+    embedded_messages: list[EmbeddedUserMessage]
 
-    def get_content(self) -> str | dict[str, Any] | list[MessageBlock]:
-        if not self.result_text_blocks:
-            return self.content
-        if isinstance(self.content, list):
-            blocks = list(self.content)
-        else:
-            text = self.content if isinstance(self.content, str) else json.dumps(self.content, ensure_ascii=False)
-            blocks = [TextBlock(text=text)]
-        return [*blocks, *self.result_text_blocks]
-
-    _follow_up_messages: list[BaseMessage] | None = PrivateAttr(default=None)
-
+    @field_validator("content", mode="before")
     @classmethod
-    def from_result(
-        cls,
-        tool_call_id: str,
-        character_name: str,
-        result: dict[str, Any]
-        ) -> "ToolResultMessage":
-        """从工具返回结果构造 ToolResultMessage, 自动识别 _image 并生成 content blocks. """
-        from entry.agent_support.multimodal import tool_result_to_content
-        return cls(
-            role=Role.TOOL,
-            character_name=character_name,
-            tool_call_id=tool_call_id,
-            content=tool_result_to_content(result, tool_call_id=tool_call_id),
-        )
+    def _validate_tool_content(cls, value: object) -> object:
+        if not isinstance(value, list):
+            raise TypeError("Tool content must be a formal block list")
+        validate_formal_blocks(value)
+        return value
+
+    @field_validator("call_meta", mode="before")
+    @classmethod
+    def _validate_call_meta(cls, value: object) -> object:
+        if value is not None and not isinstance(value, ToolCallMeta):
+            raise TypeError("Tool metadata must be an existing ToolCallMeta")
+        return value
+
+    @field_validator("embedded_messages", mode="before")
+    @classmethod
+    def _validate_embedded_messages(cls, value: object) -> object:
+        if not isinstance(value, list) or any(not isinstance(item, EmbeddedUserMessage) for item in value):
+            raise TypeError("Embedded inputs must be existing EmbeddedUserMessage instances")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_tool_role(self) -> Self:
+        if self.role != Role.TOOL:
+            raise ValueError("Tool results must have the tool role")
+        return self
+
+    def get_content(self) -> list[MessageBlock]:
+        if not isinstance(self.content, list):
+            raise TypeError("Tool content must be a formal block list")
+        validate_formal_blocks(self.content)
+        blocks = list(self.content)
+        if self.call_meta is not None:
+            blocks.append(TextBlock(text=TOOL_CALL_META_PREFIX + json.dumps(
+                self.call_meta.model_dump(mode="json"), ensure_ascii=False, allow_nan=False,
+            )))
+        for message in self.embedded_messages:
+            blocks.extend(message.as_content_blocks())
+        return blocks
+
+    def _render_content(self, current_character_agent: str, **kwargs) -> MessageContent | None:
+        return [block.as_object() for block in self.get_content()]
 
 
 class History(BaseModel):

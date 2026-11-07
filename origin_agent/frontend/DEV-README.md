@@ -1,5 +1,13 @@
 # frontend/ — Web 前端
 
+## 正式工具内容与错误标志（2026-11-07，当前约定）
+
+tool_result协议必须携带is_error:boolean；useWebSocket先校验再传给parseToolResult的显式覆盖参数。原生块数组保持顺序与内容，普通结构化JSON的特殊预览继续复用；不再从正文解析_queued_messages/queued_messages。嵌入用户消息只取独立embedded_messages字段，保留现有来源展示与媒体播放器，不新建顶层用户消息。
+
+历史卡片读取正式错误标志，孤立结果DTO独立携带is_error/embedded_messages并映射到ChatMessage；资源索引和离线导出扫描嵌入内容，复用原资源协议与预算。SubagentMessage传递相同错误标志，实时/快照按角色与调用ID合并字段，重复结果更新已有记录，不因去重丢失错误或媒体。非法协议使用固定诊断，不输出媒体载荷。
+
+本节覆盖早期通过正文推断错误或提取隐藏嵌入内容的描述。前后端和工具扩展须同步部署；开发助手AI未运行类型检查、lint、构建、浏览器或应用。用户在既有运行时前端目录自行构建并刷新，禁止在origin仓库安装或构建。
+
 ## 目标页读取、审计与独立视觉（2026-11-05，当前约定）
 
 本节覆盖下文2026-11-04目标页早期实现的请求/布局细节。useSessionGoals(sessionId, active, enabled, archived, canCancel)仍由useTabSystem唯一持有，只以ws.sessionId归属；读取enabled保持非空sid，取消独立要求连接ready、未锁定/归档及服务端可写。E24确认成功的会话身份与首次/关闭后自动历史显示约定保持。

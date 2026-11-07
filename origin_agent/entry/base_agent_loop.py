@@ -91,6 +91,7 @@ from entry.agent_support.multimodal import (
     content_to_serializable,
     project_message_display_content,
     extract_tool_call_meta,
+    extract_tool_embedded_messages,
 )
 from entity.error import (
     HistoryMediaConflictError,
@@ -114,7 +115,7 @@ if TYPE_CHECKING:
     from system.application import Application
     from interface.agent_sink import IAgentSink
     from interface.session_manager import ISessionManager
-    from entry.tool_post_dispatch import PreparedToolResult, ResultFieldInjector
+    from entry.tool_post_dispatch import PreparedToolResult, ToolInputInjector
     from entry.session_message_queue import SessionMessageQueue
 
 logger = logging.getLogger(__name__)
@@ -306,7 +307,6 @@ def _serialize_message_entry(
     统一 BaseAgentLoop / MultiAgentLoop 两处 get_session_messages 的序列化逻辑，
     修复 MultiAgentLoop 中 str(raw_content) 的 bug（应使用 content_to_text）。
     """
-    raw_content = msg.content
     content = project_message_display_content(msg)
 
     # character_name: CharacterMessage 有角色名，否则回退到 fallback
@@ -349,10 +349,10 @@ def _serialize_message_entry(
     from entity.messages import SystemStatusMessage
     is_system_status = isinstance(msg, SystemStatusMessage)
 
-    # ToolResultMessage._meta 提取
+    # 工具元信息与业务正文分离。
     tool_call_meta: dict[str, Any] | None = None
     if isinstance(msg, ToolResultMessage):
-        tool_call_meta = extract_tool_call_meta(raw_content)
+        tool_call_meta = extract_tool_call_meta(msg)
 
     return SessionMessageEntry(
         role=msg.role.value,
@@ -367,6 +367,9 @@ def _serialize_message_entry(
         requires_response=requires_response,
         tool_calls=tool_calls,
         tool_call_meta=tool_call_meta,
+        tool_call_id=msg.tool_call_id if isinstance(msg, ToolResultMessage) else None,
+        embedded_messages=extract_tool_embedded_messages(msg) if isinstance(msg, ToolResultMessage) else None,
+        is_error=msg.is_error if isinstance(msg, ToolResultMessage) else None,
         metrics=metrics,
         is_system_status=is_system_status,
     )
@@ -2275,15 +2278,8 @@ class IMainSessionLoop(ABC):
         dispatch 层用 (entry.availability & scope) == 0 拦截不在当前 scope 内的工具。
         """
 
-    def get_result_field_injector(self) -> "ResultFieldInjector | None":
-        """返回工具结果字段注入器。默认返回 None（无注入）。
-
-        ToolExecutor.execute 在每次工具调用时查询此方法，
-        将返回的注入器传给 prepare_tool_result 的 field_injector 参数。
-        SP-4 的 SessionMessageQueue 将通过重写此方法返回队列的 drain 回调，
-        使队列在工具链中消费时能向工具结果 dict 注入内部 _queued_messages 字段，
-        由工具结果事件和 History 投影单独传给前端渲染。
-        """
+    def get_tool_input_injector(self) -> "ToolInputInjector | None":
+        """Return per-call input reservation material independently of the tool body."""
         return None
 
     def set_on_round_done(self, cb: Callable[[Any], Awaitable[None]] | None) -> None:

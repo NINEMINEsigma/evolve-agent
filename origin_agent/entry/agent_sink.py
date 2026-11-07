@@ -729,13 +729,16 @@ class FrontendSink(IFrontendSink):
         character_name: str | None = None,
         tool_call_meta: dict | None = None,
         embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None
+        consumed_client_message_ids: list[str] | None = None,
+        *,
+        is_error: bool,
         ) -> None:
         msg = Message(
             type=MessageType.TOOL_RESULT,
             session_id=session_id,
             tool=tool_name,
             result=content,
+            is_error=is_error,
             tool_call_id=tool_call_id,
             character_name=character_name,
             tool_call_meta=tool_call_meta,
@@ -1121,11 +1124,13 @@ class ParentAgentSink(IAgentSink):
         character_name: str | None = None,
         tool_call_meta: dict | None = None,
         embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None
+        consumed_client_message_ids: list[str] | None = None,
+        *,
+        is_error: bool,
         ) -> None:
         # consumed_client_message_ids 仅为接口一致性；子 Agent 工具结果不消费主会话消息队列
         self._loop.emit_event("tool_result", tool_call_id=tool_call_id,
-                         tool_name=tool_name, content=content)
+                         tool_name=tool_name, content=content, is_error=is_error)
 
     async def emit_history_updated(self, session_id: str) -> None:
         # 子会话没有父主会话 History 的更新权限。

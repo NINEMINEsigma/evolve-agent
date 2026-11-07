@@ -10,7 +10,8 @@ from interface.tool_registry import IToolRegistry
 
 from typing import TYPE_CHECKING, Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 if TYPE_CHECKING:
@@ -129,10 +130,10 @@ _LOAD_TOOLSET_SCHEMA_BASE = {
 
 # ── 注册 ─────────────────────────────────────────────────────
 
-class LoadToolsetTool(BaseTool):
+class LoadToolsetTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="LoadToolset", toolset="core",
+            state_type=type(None), name="LoadToolset", toolset="core",
             schema={**_LOAD_TOOLSET_SCHEMA_BASE, "description": _build_load_toolset_description()},
             danger_level=ToolDangerLevel.safe,
             availability=ToolAvailability.EVERY,
@@ -143,8 +144,8 @@ class LoadToolsetTool(BaseTool):
         # 工具发现期不查询 Application；目录在运行期按唯一注册表构造。
         return {"description": _build_load_toolset_description(_get_registry())}
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_load_toolset(execution.arguments, execution.context))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_load_toolset(execution.arguments, execution.context)))
 
 
 TOOLSET = BaseToolSet(name="core", tools=(LoadToolsetTool(),))

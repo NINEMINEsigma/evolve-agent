@@ -5,6 +5,12 @@
 保持 ``from entity.constant import NAME`` 的兼容性。
 """
 
+from .tool_result import (
+    EMBEDDED_USER_MESSAGE_START, EMBEDDED_USER_MESSAGE_END,
+    TOOL_CALL_META_PREFIX, TOOL_MEDIA_REFERENCE_TEMPLATE,
+    MCP_IMAGE_MIME_TYPES, MCP_AUDIO_MIME_FORMATS, MCP_VIDEO_MIME_TYPES,
+    MCP_CONTENT_INDEX_FIELD, MCP_RESULT_META_FIELD,
+)
 from .session_goals import (
     SESSION_GOALS_ES_FILENAME, SESSION_GOALS_ES_KEY, SESSION_GOALS_TYPE_VERSION,
     SESSION_GOAL_TRANSFERS_DIR_NAME, SESSION_GOAL_TRANSFER_ES_KEY,
@@ -130,7 +136,7 @@ from .browser import (
     QUERY_MAX_RESULTS_HARD,
 )
 from .base import (
-    History_Version, LEGACY_HISTORY_VERSION,
+    History_Version, LEGACY_HISTORY_VERSION, LEGACY_HISTORY_V2_VERSION,
     SYSTEM_CHARACTER_NAME,
     USER_CHARACTER_NAME,
     DEFAULT_MAIN_AGENT_CHARACTER_NAME,
@@ -384,6 +390,8 @@ from .colloquy import (
 )
 from .versions import (
     History_Type_Version, ModTextBlock_Type_Version,
+    ToolResultMessage_Type_Version, StructuredDataBlock_Type_Version,
+    EmbeddedUserMessage_Type_Version, ToolCallMeta_Type_Version,
     LLMProfileData_Type_Version,
     LEGACY_LLM_PROFILE_DATA_TYPE_VERSION,
     SessionApprovalModeState_Type_Version,
@@ -393,6 +401,10 @@ from .versions import (
 
 
 __all__ = [
+    "EMBEDDED_USER_MESSAGE_START", "EMBEDDED_USER_MESSAGE_END",
+    "TOOL_CALL_META_PREFIX", "TOOL_MEDIA_REFERENCE_TEMPLATE",
+    "MCP_IMAGE_MIME_TYPES", "MCP_AUDIO_MIME_FORMATS", "MCP_VIDEO_MIME_TYPES",
+    "MCP_CONTENT_INDEX_FIELD", "MCP_RESULT_META_FIELD",
     "SESSION_GOALS_ES_FILENAME", "SESSION_GOALS_ES_KEY", "SESSION_GOALS_TYPE_VERSION",
     "SESSION_GOAL_TRANSFERS_DIR_NAME", "SESSION_GOAL_TRANSFER_ES_KEY",
     "SESSION_GOAL_TRANSFER_TYPE_VERSION", "SESSION_GOAL_TRANSFER_SUFFIX",
@@ -509,7 +521,7 @@ __all__ = [
     "VISUAL_SCAN_IGNORED_NAMES",
     "VISUAL_SCAN_MAX_ENTRIES",
     "VISUAL_SCAN_BUDGET_SECONDS",
-    "History_Version", "LEGACY_HISTORY_VERSION", "ModTextBlock_Type_Version",
+    "History_Version", "LEGACY_HISTORY_VERSION", "LEGACY_HISTORY_V2_VERSION", "ModTextBlock_Type_Version",
     "SYSTEM_CHARACTER_NAME",
     "USER_CHARACTER_NAME",
     "MAIN_AGENT_CHARACTER_NAME",
@@ -711,6 +723,8 @@ __all__ = [
     "COMPRESSED_TOOL_CHAIN_CALL_NAME",
     "TOOL_CHAIN_COMPRESS_MIN_CHARS",
     "History_Type_Version",
+    "ToolResultMessage_Type_Version", "StructuredDataBlock_Type_Version",
+    "EmbeddedUserMessage_Type_Version", "ToolCallMeta_Type_Version",
     "LLMProfileData_Type_Version",
     "LEGACY_LLM_PROFILE_DATA_TYPE_VERSION",
     "SessionApprovalModeState_Type_Version",

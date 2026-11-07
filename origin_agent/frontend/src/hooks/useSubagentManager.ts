@@ -14,6 +14,12 @@ function subagentFeedbackKey(message: SubagentMessage): string {
   ]);
 }
 
+function requireToolResultErrorFlag(message: SubagentMessage): void {
+  if (message.role === "tool_result" && typeof message.is_error !== "boolean") {
+    throw new Error("Subagent tool_result requires a boolean is_error");
+  }
+}
+
 export interface SubagentManager {
   subagentSessionsMap: Record<string, Record<string, SubagentSession>>;
   setSubagentSessionsMap: React.Dispatch<React.SetStateAction<Record<string, Record<string, SubagentSession>>>>;
@@ -29,6 +35,9 @@ export function useSubagentManager(): SubagentManager {
 
   const mergeSnapshot = useCallback((sid: string, data: { subagents?: Record<string, SubagentSession> }) => {
     if (!data.subagents) return;
+    for (const session of Object.values(data.subagents)) {
+      for (const feedback of session.feedback || []) requireToolResultErrorFlag(feedback);
+    }
     setSubagentSessionsMap((prevMap) => {
       const incoming = data.subagents as Record<string, SubagentSession>;
       const prev = prevMap[sid] || {};
@@ -40,12 +49,19 @@ export function useSubagentManager(): SubagentManager {
           continue;
         }
         const snapIds = new Set((snap.feedback || []).map(subagentFeedbackKey));
+        const existingFeedback = new Map<string, SubagentMessage>(
+          (existing.feedback || []).map((feedback) => [subagentFeedbackKey(feedback), feedback]),
+        );
+        const snapshotFeedback = (snap.feedback || []).map((feedback) => ({
+          ...existingFeedback.get(subagentFeedbackKey(feedback)),
+          ...feedback,
+        }));
         const wsOnly = (existing.feedback || []).filter(
           (feedback) => !snapIds.has(subagentFeedbackKey(feedback))
         );
         merged[sKey] = {
           ...snap,
-          feedback: [...(snap.feedback || []), ...wsOnly],
+          feedback: [...snapshotFeedback, ...wsOnly],
           pending_approvals: existing.pending_approvals?.length ? existing.pending_approvals : snap.pending_approvals,
         };
       }
@@ -66,6 +82,7 @@ export function useSubagentManager(): SubagentManager {
       const subId = data.session_id || "";
       const parentId = msg.session_id || currentSessionId;
       const rawFeedback = Array.isArray(data.feedback) ? data.feedback : [];
+      for (const feedback of rawFeedback) requireToolResultErrorFlag(feedback);
       for (const item of rawFeedback) {
         if (item.role === "countdown") {
           const v = parseInt(item.content, 10);
@@ -89,21 +106,26 @@ export function useSubagentManager(): SubagentManager {
         const existing = prev[subId];
         const prevFeedback = existing?.feedback || [];
         const prevApprovals = existing?.pending_approvals || [];
-        const realFeedback: SubagentMessage[] = [];
-        const toolFeedbackKeys = new Set(
-          prevFeedback
-            .filter((feedback) => (feedback.role === "tool_call" || feedback.role === "tool_result") && feedback.tool_call_id)
-            .map(subagentFeedbackKey),
-        );
+        const mergedFeedback = [...prevFeedback];
+        const toolFeedbackIndexes = new Map<string, number>();
+        prevFeedback.forEach((feedback, index) => {
+          if ((feedback.role === "tool_call" || feedback.role === "tool_result") && feedback.tool_call_id) {
+            toolFeedbackIndexes.set(subagentFeedbackKey(feedback), index);
+          }
+        });
         for (const item of rawFeedback) {
           if (item.role === "countdown") continue;
           if (item.role === "status" && !item.content) continue;
           if ((item.role === "tool_call" || item.role === "tool_result") && item.tool_call_id) {
             const key = subagentFeedbackKey(item);
-            if (toolFeedbackKeys.has(key)) continue;
-            toolFeedbackKeys.add(key);
+            const existingIndex = toolFeedbackIndexes.get(key);
+            if (existingIndex !== undefined) {
+              mergedFeedback[existingIndex] = { ...mergedFeedback[existingIndex], ...item };
+              continue;
+            }
+            toolFeedbackIndexes.set(key, mergedFeedback.length);
           }
-          realFeedback.push(item);
+          mergedFeedback.push(item);
         }
         const newApprovals = Array.isArray(data.pending_approvals) ? data.pending_approvals : [];
         return {
@@ -114,14 +136,16 @@ export function useSubagentManager(): SubagentManager {
               session_id: subId,
               name: data.name || existing?.name || "",
               status: data.status || existing?.status || "running",
-              feedback: [...prevFeedback, ...realFeedback],
+              feedback: mergedFeedback,
               pending_approvals: data.pending_approvals !== undefined ? newApprovals : prevApprovals,
               interactive: data.interactive !== undefined ? data.interactive : (existing?.interactive ?? true),
             },
           },
         };
       });
-    } catch {}
+    } catch {
+      console.error("Invalid subagent update payload");
+    }
   }, []);
 
   return {

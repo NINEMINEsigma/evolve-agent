@@ -1,7 +1,6 @@
 """多模态消息工具 — 供 AgentLoop 使用。
 
-包含 content block 拒绝检测、图片/音频剥离、vision/audio 缓存查询、
-_image/_audio payload 构造，以及 tool result 到 content 的统一转换。
+共享正式内容展示、请求媒体快照、能力判断和描述转发。
 """
 
 from __future__ import annotations
@@ -13,20 +12,20 @@ from collections import defaultdict, deque
 from pydantic import BaseModel
 from typing import * # type: ignore
 
-from entity.messages import AudioBlock, BaseMessage, CharacterConversationMessage, History, ImageBlock, MessageBlock, TextBlock, ToolResultMessage, VideoBlock
+from entity.messages import AudioBlock, BaseMessage, CharacterConversationMessage, History, ImageBlock, MessageBlock, StructuredDataBlock, TextBlock, ToolResultMessage, VideoBlock, validate_formal_blocks
 from entity.puretype import MessageContent, Role, ModalityCapability, ModalityDescriptionResult
 from entity.error import ModalityForwardUnavailableError
 from entity.constant import (
     FORWARDED_AUDIO_TAG,
     FORWARDED_VISION_TAG,
     FORWARDED_VIDEO_TAG,
-    SYSTEM_CHARACTER_NAME,
     SESSION_MEDIA_PLACEHOLDER_TEMPLATE,
 )
 from entry.history_media import HistoryMediaOccurrence, project_media_item
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IRuntimeSystem
 from util.templates import read_template
+from util.message_content import copy_message_content, iter_message_blocks, replace_message_block
 from system.lifecycle import requires_lifecycle_propagation
 from system.modality_capability import (
     resolve_active_model_base_url,
@@ -78,18 +77,7 @@ class PreparedMultimodalRequest(BaseModel):
         for message in messages:
             if not message.is_visible_to(character_name):
                 continue
-            content = message.content
-            if isinstance(content, list):
-                content = [block.model_copy() for block in content]
-            elif isinstance(content, dict):
-                content = content.copy()
-            updates: dict[str, Any] = {
-                "content": content,
-                "mod_fixators": [block.model_copy() for block in message.mod_fixators],
-            }
-            if isinstance(message, ToolResultMessage):
-                updates["result_text_blocks"] = [block.model_copy() for block in message.result_text_blocks]
-            snapshot = message.model_copy(update=updates)
+            snapshot = copy_message_content(message)
             copied.append(snapshot)
             if message is last_user_message:
                 if not isinstance(snapshot, CharacterConversationMessage):
@@ -124,13 +112,13 @@ def _raise_media_preparation_error(error: BaseExceptionGroup) -> NoReturn:
     raise BaseExceptionGroup(f"Media preparation failed: {details}", error.exceptions) from error
 
 
-async def prepare_main_multimodal_request(
+def _capture_media_request(
     messages: list[BaseMessage],
     context: ToolContext,
     *,
     last_user_message: CharacterConversationMessage | None
     ) -> PreparedMultimodalRequest:
-    """Capture media before awaiting; the caller already fixed the complete Profile."""
+    """Capture media and its source identities before the first await."""
     runtime = context.app.get_system(IRuntimeSystem)
     runtime.require_running()
     if context.loop.is_interrupted():
@@ -154,17 +142,53 @@ async def prepare_main_multimodal_request(
                 if not isinstance(replacement, CharacterConversationMessage):
                     raise TypeError("Last user message must be a conversation message")
                 last_user_message = replacement
-    request = PreparedMultimodalRequest.capture(
+    return PreparedMultimodalRequest.capture(
         messages, context.loop.history, context.session_id,
         last_user_message, context.character_name,
     )
+
+
+async def prepare_main_multimodal_request(
+    messages: list[BaseMessage], context: ToolContext, *,
+    last_user_message: CharacterConversationMessage | None,
+) -> PreparedMultimodalRequest:
+    request = _capture_media_request(messages, context, last_user_message=last_user_message)
+    return await _prepare_media_request(
+        request, context, tool_only=False, commit_description=context.loop.commit_media_description,
+    )
+
+
+async def prepare_tool_media_request(
+    messages: list[BaseMessage], context: ToolContext, *,
+    last_user_message: CharacterConversationMessage | None,
+) -> PreparedMultimodalRequest:
+    request = _capture_media_request(messages, context, last_user_message=last_user_message)
+    return await _prepare_media_request(
+        request, context, tool_only=True, commit_description=context.loop.commit_media_description,
+    )
+
+
+async def _prepare_media_request(
+    request: PreparedMultimodalRequest, context: ToolContext, *, tool_only: bool,
+    commit_description: Callable[[str, History, str, str], bool],
+) -> PreparedMultimodalRequest:
+    runtime = context.app.get_system(IRuntimeSystem)
+    runtime.require_running()
+    if context.loop.is_interrupted():
+        raise asyncio.CancelledError
     model_name, _, profile = resolve_active_model_base_url(context)
     system = context.app.get_system(IModalityCapabilitySystem)
-    has_enabled_media = any(
-        isinstance(block, (ImageBlock, AudioBlock, VideoBlock)) and block.send_multimodal
-        for message in request.messages if isinstance(message.content, list)
-        for block in message.content
-    )
+    occurrences = [
+        HistoryMediaOccurrence(
+            history_index=message_index, block_index=block_index,
+            location=location, message=message, block=block,
+        )
+        for message_index, message in enumerate(request.messages)
+        if not tool_only or isinstance(message, ToolResultMessage)
+        for block_index, (location, block) in enumerate(iter_message_blocks(message))
+        if isinstance(block, (ImageBlock, AudioBlock, VideoBlock))
+    ]
+    has_enabled_media = any(occurrence.block.send_multimodal for occurrence in occurrences)
     capability: ModalityCapability | None = None
     if has_enabled_media and profile is not None and model_name:
         capability = await system.ensure_modality_capability(context)
@@ -204,7 +228,7 @@ async def prepare_main_multimodal_request(
             if result.description is None or not result.description.strip() or result.reason is not None:
                 raise RuntimeError("Invalid successful media description result")
             # 网络等待可并发，候选保存与原块更新仍在本事件循环中同步完成。
-            context.loop.commit_media_description(
+            commit_description(
                 request.source_session_id, request.source_history, block.media_id, result.description,
             )
             return TextBlock(text=wrap_forwarded_description(result.description, tag))
@@ -226,15 +250,6 @@ async def prepare_main_multimodal_request(
         )
         return TextBlock(text=text)
 
-    occurrences = [
-        HistoryMediaOccurrence(
-            history_index=message_index, block_index=block_index, message=message, block=block,
-        )
-        for message_index, message in enumerate(request.messages)
-        if isinstance(message.content, list)
-        for block_index, block in enumerate(message.content)
-        if isinstance(block, (ImageBlock, AudioBlock, VideoBlock))
-    ]
     if not occurrences:
         runtime.require_running()
         if context.loop.is_interrupted():
@@ -273,110 +288,23 @@ async def prepare_main_multimodal_request(
     runtime.require_running()
     if context.loop.is_interrupted():
         raise asyncio.CancelledError
-    for message_index, message in enumerate(request.messages):
-        if not isinstance(message.content, list):
-            continue
-        message.content = [
-            media_tasks[(message_index, block_index)].result()
-            if isinstance(block, (ImageBlock, AudioBlock, VideoBlock)) else block
-            for block_index, block in enumerate(message.content)
-        ]
+    for occurrence in occurrences:
+        message = request.messages[occurrence.history_index]
+        replacement = media_tasks[(occurrence.history_index, occurrence.block_index)].result()
+        updated = replace_message_block(message, occurrence.location, replacement)
+        request.messages[occurrence.history_index] = updated
+        if request.last_user_message is message:
+            if not isinstance(updated, CharacterConversationMessage):
+                raise TypeError("Last user message must be a conversation message")
+            request.last_user_message = updated
     runtime.require_running()
     if context.loop.is_interrupted():
         raise asyncio.CancelledError
     return request
 
 
-def _attach_tool_media_source(
-    blocks: list[MessageBlock],
-    result: dict[str, Any],
-    tool_call_id: str | None
-    ) -> None:
-    """从正式工具结果附带逻辑来源；不采信物理 absolute_path。"""
-    source = result.get("path")
-    kind = result.get("type")
-    for block in blocks:
-        if not isinstance(block, (ImageBlock, AudioBlock, VideoBlock)):
-            continue
-        block.source_tool_call_id = tool_call_id
-        matches = (
-            (kind == "image" and isinstance(block, ImageBlock))
-            or (kind == "audio" and isinstance(block, AudioBlock))
-            or (kind == "video" and isinstance(block, VideoBlock))
-        )
-        if matches and isinstance(source, str):
-            block.source_path = source
-
-
-def tool_result_to_content(
-    result: dict[str, Any], *, tool_call_id: str | None = None,
-) -> dict[str, Any] | list[MessageBlock]:
-    """把原生 dict 工具结果转换为 ToolResultMessage 可用的 content。
-
-    - 含 _blocks 字段的 dict：pop _blocks 后经 blocks_from_dicts 转为有序 MessageBlock 列表；
-      剩余 dict 非空时追加为末尾 TextBlock(json.dumps(remaining))。
-    - 其他 dict：返回原生 dict。
-    - 非 dict 输入：抛出 TypeError，不解析或包装旧格式结果。
-    """
-    # _blocks 优先：有序混合块列表，复用 blocks_from_dicts 格式
-    blocks_data = result.pop("_blocks", None)
-    assert blocks_data is None or isinstance(blocks_data, list), "_blocks must be a list"
-    if blocks_data:
-        blocks = blocks_from_dicts(blocks_data)
-        _attach_tool_media_source(blocks, result, tool_call_id)
-        if result:
-            blocks.append(TextBlock(text=json.dumps(result, ensure_ascii=False)))
-        return blocks
-    return result
-
-
-def tool_result_to_follow_up(
-    result: dict,
-    character_name: str,
-    *,
-    tool_call_id: str | None = None
-    ) -> tuple[list[BaseMessage] | None, dict[str, Any] | list[MessageBlock]]:
-    """提取 _user_blocks，构造 follow_up 用户消息。
-
-    从 result dict 中 pop _user_blocks（有序混合块列表），
-    构造 CharacterConversationMessage(role=USER, character_name=system, content=[多模态块, 文本块])。
-    剩余 dict 走 tool_result_to_content 生成 ToolResultMessage content。
-
-    Returns:
-        (follow_up_messages, remaining_content)
-        - follow_up_messages: 延迟注入的 CharacterConversationMessage 列表，或 None
-        - remaining_content: ToolResultMessage 的 content
-    """
-    user_blocks_data = result.pop("_user_blocks", None)
-
-    if not (isinstance(user_blocks_data, list) and user_blocks_data):
-        return None, tool_result_to_content(result, tool_call_id=tool_call_id)
-
-    blocks: list[MessageBlock] = blocks_from_dicts(user_blocks_data)
-    _attach_tool_media_source(blocks, result, tool_call_id)
-
-    if not blocks:
-        return None, tool_result_to_content(result, tool_call_id=tool_call_id)
-
-    follow_up_msg = CharacterConversationMessage(
-        role=Role.USER,
-        character_name=SYSTEM_CHARACTER_NAME,
-        content=blocks,
-        visible_characters=[character_name],
-    )
-
-    remaining_content = tool_result_to_content(result, tool_call_id=tool_call_id)
-    return [follow_up_msg], remaining_content
-
-
 def _strip_internal_fields(text: str) -> str:
-    """从 JSON 字符串中移除所有下划线前缀字段（_image、_meta、_note 等内部载荷）。
-
-    解析失败时原样返回，不影响非 JSON 文本。
-    """
-    # NOTE: 此过滤仅作用于 content_to_text 产出的文本副本（用于前端展示/日志）。
-    # _meta 等内部字段的权威传递路径是 emit_tool_result 的 tool_call_meta 关键字参数，
-    # 不经过此函数，因此过滤不会影响前端接收 _meta。
+    """Preserve the existing generic JSON-string display policy."""
     stripped = text.lstrip()
     if not stripped or stripped[0] != "{":
         return text
@@ -388,20 +316,21 @@ def _strip_internal_fields(text: str) -> str:
         return text
     filtered = {
         k: v for k, v in parsed.items()
-        if not k.startswith("_") and k != "queued_messages"
+        if not k.startswith("_")
     }
     return json.dumps(filtered, ensure_ascii=False)
 
 
+def _structured_display_text(block: StructuredDataBlock) -> str:
+    validate_formal_blocks((block,))
+    return json.dumps(
+        {key: value for key, value in block.data.items() if not key.startswith("_")},
+        ensure_ascii=False, allow_nan=False,
+    )
+
+
 def content_to_text(content: MessageContent|dict[str, Any]|list[MessageBlock]|None) -> str:
-    """把 content（字符串、dict 或 block 列表）转成适合日志/前端展示/事件推送的纯文本。
-
-    同时接受内存态（list[MessageBlock]）与序列化态（MessageContent 的 list[dict]）内容，
-    两种形态的 text 块都会被提取。SP-3 起也接受原生 dict 工具结果。
-
-    自动过滤 JSON 文本中所有下划线前缀的内部字段（_image、_meta 等），
-    避免 base64 等大体积载荷撑爆前端事件和日志。
-    """
+    """Project formal text literally, structured data by display policy, and media by reference."""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -413,7 +342,9 @@ def content_to_text(content: MessageContent|dict[str, Any]|list[MessageBlock]|No
         parts: list[str] = []
         for block in content:
             if isinstance(block, TextBlock):
-                parts.append(_strip_internal_fields(block.to_text()))
+                parts.append(block.to_text())
+            elif isinstance(block, StructuredDataBlock):
+                parts.append(_structured_display_text(block))
             elif isinstance(block, ImageBlock):
                 parts.append("[image]")
             elif isinstance(block, AudioBlock):
@@ -441,7 +372,7 @@ def content_to_log_text(content: MessageContent | dict[str, Any] | list[MessageB
     blocks = content if isinstance(content, list) else [content]
     parts: list[str] = []
     for block in blocks:
-        if isinstance(block, (TextBlock, ImageBlock, AudioBlock, VideoBlock)):
+        if isinstance(block, (TextBlock, StructuredDataBlock, ImageBlock, AudioBlock, VideoBlock)):
             parts.append(content_to_text([block]))
         elif isinstance(block, dict):
             btype = block.get("type")
@@ -550,57 +481,29 @@ def blocks_from_dicts(blocks: list[dict[str, Any]]) -> list[MessageBlock]:
     return result
 
 
-def _tool_result_metadata_fields(
-    content: str | dict[str, Any] | list[MessageBlock],
-) -> dict[str, Any] | None:
-    """只读识别原生结果字典或 _blocks 转换时追加的尾部元数据文本。"""
-    if isinstance(content, dict):
-        return content
-    if not isinstance(content, list) or not content or not isinstance(content[-1], TextBlock):
-        return None
-    try:
-        fields = json.loads(content[-1].to_text())
-    except json.JSONDecodeError:
-        return None
-    return fields if isinstance(fields, dict) else None
-
-
 def extract_tool_call_meta(
-    content: str | dict[str, Any] | list[MessageBlock],
+    message: ToolResultMessage,
 ) -> dict[str, Any] | None:
-    """读取工具结果内部 ``_meta``，不改变原始 content。"""
-    fields = _tool_result_metadata_fields(content)
-    if fields is None:
-        return None
-    meta = fields.get("_meta")
-    return dict(meta) if isinstance(meta, dict) else None
+    """Project independently stored metadata without inspecting body text."""
+    return message.call_meta.model_dump(mode="json") if message.call_meta is not None else None
 
 
 def extract_tool_embedded_messages(
-    content: str | dict[str, Any] | list[MessageBlock],
+    message: ToolResultMessage,
 ) -> list[dict[str, Any]] | None:
-    """读取工具结果内部的嵌入消息，不改变原始 content。
-
-    新字段使用 ``_queued_messages``，避免进入普通工具结果 JSON；同时兼容
-    旧 History 中已经持久化的 ``queued_messages`` 字段，并归一化旧版的
-    ``{"queued_message": {...}}`` 包装结构。
-    """
-    fields = _tool_result_metadata_fields(content)
-    if fields is None:
-        return None
-    raw = fields.get("_queued_messages")
-    if not isinstance(raw, list):
-        raw = fields.get("queued_messages")
-    if not isinstance(raw, list):
-        return None
-    messages: list[dict[str, Any]] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        nested = item.get("queued_message")
-        message = nested if isinstance(nested, dict) else item
-        if isinstance(message, dict) and "content" in message:
-            messages.append(dict(message))
+    """Serialize embedded formal blocks only at the display boundary."""
+    messages: list[dict[str, Any]] = [
+        {
+            "role": embedded.role.value,
+            "character_name": embedded.character_name,
+            "source": embedded.source,
+            "timestamp": embedded.timestamp,
+            "content": [block.as_object() for block in embedded.content],
+            "visible_characters": list(embedded.visible_characters) if embedded.visible_characters is not None else None,
+            "response_characters": list(embedded.response_characters) if embedded.response_characters is not None else None,
+        }
+        for embedded in message.embedded_messages
+    ]
     return messages or None
 
 
@@ -608,18 +511,15 @@ def project_message_display_content(message: BaseMessage) -> MessageContent:
     """Keep tool media intact and internal fields out of UI without changing Provider input."""
     raw = message.content
     if isinstance(message, ToolResultMessage):
-        if isinstance(raw, list):
-            blocks = [
-                {"type": "text", "text": _strip_internal_fields(block.to_text())}
-                if isinstance(block, TextBlock) else block.as_object()
-                for block in raw
-            ]
-        else:
-            text = content_to_text(raw)
-            if not message.result_text_blocks:
-                return text
-            blocks = [{"type": "text", "text": text}]
-        return [*blocks, *(block.as_object() for block in message.result_text_blocks)]
+        if not isinstance(raw, list):
+            raise TypeError("Tool display content must be a formal block list")
+        if len(raw) == 1 and isinstance(raw[0], StructuredDataBlock):
+            return _structured_display_text(raw[0])
+        return [
+            {"type": "text", "text": _structured_display_text(block)}
+            if isinstance(block, StructuredDataBlock) else block.as_object()
+            for block in raw
+        ]
     serialized = content_to_serializable(raw)
     return content_to_text(serialized) if isinstance(serialized, dict) else serialized
 

@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 
 from rank_bm25 import BM25Okapi
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.messages import CharacterConversationMessage, History
 from entity.puretype import ToolAvailability, ToolDangerLevel, Role, SessionStatus
 from entity.constant import (
@@ -594,11 +595,12 @@ None.
 # ── 工具类与工具集 ───────────────────────────────────────────
 
 
-class ReadSessionTool(BaseTool):
+class ReadSessionTool(TypedTool[None]):
     """精准读取指定会话的区间消息。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ReadSession",
             toolset="core",
             schema=_READ_SESSION_SCHEMA,
@@ -607,15 +609,16 @@ class ReadSessionTool(BaseTool):
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=_handle_read_session(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_read_session(execution.arguments)))
 
 
-class RecallSessionTool(BaseTool):
+class RecallSessionTool(TypedTool[None]):
     """混合检索全体会话历史。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="RecallSession",
             toolset="core",
             schema=_RECALL_SESSION_SCHEMA,
@@ -624,8 +627,8 @@ class RecallSessionTool(BaseTool):
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=_handle_recall_session(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_recall_session(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

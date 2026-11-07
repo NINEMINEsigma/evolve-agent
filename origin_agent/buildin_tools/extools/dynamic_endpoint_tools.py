@@ -37,14 +37,15 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from entry.base_agent_loop import ToolContext
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel, DynamicEndpointInfo
 from system.application import Application
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
@@ -208,11 +209,12 @@ async def _handle_list_dynamic_endpoints(
 # ── 工具对象声明 ─────────────────────────────────────────────
 
 
-class RegisterDynamicEndpointTool(BaseTool):
+class RegisterDynamicEndpointTool(TypedTool[None]):
     """注册动态 HTTP POST 端点，返回 URL 供 agent 在消息中渲染按钮。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="RegisterDynamicEndpoint",
             toolset="dynamic",
             is_async=True,
@@ -305,18 +307,19 @@ Creates an endpoint registration with path format /dynamic/{session_id}/{agent_n
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """注册动态端点。复用模块级 handler，显式传入调用参数与上下文。"""
-        return ToolHandlerResult(
-            result=await _handle_register_dynamic_endpoint(execution.arguments, execution.context)
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_register_dynamic_endpoint(execution.arguments, execution.context))
         )
 
 
-class UnregisterDynamicEndpointTool(BaseTool):
+class UnregisterDynamicEndpointTool(TypedTool[None]):
     """解除注册指定动态端点。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="UnregisterDynamicEndpoint",
             toolset="dynamic",
             is_async=True,
@@ -378,18 +381,19 @@ Removes the endpoint from the registry and its persisted record. Subsequent POST
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """解除注册动态端点。复用模块级 handler，显式传入调用参数与上下文。"""
-        return ToolHandlerResult(
-            result=await _handle_unregister_dynamic_endpoint(execution.arguments, execution.context)
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_unregister_dynamic_endpoint(execution.arguments, execution.context))
         )
 
 
-class ListDynamicEndpointsTool(BaseTool):
+class ListDynamicEndpointsTool(TypedTool[None]):
     """列出当前 agent 自己注册的动态端点。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ListDynamicEndpoints",
             toolset="dynamic",
             is_async=True,
@@ -444,10 +448,10 @@ Returns metadata for all dynamic endpoints registered by the current agent, incl
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """列出动态端点。复用模块级 handler，显式传入调用参数与上下文。"""
-        return ToolHandlerResult(
-            result=await _handle_list_dynamic_endpoints(execution.arguments, execution.context)
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_list_dynamic_endpoints(execution.arguments, execution.context))
         )
 
 

@@ -12,7 +12,6 @@ Anthropic 转换器 ``messages_to_anthropic_list()`` 直接从 ``list[BaseMessag
 from __future__ import annotations
 
 import re
-import json
 from typing import Any
 
 from entity.error import UnsupportedModalityError
@@ -20,11 +19,11 @@ from entity.messages import (
     BaseMessage,
     CharacterConversationMessage,
     CharacterSystemMessage,
-    TextBlock,
     ToolCall as MsgToolCall,
     ToolResultMessage,
 )
 from entity.puretype import Role
+from util.message_content import message_to_plain_text
 
 
 # ---------------------------------------------------------------------------
@@ -117,23 +116,7 @@ def to_summary_dict(
     No visibility filtering — title/tag/summary generation requires all messages,
     including those not visible to the current agent.
     """
-    # Extract raw text directly from .content field, skipping non-text blocks
-    raw = message.get_content() if isinstance(message, ToolResultMessage) else message.content
-    if isinstance(raw, str):
-        text = raw
-    elif isinstance(raw, dict):
-        # SP-3: 原生 dict 工具结果
-        text = json.dumps(raw, ensure_ascii=False)
-    elif isinstance(raw, list):
-        parts: list[str] = []
-        for block in raw:
-            if isinstance(block, TextBlock):
-                parts.append(block.to_text())
-        text = "[Resources Block]".join(parts)
-    else:
-        raise ValueError(f"Invalid content type: {type(raw)}")
-
-    return {"role": message.role.value, "content": text}
+    return {"role": message.role.value, "content": message_to_plain_text(message)}
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +369,7 @@ def messages_to_anthropic_list(
                 "type": "tool_result",
                 "tool_use_id": msg.tool_call_id,
                 "content": anthropic_content,
+                "is_error": msg.is_error,
             })
             continue
 

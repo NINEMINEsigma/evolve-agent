@@ -1,5 +1,15 @@
 # entry/ — Agent 主循环
 
+## 正式工具结果、嵌入媒体与History v3（2026-11-07，当前约定）
+
+本节覆盖早期 `_meta`/`_queued_messages` 尾部解析、`result_text_blocks` 和媒体字典约定。ToolInputReservation无参返回ReservedToolInputs，将排队wire内容严格转为EmbeddedUserMessage；正文仍嵌入当前工具结果，不另开顶层user。PreparedToolResult持有正式消息、调用元信息、输入预订、通知及Read follow-up，after替换只更新正文/is_error，保持来源和提交绑定，禁止after新增follow-up。APPENDED之后不退回重放，必要保存先于通知，消费回执仍恰好一次。
+
+`util.message_content` 提供两层块位置、隔离复制/替换和无载荷纯文本投影。主会话请求同步捕获媒体身份与last_user_message，再按固定Profile处理正文及嵌入内容；嵌入媒体使用Role.TOOL能力，不能拆成user规避不支持。子入口只处理正式工具媒体，普通子/临时Agent均使用对应请求副本的末用户引用，描述只在当前匹配History中提交内存。原转发失败、取消及生命周期异常边界保持。
+
+展示直接读取正式call_meta/embedded_messages/is_error，明确TextBlock原样呈现，仅StructuredDataBlock沿既有内部字段隐藏政策投影；嵌入输入不在卡片正文重复。历史卡片、孤立结果、旧get_session_messages序列化、资源索引和离线导出均保留独立嵌入/错误字段与工具调用ID；导出显式隔离可变JSON/受众/正文并计预算，digest包含新字段。摘要和元数据输入只使用媒体引用；工具链体积仍计原载荷长度，不把Base64交给摘要模型。mod去重从tool.content读取ModTextBlock，嵌入输入不触发顶层mod准备。
+
+主存储和子会话共享版本化加载器：只在内存将冻结v1/v2转换为v3，正常保存前验证并直接保存模型。Read的user_blocks仍是单独后续用户投递，在原批次出口追加，不与队列嵌入混用。未运行导入、校验、构建、应用或用户场景验收。
+
 ## 主会话实际Loop类型（2026-11-06）
 
 `IMainSessionLoop.loop_type -> Loop` 为只读抽象属性，ParentAgentLoop返回parent，MultiAgentLoop返回multi，ColloquyLoop显式覆写为colloquy。该契约表达实际运行实例，不读取会话索引，也不保存类型镜像字段。多Agent恢复回退为普通Loop时，实际类型可能与索引登记类型不同；本次仅准确提供查询事实，不改写索引或调整恢复流程。
@@ -432,10 +442,10 @@ Gateway 的会话状态 REST 返回当前活动快照。前端在用户发送、
 ### `multimodal.py`
 
 - `wrap_forwarded_description()`：用特殊标签包裹转发描述文本。
-- `tool_result_to_content()`：将工具结果转换为 LLM content blocks。
+- 工具结果由 `util.tool_results.make_tool_result_message()` 直接构造正式消息，不再二次解释传输字典。
 - `content_to_text()`：将 content blocks 提取为纯文本摘要（用于日志或前端展示）。
-- `extract_tool_call_meta()`：从原生 dict 工具结果只读提取 `_meta` 副本，供旧消息序列化与 History 内容页投影共用。
-- `extract_tool_embedded_messages()`：从 `_queued_messages` 提取工具执行期间排队到的用户消息；同时兼容旧版 `queued_messages`，供实时事件和 History 投影的独立嵌入消息区域使用。
+- `extract_tool_call_meta(message)`：直接投影ToolResultMessage.call_meta。
+- `extract_tool_embedded_messages(message)`：直接投影正式embedded_messages，保留媒体与来源；旧字段识别只在History迁移器中执行。
 - `summarize_message_for_log()`：独立的日志安全视图，支持内存态/序列化态块及单个 dict 块；图片、音频、视频替换为占位符，未知块不输出载荷。默认预览上限为 300 字符；原本不限长的日志入口可传 `max_text_len=None`。不修改 `content_to_text()` 的前端展示行为。
 
 ---

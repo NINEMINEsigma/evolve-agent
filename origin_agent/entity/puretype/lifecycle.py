@@ -74,7 +74,7 @@ class ToolResultNotification(BaseModel):
     tool_call_id: str
     character_name: str
     display_content: MessageContent
+    is_error: bool
     tool_call_meta: ToolCallMeta
     embedded_messages: list[dict[str, Any]] | None = None
     consumed_client_message_ids: list[str] | None = None
-    ui_result: dict[str, Any] = Field(default_factory=dict)

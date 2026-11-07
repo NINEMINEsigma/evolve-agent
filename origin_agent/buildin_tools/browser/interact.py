@@ -14,7 +14,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -320,12 +321,13 @@ _BROWSER_SCROLL_SCHEMA = {
 }
 
 
-class BrowserClickTool(BaseTool):
+class BrowserClickTool(TypedTool[None]):
     """点击指定元素。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserClick",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_CLICK_SCHEMA,
             is_async=True,
@@ -333,16 +335,19 @@ class BrowserClickTool(BaseTool):
             danger_level=ToolDangerLevel.write,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_click(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_click(execution.arguments))
+        )
 
 
-class BrowserTypeTool(BaseTool):
+class BrowserTypeTool(TypedTool[None]):
     """向指定元素输入文本。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserType",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_TYPE_SCHEMA,
             is_async=True,
@@ -350,16 +355,19 @@ class BrowserTypeTool(BaseTool):
             danger_level=ToolDangerLevel.write,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_type(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_type(execution.arguments))
+        )
 
 
-class BrowserPressTool(BaseTool):
+class BrowserPressTool(TypedTool[None]):
     """按下键盘按键。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserPress",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_PRESS_SCHEMA,
             is_async=True,
@@ -367,16 +375,19 @@ class BrowserPressTool(BaseTool):
             danger_level=ToolDangerLevel.write,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_press(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_press(execution.arguments))
+        )
 
 
-class BrowserScrollTool(BaseTool):
+class BrowserScrollTool(TypedTool[None]):
     """滚动页面。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserScroll",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_SCROLL_SCHEMA,
             is_async=True,
@@ -384,8 +395,10 @@ class BrowserScrollTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_scroll(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_scroll(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(

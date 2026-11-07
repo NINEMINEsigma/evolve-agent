@@ -17,7 +17,8 @@ import ctypes
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.automation._win32 import WNDENUMPROC, get_window_rect, user32
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
@@ -212,9 +213,10 @@ Calls `EnumChildWindows` to list all direct child windows of the given `hwnd`. R
 # 注册
 # ---------------------------------------------------------------------------
 
-class WindowEnumChildTool(BaseTool):
+class WindowEnumChildTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="WindowEnumChild",
             toolset="automation",
             schema=_WINDOW_ENUM_CHILD_SCHEMA,
@@ -223,8 +225,8 @@ class WindowEnumChildTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_window_enum_child(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_window_enum_child(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(WindowEnumChildTool(),))

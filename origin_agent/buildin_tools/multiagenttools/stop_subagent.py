@@ -12,13 +12,14 @@ from interface.subagent_orchestrator import ISubAgentOrchestrator
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 
@@ -41,14 +42,15 @@ async def _handle_stop_subagent(args: dict[str, Any]) -> dict:
         from system.application import Application
         orch = Application.current().get_system(ISubAgentOrchestrator)
         result = await orch.stop(parent_session_id=parent_session_id, session_id=session_id)
-        return tool_result(result.model_dump(exclude_none=True))
+        return tool_result(result.model_dump(mode="json", exclude_none=True))
     except Exception as exc:
         return tool_error(f"Failed to stop subagent: {exc}")
 
 
-class StopSubAgentTool(BaseTool):
+class StopSubAgentTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=type(None),
         name="StopSubAgent",
         toolset="multiagent",
         schema={
@@ -120,8 +122,8 @@ The returned history path is temporary. Use Copy or Move if you want to retain t
         availability=ToolAvailability.MAIN,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_stop_subagent(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_stop_subagent(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="multiagent", tools=(StopSubAgentTool(),))

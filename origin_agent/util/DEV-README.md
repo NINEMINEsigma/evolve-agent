@@ -1,5 +1,13 @@
 # util/ — 前置辅助模块
 
+## 正式内容工具与History v3（2026-11-07，当前约定）
+
+`message_content.py` 提供严格四种wire转换、正文后接嵌入内容的两层位置遍历、隔离复制/替换和无媒体载荷的message_to_plain_text；不递归业务JSON猜测媒体，不访问运行期System。`tool_results.py` 显式构造普通JSON/错误输出、验证ToolOutput、读取单结构化正文和创建正式工具消息，不依赖Application。
+
+`history_storage.py` 统一select_history_key、load_history_file、normalize_loaded_history、migrate_legacy_history和validate_current_history。contains后按v3/v2/v1选择，逐版本namespace将旧根/工具解码为冻结模型；memo保留未变消息/媒体及末用户引用，转换只在内存。v1重置新增mod字段，v2保留；明确旧字典/尾部/字符串协议才恢复嵌入媒体，普通正文不猜测，冲突、未知块或遗留_user_blocks拒绝。v3验证完整正式字段、严格JSON/bool、mod、嵌入及媒体身份，不整图dump/validate重建。不存在key或损坏新图均明确失败，不回退备份或伪空。
+
+此处覆盖下文早期v2-only约定。加载不写盘、不清理工具配对；主/普通子存储正常保存前验证，直接写v3模型并保留旧key冻结图。开发辅助单快照raw_load复用版本配置和规范化，但不忽略未知字段；运行期仅v1保留忽略退役未知字段的既有政策。未运行导入、校验、历史读取或保存验收。
+
 ## 类型保留模型的原子发布（2026-11-04，基础实施）
 
 新增`easysave_io.save_model_atomic(key: str, path: Path, data: BaseModel) -> None`，供目标存储后续提交复用。目标原字节复制到唯一同目录临时文件，保留其他key；仅目标缺失时初始化空JSON容器。直接把BaseModel传给easysave，嵌套保存和清理全部返回后再用已有replace_atomic发布，成功后不执行多余清理或日志。失败仅删除本次外层临时文件，主失败和清理失败以异常组同时保留；不扫描未知备份、不自动业务重试。
