@@ -4,10 +4,11 @@ import json
 import logging
 from fastapi import APIRouter
 from fastapi.responses import Response
-from entity.constant import GatewayErrorCode, SYSTEM_CHARACTER_NAME
+from entity.constant import DYNAMIC_ENDPOINT_SOURCE, GatewayErrorCode, SYSTEM_CHARACTER_NAME
+from entity.error import LifecycleFailure
 from entity.puretype import DynamicEndpointRequest, MessageContent
 from entry.agent_support.multimodal import validate_content_blocks
-from gateway.api_support.sessions import require_session_loop
+from gateway.api_support.sessions import require_session_loop, require_writable_session
 from gateway.http_boundary import business_http_error, raise_request_validation, require_business_http
 from interface.api_component import APIComponent
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
@@ -35,11 +36,19 @@ class DynamicEndpointAPI(APIComponent):
             error = validate_content_blocks(raw_blocks)
             if error is not None:
                 raise_request_validation(error, location=("body", "content"))
-        info = self.get_system(IDynamicEndpointSystem).lookup_endpoint(endpoint_name)
-        if info is None or info.session_id != session_id or info.agent_name != agent_name:
-            if info is not None:
-                logger.warning("Dynamic endpoint mismatch | endpoint=%s expected sid=%s agent=%s got sid=%s agent=%s", endpoint_name, info.session_id, info.agent_name, session_id, agent_name)
-            raise business_http_error(404, GatewayErrorCode.DYNAMIC_ENDPOINT_NOT_FOUND, "Dynamic endpoint not found", details={"endpoint_name": endpoint_name})
+        identity_details = {
+            "session_id": session_id, "agent_name": agent_name, "endpoint_name": endpoint_name,
+        }
+        info = self.get_system(IDynamicEndpointSystem).lookup_endpoint(session_id, agent_name, endpoint_name)
+        if info is None:
+            raise business_http_error(
+                404, GatewayErrorCode.DYNAMIC_ENDPOINT_NOT_FOUND,
+                "Dynamic endpoint not found for this session and Agent",
+                details={
+                    **identity_details,
+                    "hint": "Use the encoded URL returned by RegisterDynamicEndpoint or ListDynamicEndpoints without encoding it again.",
+                },
+            )
         message = payload.message
         content: MessageContent
         used: str
@@ -58,16 +67,28 @@ class DynamicEndpointAPI(APIComponent):
         else:
             content = f"[dynamic-endpoint] {endpoint_name}\n{message}"
             used = "message"
+        manager = self.get_system(ISessionManager)
+        require_writable_session(manager, session_id)
+        loop = require_session_loop(manager, session_id)
+        if not loop.can_respond_as(agent_name):
+            raise business_http_error(
+                409, GatewayErrorCode.DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE,
+                "The registered Agent is unavailable in this session",
+                details=identity_details,
+            )
+        queue = loop.loop.message_queue
+        if queue is None:
+            raise LifecycleFailure("Dynamic endpoint delivery requires a main-session input queue")
         require_business_http(self.gateway.admission)
-        loop = require_session_loop(self.get_system(ISessionManager), session_id)
-        loop.loop.message_queue.push(
-            content, character_name=SYSTEM_CHARACTER_NAME, source="dynamic-endpoint",
+        queue.push(
+            content, character_name=SYSTEM_CHARACTER_NAME, source=DYNAMIC_ENDPOINT_SOURCE,
             visible_characters=[agent_name], response_characters=[agent_name],
         )
         logger.info("Dynamic endpoint triggered | endpoint=%s session=%s agent=%s used=%s", endpoint_name, session_id, agent_name, used)
         return Response(json.dumps({
             "delivered": True, "queued": True, "endpoint_name": endpoint_name,
-            "session_id": session_id, "used": used,
+            "session_id": session_id, "agent_name": agent_name, "used": used,
+            "message": "Input accepted into the target queue; HTTP 202 does not confirm consumption.",
         }, ensure_ascii=False), media_type="application/json", status_code=202)
 
 

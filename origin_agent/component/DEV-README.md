@@ -1,5 +1,15 @@
 # component/ — MCP、Cron 与动态端点服务
 
+## 动态端点三元归属与JSON v2（2026-11-07，当前约定）
+
+本节覆盖下文动态端点旧名称键、只加载现存会话记录及单文件保存约定。DynamicEndpointSystem仍为唯一所有者，`_records`以(session_id, agent_name, name)为键，保存全部合法不可变记录，缺失会话仅在lookup/list中过滤；查询返回副本，跨会话/Agent同名互不覆盖。lookup/unregister均必需完整归属，注册重复、注销缺失和输入拒绝使用专属异常。
+
+注册及迁移在任何写入前验证完整身份/URL；迁移先验证全部新记录并拒绝目标冲突，失败不改内存/正式文件。cleanup包含隐藏记录，无变化不额外写盘。候选表经DynamicEndpointStoreV2编码及既有原子写完成后才发布，不再合并旧磁盘条目，避免注销/迁移后复活。
+
+v2文件为`dynamic_endpoints.v2.json`，根含schema_version（原始JSON真正整数2）与稳定排序endpoints列表，禁止未知字段、重复身份及非法记录。仅v2不存在时读取legacy `dynamic_endpoints.json`，逐项核对键与name并验证路径，不在启动写迁移；首次真实变更写v2，旧文件永久冻结。坏v2不退回legacy或空表，旧身份不悄悄改名；缺失会话的合法数据保留。没有easysave格式/key变化。
+
+注册/列表复用util.dynamic_endpoint_urls生成已编码路径与absolute_url_note，0.0.0.0只在返回地址映射127.0.0.1，实际监听不变。工具/HTTP/会话旋转继续经接口访问，无新System或依赖。用户须备份、成组部署并重启；回滚须恢复升级前数据，冻结legacy不等于最新状态。未运行导入、校验、测试或应用，验收见任务2026-11-07_2。
+
 ## MCP管理工具的类型化结果（2026-11-07，当前约定）
 
 MCPRefreshTool继承TypedTool[None]，使用TypedToolExecution[None]与ToolHandlerResult[None]，将原refresh结构化数据显式包装为ToolOutput。连接、刷新、准入与资源所有权仍由MCPSystem/MCPCore承担；不在导入期创建连接。

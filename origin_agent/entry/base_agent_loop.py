@@ -79,6 +79,7 @@ from entity.constant import (
     SYSTEM_QUIESCE_TIMEOUT_SECONDS,
     MAIN_SESSION_INTERRUPT_TIMEOUT,
     MAIN_SESSION_INTERRUPT_FORCE_CANCEL_TIMEOUT,
+    DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS,
 )
 from entry.agent_support.messages import (
     build_full_history_messages,
@@ -2278,9 +2279,20 @@ class IMainSessionLoop(ABC):
         dispatch 层用 (entry.availability & scope) == 0 拦截不在当前 scope 内的工具。
         """
 
-    def get_tool_input_injector(self) -> "ToolInputInjector | None":
+    def get_tool_input_injector(self, *, character_name: str) -> "ToolInputInjector | None":
         """Return per-call input reservation material independently of the tool body."""
         return None
+
+    @abstractmethod
+    def can_respond_as(self, character_name: str) -> bool:
+        """Return whether this main-session Loop can respond as the named Agent."""
+        ...
+
+    async def report_unavailable_dynamic_target(self, character_name: str) -> None:
+        """Persist and display an accepted input's unavailable response target."""
+        text = DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS.format(character_name=character_name)
+        self.loop.append_system_status(text, session_id=self.loop.session_id)
+        await self.loop.get_sink().emit_system_message(self.loop.session_id, text)
 
     def set_on_round_done(self, cb: Callable[[Any], Awaitable[None]] | None) -> None:
         """注册轮次后回调（SP-5 D2）。默认空实现；BaseAgentLoop 提供真实存储。
@@ -2291,12 +2303,11 @@ class IMainSessionLoop(ABC):
         pass
 
     @abstractmethod
-    async def run_pending_round(self, items: list[InputDelivery[QueuedMessage]]) -> str | None:
-        """以队列 drained 消息列表为输入驱动一轮会话（SP-4 D3）。
+    async def run_pending_round(self, *, reservation_id: str) -> bool:
+        """Reserve inputs after taking the reply lock; return whether any were taken.
 
-        实现必须：持 _process_lock → 置 _processing → （parent 系）超限检查（旋转随动）
-        → sid 变更检测 → cancel 检测 → 注入落历史（无回显、保序、原生块）
-        → （非旋转非中断时）跑轮 → finally 复位。
+        An empty batch must not create activity or start a model request. A taken
+        batch returns True even when its response is skipped after saving inputs.
         """
 
     @abstractmethod

@@ -1,5 +1,11 @@
 # frontend/ — Web 前端
 
+## 同名动态端点资源行（2026-11-07）
+
+ResourcesTab的动态端点key改为当前会话内agent_name与name的JSON数组编码组合，允许不同Agent的同名端点同时稳定展示。显示仍使用服务端已编码的相对url，不增加调用按钮、地址配置或诊断页面；新absolute_url_note字段不要求前端消费，原DynamicEndpoint类型保持。
+
+后端按完整归属注册/调用/注销，202仅入队，失效目标409；浏览器小组件应使用相对url，回环绝对地址只供Gateway同机调用，详见DynamicEndpoints指导。本次TSX只改key，仍需用户在既有运行时前端目录自行构建刷新；开发助手AI未运行pnpm/npm、类型检查、构建或应用。
+
 ## 正式工具内容与错误标志（2026-11-07，当前约定）
 
 tool_result协议必须携带is_error:boolean；useWebSocket先校验再传给parseToolResult的显式覆盖参数。原生块数组保持顺序与内容，普通结构化JSON的特殊预览继续复用；不再从正文解析_queued_messages/queued_messages。嵌入用户消息只取独立embedded_messages字段，保留现有来源展示与媒体播放器，不新建顶层用户消息。

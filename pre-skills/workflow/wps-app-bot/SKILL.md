@@ -87,12 +87,14 @@ description: 接入 WPS 协作「应用机器人」让 agent 收发消息：开�
 
 ## 二、动态端点直投：消息怎么进会话
 
-**动态端点直投**：relay 收到每条消息立即 `POST` 到 agent 会话专属的 HTTP 端点，该端点把每次 POST 转成会话里的一条独立系统消息。多条消息并发到达时就是多条独立消息，互不覆盖 —— **天然全双工**。
+**动态端点直投**：relay 收到每条消息立即 `POST` 到指定会话、指定 Agent 的 HTTP 端点，每次成功接收均登记独立输入。目标 Agent 可在工具结果中接收嵌入消息；若已在级联队列中，轮到它前可先提交输入；否则等待空闲轮次。其他忙碌 Agent 不代收，不保证每次 POST 都形成独立顶层消息。
+
+HTTP 202 和 `queued=true` 仅说明队列已接收，兼容字段 `delivered=true` 也不是目标已消费或已回复的证明。不要因为 Agent 尚忙而重复补投已返回202的消息。非法内容为标准422；端点不存在为结构化404；目标不可用为结构化409。更多通用说明见 DynamicEndpoints mod。
 
 ```
 WPS 平台 ──长连接事件──▶ relay ──┬─▶ log/inbox.jsonl(流水,防丢)
                                 └─▶ POST /dynamic/{session}/{agent}/wps-inbox
-                                        └─▶ agent 会话里的系统消息(每条独立)
+                                        └─▶ 目标Agent输入队列（工具内嵌/级联交替/空闲接收）
 agent ──tools/reply.mjs──▶ relay 控制面 ──KSO-1 签名──▶ WPS 开放 API ──▶ 群/用户
 ```
 
@@ -144,13 +146,15 @@ node tools/probe.mjs              # 自检凭证与权限
 
 ## 四、接线（五步）
 
-1. **注册动态端点**（Agent 侧工具）：得到形如 `http://127.0.0.1:8765/dynamic/<session_id>/<agent>/wps-inbox` 的 URL；
+1. **注册动态端点**：Agent 调用 `RegisterDynamicEndpoint`，取得已编码的 `url`、`absolute_url` 和地址作用域说明 `absolute_url_note`。中文名称保留，URL不用再次编码；
 2. **写入 relay**：`node tools/set-endpoint.mjs <URL>`（走控制面热生效，3 秒内起效，无需重启）；
 3. **启动 relay**：`node tools/boot.mjs --endpoint <URL>`；
 4. **验证链路**：`node tools/probe.mjs --test-endpoint` —— 自检消息应出现在会话里；
 5. **验证反向**：`node tools/send.mjs <chat_id> "测试"`，或让对端给机器人发消息。
 
-会话重启后动态端点 URL 会变（`session_id` 变化），重新执行第 1、2 步即可，relay 不用重启。
+同机 relay 可使用适合本机调用的 `absolute_url`。监听 `0.0.0.0` 时返回的绝对地址使用 `127.0.0.1`，仅供 Gateway 所在机器调用；异机 relay 必须使用服务器实际 IP 或域名与已编码路径组合，不能照抄回环地址。浏览器组件优先使用相对 `url`。
+
+普通进程重启保留仍有效会话的注册；会话旋转或更换 `session_id` 后，应通过 `ListDynamicEndpoints` 取得新URL并更新relay，无需为换URL重启relay。`UnregisterDynamicEndpoint`仅删除当前会话当前Agent自己的名称，其他归属可使用同名端点。
 
 ## 五、命令一览
 

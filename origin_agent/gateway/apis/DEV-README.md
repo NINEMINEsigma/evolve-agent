@@ -1,5 +1,11 @@
 # gateway/apis/ — API端点组件
 
+## 动态回调组件的归属与目标准入（2026-11-07）
+
+DynamicEndpointAPI仍登记同一POST路径，由唯一Gateway持有，不增加组件/路由数量或请求字段。lookup按session+Agent+name，使用框架已解码路径，缺失404附调用身份和使用已编码返回URL的提示；非法内容为标准422。会话须可写、Loop存在，can_respond_as拒绝失效目标为409，合法忙碌目标仍可入队。
+
+最后准入复检与queue.push之间无await，202仅证明队列已接受；delivered/queued兼容字段保留，增加agent_name和接受说明。输入、目标及通知不存共享APIComponent字段；晚期目标失效由Loop保存/报告。没有新鉴权、重试、持久化或System。对应人工验收见任务2026-11-07_2，开发助手AI未代跑校验或应用。
+
 ## 会话列表关系协议（2026-11-05，当前约定）
 
 `ListSessionsAPI.handler() -> SessionListResponse` 通过ISessionManager.get_session_views()构造调用局部响应，原GET /api/sessions、name=list_sessions及输入准入保持，显式response_model=SessionListResponse。每个SessionView必含continuations数组；旧continuation不输出、不迁移、不兼容。普通列表隐藏随意聊聊，全部现存延续按创建时间/ID升序，不改变会话列表置顶/活跃度顺序。

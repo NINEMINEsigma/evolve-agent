@@ -27,6 +27,12 @@ Request another response only when the conversation genuinely needs it. Give the
 
 Respect message visibility and sender information. A name mentioned inside a message is not itself proof that person authored it or should speak next.
 
+## Targeted dynamic callbacks
+
+Dynamic endpoints belong to the registering session and executing Agent. Other participants leave that target's inputs queued. If the target is already waiting in the current cascade, its callbacks can be committed between participants, before its Worker is created; otherwise they can arrive through its own tools or an idle round. Receiving a callback does not add a duplicate cascade step or change the current participant order.
+
+Use the already-encoded callback `url` directly in browser widgets. See DynamicEndpoints mod for naming, same-named registrations, absolute address scope, and the distinction between HTTP 202 acceptance and consumption.
+
 ## Tools and approval
 
 Every participant uses the main-session approval policy, including characters also used as ordinary sub-Agents elsewhere. In manual mode, write-level tools execute directly; dangerous tools normally ask the user. Critical tools require user approval in manual and handsfree modes; YOLO bypasses approval. Approval does not expand tool availability or sandbox permissions.

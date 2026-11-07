@@ -29,8 +29,10 @@ class IDynamicEndpointSystem(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def lookup_endpoint(self, endpoint_name: str) -> DynamicEndpointInfo | None:
-        """Look up one endpoint by its globally unique name."""
+    def lookup_endpoint(
+        self, session_id: str, agent_name: str, name: str,
+    ) -> DynamicEndpointInfo | None:
+        """Look up a copy by its complete session, Agent, and name identity."""
         ...
 
     @abstractmethod
@@ -53,8 +55,10 @@ class IDynamicEndpointSystem(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def unregister_endpoint(self, name: str) -> DynamicEndpointInfo:
-        """Remove and persist one endpoint by name."""
+    def unregister_endpoint(
+        self, session_id: str, agent_name: str, name: str,
+    ) -> DynamicEndpointInfo:
+        """Remove only the endpoint owned by this session and Agent."""
         ...
 
     @abstractmethod

@@ -15,6 +15,7 @@ from entity.puretype_after import ReservedToolInputs
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from interface.runtime_system import IRuntimeSystem
 from util.message_content import parse_content_blocks
+from entry.input_routing import blocks_tool_input, dynamic_endpoint_target
 
 PayloadT = TypeVar("PayloadT", bound=BaseModel)
 
@@ -81,6 +82,7 @@ class InputDeliveryBuffer(Generic[PayloadT]):
         reservation_id: str,
         isolate: Callable[[PayloadT], bool] | None = None,
         stop_before: Callable[[PayloadT], bool] | None = None,
+        include: Callable[[PayloadT], bool] | None = None,
         ) -> list[InputDelivery[PayloadT]]:
         """先选择再预订；谓词须同步且不修改状态，失败不留下部分预订。"""
         with self._lock:
@@ -99,6 +101,8 @@ class InputDeliveryBuffer(Generic[PayloadT]):
                     continue
                 if not record.ready:
                     break
+                if include is not None and not include(record.payload):
+                    continue
                 isolated = isolate is not None and isolate(record.payload)
                 if isolated and result:
                     break
@@ -218,10 +222,13 @@ class ToolInputReservation:
     def __init__(
         self,
         buffer: InputDeliveryBuffer[QueuedMessage],
-        reservation_id: str
+        reservation_id: str,
+        *,
+        character_name: str,
         ) -> None:
         self._buffer = buffer
         self.reservation_id = reservation_id
+        self._character_name = character_name
         self._items: list[InputDelivery[QueuedMessage]] = []
         self._message: ToolResultMessage | None = None
         self._called = False
@@ -233,7 +240,8 @@ class ToolInputReservation:
         self._called = True
         self._items = self._buffer.reserve_pending(
             reservation_id=self.reservation_id,
-            stop_before=lambda item: item.require_tool_call or item.goal_ticket is not None,
+            stop_before=blocks_tool_input,
+            include=lambda item: dynamic_endpoint_target(item) in (None, self._character_name),
         )
         messages: list[EmbeddedUserMessage] = []
         for delivery in self._items:

@@ -24,6 +24,18 @@ class SandboxError(PermissionError):
     """当工具操作违反沙盒约束时抛出。"""
 
 
+class DynamicEndpointInputError(ValueError):
+    """An endpoint identity or address cannot be used as requested."""
+
+
+class DynamicEndpointConflictError(ValueError):
+    """A complete endpoint identity already exists at the destination."""
+
+
+class DynamicEndpointNotFoundError(LookupError):
+    """No endpoint exists for the requested session, Agent, and name."""
+
+
 class DynamicSandboxInputError(ValueError):
     """动态沙盒空间名称、路径或描述等业务输入无效时抛出。
 

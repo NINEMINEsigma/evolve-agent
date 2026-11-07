@@ -1,5 +1,11 @@
 # util/ — 前置辅助模块
 
+## 动态端点名称与地址（2026-11-07）
+
+新增dynamic_endpoint_urls.py，公开normalize_dynamic_endpoint_name、build_dynamic_endpoint_path及build_dynamic_endpoint_address。仅依赖标准库unicodedata/urllib.parse、entity.constant、entity.error和puretype中的地址/注册模型，不依赖Application、System、Loop或全局配置，不持有状态；util包入口保持原样。
+
+归一化只按工具既有名称约定处理普通空格与斜杠；逐段验证原始身份并用quote(safe='')编码，支持中文及字面百分号，不解码预编码输入。不可路由路径段或不能形成地址的配置抛DynamicEndpointInputError。0.0.0.0仅在生成地址时映射回环，并返回明确作用域说明；不修改监听或推断外部地址。服务在写盘前调用该边界，注册/列表复用，不通过后置格式化发现坏注册。没有easysave变化，未运行导入或校验。
+
 ## 正式内容工具与History v3（2026-11-07，当前约定）
 
 `message_content.py` 提供严格四种wire转换、正文后接嵌入内容的两层位置遍历、隔离复制/替换和无媒体载荷的message_to_plain_text；不递归业务JSON猜测媒体，不访问运行期System。`tool_results.py` 显式构造普通JSON/错误输出、验证ToolOutput、读取单结构化正文和创建正式工具消息，不依赖Application。

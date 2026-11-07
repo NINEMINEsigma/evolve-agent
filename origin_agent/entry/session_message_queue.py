@@ -9,12 +9,16 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from entity.constant import ApplicationState, SYSTEM_CHARACTER_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS
+from entity.constant import (
+    ApplicationState, DYNAMIC_ENDPOINT_SOURCE, SYSTEM_CHARACTER_NAME,
+    SYSTEM_QUIESCE_TIMEOUT_SECONDS,
+)
 from entity.puretype import (
     InputDelivery, GoalExecutionTicket, MainSessionActivityPhase, MainSessionActivitySource,
     MessageContent, QueuedMessage, ShutdownInputReport,
 )
 from entry.input_delivery import InputDeliveryBuffer, ToolInputReservation
+from entry.input_routing import blocks_tool_input, dynamic_endpoint_target
 from entity.constant.session_goals import GOAL_MESSAGE_SOURCE
 from interface.session_manager import ISessionManager
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -25,7 +29,7 @@ if TYPE_CHECKING:
 
 _QUEUE_ACTIVITY_SOURCES: dict[str, MainSessionActivitySource] = {
     "ws": MainSessionActivitySource.user_message,
-    "dynamic-endpoint": MainSessionActivitySource.dynamic_endpoint,
+    DYNAMIC_ENDPOINT_SOURCE: MainSessionActivitySource.dynamic_endpoint,
     "subagent": MainSessionActivitySource.subagent_feedback,
     "cron": MainSessionActivitySource.cron,
     GOAL_MESSAGE_SOURCE: MainSessionActivitySource.goal_continue,
@@ -174,18 +178,17 @@ class SessionMessageQueue:
         while not self._input_buffer.frozen and self._runtime.state is ApplicationState.RUNNING:
             self._wakeup.clear()
             reservation_id = uuid.uuid4().hex
-            items = self._input_buffer.reserve_pending(
-                reservation_id=reservation_id,
-                isolate=lambda item: item.require_tool_call or item.goal_ticket is not None,
-            )
-            if not items:
+            if not self._input_buffer.uncommitted():
                 await self._wakeup.wait()
                 continue
-            task = asyncio.create_task(self._loop.run_pending_round(items), name=f"input-round-{self.last_known_sid}")
+            task = asyncio.create_task(
+                self._loop.run_pending_round(reservation_id=reservation_id),
+                name=f"input-round-{self.last_known_sid}",
+            )
             self._round_tasks.add(task)
             task.add_done_callback(lambda done, key=reservation_id: self._round_done(done, key))
             try:
-                await asyncio.shield(task)
+                consumed = await asyncio.shield(task)
             except ApplicationStoppingError:
                 if not self._input_buffer.frozen and self._runtime.state is ApplicationState.RUNNING:
                     raise
@@ -199,9 +202,12 @@ class SessionMessageQueue:
                 # 用户仅中断子轮次，消费者保留；输入仍由记录表负责。
                 if not task.cancelled():
                     raise
+                consumed = True
             finally:
                 if task.done():
                     self._input_buffer.release_reservation(reservation_id)
+            if not consumed and not self._wakeup.is_set():
+                await self._wakeup.wait()
 
     def require_reply_admission(self) -> None:
         if self._input_buffer.frozen:
@@ -241,10 +247,30 @@ class SessionMessageQueue:
             reservation.abort()
         self._tool_reservations.clear()
 
-    def new_tool_reservation(self) -> ToolInputReservation:
-        reservation = ToolInputReservation(self._input_buffer, uuid.uuid4().hex)
+    def new_tool_reservation(self, *, character_name: str) -> ToolInputReservation:
+        reservation = ToolInputReservation(
+            self._input_buffer, uuid.uuid4().hex, character_name=character_name,
+        )
         self._tool_reservations.append(reservation)
         return reservation
+
+    def reserve_round_inputs(self, *, reservation_id: str) -> list[InputDelivery[QueuedMessage]]:
+        return self._input_buffer.reserve_pending(
+            reservation_id=reservation_id,
+            isolate=lambda item: blocks_tool_input(item) or dynamic_endpoint_target(item) is not None,
+        )
+
+    def reserve_character_inputs(
+        self, character_name: str, *, reservation_id: str,
+    ) -> list[InputDelivery[QueuedMessage]]:
+        return self._input_buffer.reserve_pending(
+            reservation_id=reservation_id,
+            stop_before=blocks_tool_input,
+            include=lambda item: dynamic_endpoint_target(item) == character_name,
+        )
+
+    def release_input_reservation(self, reservation_id: str) -> None:
+        self._input_buffer.release_reservation(reservation_id)
 
     def mark_appended(
         self,

@@ -16,6 +16,7 @@ from interface.shell_manager import IShellManager
 import asyncio
 import json
 import logging
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -48,6 +49,7 @@ from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
 from entry.multi_agent_worker import MultiAgentWorker
 from entity.puretype import WorkerResult
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
+from entry.input_routing import dynamic_endpoint_target
 from entry.stream_history_link import emit_stream_history_link
 from entry.agent_support.multimodal import content_to_text, summarize_message_for_log, blocks_from_dicts
 
@@ -477,9 +479,16 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     # -- SP-4 会话消息队列接入 ------------------------------------------------
 
-    def get_tool_input_injector(self) -> "ToolInputInjector | None":
-        """SP-4：返回队列的链中注入回调。"""
-        return self._message_queue.new_tool_reservation()
+    def can_respond_as(self, character_name: str) -> bool:
+        if character_name not in self._agents:
+            return False
+        return character_name == self._main_agent_name or bool(
+            self._get_available_subagents([character_name])
+        )
+
+    def get_tool_input_injector(self, *, character_name: str) -> "ToolInputInjector | None":
+        """Bind tool input delivery to the actual executing participant."""
+        return self._message_queue.new_tool_reservation(character_name=character_name)
 
     def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
         content = blocks_from_dicts(item.content) if isinstance(item.content, list) else item.content
@@ -496,20 +505,24 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             message_suffix=fixator or None, dynamic_message_suffix=hooks or None,
         )
 
-    async def run_pending_round(self, items: list[InputDelivery[QueuedMessage]]) -> str | None:
-        """由会话消息队列驱动一轮多Agent回复，并覆盖完整轮次后收尾。"""
-        if not items:
-            return None
-        require_tool_call = any(item.payload.require_tool_call for item in items)
-        if require_tool_call and len(items) != 1:
-            raise LifecycleFailure("A required-tool input must occupy a single-message batch")
-
-        activity_id = self.ensure_main_session_activity(activity_source_for_items([item.payload for item in items]))
-        input_sequences = [item.sequence for item in items]
+    async def run_pending_round(self, *, reservation_id: str) -> bool:
+        """Reserve a batch only after acquiring this session's reply lock."""
+        activity_id: str | None = None
         current_task = asyncio.current_task()
         registered = False
         try:
             async with self.reply_scope():
+                items = self._message_queue.reserve_round_inputs(reservation_id=reservation_id)
+                if not items:
+                    return False
+                require_tool_call = any(item.payload.require_tool_call for item in items)
+                if require_tool_call and len(items) != 1:
+                    raise LifecycleFailure("A required-tool input must occupy a single-message batch")
+                target = dynamic_endpoint_target(items[0].payload)
+                activity_id = self.ensure_main_session_activity(
+                    activity_source_for_items([item.payload for item in items]),
+                )
+                input_sequences = [item.sequence for item in items]
                 self.register_round_task(current_task)
                 registered = True
                 self._processing = True
@@ -520,7 +533,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 )
                 try:
                     if self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING:
-                        return None
+                        return True
                     sid = self.session_id
                     queue = self._message_queue
                     rotated: bool = queue.last_known_sid != sid
@@ -536,6 +549,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         and not interrupted
                         and self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING
                     )
+                    if target is not None and not self.can_respond_as(target):
+                        await self.report_unavailable_dynamic_target(target)
+                        should_run = False
                     selected_name = next(
                         (m.payload.llm_profile_name for m in reversed(items)
                          if m.payload.llm_profile_name is not None),
@@ -568,8 +584,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             None,
                         )
                         cascade_chars = (
-                            selected_response
-                            if selected_response
+                            [target] if target is not None
+                            else selected_response if selected_response
                             else list(self._agent_names)
                         )
                         if cascade_chars == [ALL_AGENTS_CHARACTER_REF_NAME]:
@@ -578,13 +594,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             cascade_chars, activity_id=activity_id,
                             input_sequences=input_sequences,
                             require_tool_call=require_tool_call,
+                            required_initial_character=target,
                         )
                         if (
                             self._token_record.prompt_tokens > 0
                             and self._is_context_over_limit()
                         ):
                             if not await self._try_rotate_session_for_context_limit():
-                                return ""
+                                return True
                     queue.last_known_sid = self.session_id
                 finally:
                     self._processing = False
@@ -592,9 +609,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
             if self._on_round_done is not None:
                 await self._on_round_done(self)
-            return None
+            return True
         finally:
-            self.finish_main_session_activity(activity_id)
+            if activity_id is not None:
+                self.finish_main_session_activity(activity_id)
             if registered:
                 self.unregister_round_task(current_task)
 
@@ -641,6 +659,19 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     # -- 级联调度 ----------------------------------------------------------
 
+    async def _consume_character_inputs(self, character_name: str) -> list[int]:
+        """Commit a queued participant's callbacks before constructing its Worker."""
+        reservation_id = uuid.uuid4().hex
+        queue = self._message_queue
+        items = queue.reserve_character_inputs(character_name, reservation_id=reservation_id)
+        try:
+            if not items:
+                return []
+            await self._commit_input_deliveries(items)
+            return [item.sequence for item in items]
+        finally:
+            queue.release_input_reservation(reservation_id)
+
     def _get_available_subagents(self, characters: list[str]) -> list[str]:
         """从动态角色档案过滤出当前仍可用的 Agent。
 
@@ -676,7 +707,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         *,
         activity_id: str,
         input_sequences: list[int],
-        require_tool_call: bool = False
+        require_tool_call: bool = False,
+        required_initial_character: str | None = None,
         ) -> None:
         """串行动态队列级联调度。
 
@@ -710,6 +742,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 "Ignoring unknown response_characters: %s", invalid_chars
             )
 
+        if required_initial_character is not None and required_initial_character not in valid_chars:
+            await self.report_unavailable_dynamic_target(required_initial_character)
+            return
         if not valid_chars:
             return
 
@@ -754,12 +789,21 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
             # ── 执行单个 Agent ──
             try:
+                received_sequences = await self._consume_character_inputs(char)
+                if self.is_interrupted() or (
+                    self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING
+                ):
+                    return
+                if (received_sequences or char == required_initial_character) and not self.can_respond_as(char):
+                    await self.report_unavailable_dynamic_target(char)
+                    return
+                step_input_sequences = list(dict.fromkeys([*input_sequences, *received_sequences]))
                 agent_requires_tool = char in pending_required_characters
                 pending_required_characters.discard(char)
                 result = await self._run_single_agent(
                     char,
                     activity_id=activity_id,
-                    input_sequences=input_sequences,
+                    input_sequences=step_input_sequences,
                     is_final_round=is_final,
                     require_tool_call=agent_requires_tool,
                 )

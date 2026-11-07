@@ -1,5 +1,11 @@
 # interface/ — System与事件、端点组件契约
 
+## 动态端点与输入预订契约（2026-11-07）
+
+IDynamicEndpointSystem.lookup_endpoint/unregister_endpoint均接收session_id、agent_name、name；前者返回记录副本或None，后者仅删除指定归属。register/list/迁移/清理签名保持，列表增加absolute_url_note字符串。store_path指向v2文件，旧名称键查询/注销没有兼容入口，宿主调用方须成组适配。具体存储与锁仍由唯一DynamicEndpointSystem持有，不增加System槽位。
+
+IMainSessionLoop位于entry/base_agent_loop.py：get_tool_input_injector增加必需character_name关键字，run_pending_round改为必需reservation_id关键字及bool结果，新增同步can_respond_as与共用异步report_unavailable_dynamic_target。Parent/Multi配套实现，Colloquy继承Parent；独立子Agent路径不扩大权限。无新持久化类型/key或依赖，部署须配套重启；未运行校验或应用。
+
 ## 正式工具结果契约（2026-11-07，当前约定）
 
 `IAgentSink.emit_tool_result(..., *, is_error: bool)` 的错误标志为必需关键字；FrontendSink与ParentAgentSink同签名，工具正文仍为MessageContent，耗时、嵌入消息和消费回执独立传输。Message与SubAgentFeedback的通用字段允许其他事件缺省，但所有tool_result生产入口提供真实bool，前端校验后消费，不从块数组猜测成功。

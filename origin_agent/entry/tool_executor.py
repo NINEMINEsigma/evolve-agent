@@ -494,7 +494,7 @@ class ToolExecutor:
             session_id=session_id,
             tool_call_id=tc.id,
             character_name=char_name,
-            input_injector=self._loop.get_tool_input_injector(),
+            input_injector=self._loop.get_tool_input_injector(character_name=char_name),
             execution=execution,
         )
 

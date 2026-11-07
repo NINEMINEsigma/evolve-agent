@@ -1,5 +1,13 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## 动态端点归属与编码返回值（2026-11-07）
+
+dynamic工具集继续为TypedTool[None]，仅MAIN/MULTI_AGENT开放。Register/List/Unregister直接使用本次ToolContext.session_id及character_name，核对注入身份；缺失时明确拒绝，不能回退全会话查询或按全局name注销。handler只捕获专属Input/Conflict/NotFound业务异常，存储与意外错误继续交既有边界。
+
+名称支持中文，Register归一化后返回逻辑name，url/absolute_url为逐段编码结果，不应重复编码；列表同样复用URL辅助函数并附absolute_url_note。0.0.0.0监听时绝对地址为仅供同机的127.0.0.1，浏览器用相对url，远端按实际入口。202仅表示队列接受，工具链/级联交替/空闲均由目标接收，其他忙碌Agent不代收；非法内容标准422，缺失注册404，不可用目标409。
+
+状态与v2 JSON所有权留在component服务；三元身份允许跨归属同名、注销只影响自身。没有新工具权限、共享调用状态或History变化；完整指导见DynamicEndpoints mod。源码/文档实施未经过导入、校验、构建或应用验收。
+
 ## 类型化工具输出（2026-11-07，当前约定）
 
 全部内置工具改用TypedTool[S]及关联TypedToolExecution[S]/ToolHandlerResult[S]；普通工具固定None并显式包装ToolOutput。四种调用状态分别用于历史压缩、目标变更、进入/退出多Agent；目标读取无状态，Loop身份从ToolContext与管理器确认。错误无state，状态不持久化。

@@ -79,6 +79,7 @@ from entry.history_projection import history_row_id, has_visible_history_message
 from entry.stream_history_link import emit_history_links, emit_stream_history_link, tool_card_live_id
 from util.templates import read_template
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
+from entry.input_routing import dynamic_endpoint_target
 
 if TYPE_CHECKING:
     from system.application import Application
@@ -911,37 +912,44 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
     # -- SP-4 会话消息队列接入 ------------------------------------------------
 
-    def get_tool_input_injector(self) -> "ToolInputInjector | None":
-        """SP-4：返回队列的链中注入回调。"""
-        return self._message_queue.new_tool_reservation()
+    def can_respond_as(self, character_name: str) -> bool:
+        return character_name == self.current_character_agent
+
+    def get_tool_input_injector(self, *, character_name: str) -> "ToolInputInjector | None":
+        """Bind tool input delivery to the actual executing Agent."""
+        return self._message_queue.new_tool_reservation(character_name=character_name)
 
     def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
         content = blocks_from_dicts(item.content) if isinstance(item.content, list) else item.content
+        target = dynamic_endpoint_target(item)
         hooks, fixator = self._collect_hooks_context() if item.source == "ws" else (None, None)
         return CharacterConversationMessage(
             role=Role.USER, character_name=item.character_name, content=content,
-            visible_characters=[self.current_character_agent],
+            visible_characters=[target] if target is not None else [self.current_character_agent],
+            response_characters=[target] if target is not None else None,
             message_suffix=fixator or None, dynamic_message_suffix=hooks or None,
         )
 
-    async def run_pending_round(self, items: list[InputDelivery[QueuedMessage]]) -> str | None:
-        """由会话消息队列驱动一轮回复，并覆盖完整轮次后收尾。"""
-        if not items:
-            return None
-        require_tool_call = any(item.payload.require_tool_call for item in items)
-        if require_tool_call and len(items) != 1:
-            raise LifecycleFailure("A required-tool input must occupy a single-message batch")
-
-        activity_id = self.ensure_main_session_activity(
-            activity_source_for_items([item.payload for item in items]),
-            character_name=self.current_character_agent,
-        )
-        input_sequences = [item.sequence for item in items]
+    async def run_pending_round(self, *, reservation_id: str) -> bool:
+        """Select a batch under the reply lock and report whether inputs were taken."""
+        activity_id: str | None = None
         current_task = asyncio.current_task()
         registered = False
         reply: str | None = None
         try:
             async with self.reply_scope():
+                items = self._message_queue.reserve_round_inputs(reservation_id=reservation_id)
+                if not items:
+                    return False
+                require_tool_call = any(item.payload.require_tool_call for item in items)
+                if require_tool_call and len(items) != 1:
+                    raise LifecycleFailure("A required-tool input must occupy a single-message batch")
+                target = dynamic_endpoint_target(items[0].payload)
+                activity_id = self.ensure_main_session_activity(
+                    activity_source_for_items([item.payload for item in items]),
+                    character_name=self.current_character_agent,
+                )
+                input_sequences = [item.sequence for item in items]
                 self.register_round_task(current_task)
                 registered = True
                 self._processing = True
@@ -953,7 +961,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 self._event_loop = asyncio.get_running_loop()
                 try:
                     if self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING:
-                        return None
+                        return True
                     sid = self.session_id
                     queue = self._message_queue
                     if self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
@@ -974,7 +982,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                                 exc,
                             )
                             queue.last_known_sid = sid
-                            return None
+                            return True
                     rotated: bool = queue.last_known_sid != sid
                     interrupted: bool = self._cancel_event.is_set()
                     self._cancel_event.clear()
@@ -985,6 +993,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         goal_input_valid and not rotated and not interrupted
                         and self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING
                     )
+                    if target is not None and not self.can_respond_as(target):
+                        await self.report_unavailable_dynamic_target(target)
+                        should_run = False
                     # 取最后一条非 None 的 llm_profile_name；None 表示沿用当前配置。
                     selected_name = next(
                         (m.payload.llm_profile_name for m in reversed(items)
@@ -1034,9 +1045,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
             if self._on_round_done is not None:
                 await self._on_round_done(self)
-            return reply
+            return True
         finally:
-            self.finish_main_session_activity(activity_id)
+            if activity_id is not None:
+                self.finish_main_session_activity(activity_id)
             if registered:
                 self.unregister_round_task(current_task)
 

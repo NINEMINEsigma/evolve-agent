@@ -42,7 +42,8 @@ The original puretype.py module is split by responsibility:
     resource_cleanup : CleanupWarning, CleanupReport
     browser     : HeadlessCleanupResult
     sandbox     : DynamicSandboxSpace, DynamicSandboxSpaceData
-    extools     : CronTaskInfo, DynamicEndpointInfo, DynamicEndpointRequest
+    extools     : CronTaskInfo, DynamicEndpointInfo, DynamicEndpointAddress,
+                  DynamicEndpointStoreV2, DynamicEndpointRequest
     agentspace  : AgentspaceEntry/Event/FileSnapshot/Lock/Trash 与 REST 请求模型
 
 Retained public pre-message types are explicitly re-exported here, preserving
@@ -299,6 +300,8 @@ from .sandbox_spaces import (
 from .extools import (
     CronTaskInfo,
     DynamicEndpointInfo,
+    DynamicEndpointAddress,
+    DynamicEndpointStoreV2,
     DynamicEndpointRequest,
 )
 from .agentspace import (
@@ -534,6 +537,8 @@ __all__ = [
     # extools
     "CronTaskInfo",
     "DynamicEndpointInfo",
+    "DynamicEndpointAddress",
+    "DynamicEndpointStoreV2",
     "DynamicEndpointRequest",
     # agentspace
     "AgentspaceEntryKind",

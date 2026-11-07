@@ -1,5 +1,15 @@
 # Agent Loop 类关系图
 
+## 动态端点归属与三条输入接收路径（2026-11-07，当前约定）
+
+DynamicEndpointSystem继续占用IDynamicEndpointSystem槽位，唯一持有`_records: dict[tuple[str,str,str], DynamicEndpointInfo]`、锁及v2 JSON路径；记录不可变，候选验证/原子写成功后才替换表。三元键依次为session、Agent、name，公开查询返回副本；合法缺失会话记录保留但不开放。旧_endpoints名称键与按名称覆盖/删除机制退役，legacy只读加载、v2优先且坏版本不回退。DynamicEndpointAddress/StoreV2属于puretype，不依赖messages，不进入typeref。
+
+ToolInputReservation新增调用级`_character_name`，通过IMain.get_tool_input_injector的必需角色参数由ToolExecutor实际char_name传入；不能从Multi的代表角色推断。InputDeliveryBuffer的include谓词选择匹配目标，未ready/强制调用工具/目标续行仍为屏障，选完才统一预订。预订材料仍不进入History或共享工具对象。
+
+IMain.run_pending_round改为reservation_id关键字输入与bool结果，Parent/Multi取得reply_scope处理锁后向原SessionMessageQueue选批。队列新增reserve_round_inputs、reserve_character_inputs及release_input_reservation，consumer不提前占用等锁输入。Multi._consume_character_inputs在_cascade弹出已有目标、创建Worker前await正式提交；工具嵌入、级联交替和空闲共用sequence确认，不新增队列/System或全局所有者。
+
+IMain.can_respond_as由Parent比较实际当前角色、Multi核对当前参与者及动态可用档案；HTTP经此拒绝不可用目标，晚期失效由公共report_unavailable_dynamic_target保存SystemStatusMessage并通知，不替换响应角色。Parent构造动态消息保留原目标，避免Loop替换后把正文变为主Agent可见。History v3与Profile存储不变；源码实施不等于V01—V40人工验收通过。
+
 ## 类型化工具执行与冻结旧类型（2026-11-07，当前约定）
 
 本节覆盖下文历史记录中的字典结果、`result_text_blocks` 和History v2描述。依赖方向保持 `puretype → messages → puretype_after`，`messages` 不反向导入消息后包；纯类型不持有运行服务。

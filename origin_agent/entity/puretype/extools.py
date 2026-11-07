@@ -1,4 +1,6 @@
-from pydantic import BaseModel, ConfigDict
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._base import TypedMessageContent
 
@@ -32,8 +34,28 @@ class DynamicEndpointRequest(BaseModel):
 
 
 class DynamicEndpointInfo(BaseModel):
-    """动态 HTTP 端点的注册记录（供内存注册表与磁盘持久化共用）。"""
-    session_id: str
-    agent_name: str
-    name: str          # 即 URL 路径段，全局唯一 key
-    created_at: float  # Unix 时间戳
+    """One immutable registration, identified by session, Agent, and name."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    session_id: str = Field(min_length=1)
+    agent_name: str = Field(min_length=1)
+    name: str = Field(min_length=1)  # 同一会话的当前Agent内唯一，不是全局名称。
+    created_at: float = Field(ge=0, allow_inf_nan=False)  # Unix时间戳，单位秒。
+
+
+class DynamicEndpointAddress(BaseModel):
+    """Encoded callback paths and the scope of the absolute address."""
+
+    url: str
+    absolute_url: str
+    absolute_url_note: str
+
+
+class DynamicEndpointStoreV2(BaseModel):
+    """Versioned JSON storage for all complete endpoint identities."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[2]
+    endpoints: list[DynamicEndpointInfo]

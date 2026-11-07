@@ -1,5 +1,17 @@
 # entry/ — Agent 主循环
 
+## 动态回调目标与级联交替接收（2026-11-07，当前约定）
+
+`input_routing.py`集中动态来源的单目标匹配及既有强制调用工具/目标续行屏障。InputDeliveryBuffer.reserve_pending增加include；未ready停止，硬屏障连同RESERVED记录先检查，匹配者选完后才统一预订。不匹配的就绪动态回调原样保留，允许当前角色继续寻找自己的回调，保持同目标sequence顺序。
+
+ToolInputReservation捕获实际character_name，IMain/Parent/Multi的get_tool_input_injector要求该关键字，ToolExecutor传本次实际角色；其他Agent工具不会承接定向回调。ToolInputInjector协议与EmbeddedUserMessage/ToolResultMessage正式结构不变。
+
+run_pending_round改为`(*, reservation_id: str) -> bool`，Parent/Multi在reply_scope取得处理锁后通过reserve_round_inputs选批，动态回调单条隔离。空批False不建立activity/模型；True仅表示取得过输入，保存后因失效等跳过模型也返回True。consumer先清唤醒事件再检查记录；False后不重新clear，等待原push/mark_ready事件，关闭/交接沿原任务所有权收尾。resume期间普通WS补充可能更早进入当前工具结果，这是统一推迟预订的可观察差异，普通来源路由和保存协议保持。
+
+Multi._consume_character_inputs为async方法；_cascade轮到原队列里的角色时，先await其定向回调正式提交，再创建Worker并合并活动sequence。提交/回显await后复检中断、Runtime和目标能力；不调整级联顺序、不添加重复角色或额外步骤。未在当前队列中的目标仍等待原队列空闲机会，工具链已消费的输入不会在边界重放。三条路径均沿APPENDED→严格保存→PERSISTED确认，失败不重放APPENDED记录。
+
+can_respond_as核对实际角色，入队后目标失效时原消息保留，公共report_unavailable_dynamic_target写正式SystemStatusMessage并通知，不改投。Parent动态消息保留原visible/response，模式替换后也不把其他目标正文交给主Agent。顶层USER继续按原请求准备处理mod；工具嵌入不触发关键词。无History/Profile/easysave版本或System变化，未运行校验、导入、测试或应用；人工验收见任务2026-11-07_2。
+
 ## 正式工具结果、嵌入媒体与History v3（2026-11-07，当前约定）
 
 本节覆盖早期 `_meta`/`_queued_messages` 尾部解析、`result_text_blocks` 和媒体字典约定。ToolInputReservation无参返回ReservedToolInputs，将排队wire内容严格转为EmbeddedUserMessage；正文仍嵌入当前工具结果，不另开顶层user。PreparedToolResult持有正式消息、调用元信息、输入预订、通知及Read follow-up，after替换只更新正文/is_error，保持来源和提交绑定，禁止after新增follow-up。APPENDED之后不退回重放，必要保存先于通知，消费回执仍恰好一次。

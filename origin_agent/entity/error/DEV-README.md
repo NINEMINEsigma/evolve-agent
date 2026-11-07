@@ -1,5 +1,11 @@
 # entity/error/ — 异常定义包
 
+## 动态端点业务异常（2026-11-07）
+
+system.py新增DynamicEndpointInputError(ValueError)、DynamicEndpointConflictError(ValueError)、DynamicEndpointNotFoundError(LookupError)，入口显式导出，调用方统一从entity.error导入。分别表示身份/地址拒绝、完整归属冲突及当前归属缺失；不靠通用ValueError/LookupError猜测业务原因，不包装JSON/Pydantic格式、I/O或其他意外失败。
+
+HTTP目标不可用是现有business_http_error的结构化409，不是应用生命周期失败；入队后失效沿正式系统状态报告。异常不作为BaseModel或持久化类型，不进typeref/easysave。无新统一捕获器、System或依赖，未运行导入、校验、测试或应用。
+
 ## 会话目标基础异常（2026-11-04）
 
 新增于system.py并由入口显式导出：`SessionGoalsRequestError(ValueError)`携code/current_revision，表示明确业务拒绝；`SessionGoalsStorageError(RuntimeError)`表示读取或格式不合法；`SessionGoalsPersistenceFailure(LifecycleFailure)`表示必要状态/转移记录保存失败。它们不依赖业务实现、不进入typeref，也不改变现有异常族。服务、七个工具及HTTP已接通：明确业务拒绝由工具结果/HTTP边界转换，未知存储和必要保存失败仍传播；R5修订不新增异常或改其继承/持久化语义。未运行导入、测试、校验或应用。
