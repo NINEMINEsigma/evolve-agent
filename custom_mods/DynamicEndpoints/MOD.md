@@ -26,7 +26,9 @@ Pass a logical name to registration, not a pre-encoded name. The returned `name`
 
 ## Request content
 
-POST a JSON object to the returned callback URL. Use `message` for plain text, or `content` for a string or ordered multimodal blocks in the same format as chat input. A nonempty `content` takes priority over `message`; an empty array or blank string falls back to `message`.
+POST a JSON object to the returned callback URL. Use `message` for plain text, or `content` for a string or ordered multimodal blocks in the same format as chat input. A nonempty `content` takes priority over `message`; an empty array, blank string, or array containing only blank text blocks falls back to `message`.
+
+At least one field must supply non-blank text or valid media. Omitting both fields, leaving both empty or blank, or supplying only blank text blocks without a non-blank `message` returns HTTP 422 without queue acceptance. The service's endpoint prefix does not count as request content.
 
 Supported blocks include text, image data URLs, input audio data with its format, and video data URLs. Preserve their order. The service adds a separate `[dynamic-endpoint]` text prefix before a block array; it does not flatten media into a business JSON description.
 

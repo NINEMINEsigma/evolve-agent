@@ -24,6 +24,8 @@ StrictDiscovery的实际扫描/元信息访问已委托FileSystem，发现器保
 
 POST `/dynamic/{session_id}/{agent_name}/{endpoint_name}`使用已解码的路径参数精确查询完整归属，不手工二次解码。注册/列表返回地址已编码；缺失为结构化404，附当前请求身份与避免重复编码的提示，不暴露其他归属记录。媒体校验沿标准422。
 
+2026-11-08补充：先校验原始`content`/`message`，至少一项提供非空白文字或合法媒体；均缺省、空字符串、纯空白、空数组或仅空白文字块且无有效`message`时返回标准422（位置为body），不查询注册或入队。空`content`回退到`message`，有效`content`优先，原文字不裁剪，媒体顺序及校验保持。端点前缀不计作请求内容；未运行请求、校验或应用。
+
 入队前检查会话可写/Loop及can_respond_as，目标不可用为409 dynamic_endpoint_target_unavailable，忙碌不是拒绝条件。最后同步复检业务准入并push；成功保持202和delivered/queued兼容字段，增加agent_name及仅表示队列接收的说明，不能视为消费/回复完成。入队后失效由Loop保存原消息并显示未启动响应，不改投其他角色；不新增完成ACK、幂等键或重试机制。
 
 动态资源列表包含跨Agent同名记录，前端key按Agent+名称组合。路径/成功基础字段、其他HTTP/WS、System与History版本保持；返回地址作用域及v2存储详见component文档。用户完整部署接口调用方和前端、重启并自行构建刷新；未运行校验或应用。

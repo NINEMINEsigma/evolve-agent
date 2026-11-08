@@ -24,8 +24,9 @@ POST body 支持两种内容载体：
     ``{type:"video_url", video_url:{url:"data:video/...;base64,..."}}``。
     也可以是纯字符串（等价于 ``message``）。
 
-``content`` 优先于 ``message``；``content`` 为空数组或空白字符串时回退到 ``message``。
-block arrays are validated with standard HTTP 422 responses.
+Nonempty ``content`` takes priority over ``message``. Empty arrays, blank strings,
+and text-only blank blocks fall back to ``message``. Empty input and invalid
+blocks receive standard HTTP 422 responses without queue acceptance.
 """
 
 from __future__ import annotations
@@ -116,8 +117,9 @@ async def _handle_register_dynamic_endpoint(
       ``{type:"video_url", video_url:{url:"data:video/...;base64,..."}}``。
       也可以是纯字符串（等价于 ``message``）。
 
-    ``content`` 优先于 ``message``；为空数组或空白字符串时回退到 ``message``。
-    Invalid content blocks receive standard HTTP 422 responses.
+    Nonempty ``content`` takes priority over ``message``. Empty arrays, blank
+    strings, and text-only blank blocks fall back to ``message``. Empty input
+    and invalid content blocks receive standard HTTP 422 without queue acceptance.
     """
     try:
         session_id, agent_name = _endpoint_identity(args, context)
@@ -150,7 +152,9 @@ async def _handle_register_dynamic_endpoint(
             "input through its tools, before its next queued cascade step, or when idle. "
             "Body accepts either {\"message\": \"text\"} (plain text) or "
             "{\"content\": [{\"type\": \"text\", \"text\": \"...\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/...;base64,...\"}}, ...]} "
-            "(multimodal blocks, same format as the chat input). 'content' takes priority over 'message'."
+            "(multimodal blocks, same format as the chat input). Nonempty 'content' takes priority over 'message'. "
+            "Empty arrays, blank strings, and text-only blank blocks fall back to 'message'. "
+            "If neither field supplies non-blank text or valid media, HTTP 422 rejects the input without queue acceptance."
         ),
     )
 
@@ -246,7 +250,8 @@ class RegisterDynamicEndpointTool(TypedTool[None]):
             #     {type:"input_audio", input_audio:{data:"<base64>", format:"mp3"}}、
             #     {type:"video_url", video_url:{url:"data:video/...;base64,..."}}。
             #     也可以是纯字符串（等价于 message）。
-            # - content 优先于 message；content 为空数组或空白字符串时回退到 message。
+            # - content 优先于 message；空数组、空白字符串或仅含空白文字块时回退到 message。
+            # - 两者均无非空白文字或合法媒体时返回422，不入队。
             # - block 数组严格校验，不合法返回标准422及字段位置。
             # - 投递的消息格式为 [dynamic-endpoint] {name}\n{message}；
             #   使用 content block 数组时，前缀作为独立的首个 text block 注入。
@@ -278,7 +283,7 @@ Creates a registration identified by session, Agent, and name. Different owners 
   - `message` (str): plain text message (backward compatible, used by watching service and other existing callers).
   - `content` (str | list[dict]): multimodal ordered mixed content, same format as the chat input — each block is {"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "data:image/...;base64,..."}}, {"type": "input_audio", "input_audio": {"data": "<base64>", "format": "mp3"}}, or {"type": "video_url", "video_url": {"url": "data:video/...;base64,..."}}. Can also be a plain string (equivalent to `message`).
   In an iframe button page, use FileReader.readAsDataURL to construct data URLs from user-selected files.
-- `content` takes priority over `message`; when both are provided, `message` is ignored. An empty array or blank string falls back to `message`.
+- Nonempty `content` takes priority over `message`; an empty array, blank string, or array containing only blank text blocks falls back to `message`. If neither field supplies non-blank text or valid media, HTTP 422 rejects the input without queue acceptance.
 - Invalid requests return standard HTTP 422 with field locations. Missing registrations return structured 404; unavailable targets return structured 409.
 - The delivered message format is: [dynamic-endpoint] {name}\\n{message}; when using `content` blocks, the prefix is injected as a separate leading text block.
 - Endpoints have no authentication, consistent with existing APIs (localhost trust model).

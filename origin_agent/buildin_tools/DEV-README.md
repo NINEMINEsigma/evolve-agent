@@ -82,6 +82,8 @@ dynamic工具集继续为TypedTool[None]，仅MAIN/MULTI_AGENT开放。Register/
 
 名称支持中文，Register归一化后返回逻辑name，url/absolute_url为逐段编码结果，不应重复编码；列表同样复用URL辅助函数并附absolute_url_note。0.0.0.0监听时绝对地址为仅供同机的127.0.0.1，浏览器用相对url，远端按实际入口。202仅表示队列接受，工具链/级联交替/空闲均由目标接收，其他忙碌Agent不代收；非法内容标准422，缺失注册404，不可用目标409。
 
+2026-11-08工具说明同步空内容规则：content为空数组、空白字符串或仅含空白文字块时回退到message；两者均无非空白文字或合法媒体时，HTTP入口返回422且不入队，端点前缀不视为内容。Register返回说明、工具描述及DynamicEndpoints指导已同步；工具注册逻辑、schema及权限不变，未运行校验或应用。
+
 状态与v2 JSON所有权留在component服务；三元身份允许跨归属同名、注销只影响自身。没有新工具权限、共享调用状态或History变化；完整指导见DynamicEndpoints mod。源码/文档实施未经过导入、校验、构建或应用验收。
 
 ## 类型化工具输出（2026-11-07，当前约定）

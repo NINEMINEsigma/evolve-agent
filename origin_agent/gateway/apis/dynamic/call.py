@@ -25,17 +25,31 @@ class DynamicEndpointAPI(APIComponent):
         """Deliver a registered endpoint callback as an Agent-private system message.
 
         Content accepts text or ordered multimodal blocks, and takes precedence over
-        message; empty arrays and blank text fall back to message. Blocks retain
-        their order behind a separate endpoint-prefix text block. Invalid media
-        fields are rejected with standard 422 before queue acceptance.
+        message; empty arrays, blank text, and text-only blank blocks fall back to
+        message. Blocks retain their order behind a separate endpoint-prefix text
+        block. Empty input and invalid media fields receive standard 422 before
+        queue acceptance.
         """
         raw_content = payload.content
+        message = payload.message
         raw_blocks = None
+        has_content = False
         if isinstance(raw_content, list):
             raw_blocks = [block.model_dump(mode="json") for block in raw_content]
             error = validate_content_blocks(raw_blocks)
             if error is not None:
                 raise_request_validation(error, location=("body", "content"))
+            has_content = any(
+                block.type != "text" or bool(block.text.strip())
+                for block in raw_content
+            )
+        elif isinstance(raw_content, str):
+            has_content = bool(raw_content.strip())
+        if not has_content and not message.strip():
+            raise_request_validation(
+                "Either 'content' or 'message' must contain non-blank text or valid media",
+                location=("body",),
+            )
         identity_details = {
             "session_id": session_id, "agent_name": agent_name, "endpoint_name": endpoint_name,
         }
@@ -49,24 +63,19 @@ class DynamicEndpointAPI(APIComponent):
                     "hint": "Use the encoded URL returned by RegisterDynamicEndpoint or ListDynamicEndpoints without encoding it again.",
                 },
             )
-        message = payload.message
         content: MessageContent
         used: str
-        if isinstance(raw_content, list):
-            if not raw_content:
-                content = f"[dynamic-endpoint] {endpoint_name}\n{message}"
-                used = "message"
-            else:
-                assert raw_blocks is not None
-                content = [{"type": "text", "text": f"[dynamic-endpoint] {endpoint_name}\n"}] + raw_blocks
-                used = "content"
-                logger.info("Dynamic endpoint content blocks | endpoint=%s types=%s", endpoint_name, [block.type for block in raw_content])
-        elif isinstance(raw_content, str) and raw_content.strip():
-            content = f"[dynamic-endpoint] {endpoint_name}\n{raw_content}"
-            used = "content"
-        else:
+        if not has_content:
             content = f"[dynamic-endpoint] {endpoint_name}\n{message}"
             used = "message"
+        elif isinstance(raw_content, list):
+            assert raw_blocks is not None
+            content = [{"type": "text", "text": f"[dynamic-endpoint] {endpoint_name}\n"}] + raw_blocks
+            used = "content"
+            logger.info("Dynamic endpoint content blocks | endpoint=%s types=%s", endpoint_name, [block.type for block in raw_content])
+        else:
+            content = f"[dynamic-endpoint] {endpoint_name}\n{raw_content}"
+            used = "content"
         manager = self.get_system(ISessionManager)
         require_writable_session(manager, session_id)
         loop = require_session_loop(manager, session_id)

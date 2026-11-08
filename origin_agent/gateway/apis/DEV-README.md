@@ -20,6 +20,8 @@ files/local_font.py继续按原签名调用util.local_fonts.resolve_local_font(f
 
 DynamicEndpointAPI仍登记同一POST路径，由唯一Gateway持有，不增加组件/路由数量或请求字段。lookup按session+Agent+name，使用框架已解码路径，缺失404附调用身份和使用已编码返回URL的提示；非法内容为标准422。会话须可写、Loop存在，can_respond_as拒绝失效目标为409，合法忙碌目标仍可入队。
 
+2026-11-08空内容修订：在lookup、前缀构造及queue.push之前，要求`content`/`message`至少一项提供非空白文字或合法媒体，否则用raise_request_validation返回body位置的标准422。空数组、空白字符串及仅空白文字块数组回退到message，原内容不裁剪；非法媒体沿既有校验拒绝。无新组件、模型字段或持久化变化，未运行请求、校验或应用。
+
 最后准入复检与queue.push之间无await，202仅证明队列已接受；delivered/queued兼容字段保留，增加agent_name和接受说明。输入、目标及通知不存共享APIComponent字段；晚期目标失效由Loop保存/报告。没有新鉴权、重试、持久化或System。对应人工验收见任务2026-11-07_2，开发助手AI未代跑校验或应用。
 
 ## 会话列表关系协议（2026-11-05，当前约定）
