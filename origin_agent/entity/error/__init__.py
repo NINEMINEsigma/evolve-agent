@@ -14,6 +14,7 @@ from .entry import (
     HistoryMediaNotFoundError,
     HistoryMediaPreviewError,
     IncompatibleHistoryError,
+    MainAgentIdentityConflictError,
     ModalityForwardUnavailableError,
     ToolInterrupted,
 )
@@ -117,6 +118,7 @@ __all__ = [
     "LLMAPIStatusError",
     "LLMEmptyResponseError",
     "LocalFontAccessError",
+    "MainAgentIdentityConflictError",
     "MetaFormatError",
     "MetadataGenerationError",
     "MetadataProfileUnavailableError",

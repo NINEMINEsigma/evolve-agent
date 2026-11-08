@@ -1,5 +1,13 @@
 # frontend/ — Web 前端
 
+## 按会话同步SOUL头像（2026-11-09）
+
+ChatApp从实际ws.sessionId挂载useCharacterAvatarSync，菜单待用Profile不驱动身份。头像store只持有当前会话映射、generation、owner/revision与请求刷新版本；layout effect切换归属，selector再核对chatRuntimeStore会话。HTTP带必需session_id，取消、成功及旧错误均受归属检查，身份变更清空旧映射；同路径头像URL附刷新版本。
+
+SYSTEM.content.main_agent_identity显式校验后作为协议元数据处理，不展示为聊天正文。实际meta路径、父目录移动/删除、ws头像本体和characters变化复用原Agentspace总线与去抖，resync使在途请求失效；无新SSE/轮询。退役角色从选择中删除，显式空受众保留非空的空名称标记，避免退化为全体响应；不自动选中新角色。
+
+独立预览同步DTO与虚拟会话参数；无活跃会话时selector返回null，离线导出不接入在线同步hook。必须配套后端部署，由用户在运行时前端目录构建刷新；开发助手AI未运行类型检查、校验、测试、构建或应用，验收见任务2026-11-08_5。
+
 ## Agentspace编辑器多媒体预览（2026-11-08）
 
 文件树和标签栏继续由唯一`useAgentspace`持有。`OpenTab`现在是`TextOpenTab | MediaOpenTab`联合：文本保留正文、SHA-256版本、草稿和冲突；媒体只有类型、失效计数及共同路径/锁信息，固定`isDirty=false/conflict=null`，不伪造文本内容。媒体不进入read/write文本接口或DiffEditor，顶栏保存禁用；状态栏显示类型/只读，不显示UTF-8或旧光标。

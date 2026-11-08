@@ -1,5 +1,17 @@
 # entry/ — Agent 主循环
 
+## 主身份请求边界（2026-11-09）
+
+IMainSessionLoop共同持有主身份快照、待刷新标记和通知revision。Parent恢复Profile后初始化，Multi显式主槽位同步维护；Runtime名称接口已移除。输入启动前先选Profile并准备身份，再落新消息；已识别选择失败仍保存输入并报告，不假装存在跨文件事务。忙碌补充不应用新身份，原输入提交协议保持。
+
+Multi的process_message、run_pending_round和resume保存prepare_main_agent_request返回的MainAgentRequestSnapshot，通过_cascade和_run_single_agent的keyword-only initial_main_request局部传递。级联在首个主槽位分发前清空待用值，非主参与者不消费；主request_provider只在首次调用消费传入快照，之后重新准备最新选择。即使输入提交或非主参与者先执行期间配置改变，首次主请求仍使用入口的同一Profile与身份；快照中Profile为None不等于未提供快照，不重新捕获回退。未调度主槽位不留下跨级联状态，不修改统一Worker协议、稳定主槽位事实或轮次额度。
+
+IMainSessionLoop.identity_refresh_pending是只读属性，直接返回已有待刷新标记；登记继续使用request_identity_refresh。SessionManager.replace_loop在队列handoff及发布前按OR交接意图，模式切换本身不应用刷新，新Loop下一请求按最新已提交Profile读取；不清旧Loop标记、不覆盖新owner/revision、不携带工具旧预览。
+
+Parent与Worker每个逻辑请求固定名称/完整Profile，流式consume显式传角色。角色变化在前一请求及整批工具收尾后结束旧round，再开始新round；finally按实际owner释放。Worker统一request_provider，主槽位事实不由变化后的名称重新推断；Multi先严格写候选名单再发布，冲突拒绝。级联按实际完成角色处理，不把退役目标当作成功回调或转交新角色。
+
+不同名称沿History原有可见性隔离，同名保持原语义；无历史改写或新存储。身份沿唯一IFrontendSink的SYSTEM结构化content发布，握手/替换/旋转同步归属。旧全局名称及构造期StreamConsumer名称描述由本节覆盖。普通消息显式旧角色目标缺少不可用提示的RV3按用户要求暂缓，动态回调原有防误投递保持。未运行校验、测试、构建或应用，验收见任务2026-11-08_5，首快照与模式刷新补充场景为V35—V43。
+
 ## Loop剩余文件操作与FileSystem（2026-11-08，阶段13）
 
 69—70及细分项已完成实际I/O迁移或原调用核对。BaseAgentLoop.clear_session通过原app属性查询IFileSystem，保留无Store直接返回、存在检查和ignore_errors=True删除政策。MultiAgentLoop最终轮模板用同一架构查询打开UTF-8文本流，保留完整正文、纯render_multi_agent_prompt、原全局缓存及渲染时点；未改为会strip/缺失返回空串的共享reader。

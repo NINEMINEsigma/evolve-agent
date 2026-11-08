@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import * # type: ignore
 
 from system.prompt import build_system_prompt
-from entity.puretype import Role, ToolAvailability, LLMProfile
+from entity.puretype import Role, ToolAvailability, LLMProfile, MainAgentIdentity
 from entity.messages import History, BaseMessage, CharacterSystemMessage
 
 if TYPE_CHECKING:
@@ -153,7 +153,8 @@ def build_agent_system_prompt(
     tool_availability_scope: ToolAvailability = ToolAvailability.MAIN,
     profile: LLMProfile | None = None,
     session_id: str = "",
-    loaded_toolsets: set[str] | None = None
+    loaded_toolsets: set[str] | None = None,
+    *, main_identity: "MainAgentIdentity | None" = None,
     ) -> list[str]:
     """构建 Agent 使用的 system prompt 段落列表。"""
     return build_system_prompt(
@@ -169,6 +170,7 @@ def build_agent_system_prompt(
         profile=profile,
         session_id=session_id,
         loaded_toolsets=loaded_toolsets,
+        main_identity=main_identity,
     )
 
 

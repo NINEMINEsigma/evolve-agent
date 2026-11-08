@@ -1,5 +1,9 @@
 # subagent/ — 子代理与多代理系统
 
+## 主身份接口退役适配（2026-11-09）
+
+普通/临时子Agent的初始父消息与未显式提供发送者的注入使用构造时已记录的_parent_character_agent，缺少父角色时使用默认角色常量；不再读取Runtime的全局主名称。正式编排器继续在构造和后续父消息时显式提供真实发送者，子Agent自身角色、实例固定Profile、历史与资源归属不随其他会话SOUL改变。此为主身份接口退役的必要调用方适配，无持久化结构/key变化；未运行导入、校验、测试或应用，见任务2026-11-08_5。
+
 ## 子Agent保存与目录FileSystem接入（2026-11-08，阶段13）
 
 71及细分项已完成。SubAgentLoop.save_history通过继承的app属性查询IFileSystem，先按原位置创建父目录，再在原try范围内验证新版History并用FS.save(__History_Version__, make_config(path), self._history)直接保存模型。版本key、类型配置、校验/记录/重抛范围及普通子Agent原保存时点保持，不改成另一种外层原子提交，也不在保存前model_dump。

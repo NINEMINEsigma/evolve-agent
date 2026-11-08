@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel
 
 from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, SessionView, Loop, GoalRecoveryIndex
-from entity.error import SessionGoalsStorageError
+from entity.error import LifecycleFailure, SessionGoalsStorageError
 from gateway.session_projection import project_session_views
 from system.session_goals.validation import validate_session_id
 
@@ -403,9 +403,29 @@ class SessionManager:
         self,
         sid: str,
         loop_type: Loop,
-        agents: list[str] | None = None
+        agents: list[str] | None = None,
+        *, strict: bool = False,
         ) -> None:
         """更新 session 的 loop 类型和 agents 列表，同步写入内存和磁盘索引。"""
+        if strict:
+            if self._store_dir is None or sid not in self._sessions:
+                raise LifecycleFailure("Cannot persist participants for an unknown session")
+            try:
+                with self._index_lock:
+                    entries = self._read_primary_index_strict()
+                    entry = next((entry for entry in entries if entry["id"] == sid), None)
+                    if entry is None:
+                        raise LifecycleFailure("Session is absent from the primary index")
+                    entry["loop_type"] = loop_type
+                    entry["agents"] = list(agents) if agents is not None else None
+                    self._write_index(entries, strict=True)
+                self._sessions[sid].loop_type = loop_type
+                self._sessions[sid].agents = list(agents) if agents is not None else None
+            except LifecycleFailure:
+                raise
+            except Exception as error:
+                raise LifecycleFailure("Failed to persist the participant roster") from error
+            return
         if sid in self._sessions:
             self._sessions[sid].loop_type = loop_type
             self._sessions[sid].agents = agents

@@ -1,5 +1,13 @@
 # interface/ — System与事件、端点组件契约
 
+## 会话SOUL身份接口（2026-11-09）
+
+IRuntimeSystem的main_agent_character_name与refresh_main_agent_character_name退役，不保留兼容入口。IMainSessionLoop声明/实现会话身份初始化、请求准备、只读main_agent_identity、登记刷新和发布；owner复用现有公开Loop实例身份。IFrontendSink增加emit_main_agent_identity(session_id, identity, *, agents=None)，沿原SYSTEM消息发送，不给子Agent Sink增加身份广播能力。
+
+IMainSessionLoop增加只读identity_refresh_pending: bool，直接公开已有待刷新标记，写入仍由request_identity_refresh完成。SessionManager.replace_loop在发布与队列handoff前的同步Profile交接段读取旧值：为真则登记新Loop刷新，为假不清除新Loop自己的真值。该OR交接不消费旧标记、不读取meta、不覆盖新owner/revision；下一请求按最新已提交Profile准备。Multi入口首请求快照仅在级联/Worker构造的局部参数中一次性传递，Worker统一request_provider公共协议不变，无新共享或持久化字段。
+
+ISessionManager增加同步update_multi_agent_participants(session_id, *, expected_loop, agents)，核对注册实例后严格保存候选名单。头像响应增加session_id和身份快照，所有新模型均为消息前纯类型且不持久化；无新System或存储key。必须配套部署接口和实现并重启，未运行校验或应用，验收见任务2026-11-08_5。
+
 ## IFileSystem物理I/O契约（2026-11-08，最终实施）
 
 新增`filesystem.py::IFileSystem`，继承ILoggableSystem，仅依赖Logger，不继承IDPRuntimeSystem。公开同步路径、元信息、流/fd、普通读写、原子操作及带EasySaveConfig的contains/load/save/save_model_atomic；IFileSystemEntry封装目录项的延迟元信息，不持有业务模型。IFileSystem由包入口显式导出，调用方优先导入窄模块。

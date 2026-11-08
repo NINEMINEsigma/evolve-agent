@@ -11,7 +11,7 @@ import SessionExportDialog from "../features/sessionExport/SessionExportDialog";
 import { useSessionExport } from "../features/sessionExport/useSessionExport";
 import type { WebSocketState } from "../hooks/useWebSocket";
 import { STORAGE_KEYS } from "../constants/storage";
-import { COLLOQUY_SID } from "../constants/session";
+import { COLLOQUY_SID, NO_CHARACTER_SELECTION } from "../constants/session";
 import { DIMENSIONS } from "../constants/dimensions";
 import { usePersistentState } from "../hooks/usePersistentState";
 import { usePersistentSessionState } from "../hooks/usePersistentSessionState";
@@ -57,6 +57,23 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     STORAGE_KEYS.VISIBLE_CHARACTERS, ws.sessionId, ["all-agents"]);
   const [responseCharacters, setResponseCharacters] = usePersistentSessionState<string[]>(
     STORAGE_KEYS.RESPONSE_CHARACTERS, ws.sessionId, []);
+  const previousRosterRef = useRef<{ sessionId: string; names: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!ws.sessionId || ws.agents.length === 0) return;
+    const previous = previousRosterRef.current;
+    const names = new Set(ws.agents);
+    previousRosterRef.current = { sessionId: ws.sessionId, names };
+    if (!previous || previous.sessionId !== ws.sessionId) return;
+    const retired = new Set([...previous.names].filter((name) => !names.has(name)));
+    if (retired.size === 0) return;
+    const clean = (selection: string[]) => {
+      const filtered = selection.filter((name) => !retired.has(name));
+      if (filtered.length === selection.length) return selection;
+      return filtered.length ? filtered : [NO_CHARACTER_SELECTION];
+    };
+    setVisibleCharacters(clean);
+    setResponseCharacters(clean);
+  }, [ws.sessionId, ws.agents, setVisibleCharacters, setResponseCharacters]);
 
   const [stagePaused, setStagePaused] = usePersistentSessionState<boolean>(
     STORAGE_KEYS.STAGE_PAUSED, ws.sessionId, false);

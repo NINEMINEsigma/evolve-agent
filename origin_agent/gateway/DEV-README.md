@@ -1,5 +1,15 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 会话身份与头像归属（2026-11-09）
+
+头像GET仍为/api/characters/avatars，必需query session_id，未知会话404、未加载409，归档已加载可读；不创建Loop。主loop同步捕获已应用身份，线程组装显式接收该会话ID。响应包含session_id、identity、main和characters，保留no-store。本文旧“不依赖会话”的头像约定由本节取代。
+
+唯一WS在握手History同步前及实际身份变化后发布SYSTEM.content.main_agent_identity（owner/revision/角色及SOUL来源）；Multi可附agents。Loop替换和旋转重映射同步通知。SessionManager严格参与者更新先写候选索引再提交内存，恢复先按已选Profile确定主SOUL并确保主角色存在，独立角色冲突明确拒绝。原agents仍为名称列表，字段和存储版本保持。
+
+replace_loop核对共享History后，在交接当前Profile的同步段通过旧Loop的公开identity_refresh_pending读取刷新意图；旧值为真时调用新Loop的request_identity_refresh，旧值为假不清新Loop已有真值。交接在队列hold_for_handoff和发布前完成，统一覆盖进入/退出多Agent；不消费旧标记、不在当前工具批次应用刷新，也不携带旧预览或覆盖新owner/revision。新Loop下一请求仍捕获最新已提交Profile再读取实际meta。Multi入口已捕获的首请求快照独立用于本次首个主请求，不回写或回滚交接的Profile；后续请求重新准备。
+
+配套后端、前端、模板及mod部署，完整重启并由用户构建运行时前端；未运行请求、校验、测试、构建或应用，人工场景见任务2026-11-08_5。
+
 ## 会话存储与导出FileSystem装配（2026-11-08，最终实施）
 
 GatewaySystem与SessionManager显式声明IFileSystem依赖；SessionManager按原业务签名构造目标存储及两处SessionStore，Store在I/O时内部查询Application架构。Gateway构造SessionExportService及其内部创建SessionStore时均不传递FS参数；导出自身的有界读取、物理元信息与文件描述符身份复核已委托FS，服务在I/O时通过只读属性查询架构，原容量/真实线程池退出边界保持。本地字体helper也在内部查询FS，在线路由调用签名与错误status保持，FileResponse内部访问归框架；未给API增加服务参数。

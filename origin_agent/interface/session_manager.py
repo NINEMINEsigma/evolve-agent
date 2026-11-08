@@ -251,6 +251,13 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def update_multi_agent_participants(
+        self, session_id: str, *, expected_loop: IMainSessionLoop, agents: list[str],
+    ) -> None:
+        """Persist a candidate roster for the currently registered Loop."""
+        ...
+
+    @abstractmethod
     def terminate_session(self, session_id: str) -> None:
         """Interrupt and retire one session Loop."""
         ...

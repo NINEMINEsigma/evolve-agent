@@ -62,12 +62,6 @@ class IRuntimeSystem(ILoggableSystem, ABC):
 
     @property
     @abstractmethod
-    def main_agent_character_name(self) -> str:
-        """Return the main Agent character name currently in effect."""
-        ...
-
-    @property
-    @abstractmethod
     def loop(self) -> asyncio.AbstractEventLoop:
         """Return the captured runtime loop.
 
@@ -107,11 +101,6 @@ class IRuntimeSystem(ILoggableSystem, ABC):
     @abstractmethod
     def exit_code(self) -> int:
         """Return the process exit code derived from failures and shutdown reason."""
-        ...
-
-    @abstractmethod
-    def refresh_main_agent_character_name(self, soul_file: str = "SOUL.md") -> str:
-        """Reload the main Agent character name from the soul meta file and return it."""
         ...
 
     @abstractmethod

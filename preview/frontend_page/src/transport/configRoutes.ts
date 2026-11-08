@@ -132,7 +132,14 @@ export async function handleConfigRequest(request: Request, runtime: PreviewRunt
     return jsonResponse({ max_tool_turns: store.maxToolTurns, effective_max_tool_turns: store.maxToolTurns ?? PREVIEW.defaultMaxTurns, default_max_tool_turns: PREVIEW.defaultMaxTurns });
   }
   if (path === "/api/characters/profiles" && method === "GET") return jsonResponse(createCharacterProfiles());
-  if (path === "/api/characters/avatars" && method === "GET") return jsonResponse(createCharacterAvatars());
+  if (path === "/api/characters/avatars" && method === "GET") {
+    const sessionId = text(url.searchParams.get("session_id"), ["query", "session_id"]);
+    const session = store.session(sessionId);
+    const soulFile = store.profiles.find((profile) => profile.name === session.profileName)?.soul_file || "SOUL.md";
+    const payload = createCharacterAvatars(sessionId, soulFile, session.revision + 1);
+    runtime.events.broadcast({ type: "system", session_id: sessionId, content: JSON.stringify({ main_agent_identity: payload.identity }) });
+    return jsonResponse(payload);
+  }
   if (path === "/api/activity/overview" && method === "GET") return jsonResponse({ ...ACTIVITY_OVERVIEW,
     session_count: store.sessions.size, active_loop_count: [...store.sessions.values()].filter((session) => session.activity !== null).length });
   if (path === "/api/skills/list" && method === "GET") return jsonResponse({ skills: [{ name: "research", description: labels.script.summary }, { name: "frontend", description: labels.script.title }] });

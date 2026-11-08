@@ -605,7 +605,18 @@ export interface CharacterAvatarEntryDto {
   error: string | null;
 }
 
+export interface MainAgentIdentityDto {
+  character_name: string;
+  soul_file: string;
+  soul_meta_file: string;
+  meta_logical_path: string | null;
+  owner_id: string;
+  revision: number;
+}
+
 export interface CharacterAvatarsResponseDto {
+  session_id: string;
+  identity: MainAgentIdentityDto;
   main: CharacterAvatarEntryDto;
   characters: CharacterAvatarEntryDto[];
 }

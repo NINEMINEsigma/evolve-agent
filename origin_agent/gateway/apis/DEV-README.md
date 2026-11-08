@@ -1,5 +1,11 @@
 # gateway/apis/ — API端点组件
 
+## 头像会话参数与身份握手（2026-11-09）
+
+characters/avatars.handler增加必需session_id查询参数，复用require_session_loop，不拒绝已加载归档会话，不隐式恢复Loop。同步捕获已应用身份后通过to_thread传Sandbox、身份和keyword-only真实session_id，线程不回查Loop/Runtime；响应no-store且包含会话归属。
+
+websocket/chat在现有Loop的History同步前通过IFrontendSink发送当前身份，沿唯一聊天WS；不增加组件、路由或连接。DTO与前端须同步部署，未运行请求、校验、构建或应用，验收见任务2026-11-08_5。
+
 ## 上传与静态文件的FileSystem访问（2026-11-08，最终实施）
 
 uploads/file_picker、pages/index/spa、files/serve/download/zip及session_export/viewer通过所属Gateway的get_system(IFileSystem)执行自有物理I/O，不接收FS参数或持有实例字段。选择器保持原有子进程/超时/准入复检、硬链接→copy2、逐文件失败结果和原命名；取消选择仍返回原空结果。frontend_dist保持无参调用，内部通过Application只查询已就绪FS，文件基准与构建hash规则不变。

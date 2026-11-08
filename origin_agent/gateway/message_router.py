@@ -755,6 +755,9 @@ class MessageRouter:
         sink = Application.current().get_system(IFrontendSink)
         sink.unregister_ws(_old)
         sink.register_ws(_rotated, self.ws, self.conn_token)
+        rotated_loop = self._get_sm().get_loop(_rotated)
+        if rotated_loop is not None:
+            await rotated_loop.publish_main_agent_identity()
         self.sid = _rotated
 
         try:

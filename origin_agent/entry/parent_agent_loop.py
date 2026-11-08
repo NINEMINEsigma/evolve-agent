@@ -33,6 +33,7 @@ from entity.puretype import (
     InputDelivery,
     LLMResponse, ToolCallRequest, Role, Loop, ToolAvailability, TokenUsageRecord,
     MessageContent, LLMProfile, MessageMetrics, QueuedMessage, HistoryRowLink,
+    MainAgentIdentity, MainAgentRequestSnapshot,
     SessionHistoryRowKind, MainSessionActivitySource, MainSessionActivityPhase,
     ActivityEventKind, ActivityEventPhase, ActivityEventStatus,
 )
@@ -105,7 +106,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         app: Application,
         session_id: str,
         frontend_sink: IAgentSink,
-        history_store_dir: Path | None = None
+        history_store_dir: Path | None = None,
+        main_identity: MainAgentIdentity | None = None,
         ) -> None:
         super().__init__(app, session_id)
         self._frontend_sink: IAgentSink = frontend_sink
@@ -123,6 +125,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 if restored_name is not None:
                     self._active_llm_profile = store.resolve_profile_name(restored_name)
 
+        self._init_main_agent_identity(self.active_llm_profile, identity=main_identity)
+
         # -- 生命周期管理（委托给 LoopSessionManager） --
         self._lifecycle: LoopSessionManager = LoopSessionManager(
             loop=self, history_store_dir=history_store_dir,
@@ -138,7 +142,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         # -- LLM 流消费器 --
         self._stream_consumer: StreamConsumer = StreamConsumer(
             sink=self._frontend_sink,
-            character_name=self.current_character_agent,
             cancel_event=self._cancel_event,
         )
 
@@ -160,7 +163,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
     @property
     def current_character_agent(self) -> str:
-        return self.app.get_system(IRuntimeSystem).main_agent_character_name
+        return self.main_agent_identity.character_name
 
     @property
     def user_character_name(self) -> str:
@@ -201,6 +204,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             profile=profile,
             session_id=self.session_id,
             loaded_toolsets=self._loaded_toolsets,
+            main_identity=self.main_agent_identity,
         )
         dynamic_spaces_block = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
         if dynamic_spaces_block:
@@ -335,6 +339,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     character_name=self.current_character_agent,
                 )
                 try:
+                    initial_request = self.prepare_main_agent_request()
+                    await self.publish_main_agent_identity()
                     if not skip_append:
                         await self.append_user_message(user_message, character_name=character_name)
 
@@ -352,6 +358,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         sid, activity_id=active_id,
                         input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
+                        initial_request=initial_request,
                     )
                     logger.info("Reply sent | session=%s reply=%s", sid, summarize_message_for_log(reply))
                     return reply
@@ -397,6 +404,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     character_name=self.current_character_agent,
                 )
                 try:
+                    initial_request = self.prepare_main_agent_request()
+                    await self.publish_main_agent_identity()
                     rotated_sid = await self._check_over_limit_before_process(
                         sid,
                         move_last_user_message=False,
@@ -409,10 +418,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     reply = await self._run_tool_loop(
                         sid, activity_id=activity_id,
                         input_sequences=[],
+                        initial_request=initial_request,
                     )
                     if reply:
+                        reply_character = self.current_character_agent
                         await self._frontend_sink.emit_assistant_message(
-                            sid, reply, self.current_character_agent,
+                            sid, reply, reply_character,
                         )
                     return reply
                 finally:
@@ -428,14 +439,16 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         *,
         activity_id: str,
         input_sequences: list[int] | None = None,
-        require_tool_call: bool = False
+        require_tool_call: bool = False,
+        initial_request: MainAgentRequestSnapshot | None = None,
         ) -> str:
         """执行 LLM 工具调用循环。"""
         limit_template = read_template("messages/tool_turn_limit.txt")
         if not limit_template or limit_template.count("{{MAX_TOOL_TURNS}}") != 1:
             raise ValueError("Invalid or missing messages/tool_turn_limit.txt template")
         first_request_pending = require_tool_call
-        round_id = self.begin_agentspace_round(self.current_character_agent)
+        request_character_name = self.current_character_agent
+        round_id: str | None = None
 
         turn: RefWrapper[int] = RefWrapper(value=0)
         self._tool_executor.set_turn_counter(turn)
@@ -461,6 +474,16 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     # 取消事件检查点：只写一次系统状态并结束当前工具循环。
                     self.append_system_status("已中断", session_id=sid)
                     return ""
+                request_snapshot = initial_request or self.prepare_main_agent_request()
+                initial_request = None
+                next_character_name = request_snapshot.identity.character_name
+                if next_character_name != request_character_name and round_id is not None:
+                    self.end_agentspace_round(request_character_name, round_id)
+                    round_id = None
+                request_character_name = next_character_name
+                if round_id is None:
+                    round_id = self.begin_agentspace_round(request_character_name)
+                await self.publish_main_agent_identity()
                 await self.prepare_mod_context()
                 turn.value += 1
 
@@ -477,10 +500,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     activity_id=activity_id,
                     input_sequences=input_sequences,
                     stream_id=stream_id,
-                    character_name=self.current_character_agent,
+                    character_name=request_character_name,
                 )
                 try:
-                    request_profile = self.capture_active_llm_profile()
+                    request_profile = request_snapshot.llm_profile
                     if request_profile is None:
                         await self._emit_persisted_system_status(sid, "No LLM Profile is selected.")
                         return ""
@@ -520,7 +543,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     activity_id,
                     MainSessionActivityPhase.waiting_first_token,
                     stream_id=stream_id,
-                    character_name=self.current_character_agent,
+                    character_name=request_character_name,
                 )
 
                 async def _mark_streaming(started_stream_id: str) -> None:
@@ -528,7 +551,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         activity_id,
                         MainSessionActivityPhase.streaming,
                         stream_id=started_stream_id,
-                        character_name=self.current_character_agent,
+                        character_name=request_character_name,
                     )
 
                 try:
@@ -538,6 +561,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         sid, request.messages,
                         self._get_tool_definitions(),
                         stream_id,
+                        character_name=request_character_name,
                         llm=client,
                         last_user_message=request.last_user_message,
                         on_first_chunk=_mark_streaming,
@@ -551,6 +575,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     if partial_content:
                         msg_index = self._append(
                             sid, Role.ASSISTANT, partial_content,
+                            character_name=request_character_name,
                             reasoning_content=partial.reasoning_content if partial else None,
                         )
                         if partial_metrics:
@@ -637,6 +662,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     assistant_text = resp.content or ""
                     msg_index = self._append(
                         sid, Role.ASSISTANT, assistant_text,
+                        character_name=request_character_name,
                         reasoning_content=resp.reasoning_content,
                     )
                     if resp.metrics:
@@ -648,7 +674,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     activity_id,
                     MainSessionActivityPhase.waiting_tool,
                     stream_id=None,
-                    character_name=self.current_character_agent,
+                    character_name=request_character_name,
                 )
 
                 # 在 assistant History 提交前截断批次；丢弃项不进入审批或配对。
@@ -714,7 +740,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         prepared = await self._tool_executor.execute(
                             tc, sid,
                             round_id=round_id,
-                            character_name=self.current_character_agent,
+                            character_name=request_character_name,
                             llm_profile=request_profile,
                             activity_id=activity_id,
                             input_sequences=input_sequences,
@@ -737,10 +763,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         if effect.stop_current_round or effect.loop_replaced:
                             self.complete_unexecuted_tool_calls(
                                 resp.tool_calls, committed_tool_ids,
-                                self.current_character_agent, "postprocess",
+                                request_character_name, "postprocess",
                             )
                             if effect.completion_message:
-                                self._append(sid, Role.ASSISTANT, effect.completion_message)
+                                self._append(sid, Role.ASSISTANT, effect.completion_message, character_name=request_character_name)
                             return effect.completion_message or ""
 
 
@@ -762,7 +788,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         if tc.id in _executed_ids:
                             continue
                         tool_msg = _interrupted_result(
-                            tc, self.current_character_agent, "forced",
+                            tc, request_character_name, "forced",
                         )
                         messages.append(tool_msg)
                         tool_result_index = self._history.add_message(tool_msg)
@@ -785,7 +811,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         if tc.id in _executed_ids:
                             continue
                         tool_msg = _interrupted_result(
-                            tc, self.current_character_agent, "unexpected",
+                            tc, request_character_name, "unexpected",
                         )
                         messages.append(tool_msg)
                         tool_result_index = self._history.add_message(tool_msg)
@@ -820,7 +846,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 if all(error is not item for item in failures):
                     failures.append(error)
             try:
-                self.end_agentspace_round(self.current_character_agent, round_id)
+                if round_id is not None:
+                    self.end_agentspace_round(request_character_name, round_id)
             except BaseException as error:
                 if all(error is not item for item in failures):
                     failures.append(error)
@@ -988,34 +1015,26 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     self._cancel_event.clear()
                     self._disgust_event.clear()
                     goal_input_valid = self.prepare_goal_inputs(items)
-                    await self._commit_input_deliveries(items)
                     should_run = (
                         goal_input_valid and not rotated and not interrupted
                         and self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING
                     )
-                    if target is not None and not self.can_respond_as(target):
-                        await self.report_unavailable_dynamic_target(target)
-                        should_run = False
                     # 取最后一条非 None 的 llm_profile_name；None 表示沿用当前配置。
                     selected_name = next(
                         (m.payload.llm_profile_name for m in reversed(items)
                          if m.payload.llm_profile_name is not None),
                         None,
                     )
-                    if should_run and self.active_llm_profile is None and selected_name is None:
-                        err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
-                        self.fail_active_goal(err_text)
-                        self.append_system_status(err_text, session_id=sid)
-                        await self._frontend_sink.emit_system_message(sid, err_text)
-                        should_run = False
+                    selection_error: str | None = None
+                    initial_request: MainAgentRequestSnapshot | None = None
                     if should_run and selected_name is not None:
                         try:
                             profile = self.app.get_system(ILLMProfileStore).resolve_profile_name(
                                 selected_name,
                             )
                             self.set_profile(profile)
-                        except (LookupError, ValueError, RuntimeError) as exc:
-                            err_text = f"LLM Profile 切换失败：{exc}"
+                        except (LookupError, ValueError) as exc:
+                            selection_error = f"LLM Profile selection failed: {exc}"
                             logger.warning(
                                 "Queued message Profile selection failed | "
                                 "session=%s name=%r error=%s",
@@ -1023,20 +1042,32 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                                 selected_name,
                                 exc,
                             )
-                            self.fail_active_goal(err_text)
-                            self.append_system_status(err_text, session_id=sid)
-                            await self._frontend_sink.emit_system_message(sid, err_text)
                             should_run = False
+                    if should_run and self.active_llm_profile is None:
+                        selection_error = "No LLM Profile is selected."
+                        should_run = False
                     if should_run:
+                        initial_request = self.prepare_main_agent_request()
+                    await self._commit_input_deliveries(items)
+                    if selection_error is not None:
+                        self.fail_active_goal(selection_error)
+                        await self._emit_persisted_system_status(sid, selection_error)
+                    if target is not None and not self.can_respond_as(target):
+                        await self.report_unavailable_dynamic_target(target)
+                        should_run = False
+                    if should_run:
+                        await self.publish_main_agent_identity()
                         reply = await self._run_tool_loop(
                             sid,
                             activity_id=activity_id,
                             input_sequences=input_sequences,
                             require_tool_call=require_tool_call,
+                            initial_request=initial_request,
                         )
                     if reply:
+                        reply_character = self.current_character_agent
                         await self._frontend_sink.emit_assistant_message(
-                            sid, reply, self.current_character_agent,
+                            sid, reply, reply_character,
                         )
                     queue.last_known_sid = sid
                 finally:
@@ -1263,6 +1294,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         input_sequences: list[int] | None = None,
         started_at: float | None = None,
         ) -> None:
+        character_name = self.current_character_agent
         try:
             await self._frontend_sink.emit_stream_done(
                 session_id, stream_id, finish_reason,
@@ -1290,7 +1322,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     activity_id=activity_id,
                     input_sequences=input_sequences,
                     stream_id=stream_id,
-                    character_name=self.current_character_agent,
+                    character_name=character_name,
                     duration_ms=(
                         max(0, int((time.monotonic() - started_at) * 1000))
                         if started_at is not None else None

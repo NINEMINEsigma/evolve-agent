@@ -1,5 +1,13 @@
 # system/ — 基础设施与异步生命周期
 
+## SOUL路径与会话身份（2026-11-09）
+
+新增soul.py无缓存函数：resolve_soul_files沿原agentspace/Profile.soul_file选择正文并在完整路径后追加.meta；read_soul_metadata复用IFileSystem及parse_meta_content，仅在可选元数据边界处理缺失、OSError、解码及格式错误。缺失不读取其他SOUL的meta，错误日志保留诊断，返回条目错误不暴露新增物理路径。逻辑映射为词法归一化，不改链接/既有非默认路径语义。
+
+Runtime不再持有或初始化全局角色名，主会话身份由IMainSessionLoop持有。character_avatars接收已应用MainAgentIdentity及必需keyword-only session_id，沿Sandbox的ws根物化已固定来源；线程不回查Loop/Runtime，头像文件仍经Sandbox绑定检查及原5MiB限制。prompt与元数据共用路径选择器并核对请求来源，主system提示词展示真实正文/meta路径与名称。
+
+无新增System或持久化key；部署全部后端、前端、模板和mod并完整重启，用户自行构建运行时前端。仅源码/文档与只读审阅，未运行校验、测试、导入、构建或应用；人工验收及回滚边界见根文档与任务2026-11-08_5。
+
 ## P5失败启动与内部后缀修正（2026-11-08，已实施）
 
 Application.start捕获注册/唤醒失败时先置STOPPING；_cleanup_startup_failure调用_unregister_systems(..., startup_failure=True)。内部参数为keyword-only bool，默认False，不存字段；普通_shutdown_impl不传该参数，保留原STOPPING→CLOSED/FAILED路径。_unregister_systems只在失败awake准备、真实工具工作屏障和全部System准备正常完成后，将失败启动置FAILED，再执行一次Logger根级联及原Runtime局部引用的cleanup.drain。准备失败/取消不在finally终态化，仍沿原_hold_failed_shutdown保留依赖和硬截止；无Runtime时原异常传播，未证明完成不伪报终态。根级联/最终清理失败保留原主异常与清理异常组合，端口占用及混合错误的退出码分类保持。

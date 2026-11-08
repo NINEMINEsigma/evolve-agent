@@ -52,9 +52,13 @@ not re-exported here; import them from entity.puretype_after.
 """
 
 from .json_value import JSONObject, JSONValue
+from .soul import (
+    SoulFileSelection, MainAgentIdentity, MainAgentRequestSnapshot,
+    AgentRequestSnapshot,
+)
 from .tool_state import (
     EnterMultiAgentState, ExitMultiAgentState, GoalMutationToolState,
-    HistoryCompressionState,
+    HistoryCompressionState, RefreshIdentityState,
 )
 from .multi_agent import AgentResponse, WorkerResult
 from .mods import ModMetadata, ModCatalog, ModDocument, ModRenderContext, ModReadRequest
@@ -323,9 +327,11 @@ from .agentspace import (
 )
 
 __all__ = [
+    "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
+    "AgentRequestSnapshot",
     "JSONObject", "JSONValue",
     "EnterMultiAgentState", "ExitMultiAgentState", "GoalMutationToolState",
-    "HistoryCompressionState",
+    "HistoryCompressionState", "RefreshIdentityState",
     "AgentResponse", "WorkerResult",
     "GoalExecutionTicket", "TodoStatus", "GoalStatus", "GoalJournalKind", "GoalTransferState",
     "SessionTodoItem", "GoalTodoSnapshot", "SessionGoalRecord", "GoalJournalEntry",

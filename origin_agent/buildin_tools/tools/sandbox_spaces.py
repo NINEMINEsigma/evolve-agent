@@ -36,7 +36,9 @@ def _require_main_agent(context: ToolContext | None) -> str | None:
     if context.runtime_context.mode != "fast":
         return "Dynamic sandbox spaces can only be modified in fast mode"
     character_name = context.character_name or context.loop.current_character_agent
-    if character_name != Application.current().get_system(IRuntimeSystem).main_agent_character_name:
+    from entry.base_agent_loop import IMainSessionLoop
+
+    if not isinstance(context.loop, IMainSessionLoop) or not context.loop.is_primary_agent(character_name):
         return "Only the main Agent can modify global dynamic sandbox spaces"
     return None
 

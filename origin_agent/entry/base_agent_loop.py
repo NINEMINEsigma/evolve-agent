@@ -42,6 +42,8 @@ from entity.puretype import (
     TokenUsageRecord,
     MessageContent,
     LLMProfile,
+    MainAgentIdentity,
+    MainAgentRequestSnapshot,
     MessageMetrics,
     InputDelivery,
     ShutdownInputReport,
@@ -1927,12 +1929,76 @@ class BaseAgentLoop(ABC):
 # ---------------------------------------------------------------------------
 
 class IMainSessionLoop(ABC):
-    """主会话 loop 接口（C#-style interface）。
+    """Shared main-session capabilities without inheriting the Agent Loop."""
 
-    只声明主会话（ParentAgentLoop / MultiAgentLoop）特有的能力，
-    不继承 BaseAgentLoop，以避免与 BasePrivateChatAgentLoop 形成菱形继承。
-    子 Agent 的 loop 不应继承此类。
-    """
+    def _init_main_agent_identity(
+        self, profile: LLMProfile | None, *, identity: MainAgentIdentity | None = None,
+    ) -> None:
+        from system.soul import read_main_agent_identity
+
+        owner_id = self.loop.get_session_export_guard()[0]
+        self._main_agent_identity = (
+            identity.model_copy(update={"owner_id": owner_id, "revision": 1})
+            if identity is not None else read_main_agent_identity(
+                self.loop.app.get_system(IRuntimeSystem).context.agentspace,
+                profile, owner_id=owner_id, revision=1,
+            )
+        )
+        self._identity_reload_requested = False
+        self._identity_notified: tuple[str, int] | None = None
+
+    @property
+    def main_agent_identity(self) -> MainAgentIdentity:
+        return self._main_agent_identity
+
+    @property
+    def identity_refresh_pending(self) -> bool:
+        return self._identity_reload_requested
+
+    def prepare_main_agent_request(self) -> MainAgentRequestSnapshot:
+        from system.soul import read_main_agent_identity, resolve_soul_files
+
+        profile = self.capture_active_llm_profile()
+        agentspace = self.loop.app.get_system(IRuntimeSystem).context.agentspace
+        selection = resolve_soul_files(agentspace, profile)
+        previous = self.main_agent_identity
+        if self._identity_reload_requested or previous.soul_file != selection.soul_file:
+            candidate = read_main_agent_identity(
+                agentspace, profile, owner_id=previous.owner_id, revision=previous.revision + 1,
+            )
+            self._on_main_agent_identity_changing(previous, candidate)
+            self._main_agent_identity = candidate
+            self._identity_reload_requested = False
+        return MainAgentRequestSnapshot(llm_profile=profile, identity=self.main_agent_identity)
+
+    def request_identity_refresh(self) -> None:
+        self._identity_reload_requested = True
+
+    def _on_main_agent_identity_changing(
+        self, previous: MainAgentIdentity, candidate: MainAgentIdentity,
+    ) -> None:
+        pass
+
+    def _get_main_identity_agents(self) -> list[str] | None:
+        return None
+
+    def is_primary_agent(self, character_name: str) -> bool:
+        return character_name == self.primary_agent_name
+
+    async def publish_main_agent_identity(self) -> None:
+        from interface.frontend_sink import IFrontendSink
+
+        identity = self.main_agent_identity
+        token = (self.loop.session_id, identity.revision)
+        if token == self._identity_notified:
+            return
+        sink = self.loop.app.get_system(IFrontendSink)
+        if sink.get_ws(self.loop.session_id) is None:
+            return
+        await sink.emit_main_agent_identity(
+            self.loop.session_id, identity, agents=self._get_main_identity_agents(),
+        )
+        self._identity_notified = token
 
     @property
     @abstractmethod

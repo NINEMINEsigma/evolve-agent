@@ -41,6 +41,7 @@ from entity.puretype import (
     ToolCallDelta,
     ToolCallRequest,
     ToolchainSummaryProfileState,
+    MainAgentIdentity,
 )
 from framework import AsyncSystem
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -939,6 +940,14 @@ class FrontendSink(IFrontendSink):
             admission=self._admit_send,
             cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
         )
+
+    async def emit_main_agent_identity(
+        self, session_id: str, identity: MainAgentIdentity, *, agents: list[str] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"main_agent_identity": identity.model_dump(mode="json")}
+        if agents is not None:
+            payload["agents"] = agents
+        await self.emit_system_message(session_id, json.dumps(payload, ensure_ascii=False))
 
     async def emit_approval_mode(self, session_id: str, mode: ApprovalMode) -> None:
         await self._send_message_model(session_id, Message(

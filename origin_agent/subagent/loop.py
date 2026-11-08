@@ -40,7 +40,7 @@ from entity.puretype import (
     ShutdownInputReport,
     JSONObject,
 )
-from entity.constant import USER_CHARACTER_NAME, History_Version as __History_Version__, InputDeliveryState
+from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME, History_Version as __History_Version__, InputDeliveryState
 from entity.messages import (
     History,
     CharacterConversationMessage,
@@ -379,8 +379,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         try:
             client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也必须先登记为 Inbox 输入，避免启动 task 前丢失。
-            _main_name = Application.current().get_system(IRuntimeSystem).main_agent_character_name
-            initial_character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or _main_name)
+            initial_character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
             self._inbox.put(UserMessage(
                 content=format_user_message(user_name, message_type, initial_prompt),
                 character_name=initial_character_name,
@@ -627,8 +626,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         self._last_message_from_parent = (message_type != "user_direct")
         content = format_user_message(user_name, message_type, text, co_recipients)
         if character_name is None:
-            from system.application import Application
-            character_name = USER_CHARACTER_NAME if message_type == "user_direct" else Application.current().get_system(IRuntimeSystem).main_agent_character_name
+            character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
         return self.enqueue_inbox_message(
             UserMessage(content=content, character_name=character_name),
             from_parent=message_type != "user_direct",

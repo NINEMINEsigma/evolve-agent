@@ -16,8 +16,8 @@ import { SessionInfo } from "./types";
 
 function ChatApp() {
   useGlobalTooltip();
-  useCharacterAvatarSync();
   const ws = useWebSocket();
+  useCharacterAvatarSync(ws.sessionId);
   const [showSplash, setShowSplash] = useState(true);
   const [onboardingReady, setOnboardingReady] = useState(false);
   const handleSplashFinish = useCallback(() => setShowSplash(false), []);

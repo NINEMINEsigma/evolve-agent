@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict
 
 from .agent import AgentProfile
+from .soul import MainAgentIdentity
 from .session_goals import (
     GoalCloseRequest,
     GoalLogRequest,
@@ -10,6 +11,12 @@ from .session_goals import (
     GoalUpdateRequest,
     TodoMutationRequest,
 )
+
+
+class RefreshIdentityState(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", revalidate_instances="never")
+
+    preview_identity: MainAgentIdentity
 
 
 class HistoryCompressionState(BaseModel):

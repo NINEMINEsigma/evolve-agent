@@ -143,6 +143,7 @@ class ExitMultiAgentTool(TypedTool[ExitMultiAgentState]):
             app=context.app, session_id=context.session_id,
             frontend_sink=multi_loop.get_sink(),
             history_store_dir=multi_loop.history_store_dir,
+            main_identity=multi_loop.main_agent_identity,
         )
         parent_loop.set_session_manager(manager)
         parent_loop.load_history(multi_loop.history)

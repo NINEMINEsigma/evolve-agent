@@ -108,6 +108,7 @@ class ChatWebSocketAPI(APIComponent):
                 from entry.multi_agent_loop import MultiAgentLoop
                 if isinstance(loop, MultiAgentLoop):
                     agents_info = list(loop.get_agents().keys())
+                await sink.emit_main_agent_identity(sid, loop.main_agent_identity, agents=agents_info)
                 await ws.send_text(json.dumps(Message(
                     type=MessageType.HISTORY_SYNC, session_id=sid,
                     history_count=loop.loop.history.count, processing=loop.loop.is_active(),

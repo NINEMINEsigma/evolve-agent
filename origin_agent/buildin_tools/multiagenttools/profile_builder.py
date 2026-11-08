@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import logging
 
 from entity.puretype import AgentProfile, CharacterProfile, LLMProfile, ToolAvailability
+from entity.puretype.soul import MainAgentIdentity
 from entry.agent_support.messages import build_agent_system_prompt, collect_skill_prompts
 from interface.llm_profile_store import ILLMProfileStore
 from subagent.profile import get_character_system_prompts
@@ -19,6 +20,7 @@ def resolve_main_agent_prompts(
     parent_ctx: RuntimeContext,
     profile: LLMProfile,
     *,
+    main_identity: MainAgentIdentity,
     session_id: str,
     loaded_toolsets: set[str] | None = None,
 ) -> list[str]:
@@ -27,6 +29,7 @@ def resolve_main_agent_prompts(
         collect_skill_prompts(),
         tool_availability_scope=ToolAvailability.MULTI_AGENT,
         profile=profile,
+        main_identity=main_identity,
         session_id=session_id,
         loaded_toolsets=loaded_toolsets,
     )

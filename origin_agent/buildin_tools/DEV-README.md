@@ -1,5 +1,11 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## RefreshIdentity会话化（2026-11-09）
+
+core/safe的RefreshIdentity使用RefreshIdentityState保存本次预览，MAIN|MULTI_AGENT且main_agent_only；异步主体只读本次请求SOUL同级meta，返回applied=false/pending=true。结果提交后after_handle核对原Loop并登记重读，下一请求按最新已提交Profile应用；整批工具不改名，其他会话不受影响。同源改名需刷新，切换来源自动应用，头像编辑无须刷新。
+
+sandbox_spaces通过所属Loop的公开is_primary_agent授权，不比较Runtime全局名称；进入/退出多Agent交接已应用身份，主提示词传入同次快照。名称不同沿History隔离，不改写旧消息或资源。无新工具集、审批或存储key，配套部署并完整重启；未运行工具、测试、校验、构建或应用，验收见任务2026-11-08_5。
+
 ## FileSystem拆分最终交付（2026-11-08）
 
 filesystem工具集只通过Sandbox文件接口处理逻辑路径，包入口为空，独立模块各声明一个TOOLSET并沿既有发现器merge；共享_access/_metadata/_lsp不声明工具。工具名称、schema、原安全级别/可用范围、同步或异步/no_timeout及后续调用边界保持。ReadForward既有内置化、完整Profile图、媒体预算/顺序和单次材料归属保留；工具共享实例不存当前会话或文件状态。

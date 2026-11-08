@@ -1,5 +1,11 @@
 # Evolve Agent 独立前端预览
 
+## 头像会话归属适配（2026-11-09）
+
+虚拟/api/characters/avatars要求session_id，通过唯一PreviewStore查现有虚拟会话，并按其已提交Profile提供身份、SOUL同级meta来源及头像条目。模拟SYSTEM身份通知与正式DTO一致，供当前会话generation/owner/revision守卫消费；不访问真实SOUL、运行文件、后端或模型。默认演示角色仍为main-agent，不模拟读取用户人格文件。
+
+正式前端及预览源码须配套构建；开发助手AI未运行安装、校验、测试、构建或应用，用户自行验收，见任务2026-11-08_5。
+
 ## Agentspace图片预览适配（2026-11-08）
 
 文件编辑器直接复用正式多媒体组件。第6个明确替换点`services/agentspaceMediaApi.ts`由`src/adapters/agentspaceMediaApi.ts`提供：只从现有模拟agentspaceApi读取当前虚拟SVG正文，创建本次组件独立持有的Blob URL，并在取消、切换、刷新或关闭时释放。重命名、修改、删除和恢复继续沿唯一虚拟Store，不请求真实`/files/ws/`，不读取宿主文件。

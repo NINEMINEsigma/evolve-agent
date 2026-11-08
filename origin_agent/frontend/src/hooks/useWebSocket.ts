@@ -46,6 +46,8 @@ import { useMainSessionActivityPolling } from "../features/chat/useMainSessionAc
 import { useSubagentManager } from "./useSubagentManager";
 import { useUploadManager, type UploadManager } from "./useUploadManager";
 import { useWebSocketConnection } from "./useWebSocketConnection";
+import { useCharacterAvatarStore } from "../features/characterAvatars/characterAvatarStore";
+import { isMainAgentIdentity } from "../features/characterAvatars/mainAgentIdentity";
 
 export type { PendingImage, PendingAudio, PendingVideo } from "./useUploadManager";
 export type WebSocketState = ReturnType<typeof useWebSocket>;
@@ -501,9 +503,15 @@ export function useWebSocket() {
       let parsed: Record<string, any> | null = null;
       let isProtocolMeta = false;
       try {
-        parsed = JSON.parse(message.content);
+        parsed = objectValue(JSON.parse(message.content));
       } catch {
         // 普通文本 system 消息继续进入聊天区；协议处理错误不在解析边界吞掉。
+      }
+      if (parsed && "main_agent_identity" in parsed) {
+        const sid = message.session_id;
+        if (!sid || sessionRef.current?.sessionId !== sid || !isMainAgentIdentity(parsed.main_agent_identity)) return;
+        useCharacterAvatarStore.getState().setIdentity(sid, parsed.main_agent_identity);
+        isProtocolMeta = true;
       }
       if (parsed?.regenerate_trim === true) {
         const sid = message.session_id;

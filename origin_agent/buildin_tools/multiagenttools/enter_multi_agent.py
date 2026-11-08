@@ -256,6 +256,7 @@ class EnterMultiAgentTool(TypedTool[EnterMultiAgentState]):
             app=app, session_id=context.session_id, history=parent_loop.history,
             agents=state.agent_profiles, sink=parent_loop.get_sink(),
             main_agent_name=state.main_agent_name, main_profile=parent_loop.active_llm_profile,
+            main_identity=parent_loop.main_agent_identity,
             history_store_dir=parent_loop.history_store_dir,
         )
         multi_loop.load_toolsets(list(parent_loop.get_loaded_toolsets()))

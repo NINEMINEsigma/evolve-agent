@@ -1,5 +1,9 @@
 # entity/error/ — 异常定义包
 
+## 主Agent身份冲突（2026-11-09）
+
+entry.py新增MainAgentIdentityConflictError(ValueError)，包入口显式导出。多Agent候选主名称与独立参与者冲突时使用，调用方明确拒绝且保留原角色表；必要名单保存失败仍沿LifecycleFailure，不伪装成名称冲突。异常不进入typeref/easysave，未运行导入、测试或校验，见任务2026-11-08_5。
+
 ## 动态端点业务异常（2026-11-07）
 
 system.py新增DynamicEndpointInputError(ValueError)、DynamicEndpointConflictError(ValueError)、DynamicEndpointNotFoundError(LookupError)，入口显式导出，调用方统一从entity.error导入。分别表示身份/地址拒绝、完整归属冲突及当前归属缺失；不靠通用ValueError/LookupError猜测业务原因，不包装JSON/Pydantic格式、I/O或其他意外失败。

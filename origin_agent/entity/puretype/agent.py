@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from .llm import LLMProfile
+from .soul import MainAgentIdentity
 
 # ---------------------------------------------------------------------------
 # Runtime Agent Types
@@ -82,6 +83,9 @@ class CharacterAvatarEntry(BaseModel):
 
 class CharacterAvatarsResponse(BaseModel):
     """GET /api/characters/avatars 的响应体。"""
+
+    session_id: str
+    identity: MainAgentIdentity
 
     main: CharacterAvatarEntry
     """主Agent头像条目。"""

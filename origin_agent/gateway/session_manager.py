@@ -532,7 +532,6 @@ class SessionManager(ISessionManager):
         info = self._chat_sm.get(session_id)
         agents_names: list[str] = (info.agents or []) if info else []
 
-        main_agent_name = self._app.get_system(IRuntimeSystem).main_agent_character_name
         from interface.sandbox import ISandbox
         from interface.llm_profile_store import ILLMProfileStore
         sandbox = self._app.get_system(ISandbox)
@@ -557,6 +556,18 @@ class SessionManager(ISessionManager):
                 profile_name = ss.read_active_profile_name(session_id)
                 if profile_name is not None:
                     main_profile = profile_store.resolve_profile_name(profile_name)
+
+        from system.soul import read_main_agent_identity
+        from entity.error import MainAgentIdentityConflictError
+
+        source_identity = read_main_agent_identity(
+            self.runtime.context.agentspace, main_profile, owner_id=session_id, revision=0,
+        )
+        main_agent_name = source_identity.character_name
+        if main_agent_name in agents_names and main_agent_name in profiles:
+            raise MainAgentIdentityConflictError("The restored main participant also has an independent role profile")
+        if main_agent_name not in agents_names:
+            agents_names = [main_agent_name, *agents_names]
 
         # 加载多 Agent 系统提示词模板
         template_path = get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt"
@@ -610,8 +621,10 @@ class SessionManager(ISessionManager):
             main_agent_name=main_agent_name,
             main_profile=main_profile,
             history_store_dir=history_store_dir,
+            main_identity=source_identity,
         )
         multi_loop.set_session_manager(self)
+        self._chat_sm.update_loop_type(session_id, Loop.multi, list(agent_profiles), strict=True)
         self._loops[session_id] = multi_loop
         self._app.get_system(ICronRouter).register(session_id, multi_loop)
         self.goals.bind_loop(session_id, multi_loop)
@@ -643,6 +656,13 @@ class SessionManager(ISessionManager):
     def get_loop(self, session_id: str) -> IMainSessionLoop | None:
         """返回指定 session 的 IMainSessionLoop。"""
         return self._loops.get(session_id)
+
+    def update_multi_agent_participants(
+        self, session_id: str, *, expected_loop: IMainSessionLoop, agents: list[str],
+    ) -> None:
+        if self.get_loop(session_id) is not expected_loop:
+            raise LifecycleFailure("Session Loop changed before participant commit")
+        self._chat_sm.update_loop_type(session_id, Loop.multi, agents, strict=True)
 
     def terminate_session(self, session_id: str) -> None:
         """终止 session：中断 loop 并清理。"""
@@ -719,6 +739,8 @@ class SessionManager(ISessionManager):
             from interface.llm_profile_store import ILLMProfileStore
             with self._app.get_system(ILLMProfileStore).locked():
                 new_loop.set_profile(old_loop.loop.active_llm_profile)
+                if old_loop.identity_refresh_pending:
+                    new_loop.request_identity_refresh()
             new_queue.hold_for_handoff()
             self.track_retiring_loop(old_loop)
             async def complete_handoff() -> None:
@@ -752,6 +774,8 @@ class SessionManager(ISessionManager):
 
         self._app.get_system(ICronRouter).register(session_id, new_loop.loop)
         self.goals.bind_loop(session_id, new_loop)
+
+        await new_loop.publish_main_agent_identity()
 
         # 更新索引中的 LoopMeta
         from entry.multi_agent_loop import MultiAgentLoop

@@ -18,7 +18,7 @@ import logging
 from typing import * # type: ignore
 
 from entity.puretype import LLMResponse, ToolAvailability, ToolDangerLevel
-from entity.constant import USER_CHARACTER_NAME
+from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME
 from entity.messages import (
     CharacterConversationMessage,
     FunctionCall,
@@ -97,10 +97,9 @@ class TaskAgentLoop(SubAgentLoop):
         try:
             client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也先进入可追踪 Inbox；临时Agent关闭时只做内存交接。
-            _main_name = Application.current().get_system(IRuntimeSystem).main_agent_character_name
             initial_character_name = (
                 USER_CHARACTER_NAME if message_type == "user_direct"
-                else (self._parent_character_agent or _main_name)
+                else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
             )
             self._inbox.put(UserMessage(
                 content=format_user_message(user_name, message_type, initial_prompt),
