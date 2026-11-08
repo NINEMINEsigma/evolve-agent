@@ -15,10 +15,12 @@ import type {
   DangerousDecision,
   DirtyCloseDecision,
   FileEntry,
+  TextOpenTab,
   TrashDirtyDecision,
 } from "../types";
 import { isPathWithin } from "../utils/agentspacePath";
 import "../styles/agentspace.css";
+import mediaLabels from "../components/agentspace/mediaLabels.json";
 
 export default function Agentspace() {
   const agentspace = useAgentspace();
@@ -42,7 +44,8 @@ export default function Agentspace() {
   });
 
   const activeTab = agentspace.openTabs.find((tab) => tab.id === agentspace.activeTabId) || null;
-  const conflictTab = agentspace.openTabs.find((tab) => tab.id === conflictTabId && tab.conflict) || null;
+  const conflictTab = agentspace.openTabs.find((tab): tab is TextOpenTab =>
+    tab.kind === "text" && tab.id === conflictTabId && tab.conflict !== null) || null;
   const rootEntries = agentspace.directories[""]?.entries || [];
 
   useEffect(() => {
@@ -147,12 +150,12 @@ export default function Agentspace() {
         </div>
         <div className="agentspace-topbar-actions">
           <span className={`agentspace-sync-badge agentspace-sync-${agentspace.syncState}`}>{syncLabel}</span>
-          <button className="agentspace-topbar-btn" onClick={() => void agentspace.refreshExpandedDirectories()} title="刷新已展开目录">
+          <button className="agentspace-topbar-btn" onClick={() => void agentspace.refreshWorkspace()} title={mediaLabels.refreshWorkspace}>
             刷新
           </button>
           <button
             className="agentspace-topbar-btn"
-            disabled={!activeTab?.isDirty || activeTab.isLocked || !!activeTab.conflict}
+            disabled={activeTab?.kind !== "text" || !activeTab.isDirty || activeTab.isLocked || !!activeTab.conflict}
             onClick={() => activeTab && void agentspace.saveFile(activeTab.id)}
             title="保存当前文件"
           >
@@ -218,6 +221,7 @@ export default function Agentspace() {
             onSave={async (id) => { await agentspace.saveFile(id); }}
             onOpenConflict={setConflictTabId}
             onCursorChange={setCursor}
+            onRefreshMedia={agentspace.refreshMediaPreview}
           />
           <StatusBar activeTab={activeTab} cursor={cursor} syncState={agentspace.syncState} />
         </main>

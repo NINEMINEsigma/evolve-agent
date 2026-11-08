@@ -98,19 +98,42 @@ export interface ExternalConflict {
   detectedSequence: number;
 }
 
-export interface OpenTab {
+export type AgentspaceMediaType = "image" | "audio" | "video";
+
+export interface OpenTabBase {
   id: string;
   path: string;
   name: string;
+  isLocked: boolean;
+  lockOwners: FileLockOwner[];
+}
+
+export interface TextOpenTab extends OpenTabBase {
+  kind: "text";
   content: string;
   originalContent: string;
   isDirty: boolean;
   language: string;
   version: string;
   modifiedNs: number;
-  isLocked: boolean;
-  lockOwners: FileLockOwner[];
   conflict: ExternalConflict | null;
+}
+
+export interface MediaOpenTab extends OpenTabBase {
+  kind: "media";
+  mediaType: AgentspaceMediaType;
+  previewRevision: number;
+  isDirty: false;
+  conflict: null;
+}
+
+export type OpenTab = TextOpenTab | MediaOpenTab;
+
+export interface AgentspaceMediaSourceLease {
+  url: string;
+  mimeType: string;
+  size: number | null;
+  release(): void;
 }
 
 export type EntrySelection = { path: string; kind: AgentspaceEntryKind } | null;

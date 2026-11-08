@@ -74,9 +74,10 @@ export async function listDirectory(path: string): Promise<FileEntry[]> {
   return result.entries;
 }
 
-export async function readFile(path: string): Promise<FileSnapshot> {
+export async function readFile(path: string, signal?: AbortSignal): Promise<FileSnapshot> {
   const snapshot = await requestJson<FileSnapshot>(
     `/api/agentspace/read?path=${encodeURIComponent(path)}`,
+    { signal },
   );
   return normalizeSnapshot(snapshot);
 }

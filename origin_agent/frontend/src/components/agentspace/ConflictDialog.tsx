@@ -1,9 +1,9 @@
 import { DiffEditor } from "@monaco-editor/react";
-import type { OpenTab } from "../../types";
+import type { TextOpenTab } from "../../types";
 import ModalWindow from "../primitives/ModalWindow";
 
 export interface ConflictDialogProps {
-  tab: OpenTab;
+  tab: TextOpenTab;
   onUseDisk(tabId: string): void;
   onUseLocal(tabId: string): Promise<boolean>;
   onRecreate(tabId: string): Promise<boolean>;

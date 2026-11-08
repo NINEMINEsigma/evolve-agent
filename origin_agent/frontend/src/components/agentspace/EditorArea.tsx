@@ -4,6 +4,8 @@ import * as monaco from "monaco-editor";
 import type { CursorPosition, OpenTab } from "../../types";
 import { parentPath } from "../../utils/agentspacePath";
 import { ConflictIcon, LockIcon } from "./TreeIcons";
+import MediaFilePreview from "./MediaFilePreview";
+import mediaLabels from "./mediaLabels.json";
 
 export interface EditorAreaProps {
   tabs: OpenTab[];
@@ -14,6 +16,7 @@ export interface EditorAreaProps {
   onSave(id: string): Promise<void>;
   onOpenConflict(id: string): void;
   onCursorChange(position: CursorPosition): void;
+  onRefreshMedia(id: string): void;
 }
 
 function shortestLabels(tabs: OpenTab[]): Map<string, string> {
@@ -51,6 +54,7 @@ export default function EditorArea({
   onSave,
   onOpenConflict,
   onCursorChange,
+  onRefreshMedia,
 }: EditorAreaProps) {
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const labels = useMemo(() => shortestLabels(tabs), [tabs]);
@@ -121,25 +125,39 @@ export default function EditorArea({
           ))}
         </div>
         <div className="agentspace-editor-actions">
+          {activeTab?.kind === "media" && (
+            <>
+              <span>{mediaLabels.mediaTypes[activeTab.mediaType]}</span>
+              <button className="agentspace-editor-action" aria-label={mediaLabels.refresh}
+                onClick={() => onRefreshMedia(activeTab.id)}>{mediaLabels.refresh}</button>
+            </>
+          )}
           {activeTab?.conflict && (
             <button className="agentspace-editor-action conflict" onClick={() => onOpenConflict(activeTab.id)}>
               比较冲突
             </button>
           )}
-          <button
+          {activeTab?.kind === "text" && <button
             className="agentspace-editor-action"
             disabled={!activeTab?.isDirty || activeTab.isLocked || !!activeTab.conflict}
             title={activeTab?.isLocked ? "Agent 使用期间不可保存" : activeTab?.conflict ? "请先处理冲突" : "保存 (Ctrl+S)"}
             onClick={() => activeTab && void onSave(activeTab.id)}
           >
             保存
-          </button>
+          </button>}
         </div>
       </div>
 
       {activeTab && (
         <div className="agentspace-editor-body">
-          <Editor
+          {activeTab.kind === "media" ? (
+            <MediaFilePreview
+              key={`${activeTab.id}:${activeTab.path}:${activeTab.previewRevision}`}
+              path={activeTab.path} name={activeTab.name} mediaType={activeTab.mediaType}
+              cacheKey={`${activeTab.id}:${activeTab.previewRevision}`}
+              onRefresh={() => onRefreshMedia(activeTab.id)}
+            />
+          ) : <Editor
             path={activeTab.path}
             height="100%"
             language={activeTab.language}
@@ -161,7 +179,7 @@ export default function EditorArea({
               if (value !== undefined) onContentChange(activeTab.id, value);
             }}
             onMount={handleEditorDidMount}
-          />
+          />}
         </div>
       )}
     </div>

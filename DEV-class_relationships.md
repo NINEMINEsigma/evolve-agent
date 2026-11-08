@@ -1,5 +1,21 @@
 # Agent Loop 类关系图
 
+## Agentspace前端媒体资源归属（2026-11-08）
+
+本次只调整前端数据与资源归属，不新增Application/System/后端接口、跨类protected访问、History字段、持久化模型或easysave key。
+
+| 所有者 | 状态/资源 | 边界 |
+| --- | --- | --- |
+| useAgentspace唯一reducer | TextOpenTab/MediaOpenTab联合、活动标签、previewRevision | 媒体固定干净且无冲突，不携带文本正文/版本；文本专属操作须kind和expectedPath守卫 |
+| useAgentspace原请求登记 | epoch/generation及operationVersionsRef.appliedPathMove | 本地rename与SSE共用applyPathMove，失效旧/新路径与后代；按operation_id防重，元信息更新保留已应用事实，不另设操作表 |
+| MediaFilePreview单次effect | AbortController、来源lease、该effect捕获的player和active标记 | HEAD/事件迟到不提交，取消/停播/清除src后释放租约；不把lease或player放入OpenTab或全局Store |
+| MediaFilePreview组件 | 当前展示元信息、加载/失败状态及灯箱选择 | 只挂载活跃文件，路径/id/revision重建；Lightbox沿原Portal显示，离开卸载 |
+| 独立预览来源适配 | 当前虚拟SVG生成的独立Blob URL | 逐次读取唯一模拟Store，租约唯一释放；不回源真实工作空间或新增全局媒体缓存 |
+
+活动标签因跨类别改名关闭时先选右侧幸存者、再选左侧；纯reducer按实际关闭集合生成提示。锁从当前权威locks投影新路径，不改写锁记录。媒体只读操作仍使用现有public文件服务和Sandbox授权，SSE只发布失效，不增加轮询/连接。无身份watcher移动不承诺完整文件对象身份。
+
+仅源码/文档实施与只读审阅，未运行类型检查、测试、构建或应用；用户部署、回滚和V01—V34人工验收边界见[前端开发文档](origin_agent/frontend/DEV-README.md)。
+
 ## 失败启动查询与内部文件标记（2026-11-08，P5实施）
 
 Application.start的注册/唤醒错误分支先进入STOPPING；_cleanup_startup_failure向内部_unregister_systems显式传startup_failure=True，后者默认False供普通关闭使用。失败awake准备、真实工具工作屏障和全部System准备正常完成后，失败启动才进入FAILED，再沿原Logger根级联和已持有Runtime清理资源。准备期间current允许架构查询，Runtime仍拒绝新业务；准备失败或取消保留原hold、绑定依赖和硬截止，不提前终态。current对FAILED/CLOSED的拒绝规则保持，终态之后的清理只用原已持有对象，不新增FS字段、任务或资源所有者。

@@ -1,4 +1,5 @@
 import type { CursorPosition, OpenTab, SyncState } from "../../types";
+import mediaLabels from "./mediaLabels.json";
 
 export interface StatusBarProps {
   activeTab: OpenTab | null;
@@ -18,9 +19,14 @@ export default function StatusBar({ activeTab, cursor, syncState }: StatusBarPro
         {activeTab ? (
           <>
             <span className="agentspace-status-item" title={activeTab.path}>{activeTab.path}</span>
-            <span className="agentspace-status-item">{activeTab.language}</span>
-            <span className="agentspace-status-item">UTF-8</span>
-            {cursor && <span className="agentspace-status-item">行 {cursor.line}，列 {cursor.column}</span>}
+            {activeTab.kind === "text" ? <>
+              <span className="agentspace-status-item">{activeTab.language}</span>
+              <span className="agentspace-status-item">UTF-8</span>
+              {cursor && <span className="agentspace-status-item">行 {cursor.line}，列 {cursor.column}</span>}
+            </> : <>
+              <span className="agentspace-status-item">{mediaLabels.mediaTypes[activeTab.mediaType]}</span>
+              <span className="agentspace-status-item">{mediaLabels.readOnly}</span>
+            </>}
           </>
         ) : (
           <span className="agentspace-status-item">未打开文件</span>

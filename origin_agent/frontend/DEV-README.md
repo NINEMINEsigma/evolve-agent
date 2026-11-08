@@ -1,5 +1,21 @@
 # frontend/ — Web 前端
 
+## Agentspace编辑器多媒体预览（2026-11-08）
+
+文件树和标签栏继续由唯一`useAgentspace`持有。`OpenTab`现在是`TextOpenTab | MediaOpenTab`联合：文本保留正文、SHA-256版本、草稿和冲突；媒体只有类型、失效计数及共同路径/锁信息，固定`isDirty=false/conflict=null`，不伪造文本内容。媒体不进入read/write文本接口或DiffEditor，顶栏保存禁用；状态栏显示类型/只读，不显示UTF-8或旧光标。
+
+扩展名登记在`constants/agentspaceMedia.ts`，纯识别/逐段编码位于`utils/agentspaceMedia.ts`。支持图片png/jpg/jpeg/gif/webp/avif/bmp/ico/svg，音频mp3/wav/ogg/oga/flac/aac/m4a/opus/weba，视频mp4/m4v/webm/ogv/mov；ogg按音频、webm按视频，浏览器决定实际编码是否能解码。其他类型继续原文本读取及415错误，不嗅探、转码或预览Office/PDF/HTML网页。
+
+`services/agentspaceMediaApi.ts`对当前活跃媒体使用可取消、15000毫秒截止的HEAD，再将同源`/files/ws/`原始文件URL交给浏览器；逐段编码路径，附`visual_raw=1`和标签id/失效计数，跳过会话视觉重定向。HEAD不读取正文，不是媒体下载/解码总预算或文件快照；缺失大小为null，非法大小明确失败，403/404/超时保留原HTTP错误。后续GET/解码失败明确显示，用户手动重试，无自动重试、媒体缓存或模型调用。
+
+`components/agentspace/MediaFilePreview.tsx`只挂载活跃文件，图片以img展示，透明底棋盘、适应容器并通过现有Lightbox Portal放大；SVG不作为HTML/iframe执行。audio/video使用原生controls、metadata预加载、禁止自动播放，video保留playsInline。切换、改名、刷新、关闭或离开页面均取消旧HEAD、暂停并清除该effect自身捕获的player，再释放来源租约；迟到租约直接释放，StrictMode重放重新获取来源。未承诺修复原Lightbox既有读屏标签/焦点圈定问题；新增控件中文文案和无障碍标签集中在mediaLabels.json。
+
+SSE继续唯一原连接。媒体变化只增加previewRevision，不读取文本，非活跃标签不预取正文；resync使所有媒体失效，漏删后的HEAD明确失败。顶栏刷新独立刷新目录与媒体，无新轮询。文本异步快照/冲突新增expectedPath守卫，结果和错误提交前核对当前标签kind/id/path及请求epoch/generation，不能让旧路径回执覆盖新路径。
+
+本地rename回执与SSE moved共用applyPathMove，先使旧/新路径及已登记后代请求失效。同类别改名保留标签并重载，跨类别干净标签关闭并提示重开；脏文本保留草稿及文本模式，关闭重开才按新后缀判型。活动标签关闭时先选右侧幸存标签、再选左侧，锁仅按现有权威快照重新投影。现有operationVersionsRef的appliedPathMove按operation_id防重，SSE元信息合并保留该事实；已应用的操作在请求失效前早退，避免误处理旧路径后来新建的文件。无身份watcher事件仍沿原sequence/路径边界，不宣称具备文件对象事务身份。
+
+本次无后端端点、持久化、History、依赖或Application拓扑变化。独立预览通过第6个明确适配点提供当前虚拟SVG的Blob租约，不请求真实文件服务；音视频须在正式应用验收。仅完成源码/文档与只读审阅，未运行类型检查、测试、构建或应用。用户须保护进化修改、配套部署正式前端并在既有运行时前端目录自行构建刷新；普通重启不自动同步origin，force_init不是无损部署。回滚成组恢复前端和预览适配并重新构建，无数据迁移。人工验收见任务2026-11-08_4的V01—V34（V02a/V28a替代旧条目）。
+
 ## 同名动态端点资源行（2026-11-07）
 
 ResourcesTab的动态端点key改为当前会话内agent_name与name的JSON数组编码组合，允许不同Agent的同名端点同时稳定展示。显示仍使用服务端已编码的相对url，不增加调用按钮、地址配置或诊断页面；新absolute_url_note字段不要求前端消费，原DynamicEndpoint类型保持。
