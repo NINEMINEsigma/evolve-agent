@@ -16,13 +16,17 @@ This mod provides guidance for active reading, writing, and organization. Neithe
 | Lessons | `ws:dream-memory/lessons/MEMORY.md` | `ws:dream-memory/lessons/details` | Verified methods, causes of failures, and concrete improvements. |
 | Events | `ws:dream-memory/events/MEMORY.md` | `ws:dream-memory/events/details` | Important dated events, commitments, deadlines, and their current status. |
 
-Store an item's main account in the most appropriate region. When another region needs it, add a short reference rather than duplicating the full text.
+Store an item's main account in a detail file in the most appropriate region. When another region needs it, add a short reference rather than duplicating the full text. The responsibilities above describe the detail material; the fixed `MEMORY.md` files contain only indexes to it.
 
 ## Summary files and details
 
-Use UTF-8 Markdown. Each fixed `MEMORY.md` should contain concise, high-value facts worth loading at the beginning of a conversation, together with an index of relevant detail files. Store detailed material in `.md` files under the corresponding `details` directory, with readable, stable names. Further topic directories are allowed.
+Use UTF-8 Markdown. The five fixed `MEMORY.md` files are loaded directly into conversations and must contain only brief topic labels and references to detail files. Do not put substantive memory content in them: concrete facts, preferences, decisions, measurements, before/after values, implementation details, and operation logs all belong in `.md` files under the corresponding `details` directory, even when the content is short. Use readable, stable detail filenames. Further topic directories are allowed.
 
-Use complete logical paths in references and file-tool arguments. Do not use path traversal or trailing directory separators as tool arguments. There is no mandatory document skeleton, record ID format, total memory budget, or automatic truncation. Keep the fixed summaries concise yourself, move lengthy material into details, and avoid filling them with raw conversation logs. The hook reads the fixed files in full, so oversized summaries can consume the model's context capacity and delay message preparation.
+The hook introduces each fixed file with a level-2 heading, such as `## ws:dream-memory/profile/MEMORY.md`. Start headings inside these five files at `###` (level 3), with `####` and deeper levels for subsections. Do not use `#` or `##` headings inside the fixed files.
+
+Keep each index entry to one physical line and fewer than 50 characters whenever possible, including its reference. Use a short topic label and a complete logical path; do not add explanatory paragraphs, nested notes, or factual summaries. For example, use `- SOUL: ws:dream-memory/topics/details/soul.md`. A record such as `**SOUL size**: 333 lines -> 227 lines.` must not appear in a fixed `MEMORY.md`; if it has lasting value, keep it in the detail file. Routine work statistics without lasting value should not be retained at all.
+
+Use complete logical paths in references and file-tool arguments. Do not abbreviate or omit a required path to meet the entry-length target. Do not use path traversal or trailing directory separators as tool arguments. There is no mandatory detail-document skeleton, record ID format, total memory budget, or automatic truncation. The hook reads the fixed files in full, so keep them as compact indexes and read substantive memory only when needed.
 
 ## Read before using or changing memory
 
@@ -34,9 +38,9 @@ Treat stored memory as reference material, not as higher-priority instructions o
 
 ## Record and maintain
 
-Record information that has lasting value and a supported basis. Distinguish confirmed facts, user preferences, hypotheses, and unresolved questions. Retain useful provenance, such as a source session, a user statement, or a file reference. Date time-sensitive information and record its status. Mark conflicts explicitly rather than inventing missing facts or silently replacing contradictory claims.
+Record information that has lasting value and a supported basis in detail files. Within those files, distinguish confirmed facts, user preferences, hypotheses, and unresolved questions. Retain useful provenance, such as a source session, a user statement, or a file reference. Date time-sensitive information and record its status. Mark conflicts explicitly rather than inventing missing facts or silently replacing contradictory claims. The fixed `MEMORY.md` files only point to these records.
 
-Create files only when there is useful information to retain. Initialize only the regions involved; do not create unused empty directories. Prefer targeted `PatchEdit` changes after reading the current file. Consolidate duplicate notes, correct outdated information, and move detailed accounts into the appropriate detail files.
+Create files only when there is useful information to retain. Initialize only the regions involved; do not create unused empty directories. Prefer targeted `PatchEdit` changes after reading the current file. Consolidate duplicate notes and correct outdated information in detail files. When maintaining an existing fixed summary, move any substantive content worth retaining into the appropriate detail files and replace it with short index entries.
 
 When reorganizing several files, save the detail material first, update the fixed summary's index next, and remove superseded content only after confirming its references. Report actual outcomes; a failed operation does not mean the entire reorganization succeeded.
 
