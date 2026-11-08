@@ -3,7 +3,7 @@
 Provides high-level operations for managing skills on disk, including
 skill directory creation, frontmatter scaffolding, and safe deletion.
 
-Zero external dependencies — pure Python stdlib + ``hermes_skills`` internals.
+Runtime file I/O uses the registered filesystem; parsing uses local helpers.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Tuple
 
 from entity.constant import DEFAULT_SKILLS_DIR
 from entity.puretype import SkillPayload
+from interface.filesystem import IFileSystem
 from .frontmatter import parse_frontmatter
 from .loader import (
     _iter_skill_index_files,
@@ -48,6 +49,8 @@ def create_skill(
     Returns:
         The loaded skill payload for the newly created skill.
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     skills_dir = skills_dir or Path.cwd() / DEFAULT_SKILLS_DIR
     tags = tags or []
 
@@ -59,7 +62,7 @@ def create_skill(
 
     skill_md = skill_dir / "SKILL.md"
 
-    if skill_md.exists():
+    if filesystem.exists(skill_md):
         return {
             "success": False,
             "error": f"Skill '{name}' already exists at {skill_md}",
@@ -79,7 +82,7 @@ def create_skill(
         }
 
     # Create directories
-    skill_dir.mkdir(parents=True, exist_ok=True)
+    filesystem.mkdir(skill_dir, parents=True, exist_ok=True)
 
     # Build frontmatter
     frontmatter_lines = ["---"]
@@ -105,10 +108,10 @@ def create_skill(
 
     # Create supporting directories
     for subdir in ("references", "templates", "scripts", "assets"):
-        (skill_dir / subdir).mkdir(exist_ok=True)
-        (skill_dir / subdir / ".gitkeep").touch()
+        filesystem.mkdir(skill_dir / subdir, exist_ok=True)
+        filesystem.touch(skill_dir / subdir / ".gitkeep")
 
-    skill_md.write_text(full_content, encoding="utf-8")
+    filesystem.write_text(skill_md, full_content, encoding="utf-8")
 
     return load_skill(str(skill_md), skills_dir)
 
@@ -134,6 +137,8 @@ def update_skill(
     Returns:
         The updated skill payload.
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     skills_dir = skills_dir or Path.cwd() / DEFAULT_SKILLS_DIR
 
     payload = load_skill(name_or_path, skills_dir)
@@ -143,7 +148,7 @@ def update_skill(
     skill_dir = Path(payload["skill_dir"])
     skill_md = skill_dir / "SKILL.md"
 
-    raw = skill_md.read_text(encoding="utf-8")
+    raw = filesystem.read_text(skill_md, encoding="utf-8")
     current_fm, current_body = parse_frontmatter(raw)
 
     # Update frontmatter
@@ -159,7 +164,7 @@ def update_skill(
     # Rebuild the file
     fm_block = _frontmatter_to_yaml(current_fm)
     new_raw = f"---\n{fm_block}---\n\n{new_body}"
-    skill_md.write_text(new_raw, encoding="utf-8")
+    filesystem.write_text(skill_md, new_raw, encoding="utf-8")
 
     return load_skill(str(skill_md), skills_dir)
 
@@ -182,6 +187,8 @@ def write_skill_file(
     Returns:
         Dict with success status and the resolved absolute path.
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     skills_dir = skills_dir or Path.cwd() / DEFAULT_SKILLS_DIR
 
     payload = load_skill(name, skills_dir)
@@ -189,11 +196,11 @@ def write_skill_file(
         return {"success": False, "error": payload.get("error", "Skill not found")}
 
     skill_dir = Path(payload["skill_dir"])
-    target = (skill_dir / subpath).resolve()
+    target = filesystem.resolve(skill_dir / subpath)
 
     # Security: target must stay inside the skill directory
     try:
-        target.relative_to(skill_dir.resolve())
+        target.relative_to(filesystem.resolve(skill_dir))
     except ValueError:
         return {
             "success": False,
@@ -201,8 +208,8 @@ def write_skill_file(
         }
 
     # Create parent directories as needed
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    filesystem.mkdir(target.parent, parents=True, exist_ok=True)
+    filesystem.write_text(target, content, encoding="utf-8")
 
     return {
         "success": True,

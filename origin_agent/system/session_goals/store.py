@@ -6,8 +6,6 @@ import os
 from pathlib import Path
 import stat
 
-from easysave import contains, load
-
 from entity.constant.session_goals import (
     SESSION_GOALS_ES_FILENAME, SESSION_GOALS_ES_KEY,
     SESSION_GOAL_TRANSFERS_DIR_NAME, SESSION_GOAL_TRANSFER_ES_KEY,
@@ -16,7 +14,7 @@ from entity.constant.session_goals import (
 from entity.error import SessionGoalsPersistenceFailure, SessionGoalsStorageError
 from entity.puretype.session_goals import GoalTransferRecord, SessionGoalsData
 from entity.typeref import make_config
-from util.easysave_io import save_model_atomic
+from interface.filesystem import IFileSystem
 from .validation import (
     require_goal_id, validate_loaded_state, validate_loaded_transfer,
     validate_session_id, validate_state, validate_transfer,
@@ -25,8 +23,10 @@ from .validation import (
 
 def _checked_path(path: Path, *, directory: bool) -> bool:
     """Return false only for absence; reject links, reparses and wrong entry kinds."""
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        info = path.lstat()
+        info = filesystem.lstat(path)
     except FileNotFoundError:
         return False
     if stat.S_ISLNK(info.st_mode):
@@ -43,6 +43,11 @@ class SessionGoalStore:
 
     def __init__(self, sessions_dir: Path) -> None:
         self._sessions_dir = Path(sessions_dir)
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     @staticmethod
     def validate_session_id(session_id: str) -> None:
@@ -71,9 +76,9 @@ class SessionGoalStore:
             if not _checked_path(path, directory=False):
                 return SessionGoalsData(session_id=session_id)
             config = make_config(path)
-            if not contains(SESSION_GOALS_ES_KEY, config):
+            if not self._filesystem.contains(SESSION_GOALS_ES_KEY, config):
                 raise SessionGoalsStorageError(f"Unsupported goal storage version for session {session_id}")
-            data = load(SESSION_GOALS_ES_KEY, config, ignore_missing_fields=False)
+            data = self._filesystem.load(SESSION_GOALS_ES_KEY, config, ignore_missing_fields=False)
             return validate_loaded_state(data, session_id)
         except SessionGoalsStorageError:
             raise
@@ -86,7 +91,7 @@ class SessionGoalStore:
         try:
             path = self._session_path(data.session_id)
             _checked_path(path, directory=False)
-            save_model_atomic(SESSION_GOALS_ES_KEY, path, data)
+            self._filesystem.save_model_atomic(SESSION_GOALS_ES_KEY, make_config(path), data)
         except Exception as error:
             raise SessionGoalsPersistenceFailure(f"Cannot persist goals for session {data.session_id}") from error
 
@@ -94,7 +99,7 @@ class SessionGoalStore:
         try:
             path = self._session_path(session_id)
             if _checked_path(path, directory=False):
-                path.unlink()
+                self._filesystem.unlink(path)
         except Exception as error:
             raise SessionGoalsPersistenceFailure(f"Cannot remove goals for session {session_id}") from error
 
@@ -104,9 +109,9 @@ class SessionGoalStore:
             if not _checked_path(path, directory=False):
                 raise SessionGoalsStorageError(f"Missing goal transfer record {transfer_id}")
             config = make_config(path)
-            if not contains(SESSION_GOAL_TRANSFER_ES_KEY, config):
+            if not self._filesystem.contains(SESSION_GOAL_TRANSFER_ES_KEY, config):
                 raise SessionGoalsStorageError(f"Unsupported goal transfer version {transfer_id}")
-            data = load(SESSION_GOAL_TRANSFER_ES_KEY, config, ignore_missing_fields=False)
+            data = self._filesystem.load(SESSION_GOAL_TRANSFER_ES_KEY, config, ignore_missing_fields=False)
             return validate_loaded_transfer(data, transfer_id)
         except SessionGoalsStorageError:
             raise
@@ -118,7 +123,7 @@ class SessionGoalStore:
         try:
             path = self._transfer_path(record.id)
             _checked_path(path, directory=False)
-            save_model_atomic(SESSION_GOAL_TRANSFER_ES_KEY, path, record)
+            self._filesystem.save_model_atomic(SESSION_GOAL_TRANSFER_ES_KEY, make_config(path), record)
         except Exception as error:
             raise SessionGoalsPersistenceFailure(f"Cannot persist goal transfer {record.id}") from error
 
@@ -128,7 +133,7 @@ class SessionGoalStore:
             if not _checked_path(directory, directory=True):
                 return []
             records = []
-            for path in sorted(directory.iterdir(), key=lambda item: item.name):
+            for path in sorted(self._filesystem.iterdir(directory), key=lambda item: item.name):
                 if path.suffix != SESSION_GOAL_TRANSFER_SUFFIX:
                     continue
                 _checked_path(path, directory=False)

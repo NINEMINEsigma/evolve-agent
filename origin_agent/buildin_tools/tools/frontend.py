@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
@@ -19,7 +20,7 @@ from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, Tool
 from util.tool_results import output_from_data
 from entity.constant import SUBPROCESS_TIMEOUT_DEFAULT
 from entity.puretype import ToolAvailability
-from util.pkgmgr import detect_package_manager
+from system.pkgmgr import detect_package_manager
 from entity.error import SandboxError
 from system.sandbox import Access
 
@@ -61,11 +62,14 @@ def _handle_validate_frontend(args: dict[str, Any]) -> dict:
     except (SandboxError, FileNotFoundError) as exc:
         return tool_error(str(exc), path=path)
 
-    if not frontend_dir.is_dir():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(frontend_dir):
         return tool_error(f"Not a directory: {frontend_dir}", path=path)
 
     pkg_json: Any = frontend_dir / "package.json"
-    if not pkg_json.exists():
+    if not filesystem.exists(pkg_json):
         return tool_error("No package.json found in frontend directory", path=path)
 
     pkg_mgr: str = detect_package_manager()

@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from easysave import contains, load, save
 from framework import AsyncSystem
 from entity.typeref import make_config
 
@@ -27,11 +24,11 @@ from entity.puretype.llm import (
     LLMProfileData,
     LLMProfilePayload,
 )
-from util.atomic_io import replace_atomic
 from util.llm_profile_graph import clone_profile_graph
 from system.context import RuntimeContext
 from entity.error import LifecycleFailure, ProfileConflictError, ProfileNotFoundError
 from interface.llm_profile_store import ILLMProfileStore
+from interface.filesystem import IFileSystem
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +47,7 @@ class LLMProfileStore(ILLMProfileStore):
     """
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__([IFileSystem])
         self._agentspace_dir: Path | None = None
         self._path: Path | None = None
         self._lock = threading.RLock()
@@ -491,20 +488,21 @@ class LLMProfileStore(ILLMProfileStore):
     def _load_unlocked(self) -> LLMProfileData:
         # 缺文件才初始化；新 key 存在时的任何读取错误都不得降级到旧快照。
         path = self.path
-        if not path.exists():
+        filesystem = self.get_system(IFileSystem)
+        if not filesystem.exists(path):
             return LLMProfileData()
 
         config = make_config(path)
-        if contains(LLM_PROFILES_ES_KEY, config):
+        if filesystem.contains(LLM_PROFILES_ES_KEY, config):
             key = LLM_PROFILES_ES_KEY
-        elif contains(LEGACY_LLM_PROFILES_ES_KEY, config):
+        elif filesystem.contains(LEGACY_LLM_PROFILES_ES_KEY, config):
             key = LEGACY_LLM_PROFILES_ES_KEY
         else:
             raise ValueError(
                 "LLM profile storage has no supported version key "
                 f"({LLM_PROFILES_ES_KEY!r} or {LEGACY_LLM_PROFILES_ES_KEY!r})"
             )
-        data = load(key, config, LLMProfileData, ignore_missing_fields=False)
+        data = filesystem.load(key, config, LLMProfileData, ignore_missing_fields=False)
         self._validate_read_media_flags(data)
         return data
 
@@ -613,39 +611,40 @@ class LLMProfileStore(ILLMProfileStore):
         self._validate_read_media_flags(target)
         agentspace_dir = self.agentspace_dir
         path = self.path
-        agentspace_dir.mkdir(parents=True, exist_ok=True)
+        filesystem = self.get_system(IFileSystem)
+        filesystem.mkdir(agentspace_dir, parents=True, exist_ok=True)
 
-        if path.exists():
-            original = json.loads(path.read_text(encoding="utf-8"))
+        if filesystem.exists(path):
+            original = json.loads(filesystem.read_text(path, encoding="utf-8"))
             if not isinstance(original, dict):
                 raise TypeError("LLM profile storage file must contain a JSON object")
         else:
             original = {}
 
-        fd, temp_name = tempfile.mkstemp(
+        fd, temp_path = filesystem.mkstemp(
             prefix=f"{path.name}.",
             suffix=AGENTSPACE_ATOMIC_TMP_SUFFIX,
-            dir=str(agentspace_dir),
+            directory=agentspace_dir,
             text=True,
         )
-        os.close(fd)
-        temp_path = Path(temp_name)
+        filesystem.close_fd(fd)
         primary_error: BaseException | None = None
         try:
-            temp_path.write_text(
+            filesystem.write_text(
+                temp_path,
                 json.dumps(original, ensure_ascii=False, indent=4),
                 encoding="utf-8",
             )
             # 必须直接传递 LLMProfileData，保留 easysave 的对象引用图。
             # 外层临时文件 + 原子替换避免 easysave 提交后清理错误导致真实目标半提交。
-            save(LLM_PROFILES_ES_KEY, make_config(temp_path), target)
-            replace_atomic(temp_path, path)
+            filesystem.save(LLM_PROFILES_ES_KEY, make_config(temp_path), target)
+            filesystem.replace_atomic(temp_path, path)
         except BaseException as exc:
             primary_error = exc
             raise
         finally:
             try:
-                temp_path.unlink(missing_ok=True)
+                filesystem.unlink(temp_path, missing_ok=True)
             except OSError as cleanup_error:
                 if primary_error is not None:
                     raise BaseExceptionGroup(

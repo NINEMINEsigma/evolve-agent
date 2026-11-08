@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from interface.sandbox import ISandbox
-
 import datetime
 import json
 import logging
@@ -18,15 +16,12 @@ from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, Tool
 from util.tool_results import output_from_data
 from entity.puretype import ToolDangerLevel
 from entity.constant import UPLOAD_FILENAME_TIME_FORMAT, UPLOAD_TIME_RE_PATTERN, UPLOADS_WS_PREFIX
-from interface.sandbox import ISandbox
 from entity.error import SandboxError
+
+from ._access import _s
 
 logger = logging.getLogger(__name__)
 
-
-def _s() -> ISandbox:
-    from system.application import Application
-    return Application.current().get_system(ISandbox)
 
 # 文件名示例：20250617_123045_utc_a1b2c3d4_filename.ext
 _UPLOAD_TIME_RE = re.compile(UPLOAD_TIME_RE_PATTERN)
@@ -70,8 +65,8 @@ def _handle_list_uploads(args: dict[str, Any]) -> dict:
     entries: list[dict] = []
     for name in names:
         try:
-            r = _s().resolve_read(f"{UPLOADS_WS_PREFIX}{name}")
-            st = r.real.stat()
+            r = _s().bind_read(f"{UPLOADS_WS_PREFIX}{name}")
+            st = r.stat()
 
             upload_dt = _parse_upload_time(name)
             if upload_dt is not None:

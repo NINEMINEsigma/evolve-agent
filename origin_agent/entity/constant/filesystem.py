@@ -1,4 +1,19 @@
-"""文件系统工具的 I/O 限制常量。"""
+"""物理文件系统与文件工具的 I/O 常量。"""
+
+# 物理文件分页读取的默认行数；工具可另行限制展示行数。
+FILESYSTEM_READ_DEFAULT_LINES: int = 100
+
+# Windows 原子替换的总尝试次数，包含首次执行。
+FILESYSTEM_ATOMIC_REPLACE_ATTEMPTS: int = 5
+
+# Windows 原子替换指数退避的首次等待时长，单位为秒。
+FILESYSTEM_ATOMIC_REPLACE_INITIAL_DELAY_SECONDS: float = 0.005
+
+# 普通原子文本写入的默认同级临时文件后缀。
+FILESYSTEM_ATOMIC_TMP_SUFFIX: str = ".tmp"
+
+# 内部候选及嵌套产物的兼容标记；保留历史字面量，不表示逻辑命名空间或运行时配置。
+FILESYSTEM_INTERNAL_ATOMIC_TMP_SUFFIX: str = ".agentspace.tmp"
 
 # ============================================================================
 # 文件系统 I/O 限制
@@ -30,3 +45,40 @@ FILE_SNIFF_BYTES: int = 4096
 
 # Read 自动查找的同级元数据文件后缀
 META_FILE_SUFFIX: str = ".meta"
+
+# Read 与 ReadForward 共同支持的图片 MIME；按精确字符串匹配，不做额外归一化
+READ_IMAGE_MIME_TYPES: frozenset[str] = frozenset({
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/bmp",
+    "image/tiff",
+    "image/svg+xml",
+})
+
+# Read 与 ReadForward 共同支持的音频 MIME；保持现有 wav/mp3 协议范围
+READ_AUDIO_MIME_TYPES: frozenset[str] = frozenset({
+    "audio/wav",
+    "audio/mpeg",
+    "audio/mp3",
+})
+
+# Read 与 ReadForward 共同支持的视频 MIME；保持现有 mp4 协议范围
+READ_VIDEO_MIME_TYPES: frozenset[str] = frozenset({"video/mp4"})
+
+# 单个图片文件读取上限，单位为字节（20 MiB）
+READ_IMAGE_MAX_BYTES: int = 20 * 1024 * 1024
+
+# 单个音频文件读取上限，单位为字节（25 MiB）
+READ_AUDIO_MAX_BYTES: int = 25 * 1024 * 1024
+
+# 单个视频文件读取上限，单位为字节（50 MiB）
+READ_VIDEO_MAX_BYTES: int = 50 * 1024 * 1024
+
+# 音频 MIME 到正式音频块 format 的映射；调用方只读使用
+READ_AUDIO_FORMAT_BY_MIME: dict[str, str] = {
+    "audio/wav": "wav",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+}

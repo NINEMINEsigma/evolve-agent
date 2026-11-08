@@ -19,10 +19,9 @@ from entity.constant import (
     GLOBAL_LLM_PROFILE_FILENAME,
     LOADED_TOOLSETS_FILENAME,
 )
-from easysave import save
 from entity.typeref import make_config
 
-from util.atomic_io import write_text_atomic
+from interface.filesystem import IFileSystem
 from util.history_storage import validate_current_history
 from entity.error import (
     HistoryPersistenceError,
@@ -42,6 +41,11 @@ class SessionStore:
 
     def __init__(self, base_dir: Path | str) -> None:
         self.base_dir = Path(base_dir)
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     def session_dir(self, session_id: str) -> Path:
         return self.base_dir / session_id
@@ -71,12 +75,12 @@ class SessionStore:
         ) -> dict[str, Any]:
         """读单个分区；分区文件不存在时回退读旧单文件 tool_resources.json 对应键。"""
         path = self.partition_path(session_id, partition)
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
+        if self._filesystem.is_file(path):
+            data = json.loads(self._filesystem.read_text(path, encoding="utf-8"))
             return data if isinstance(data, dict) else {}
         legacy = self.tool_resources_path(session_id)
-        if legacy.is_file():
-            data = json.loads(legacy.read_text(encoding="utf-8"))
+        if self._filesystem.is_file(legacy):
+            data = json.loads(self._filesystem.read_text(legacy, encoding="utf-8"))
             if isinstance(data, dict):
                 value = data.get(partition)
                 return value if isinstance(value, dict) else {}
@@ -90,8 +94,8 @@ class SessionStore:
         ) -> None:
         """原子写单个资源分区文件（write_text_atomic 自动建目录）。"""
         path = self.partition_path(session_id, partition)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(path, json.dumps(dict(values), ensure_ascii=False, indent=2))
+        self._filesystem.mkdir(path.parent, parents=True, exist_ok=True)
+        self._filesystem.write_text_atomic(path, json.dumps(dict(values), ensure_ascii=False, indent=2))
 
     def history_path(self, session_id: str) -> Path:
         return self.session_dir(session_id) / "history.es"
@@ -99,7 +103,7 @@ class SessionStore:
     def read_history(self, session_id: str) -> History | None:
         """读取 History 实例。"""
         path = self.history_path(session_id)
-        if not path.exists():
+        if not self._filesystem.exists(path):
             return None
         from util.history_storage import load_history_file
         data = load_history_file(path)
@@ -119,8 +123,8 @@ class SessionStore:
         path = self.history_path(session_id)
         try:
             validate_current_history(history)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            save(__SessionStore_Version__, make_config(path), history)
+            self._filesystem.mkdir(path.parent, parents=True, exist_ok=True)
+            self._filesystem.save(__SessionStore_Version__, make_config(path), history)
         except Exception as exc:
             logger.exception("Failed to save history for session %s: %s", session_id, exc)
             raise HistoryPersistenceError(session_id, exc) from exc
@@ -131,27 +135,27 @@ class SessionStore:
         record: TokenUsageRecord
         ) -> None:
         payload = record.model_dump_json()
-        write_text_atomic(self.token_usage_path(session_id), payload)
+        self._filesystem.write_text_atomic(self.token_usage_path(session_id), payload)
 
     def read_token_usage(self, session_id: str) -> TokenUsageRecord:
         path = self.token_usage_path(session_id)
-        if not path.exists():
+        if not self._filesystem.exists(path):
             return TokenUsageRecord()
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(self._filesystem.read_text(path, encoding="utf-8"))
         return TokenUsageRecord.model_validate(data)
 
     def read_summary(self, session_id: str) -> str:
         path = self.summary_path(session_id)
-        if not path.is_file():
+        if not self._filesystem.is_file(path):
             return ""
-        return path.read_text(encoding="utf-8").strip()
+        return self._filesystem.read_text(path, encoding="utf-8").strip()
 
     def write_summary(
         self,
         session_id: str,
         summary: str
         ) -> None:
-        write_text_atomic(self.summary_path(session_id), summary)
+        self._filesystem.write_text_atomic(self.summary_path(session_id), summary)
 
     def read_tool_resources(self, session_id: str) -> dict[str, Any]:
         """合并读全部分区（兼容旧单文件逐分区回退）。"""
@@ -187,9 +191,9 @@ class SessionStore:
     def read_message_metrics(self, session_id: str) -> dict[str, dict[str, Any]]:
         """读取消息计时元信息，键为 message index（字符串形式）。"""
         path = self.message_metrics_path(session_id)
-        if not path.exists():
+        if not self._filesystem.exists(path):
             return {}
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(self._filesystem.read_text(path, encoding="utf-8"))
         return data if isinstance(data, dict) else {}
 
     def write_message_metrics(
@@ -199,8 +203,8 @@ class SessionStore:
         ) -> None:
         """原子写入消息计时元信息。"""
         path = self.message_metrics_path(session_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(path, json.dumps(metrics, ensure_ascii=False, indent=2))
+        self._filesystem.mkdir(path.parent, parents=True, exist_ok=True)
+        self._filesystem.write_text_atomic(path, json.dumps(metrics, ensure_ascii=False, indent=2))
 
     def merge_message_metrics(
         self,
@@ -235,12 +239,11 @@ class SessionStore:
         """返回全局最近使用 Profile 名称指针路径。"""
         return self.base_dir / GLOBAL_LLM_PROFILE_FILENAME
 
-    @staticmethod
-    def _read_profile_name_pointer(path: Path) -> str | None:
+    def _read_profile_name_pointer(self, path: Path) -> str | None:
         """读取新格式名称指针；旧完整快照视为没有新指针。"""
-        if not path.is_file():
+        if not self._filesystem.is_file(path):
             return None
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(self._filesystem.read_text(path, encoding="utf-8"))
         if isinstance(data, dict) and set(data) == {"profile_name"}:
             name = data["profile_name"]
             if not isinstance(name, str):
@@ -252,10 +255,9 @@ class SessionStore:
             return None
         raise ValueError(f"Invalid Profile name pointer format: {path}")
 
-    @staticmethod
-    def _write_profile_name_pointer(path: Path, profile_name: str) -> None:
+    def _write_profile_name_pointer(self, path: Path, profile_name: str) -> None:
         """原子写入精确的 Profile 名称指针对象。"""
-        write_text_atomic(
+        self._filesystem.write_text_atomic(
             path,
             json.dumps({"profile_name": profile_name}, ensure_ascii=False, indent=2),
         )
@@ -296,15 +298,15 @@ class SessionStore:
         """列出当前存在的全局及会话级 Profile 指针文件。"""
         paths: list[Path] = []
         global_path = self.global_profile_name_path()
-        if global_path.is_file():
+        if self._filesystem.is_file(global_path):
             paths.append(global_path)
-        if not self.base_dir.is_dir():
+        if not self._filesystem.is_dir(self.base_dir):
             return paths
-        for child in self.base_dir.iterdir():
-            if not child.is_dir():
+        for child in self._filesystem.iterdir(self.base_dir):
+            if not self._filesystem.is_dir(child):
                 continue
             candidate = child / SESSION_LLM_PROFILE_FILENAME
-            if candidate.is_file():
+            if self._filesystem.is_file(candidate):
                 paths.append(candidate)
         return paths
 
@@ -349,10 +351,10 @@ class SessionStore:
         """
         from abstract.tools.registry import DEFAULT_LOADED_TOOLSET
         path = self.loaded_toolsets_path(session_id)
-        if not path.exists():
+        if not self._filesystem.exists(path):
             return [DEFAULT_LOADED_TOOLSET]
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(self._filesystem.read_text(path, encoding="utf-8"))
             if isinstance(data, list):
                 return [str(name) for name in data]
             return [DEFAULT_LOADED_TOOLSET]
@@ -370,8 +372,8 @@ class SessionStore:
         ) -> None:
         """原子写入会话已加载的工具集名称列表。"""
         path = self.loaded_toolsets_path(session_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(
+        self._filesystem.mkdir(path.parent, parents=True, exist_ok=True)
+        self._filesystem.write_text_atomic(
             path,
             json.dumps(sorted(set(toolsets)), ensure_ascii=False, indent=2),
         )

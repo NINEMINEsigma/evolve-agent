@@ -1,5 +1,25 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 会话存储与导出FileSystem装配（2026-11-08，最终实施）
+
+GatewaySystem与SessionManager显式声明IFileSystem依赖；SessionManager按原业务签名构造目标存储及两处SessionStore，Store在I/O时内部查询Application架构。Gateway构造SessionExportService及其内部创建SessionStore时均不传递FS参数；导出自身的有界读取、物理元信息与文件描述符身份复核已委托FS，服务在I/O时通过只读属性查询架构，原容量/真实线程池退出边界保持。本地字体helper也在内部查询FS，在线路由调用签名与错误status保持，FileResponse内部访问归框架；未给API增加服务参数。
+
+计划内网关文件访问迁移已实施；68.1—68.3按P3完成三处Profile API与SessionStore签名和指针访问的核对，无需改动API源码或传播FS。须按[FileSystem交付要求](../system/filesystem/DEV-README.md)成组部署接口、服务和调用方并处理旧入口；开发助手AI未部署或运行导入、测试、校验、构建、应用，用户验收仍待执行。
+
+chat.SessionManager保持原store_path/strict_startup构造，通过私有只读_filesystem属性查询Application架构，目录、索引/标签JSON、copy2语义的备份与恢复、目录重建及删除均委托FS。严格启动只读原主索引，不触发备份恢复或重建；严格创建仍独占建目录，索引失败用rmdir清理并保留异常组，成功后才发布内存。普通路径的恢复与提交顺序、备份失败警告继续、正式写入失败传播及.json.tmp后缀保持，没有新格式/key或服务缓存。
+
+SessionManager的多Agent模板目录函数使用system.paths，模板流通过自身get_system(IFileSystem).open_text打开；保留原路径基准、完整正文及读取失败传播。ChatSessionManager、SessionStore和SessionGoalStore保持原业务构造，未传播FS参数。
+
+MessageRouter的上传函数在内部查询Application架构；文件选择器通过所属Gateway查询FS。目录、源文件类型、硬链接、copy2复制、大小和Base64字节保存统一委托，保留文件名生成、WS与HTTP各自错误协议、硬链接失败后复制及原Base64分支条件；复制失败仍立即报错，不新增回退或清理。选择器子进程、执行器和提交前准入复检不改，宿主上传保留原物理路径来源和逻辑结果前缀。
+
+frontend_dist和compute_build_hash保持无参业务签名，在内部查询FS，仍以frontend_assets.__file__定位原dist并计算同一MD5摘要。build_router_app在Gateway自身awake期间通过已绑定gateway查询就绪FS，不反查Gateway槽位；首页和SPA读取、真实静态文件探测及离线viewer的类型/大小检查均已委托。原路由/挂载顺序、保留业务前缀、404/500/503/413、MIME与缓存头不变，MIME推断保持纯函数。
+
+files/serve、download和zip仍先经Sandbox授权后查询FS进行自有探测、预打开或遍历。视觉入口/完整版本探测、raw核对、307与HEAD头保持；ZIP保留同步线程池、每文件独立授权、链接/junction过滤、累计预算及原归档名。FileResponse、StaticFiles和zipfile内部的读取归库边界，不重复实现。字体helper在阶段6已内部查FS，本轮67.4仅核对原调用，在线/导出的不同严格程度保持。所有流在原with中关闭，没有新增服务字段或后台资源。
+
+StrictDiscovery的实际扫描/元信息访问已委托FileSystem，发现器保持无参构造与原调用时点，在实际遍历时通过私有只读属性查架构。Gateway已有IFileSystem依赖，display_apis在自身awake完成前只需查询已唤醒的FS，不查询Gateway自身槽位；组件导入、预检、绑定/排序及路由校验顺序不改，importlib内部加载仍归标准库。
+
+客户端与技能列表也已接入：客户端loader内部查询FS扫描Sandbox选定目录，技能列表组件通过所属Gateway查询FS检查目录并调用原签名的list_skills。原路由、数据与错误结构保持，无FS参数传播或新共享字段；原框架内部文件读取和明确启动前/离线边界继续保留。
+
 ## 动态端点三元查询与接收回执（2026-11-07）
 
 POST `/dynamic/{session_id}/{agent_name}/{endpoint_name}`使用已解码的路径参数精确查询完整归属，不手工二次解码。注册/列表返回地址已编码；缺失为结构化404，附当前请求身份与避免重复编码的提示，不暴露其他归属记录。媒体校验沿标准422。

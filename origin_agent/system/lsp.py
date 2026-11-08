@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 import subprocess  # nosec
 import sys
 import threading
@@ -29,6 +28,7 @@ from entity.puretype import LSPDefinition, LSPDiagnostic, LSPReference, LSPState
 from entity.error import ApplicationStoppingError, LifecycleFailure, SandboxError
 from system.lifecycle import close_resources
 from interface.lsp_manager import ILSPManager
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ class LSPManager(ILSPManager):
     """
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ISandbox,))
+        super().__init__(dependencies=(ISandbox, IFileSystem))
         self._lock = threading.RLock()
         self._operation_lock = threading.Lock()
         self._admission_closed = threading.Event()
@@ -237,7 +237,7 @@ class LSPManager(ILSPManager):
                 return {"error": f"Cannot resolve root path: {exc}"}
 
             root_path: Path = resolved.real
-            if not root_path.is_dir():
+            if not self.get_system(IFileSystem).is_dir(root_path):
                 return {"error": f"Root path is not a directory: {root_logical}"}
 
             # 查找 pyright-langserver
@@ -498,7 +498,7 @@ class LSPManager(ILSPManager):
     # -- 内部方法 --------------------------------------------------
 
     def _find_pyright(self) -> str | None:
-        return shutil.which("pyright-langserver")
+        return self.get_system(IFileSystem).which("pyright-langserver")
 
     def _path_to_uri(self, path: Path) -> str:
         return path.as_uri()
@@ -852,7 +852,7 @@ class LSPManager(ILSPManager):
             return
         # 找到根目录下第一个 .py 文件
         test_file: Path | None = None
-        for p in self._root_path.rglob("*.py"):
+        for p in self.get_system(IFileSystem).rglob(self._root_path, "*.py"):
             test_file = p
             break
         if test_file is None:
@@ -863,7 +863,7 @@ class LSPManager(ILSPManager):
 
         # 发送 didOpen 通知
         try:
-            content = test_file.read_text(encoding="utf-8")
+            content = self.get_system(IFileSystem).read_text(test_file, encoding="utf-8")
         except Exception:
             content = ""
         self._notify("textDocument/didOpen", {

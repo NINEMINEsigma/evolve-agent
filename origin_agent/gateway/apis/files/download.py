@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from entity.constant import DOWNLOADS_HTTP_PREFIX
 from entity.error import SandboxError
 from interface.api_component import APIComponent
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 
@@ -21,7 +22,8 @@ class DownloadWorkspaceFileAPI(APIComponent):
             resolved = self.get_system(ISandbox).resolve_read(logical)
         except SandboxError as exc:
             return HTMLResponse(str(exc), status_code=403)
-        if not resolved.real.exists() or not resolved.real.is_file():
+        filesystem = self.get_system(IFileSystem)
+        if not filesystem.exists(resolved.real) or not filesystem.is_file(resolved.real):
             return HTMLResponse("File not found", status_code=404)
         filename = resolved.real.name
         safe_ascii = re.sub(r'[^\x20-\x7e]', '_', filename)

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 
 import json
@@ -19,7 +20,6 @@ from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel
 
-from util.atomic_io import write_text_atomic
 from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, SessionView, Loop, GoalRecoveryIndex
 from entity.error import SessionGoalsStorageError
 from gateway.session_projection import project_session_views
@@ -53,8 +53,14 @@ class SessionManager:
         self._goal_recovery_index = GoalRecoveryIndex(primary_trusted=False)
         if self._store_dir:
             if not strict_startup:
-                self._store_dir.mkdir(parents=True, exist_ok=True)
+                self._filesystem.mkdir(self._store_dir, parents=True, exist_ok=True)
             self.load_from_disk(strict_startup=strict_startup)
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+
+        return Application.current().get_system(IFileSystem)
 
     # -- 持久化辅助方法 ------------------------------------------------
 
@@ -71,7 +77,7 @@ class SessionManager:
     def _read_primary_index_strict(self) -> list[dict]:
         """Read original primary evidence without recovery, reconstruction or writes."""
         try:
-            data = json.loads(self._index_path().read_text(encoding="utf-8"))
+            data = json.loads(self._filesystem.read_text(self._index_path(), encoding="utf-8"))
             if not isinstance(data, list):
                 raise ValueError("Primary session index must be a list")
             seen: set[str] = set()
@@ -108,15 +114,15 @@ class SessionManager:
             return []
         idx: Path = self._index_path()
         data: list[dict]
-        if not idx.exists():
+        filesystem = self._filesystem
+        if not filesystem.exists(idx):
             # 主文件不存在时尝试从 .bak 恢复（例如前一次写入中途失败）
             backup = idx.with_suffix(".json.bak")
-            if backup.exists():
+            if filesystem.exists(backup):
                 logger.warning("Primary index missing, recovering from backup")
-                import shutil
                 try:
-                    shutil.copy2(backup, idx)
-                    data = json.loads(idx.read_text(encoding="utf-8"))
+                    filesystem.copy_file(backup, idx)
+                    data = json.loads(filesystem.read_text(idx, encoding="utf-8"))
                     if isinstance(data, list):
                         logger.info("Recovered %d sessions from backup", len(data))
                         return self._upgrade_index_entries(data)
@@ -124,15 +130,15 @@ class SessionManager:
                     logger.exception("Backup recovery failed")
             return []
         try:
-            data = json.loads(idx.read_text(encoding="utf-8"))
+            data = json.loads(filesystem.read_text(idx, encoding="utf-8"))
             return self._upgrade_index_entries(data if isinstance(data, list) else [])
         except Exception:
             logger.exception("Failed to parse session index, trying backup")
             # 尝试读取 .bak 备份
             backup = idx.with_suffix(".json.bak")
-            if backup.exists():
+            if filesystem.exists(backup):
                 try:
-                    data = json.loads(backup.read_text(encoding="utf-8"))
+                    data = json.loads(filesystem.read_text(backup, encoding="utf-8"))
                     if isinstance(data, list):
                         logger.info("Recovered %d sessions from backup", len(data))
                         return self._upgrade_index_entries(data)
@@ -142,15 +148,15 @@ class SessionManager:
             logger.info("Rebuilding session index from directory scan")
             import time as _time
             recovered: list[dict] = []
-            for entry in sorted(self._store_dir.iterdir()):
-                if not entry.is_dir():
+            for entry in sorted(filesystem.iterdir(self._store_dir)):
+                if not filesystem.is_dir(entry):
                     continue
                 sid: str = entry.name
                 if len(sid) != 12 or not all(c in "0123456789abcdef" for c in sid):
                     continue
                 created_at: float = 0.0
                 try:
-                    created_at = entry.stat().st_ctime
+                    created_at = filesystem.stat(entry).st_ctime
                 except OSError:
                     created_at = _time.time()
                 recovered.append({
@@ -203,13 +209,13 @@ class SessionManager:
             clean_entries.append(clean)
         content = json.dumps(clean_entries, ensure_ascii=False, indent=2)
         # 备份失败沿原政策警告；正式写入或替换失败直接传播。
-        if idx.exists():
-            import shutil
+        filesystem = self._filesystem
+        if filesystem.exists(idx):
             try:
-                shutil.copy2(idx, idx.with_suffix(".json.bak"))
+                filesystem.copy_file(idx, idx.with_suffix(".json.bak"))
             except Exception:
                 logger.warning("Failed to backup session index", exc_info=True)
-        write_text_atomic(idx, content, tmp_suffix=".json.tmp")
+        filesystem.write_text_atomic(idx, content, tmp_suffix=".json.tmp")
 
     def _write_index_locked(self, entries: list[dict]) -> None:
         """线程安全的 _write_index 包装。"""
@@ -226,7 +232,7 @@ class SessionManager:
                 from entity.constant import SESSIONS_DIR_NAME
                 ws: Path = Application.current().get_system(IRuntimeSystem).context.workspace
                 candidate: Path = ws / SESSIONS_DIR_NAME
-                if candidate.exists():
+                if self._filesystem.exists(candidate):
                     self._store_dir = candidate
             except Exception:
                 logger.warning("Failed to resolve workspace sessions directory", exc_info=True)
@@ -263,7 +269,7 @@ class SessionManager:
     def set_store_dir(self, path: str) -> None:
         """设置或更新存储目录并重新从磁盘加载。"""
         self._store_dir = Path(path)
-        self._store_dir.mkdir(parents=True, exist_ok=True)
+        self._filesystem.mkdir(self._store_dir, parents=True, exist_ok=True)
         self.load_from_disk()
 
     # -- CRUD ----------------------------------------------------------------
@@ -294,12 +300,13 @@ class SessionManager:
             entries = self._read_primary_index_strict()
             if sid in self._sessions or any(entry["id"] == sid for entry in entries):
                 raise ValueError("Session identity already exists")
-            directory.mkdir(exist_ok=False)
+            filesystem = self._filesystem
+            filesystem.mkdir(directory, exist_ok=False)
             try:
                 self._write_index([*entries, candidate.model_dump()], strict=True)
             except BaseException as primary:
                 try:
-                    directory.rmdir()
+                    filesystem.rmdir(directory)
                 except BaseException as cleanup:
                     raise BaseExceptionGroup("Strict session creation and cleanup failed", [primary, cleanup]) from None
                 raise
@@ -336,7 +343,7 @@ class SessionManager:
                 entries: list[dict] = self._read_index()
                 entries.append(self._sessions[sid].model_dump())
                 self._write_index(entries)
-            (self._store_dir / sid).mkdir(parents=True, exist_ok=True)
+            self._filesystem.mkdir(self._store_dir / sid, parents=True, exist_ok=True)
         logger.debug("Session created | id=%s parents=%s", sid, effective_parents)
         return sid
 
@@ -417,7 +424,6 @@ class SessionManager:
 
     def remove(self, sid: str, *, strict: bool = False) -> None:
         if strict:
-            import shutil
             validate_session_id(sid)
             info = self._sessions.get(sid)
             if info and info.loop_type.value == "colloquy":
@@ -428,8 +434,9 @@ class SessionManager:
                 self._sessions.pop(sid, None)
             if self._store_dir is not None:
                 directory = self._store_dir / sid
-                if directory.exists():
-                    shutil.rmtree(directory)
+                filesystem = self._filesystem
+                if filesystem.exists(directory):
+                    filesystem.rmtree(directory)
             return
         # colloquy session 不可删除
         from entity.puretype import Loop
@@ -444,10 +451,10 @@ class SessionManager:
                 entries: list[dict] = self._read_index()
                 entries = [e for e in entries if e.get("id") != sid]
                 self._write_index(entries)
-            import shutil
             sdir: Path = self._store_dir / sid
-            if sdir.exists():
-                shutil.rmtree(sdir)
+            filesystem = self._filesystem
+            if filesystem.exists(sdir):
+                filesystem.rmtree(sdir)
         logger.info("Session removed | id=%s", sid)
 
     def remove_from_index(self, sid: str) -> None:
@@ -565,10 +572,11 @@ class SessionManager:
         if not self._store_dir:
             return []
         path = self._tags_path()
-        if not path.exists():
+        filesystem = self._filesystem
+        if not filesystem.exists(path):
             return []
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(filesystem.read_text(path, encoding="utf-8"))
             if isinstance(data, list):
                 return [str(t) for t in data if self.validate_tag(str(t))]
         except Exception as exc:
@@ -581,7 +589,7 @@ class SessionManager:
             return
         try:
             path = self._tags_path()
-            write_text_atomic(
+            self._filesystem.write_text_atomic(
                 path,
                 json.dumps(tags, ensure_ascii=False, indent=2),
                 tmp_suffix=".json.tmp",

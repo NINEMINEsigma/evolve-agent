@@ -1,5 +1,11 @@
 # system/approval/ — 审批系统
 
+## FileSystem物理存取委托（2026-11-08，阶段6）
+
+ApprovalSystem增加IFileSystem依赖；ApprovalModeStore与ToolAllowlistStore保持原构造参数，通过私有只读属性在I/O时查询Application.current().get_system(IFileSystem)，不注入或缓存FS实例。模式存在性、contains/load/save、目录枚举及白名单JSON读写委托正式服务，原锁、保守恢复与尽力保存保持；strict模式用FS.save_model_atomic(key, make_config(path), BaseModel)完成保存后才发布内存。白名单仍为原JSON格式，model_dump只用于JSON编码，不用于easysave。
+
+handsfree审批提示词正文由FS.read_text读取，模板根查找使用system.paths，缺失/读取失败仍直接传播，不把它换成共享read_template缺失返回空串的策略。审批模式、后端、白名单和请求的拥有关系及退出流程保持，无模型/key/协议变化，未运行审批请求、校验或应用。
+
 ## 目标启动模式与基础设施失败（2026-11-04）
 
 `ApprovalModeStore.set_mode_strict`直接以BaseModel经原子保存后发布模式，供StartGoal及strict会话创建/自动延续使用；原set_mode尽力保存保留。目标启动非YOLO时要求审批Profile，手动先strict切脱手，目标保存失败显式恢复，双失败保留异常组；关闭目标不恢复审批模式。
@@ -39,7 +45,7 @@ ProfileApprovalBackend和Manager构造改为接收IRuntimeSystem而非RuntimeCon
 
 ## System、对象归属和导入边界
 
-`ApprovalSystem`只继承`IApprovalSystem`，构造显式声明`ILLMProfileStore`依赖；`IRuntimeSystem`和`ILoggerSystem`依赖由`IDPRuntimeSystem`继承链自动加入。Application在`_build_system_manifest(context)`内延迟导入具体实现，仍以`(IApprovalSystem, ApprovalSystem())`注册，21个接口槽位及顺序不变。业务入口统一经`Application.current().get_system(IApprovalSystem)`取得唯一实例。
+`ApprovalSystem`只继承`IApprovalSystem`，构造显式声明`ILLMProfileStore`和`IFileSystem`依赖；`IRuntimeSystem`和`ILoggerSystem`依赖由`IDPRuntimeSystem`继承链自动加入。Application在`_build_system_manifest(context)`内延迟导入具体实现，仍以`(IApprovalSystem, ApprovalSystem())`注册；当前加入FileSystem后的清单为22个槽位，审批仍使用原唯一槽位。业务入口统一经`Application.current().get_system(IApprovalSystem)`取得唯一实例。
 
 `virtual_awake`取得唯一RuntimeContext与Profile Store，构造唯一`mode_store`、`backend_manager`、`allowlist`及`TaskOwner`；三个叶对象不是独立System，不建立模块级配置、锁或服务单例。`mode_store`、`backend_manager`、`allowlist`为只读属性，接口契约见[interface文档](../../interface/DEV-README.md)。接口对具体叶类型只在`TYPE_CHECKING`内导入，包内Application查询相关导入继续在函数体内，不以反射、运行时类型求值或父包聚合代替依赖约定。
 

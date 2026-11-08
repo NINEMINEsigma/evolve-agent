@@ -77,7 +77,7 @@ from system.lifecycle import requires_lifecycle_propagation
 from entry.stream_consumer import StreamConsumer
 from entry.history_projection import history_row_id, has_visible_history_message_row
 from entry.stream_history_link import emit_history_links, emit_stream_history_link, tool_card_live_id
-from util.templates import read_template
+from system.templates import read_template
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
 from entry.input_routing import dynamic_endpoint_target
 
@@ -1158,7 +1158,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         summary: str
         ) -> str:
         """为继承会话构建初始上下文消息。"""
-        from util.templates import read_template
+        from system.templates import read_template
         return (
             read_template("session_inherit.txt")
             .replace("{{old_sid}}", old_sid)

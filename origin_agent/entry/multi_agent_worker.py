@@ -305,7 +305,7 @@ class MultiAgentWorker:
                 mod_catalog = load_mod_catalog_block()
                 prompts = [*self._system_prompts_provider(request_profile), *([mod_catalog] if mod_catalog else [])]
                 from entity.constant.session_goals import GOAL_STATE_TEMPLATE
-                from util.templates import read_template
+                from system.templates import read_template
                 snapshot = self._loop.loop.app.get_system(ISessionManager).goals.prompt_snapshot(
                     self._loop.loop.session_id, self.character_name,
                 )

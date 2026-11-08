@@ -31,11 +31,12 @@ from entity.error import (
 )
 from system.lifecycle import TaskOwner, contains_lifecycle_failure
 from interface.frontend_sink import IFrontendSink
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.session_manager import ISessionManager
 from interface.session_metadata_service import ISessionMetadataService
 from system.session_store import SessionStore
-from util.templates import read_template
+from system.templates import read_template
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ class SessionMetadataService(ISessionMetadataService):
     """
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ILLMProfileStore,))
+        super().__init__(dependencies=(ILLMProfileStore, IFileSystem))
         self._llm_profile_store: ILLMProfileStore | None = None
         self._session_store: SessionStore | None = None
         self._task_owner: TaskOwner | None = None

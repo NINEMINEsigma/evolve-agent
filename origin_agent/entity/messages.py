@@ -439,6 +439,8 @@ class CharacterConversationMessage(CharacterMessage):
         # 当前作为运行中的agent的角色
         current_character_agent: str,
         is_last_user_message: bool = False,
+        *,
+        template_reader: Callable[[str], str] | None = None,
         **kwargs
         ) -> MessageContent|None:
         '''
@@ -465,13 +467,14 @@ class CharacterConversationMessage(CharacterMessage):
                 return f"{raw_message}\n{mod_suffix}"
             return raw_message
         # 如果前缀模板未加载, 则加载
+        reader = read_template if template_reader is None else template_reader
         if _Role_Prefix_Template is None:
-            _Role_Prefix_Template = read_template("messages/role_prefix.txt")
+            _Role_Prefix_Template = reader("messages/role_prefix.txt")
         # 加载身份前缀模板（仅在最后一条消息前使用）
         if is_last_user_message:
             global _Identity_Prefix_Template
             if _Identity_Prefix_Template is None:
-                _Identity_Prefix_Template = read_template("messages/identity_prefix.txt")
+                _Identity_Prefix_Template = reader("messages/identity_prefix.txt")
         # 替换前缀模板中的占位符
         prefix = _Role_Prefix_Template
         response_characters = self.response_characters

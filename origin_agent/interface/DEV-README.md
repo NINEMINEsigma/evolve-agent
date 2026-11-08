@@ -1,5 +1,15 @@
 # interface/ — System与事件、端点组件契约
 
+## IFileSystem物理I/O契约（2026-11-08，最终实施）
+
+新增`filesystem.py::IFileSystem`，继承ILoggableSystem，仅依赖Logger，不继承IDPRuntimeSystem。公开同步路径、元信息、流/fd、普通读写、原子操作及带EasySaveConfig的contains/load/save/save_model_atomic；IFileSystemEntry封装目录项的延迟元信息，不持有业务模型。IFileSystem由包入口显式导出，调用方优先导入窄模块。
+
+Runtime及Sandbox、存储、Agentspace、审批、模态、LSP/Shell、Cron、动态端点、会话/子Agent、MCP、工具发现和Gateway等消费者System已声明依赖，普通System通过自身get_system(IFileSystem)取得服务。AgentLoopSettingsStore等非System叶对象保持业务构造参数，在私有只读属性中查询Application架构；StrictDiscovery实际遍历时同样内部查询，不给Gateway增加构造传参。返回流/目录上下文/fd由调用者关闭，FileSystem不拥有Runtime准备任务。load区分缺文件与缺key；save_model_atomic直接存BaseModel，业务类型配置仍由调用方提供。open_text按P1预留条款及P4补充可选keyword-only buffering: int = -1，逐层透传stdlib open；原调用沿默认，MCP传1保留行缓冲，不改变所有权。完整参数、例外与交付要求见[FileSystem文档](../system/filesystem/DEV-README.md)。
+
+SessionStore/SessionFileChangeStore/SessionGoalStore、SessionExportService及子Agent编排上下文保持原业务构造参数，不传递或缓存FS实例；Store在实际I/O时通过私有只读属性查询Application.current().get_system(IFileSystem)。持有它们的System保留显式FS依赖以保证生命周期顺序。共享load_history_file(path)在函数内延迟导入并查询架构，纯版本转换不要求Application。三个Profile API现有构造已核对匹配，所有计划内运行期迁移已实施；旧util.atomic_io/easysave_io退役，不提供兼容接口。实施仅经源码审阅，运行验收未执行。
+
+ISandbox新增bind_read/stat/read_bytes/open_read；后面三个便利方法分别执行一次绑定，跨多个动作需要保留同一个ISandboxReadAccess。读取对象公开logical/real/namespace和只读文件方法，不重新解析动态映射；namespace使用str，real只供展示/第三方适配，不供项目工具直接I/O。iterdir返回ISandboxDirectoryEntry，仅含name/logical和is_file/is_dir/is_symlink/stat/lstat，无内容读取或写入方法。接口位于sandbox.py，具体运行时包装位于system/sandbox_read_access.py，未新增纯数据或持久化类型。
+
 ## 动态端点与输入预订契约（2026-11-07）
 
 IDynamicEndpointSystem.lookup_endpoint/unregister_endpoint均接收session_id、agent_name、name；前者返回记录副本或None，后者仅删除指定归属。register/list/迁移/清理签名保持，列表增加absolute_url_note字符串。store_path指向v2文件，旧名称键查询/注销没有兼容入口，宿主调用方须成组适配。具体存储与锁仍由唯一DynamicEndpointSystem持有，不增加System槽位。

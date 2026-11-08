@@ -12,6 +12,7 @@ Anthropic 转换器 ``messages_to_anthropic_list()`` 直接从 ``list[BaseMessag
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from entity.error import UnsupportedModalityError
@@ -35,6 +36,8 @@ def to_openai_message(
     message: BaseMessage,
     current_character_agent: str,
     is_last_user_message: bool = False,
+    *,
+    template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> dict[str, Any] | None:
     """Convert a ``BaseMessage`` to an OpenAI protocol dict.
@@ -54,17 +57,20 @@ def to_openai_message(
         return _toolresult_to_openai_dict(
             message, current_character_agent,
             is_last_user_message=is_last_user_message,
+            template_reader=template_reader,
             **kwargs,
         )
     if isinstance(message, CharacterConversationMessage):
         return _charconv_to_openai_dict(
             message, current_character_agent,
             is_last_user_message=is_last_user_message,
+            template_reader=template_reader,
             **kwargs,
         )
     return _base_to_openai_dict(
         message, current_character_agent,
         is_last_user_message=is_last_user_message,
+        template_reader=template_reader,
         **kwargs,
     )
 
@@ -74,6 +80,7 @@ def messages_to_openai_list(
     current_character_agent: str,
     *,
     last_user_message: CharacterConversationMessage | None = None,
+    template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> list[dict[str, Any]]:
     """Convert a list of ``BaseMessage`` to a list of OpenAI protocol dicts.
@@ -90,7 +97,7 @@ def messages_to_openai_list(
         )
         d = to_openai_message(
             m, current_character_agent,
-            is_last_user_message=is_last, **kwargs,
+            is_last_user_message=is_last, template_reader=template_reader, **kwargs,
         )
         if d is not None:
             result.append(d)
@@ -127,12 +134,19 @@ def to_summary_dict(
 def _base_to_openai_dict(
     message: BaseMessage,
     current_character_agent: str,
+    *,
+    template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> dict[str, Any] | None:
     """Convert a plain ``BaseMessage`` (or ``CharacterMessage`` /
     ``CharacterSystemMessage``) to an OpenAI protocol dict.
     """
-    content = message.as_content(current_character_agent, **kwargs)
+    if isinstance(message, CharacterConversationMessage):
+        content = message.as_content(
+            current_character_agent, template_reader=template_reader, **kwargs,
+        )
+    else:
+        content = message.as_content(current_character_agent, **kwargs)
     if content is None:
         return None
     return {
@@ -144,6 +158,8 @@ def _base_to_openai_dict(
 def _charconv_to_openai_dict(
     message: CharacterConversationMessage,
     current_character_agent: str,
+    *,
+    template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> dict[str, Any] | None:
     """Convert a ``CharacterConversationMessage`` to an OpenAI protocol dict.
@@ -154,7 +170,9 @@ def _charconv_to_openai_dict(
     - reasoning field injection
     - ``tool_calls`` dict array construction
     """
-    raw = _base_to_openai_dict(message, current_character_agent, **kwargs)
+    raw = _base_to_openai_dict(
+        message, current_character_agent, template_reader=template_reader, **kwargs,
+    )
     if raw is None:
         return None
 
@@ -176,6 +194,8 @@ def _charconv_to_openai_dict(
 def _toolresult_to_openai_dict(
     message: ToolResultMessage,
     current_character_agent: str,
+    *,
+    template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> dict[str, Any] | None:
     """Convert a ``ToolResultMessage`` to an OpenAI protocol dict.
@@ -184,7 +204,9 @@ def _toolresult_to_openai_dict(
     """
     if not message.is_visible_to(current_character_agent):
         return None
-    raw = _base_to_openai_dict(message, current_character_agent, **kwargs)
+    raw = _base_to_openai_dict(
+        message, current_character_agent, template_reader=template_reader, **kwargs,
+    )
     if raw is None:
         return None
     raw["tool_call_id"] = message.tool_call_id
@@ -298,6 +320,7 @@ def messages_to_anthropic_list(
     current_character_agent: str,
     *,
     last_user_message: CharacterConversationMessage | None = None,
+    template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> tuple[list[dict[str, Any]], str]:
     """将 ``list[BaseMessage]`` 直接转换为 Anthropic Messages API 格式。
@@ -344,7 +367,12 @@ def messages_to_anthropic_list(
             continue
 
         if msg.role == Role.SYSTEM:
-            content = msg.as_content(current_character_agent, **kwargs)
+            if isinstance(msg, CharacterConversationMessage):
+                content = msg.as_content(
+                    current_character_agent, template_reader=template_reader, **kwargs,
+                )
+            else:
+                content = msg.as_content(current_character_agent, **kwargs)
             if content is None:
                 continue
             if isinstance(content, str) and content.strip():
@@ -381,7 +409,10 @@ def messages_to_anthropic_list(
                 last_user_message is not None
                 and msg is last_user_message
             )
-            content = msg.as_content(current_character_agent, is_last_user_message=is_last_user, **kwargs)
+            content = msg.as_content(
+                current_character_agent, is_last_user_message=is_last_user,
+                template_reader=template_reader, **kwargs,
+            )
             if content is None:
                 continue
 

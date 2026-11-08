@@ -14,13 +14,14 @@ diff_fast_fork   fast_agent_space/                   fork（slow 目录）
 
 路径推导
 =======
-- ``_FAST_ROOT``：从 ``__file__`` 上溯 3 层得到 fast_agent_space/
-- ``_ORIGIN_ROOT``：从 fast 上溯到项目根 → origin_agent/
-- ``_FORK_ROOT``：通过 sandbox resolve("fork:", READ) 获取
+- fast root：业务调用时解析 ``__file__``，上溯 3 层得到 fast_agent_space/
+- origin root：从 fast 上溯到项目根 → origin_agent/
+- fork root：通过 sandbox resolve("fork:", READ) 获取
 """
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import difflib
@@ -52,12 +53,12 @@ logger = logging.getLogger(__name__)
 #       buildin_tools/extools/diff_tools.py
 #     slow_agent_space/   ← 进化目标目录（fork）
 
-# Warning: _FAST_ROOT 和 _ORIGIN_ROOT 在模块导入时固化，整个 agent 生命周期内
-# 不会更新。当前架构下每个 agent 进程只运行一次（进化交换后会重启进程），
-# 因此不存在路径过时的问题。若将来引入热重载（进程不重启），需要将这些
-# 路径改为懒加载函数。
-_FAST_ROOT: Path = Path(__file__).resolve().parent.parent.parent
-_ORIGIN_ROOT: Path = _FAST_ROOT.parent.parent / "origin_agent"
+def _resolve_fast_root() -> Path:
+    """保留原源码路径基准，将磁盘解析推迟到业务调用期。"""
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    return filesystem.resolve(Path(__file__)).parent.parent.parent
 
 
 def _resolve_fork_root() -> Path | None:
@@ -107,9 +108,12 @@ def _should_skip(rel_path_str: str) -> bool:
 
 
 def _is_text_file(path: Path) -> bool:
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        path.read_bytes()
-        path.read_text(encoding="utf-8")
+        filesystem.read_bytes(path)
+        filesystem.read_text(path, encoding="utf-8")
         return True
     except (UnicodeDecodeError, ValueError, OSError):
         return False
@@ -120,11 +124,14 @@ def _is_text_file(path: Path) -> bool:
 # ---------------------------------------------------------------------------
 
 def _collect_files(root: Path) -> dict[str, Path]:
+    from system.application import Application
+
     files: dict[str, Path] = {}
-    if not root.is_dir():
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(root):
         return files
-    for f in root.rglob("*"):
-        if not f.is_file():
+    for f in filesystem.rglob(root, "*"):
+        if not filesystem.is_file(f):
             continue
         rel = str(f.relative_to(root))
         if _should_skip(rel):
@@ -160,6 +167,9 @@ def _compare_dirs(
     context_lines : diff 上下文行数
     max_files : 最多返回差异文件数
     """
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     left_files: dict[str, Path] = _collect_files(left_root)
     right_files: dict[str, Path] = _collect_files(right_root)
 
@@ -201,8 +211,8 @@ def _compare_dirs(
 
         # Both exist
         try:
-            left_text: str = left_file.read_text(encoding="utf-8")
-            right_text: str = right_file.read_text(encoding="utf-8")
+            left_text: str = filesystem.read_text(left_file, encoding="utf-8")
+            right_text: str = filesystem.read_text(right_file, encoding="utf-8")
         except Exception as exc:
             logger.warning("Failed to read file for diff %s: %s", rel_path, exc, exc_info=True)
             diffs.append({"file": rel_path, "status": "error", "error": str(exc)})
@@ -246,14 +256,19 @@ def _compare_dirs(
 # ---------------------------------------------------------------------------
 
 def _handle_diff_origin_fast(args: dict[str, Any]) -> dict:
-    if not _ORIGIN_ROOT.is_dir():
-        return tool_error(f"origin_agent not found: {_ORIGIN_ROOT}")
-    if not _FAST_ROOT.is_dir():
-        return tool_error(f"fast_agent not found: {_FAST_ROOT}")
+    from system.application import Application
+
+    fast_root = _resolve_fast_root()
+    origin_root = fast_root.parent.parent / "origin_agent"
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(origin_root):
+        return tool_error(f"origin_agent not found: {origin_root}")
+    if not filesystem.is_dir(fast_root):
+        return tool_error(f"fast_agent not found: {fast_root}")
 
     return _compare_dirs(
-        left_root=_ORIGIN_ROOT,
-        right_root=_FAST_ROOT,
+        left_root=origin_root,
+        right_root=fast_root,
         left_label="origin_agent",
         right_label="fast_agent",
         path_filter=str(args.get("path", "")).strip(),
@@ -278,8 +293,12 @@ def _get_fork_root() -> Path | None:
 
 
 def _handle_diff_fast_fork(args: dict[str, Any]) -> dict:
-    if not _FAST_ROOT.is_dir():
-        return tool_error(f"fast_agent not found: {_FAST_ROOT}")
+    from system.application import Application
+
+    fast_root = _resolve_fast_root()
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(fast_root):
+        return tool_error(f"fast_agent not found: {fast_root}")
 
     fork_root: Path | None = _get_fork_root()
     if fork_root is None:
@@ -288,11 +307,11 @@ def _handle_diff_fast_fork(args: dict[str, Any]) -> dict:
             "The sandbox or slow_agent_space is not available in this mode.",
         )
 
-    if not fork_root.is_dir():
+    if not filesystem.is_dir(fork_root):
         return tool_error(f"fork directory not found: {fork_root}")
 
     return _compare_dirs(
-        left_root=_FAST_ROOT,
+        left_root=fast_root,
         right_root=fork_root,
         left_label="fast_agent",
         right_label="fork",

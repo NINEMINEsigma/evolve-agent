@@ -6,7 +6,7 @@ from entity.puretype import CharacterProfile, LLMProfile, SubRuntimeContext
 from interface.llm_profile_store import ILLMProfileStore
 from subagent.profile import get_character_system_prompts
 from system.context import RuntimeContext
-from util.templates import read_template
+from system.templates import read_template
 
 
 def build_subagent_context(

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from interface.browser_system import IBrowserSystem
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
@@ -59,7 +60,7 @@ async def _handle_browser_screenshot(args: dict[str, Any]) -> dict:
 
     logical = f"ws:logs/browser_screenshots/{uuid.uuid4().hex[:12]}.png"
     resolved = Application.current().get_system(ISandbox).resolve_write(logical)
-    resolved.real.parent.mkdir(parents=True, exist_ok=True)
+    Application.current().get_system(IFileSystem).mkdir(resolved.real.parent, parents=True, exist_ok=True)
     await page.screenshot(path=str(resolved.real), full_page=full_page)
 
     try:

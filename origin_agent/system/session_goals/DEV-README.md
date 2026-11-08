@@ -1,5 +1,11 @@
 # system/session_goals/ — 会话待办与目标
 
+## 物理存取委托FileSystem（2026-11-08，阶段4）
+
+SessionGoalStore保持原sessions_dir构造参数，不接收或缓存IFileSystem；私有只读_filesystem属性及_checked_path(path, *, directory)在I/O时内部查询Application.current().get_system(IFileSystem)，Gateway SessionManager保留显式FS依赖。路径检查继续只对真正缺失返回False，拒绝符号链接、Windows reparse和错误类型；实际lstat、列举、删除与easysave交给FileSystem。目标与转移记录继续先contains再按原版本读取，直接保存BaseModel，业务验证、错误族与状态提交顺序不变。
+
+保存使用IFileSystem.save_model_atomic(key, make_config(path), candidate)，沿原共享删除读取、其他key保留、唯一同目录临时文件及嵌套easysave完成后发布的策略。Store在使用时查询架构；SessionGoalService仍持有状态、准入和序列化，不把业务移入底层，其自动继续模板使用system.templates运行期入口，保持原调用位置与空闲准入边界。旧util.easysave_io与util.atomic_io已退役，完整接口/例外见[FileSystem文档](../filesystem/DEV-README.md)。key/模型未变，未运行任何验证或应用。
+
 ## 等待与目标页修订（2026-11-05，当前约定）
 
 空闲检查被Cron或其他输入拒绝时直接结束，只由Cron完成/取消/迁移、真实轮次收尾、队列交接与Loop绑定等事件重新合并检查；不再用call_soon持续自调度等待，模板读取仍在Cron锁外。原Runtime→Cron→InputBuffer准入顺序、ticket及单活动目标规则不变。

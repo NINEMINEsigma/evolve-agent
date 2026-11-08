@@ -1,6 +1,6 @@
 """基于目录的插件发现系统。
 
-纯 Python stdlib — 无外部依赖。
+Runtime file I/O uses the registered physical filesystem.
 
 扫描目录查找插件子目录，通过启发式源码分析检测插件类型，
 读取 plugin.yaml 元数据，处理名称去重（冲突时第一个目录获胜）。
@@ -21,6 +21,7 @@ import os
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
+from interface.filesystem import IFileSystem
 
 
 # ---------------------------------------------------------------------------
@@ -39,15 +40,17 @@ def scan_plugins(*scan_dirs: str) -> list[Dict]:
     list of dict
         每个 dict 包含键 ``name``、``path``、``type``、``metadata``。
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     seen: dict[str, Dict] = {}
 
     for scan_dir in scan_dirs:
         scan_path: Path = Path(scan_dir)
-        if not scan_path.is_dir():
+        if not filesystem.is_dir(scan_path):
             continue
 
-        for child in sorted(scan_path.iterdir()):
-            if not child.is_dir():
+        for child in sorted(filesystem.iterdir(scan_path)):
+            if not filesystem.is_dir(child):
                 continue
             name: str = child.name
 
@@ -67,7 +70,7 @@ def scan_plugins(*scan_dirs: str) -> list[Dict]:
 
             seen[name] = {
                 "name": name,
-                "path": str(child.resolve()),
+                "path": str(filesystem.resolve(child)),
                 "type": plugin_type,
                 "metadata": metadata,
             }
@@ -91,14 +94,16 @@ def is_plugin_dir(plugin_dir: str) -> bool:
     bool
         如果目录有包含真实代码的 ``__init__.py`` 则返回 ``True``。
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     init_file: Path = Path(plugin_dir) / "__init__.py"
-    if not init_file.is_file():
+    if not filesystem.is_file(init_file):
         return False
 
     # 要求至少一行非注释、非空白、非 docstring 的代码
     text: str
     try:
-        text = init_file.read_text(encoding="utf-8", errors="replace")
+        text = filesystem.read_text(init_file, encoding="utf-8", errors="replace")
     except (OSError, UnicodeDecodeError):
         return False
 
@@ -145,13 +150,15 @@ def detect_plugin_type(plugin_dir: str) -> str:
     str
         上述类型字符串之一。
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     init_file: Path = Path(plugin_dir) / "__init__.py"
-    if not init_file.is_file():
+    if not filesystem.is_file(init_file):
         return "unknown"
 
     source: str
     try:
-        source = init_file.read_text(encoding="utf-8", errors="replace")
+        source = filesystem.read_text(init_file, encoding="utf-8", errors="replace")
     except (OSError, UnicodeDecodeError):
         return "unknown"
 
@@ -178,7 +185,7 @@ def detect_plugin_type(plugin_dir: str) -> str:
 def read_plugin_metadata(plugin_dir: str) -> dict:
     """从插件目录读取 ``plugin.yaml`` 元数据。
 
-    由于此模块仅使用 Python stdlib（无 PyYAML 依赖），
+    Metadata parsing uses Python stdlib without a PyYAML dependency;
     ``plugin.yaml`` 使用简单的基于行的读取器解析，
     处理插件清单中常用的 ``key: value`` 格式。
     嵌套 YAML 结构（列表、字典）**不会**被解析 — 它们存储为
@@ -196,13 +203,15 @@ def read_plugin_metadata(plugin_dir: str) -> dict:
     dict
         解析后的元数据或 ``{}``。
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     yaml_file: Path = Path(plugin_dir) / "plugin.yaml"
-    if not yaml_file.is_file():
+    if not filesystem.is_file(yaml_file):
         return {}
 
     text: str
     try:
-        text = yaml_file.read_text(encoding="utf-8-sig", errors="replace")
+        text = filesystem.read_text(yaml_file, encoding="utf-8-sig", errors="replace")
     except (OSError, UnicodeDecodeError):
         return {}
 

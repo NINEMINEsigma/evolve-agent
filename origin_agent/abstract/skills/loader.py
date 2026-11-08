@@ -4,7 +4,7 @@ Provides the core ``load_skill()`` function that reads a skill by name/path,
 parses its frontmatter, applies template substitution, and returns a
 structured payload.
 
-Zero external dependencies — pure Python stdlib + ``hermes_skills.frontmatter``.
+Runtime file I/O uses the registered filesystem; parsing uses local helpers.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 
 from entity.constant import DEFAULT_SKILLS_DIR, IGNORED_DIRS, _INLINE_SHELL_RE
 from entity.puretype import SkillPayload, SkillInfo
+from interface.filesystem import IFileSystem
 from .frontmatter import parse_frontmatter
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,8 @@ def load_skill(
     Returns:
         A :data:`SkillPayload` dict.
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     skills_dir = skills_dir or Path.cwd() / DEFAULT_SKILLS_DIR
     external_dirs = external_dirs or []
     template_vars = template_vars or _default_template_vars(task_id)
@@ -65,13 +68,13 @@ def load_skill(
     if skill_path is None:
         return _error_payload(f"Skill not found: {name_or_path}")
 
-    if not skill_path.exists():
+    if not filesystem.exists(skill_path):
         return _error_payload(f"Skill file not found: {skill_path}")
 
     skill_dir = skill_path.parent
 
     try:
-        raw_content = skill_path.read_text(encoding="utf-8")
+        raw_content = filesystem.read_text(skill_path, encoding="utf-8")
     except Exception as e:
         return _error_payload(f"Failed to read skill: {e}")
 
@@ -108,7 +111,7 @@ def load_skill(
         "success": True,
         "name": name,
         "path": rel_path,
-        "skill_dir": str(skill_dir.resolve()),
+        "skill_dir": str(filesystem.resolve(skill_dir)),
         "content": content,
         "raw_content": body,
         "frontmatter": frontmatter,
@@ -138,6 +141,8 @@ def list_skills(
     Returns:
         List of :data:`SkillInfo` dicts.
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     skills_dir = skills_dir or Path.cwd() / DEFAULT_SKILLS_DIR
     external_dirs = external_dirs or []
     disabled = disabled or []
@@ -145,7 +150,7 @@ def list_skills(
     results: list[SkillInfo] = []
 
     for scan_dir in [skills_dir] + external_dirs:
-        if not scan_dir.exists():
+        if not filesystem.exists(scan_dir):
             continue
         for skill_md in _iter_skill_index_files(scan_dir, "SKILL.md"):
             # Skip hidden dirs and git artifacts
@@ -154,7 +159,7 @@ def list_skills(
                 continue
 
             try:
-                content = skill_md.read_text(encoding="utf-8")
+                content = filesystem.read_text(skill_md, encoding="utf-8")
                 frontmatter, body_text = parse_frontmatter(content)
             except Exception:
                 logger.warning("Failed to parse skill frontmatter: %s", skill_md, exc_info=True)
@@ -197,7 +202,7 @@ def list_skills(
                 or _infer_category(skill_md.parent, skills_dir),
                 "tags": tags,
                 "path": rel_path,
-                "skill_dir": str(skill_md.parent.resolve()),
+                "skill_dir": str(filesystem.resolve(skill_md.parent)),
             })
 
     # Sort by category, then name
@@ -216,6 +221,8 @@ def _resolve_skill_path(
     external_dirs: list[Path]
     ) -> Path|None:
     """Resolve a skill name or path to a SKILL.md file."""
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     p = Path(name_or_path).expanduser()
 
     # If it's an absolute path, check trusted roots
@@ -230,26 +237,26 @@ def _resolve_skill_path(
             except ValueError:
                 continue
         # Not under any trusted root — try resolving
-        resolved = p.resolve()
+        resolved = filesystem.resolve(p)
         if resolved.suffix == ".md":
             return resolved
         return resolved / "SKILL.md"
 
     # Relative name — search in skills dirs (direct and one-level nested)
     candidate = skills_dir / name_or_path / "SKILL.md"
-    if candidate.exists():
+    if filesystem.exists(candidate):
         return candidate
 
     # Search in category subdirectories (category/name/SKILL.md)
-    for child in skills_dir.iterdir():
-        if child.is_dir() and not child.name.startswith("."):
+    for child in filesystem.iterdir(skills_dir):
+        if filesystem.is_dir(child) and not child.name.startswith("."):
             candidate = child / name_or_path / "SKILL.md"
-            if candidate.exists():
+            if filesystem.exists(candidate):
                 return candidate
 
     for ext_dir in external_dirs:
         candidate = ext_dir / name_or_path / "SKILL.md"
-        if candidate.exists():
+        if filesystem.exists(candidate):
             return candidate
 
     return None
@@ -257,19 +264,21 @@ def _resolve_skill_path(
 
 def _iter_skill_index_files(base_dir: Path, index_name: str) -> list[Path]:
     """Find all *index_name* files under *base_dir*, breadth-first limited."""
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     results: list[Path] = []
-    if not base_dir.exists():
+    if not filesystem.exists(base_dir):
         return results
 
     # Direct children first (categorized skills: category/skill/SKILL.md)
-    for child in sorted(base_dir.iterdir()):
-        if child.is_dir() and not child.name.startswith("."):
+    for child in sorted(filesystem.iterdir(base_dir)):
+        if filesystem.is_dir(child) and not child.name.startswith("."):
             skill_md = child / index_name
-            if skill_md.exists():
+            if filesystem.exists(skill_md):
                 results.append(skill_md)
 
     # Also check nested (flat structure)
-    for skill_md in sorted(base_dir.rglob(index_name)):
+    for skill_md in sorted(filesystem.rglob(base_dir, index_name)):
         if skill_md not in results and skill_md.parent != base_dir:
             if len(skill_md.relative_to(base_dir).parts) <= 3:
                 results.append(skill_md)
@@ -363,12 +372,14 @@ def _discover_linked_files(skill_dir: Path) -> dict[str, list[str]]:
     Excludes directories and patterns listed in ``IGNORED_DIRS`` as well
     as any hidden entry (starting with ``.``).
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     linked: dict[str, list[str]] = {}
-    if not skill_dir.exists():
+    if not filesystem.exists(skill_dir):
         return linked
 
-    for f in sorted(skill_dir.rglob("*")):
-        if not f.is_file() or f.is_symlink():
+    for f in sorted(filesystem.rglob(skill_dir, "*")):
+        if not filesystem.is_file(f) or filesystem.is_symlink(f):
             continue
 
         rel = f.relative_to(skill_dir)
@@ -424,8 +435,10 @@ def _check_setup_status(
 
 def _command_exists(cmd: str) -> bool:
     """Check if a shell command is available on PATH."""
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     return any(
-        (Path(p) / cmd).exists() or (Path(p) / f"{cmd}.exe").exists()
+        filesystem.exists(Path(p) / cmd) or filesystem.exists(Path(p) / f"{cmd}.exe")
         for p in os.environ.get("PATH", "").split(os.pathsep)
     )
 

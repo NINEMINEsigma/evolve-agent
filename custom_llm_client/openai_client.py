@@ -25,6 +25,7 @@ import openai
 from abstract.llm.client import BaseLLMClient
 from entity.error import LLMAPIStatusError
 from abstract.llm.formats import messages_to_openai_list, to_openai_message
+from system.templates import read_template
 from entity.messages import BaseMessage, CharacterConversationMessage
 from entity.puretype import LLMProfile, LLMResponse, StreamChunk, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
 from entity.constant import TOOL_RESULT_PREVIEW_CHARS, LLM_RETRY_COUNT, BACKOFF_BASE, LLM_DEFAULT_REASONING_EFFORT
@@ -131,6 +132,7 @@ class OpenAILLMClient(BaseLLMClient):
         messages_dict = messages_to_openai_list(
             messages, current_character_agent=character,
             last_user_message=last_user_message,
+            template_reader=read_template,
         )
         # _log_multimodal_content(messages_dict)
         kwargs = self._build_kwargs(
@@ -199,6 +201,7 @@ class OpenAILLMClient(BaseLLMClient):
         messages_dict = messages_to_openai_list(
             messages, current_character_agent=character,
             last_user_message=last_user_message,
+            template_reader=read_template,
         )
         # _log_multimodal_content(messages_dict)
         original_messages: list[dict[str, Any]] = list(messages_dict)
@@ -492,18 +495,21 @@ def _build_resume_messages(
         reasoning=assistant_reasoning,
         tool_calls=msg_tool_calls or None,
     )
-    converted = to_openai_message(assistant_entity, current_character_agent="")
+    converted = to_openai_message(
+        assistant_entity, current_character_agent="", template_reader=read_template,
+    )
     if converted:
         messages.append(converted)
 
     # User resume prompt via entity + formatter
-    from util.templates import read_template
     from entity.messages import BaseMessage as EntityMsg
     user_entity = EntityMsg(
         role=Role.USER,
         content=read_template("llm/stream_resume.txt"),
     )
-    converted_user = to_openai_message(user_entity, current_character_agent="")
+    converted_user = to_openai_message(
+        user_entity, current_character_agent="", template_reader=read_template,
+    )
     if converted_user:
         messages.append(converted_user)
 

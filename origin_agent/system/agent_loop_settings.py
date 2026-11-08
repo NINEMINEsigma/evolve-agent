@@ -2,47 +2,49 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-import tempfile
 import threading
-
-from easysave import contains, load, save
 
 from entity.constant import (
     AGENT_LOOP_SETTINGS_ES_KEY,
+    FILESYSTEM_ATOMIC_TMP_SUFFIX,
     MAX_CONFIGURABLE_TOOL_TURNS,
     MAX_TOOL_TURNS,
     MIN_TOOL_TURNS,
 )
 from entity.puretype.agent_settings import AgentLoopSettingsData, AgentLoopSettingsState
 from entity.typeref import make_config
-from util.atomic_io import replace_atomic
+from interface.filesystem import IFileSystem
 
 
 class AgentLoopSettingsStore:
-    """由RuntimeSystem唯一持有；无后台任务、无Application查询。"""
+    """Persist runtime-owned settings using the registered physical filesystem."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
         self._lock = threading.RLock()
         self._data: AgentLoopSettingsData | None = None
 
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
+
     def initialize(self) -> None:
         with self._lock:
             if self._data is not None:
                 raise RuntimeError("Agent loop settings have already been initialized")
             self._check_backup()
-            if not self._path.exists():
+            if not self._filesystem.exists(self._path):
                 self._data = AgentLoopSettingsData()
                 return
             config = make_config(self._path)
-            if not contains(AGENT_LOOP_SETTINGS_ES_KEY, config):
+            if not self._filesystem.contains(AGENT_LOOP_SETTINGS_ES_KEY, config):
                 raise ValueError(
                     f"Agent loop settings {self._path} have no supported "
                     f"{AGENT_LOOP_SETTINGS_ES_KEY!r} key; manual migration is required"
                 )
-            data = load(AGENT_LOOP_SETTINGS_ES_KEY, config, AgentLoopSettingsData)
+            data = self._filesystem.load(AGENT_LOOP_SETTINGS_ES_KEY, config, AgentLoopSettingsData)
             if not isinstance(data, AgentLoopSettingsData):
                 raise TypeError(f"Invalid agent loop settings root in {self._path}")
             # easysave通过model_construct还原，必须显式校验已知字段。
@@ -51,7 +53,7 @@ class AgentLoopSettingsStore:
 
     def _check_backup(self) -> None:
         backup = self._path.with_name(f"{self._path.name}.bak")
-        if backup.exists():
+        if self._filesystem.exists(backup):
             raise FileExistsError(
                 f"Agent loop settings backup requires manual inspection: {backup}"
             )
@@ -100,26 +102,29 @@ class AgentLoopSettingsStore:
             return self.get_state()
 
     def _save_unlocked(self, candidate: AgentLoopSettingsData) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(
-            prefix=f"{self._path.name}.", suffix=".tmp", dir=str(self._path.parent),
+        filesystem = self._filesystem
+        filesystem.mkdir(self._path.parent, parents=True, exist_ok=True)
+        fd, temp_path = filesystem.mkstemp(
+            prefix=f"{self._path.name}.", suffix=FILESYSTEM_ATOMIC_TMP_SUFFIX,
+            directory=self._path.parent,
         )
-        temp_path = Path(temp_name)
         backup = temp_path.with_name(f"{temp_path.name}.bak")
         try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(self._path.read_bytes() if self._path.exists() else b"{}")
+            with filesystem.fdopen_binary(fd, "wb") as stream:
+                stream.write(
+                    filesystem.read_bytes(self._path) if filesystem.exists(self._path) else b"{}",
+                )
             # easysave内部提交及清理只接触本次外层临时路径，保留BaseModel类型。
-            save(AGENT_LOOP_SETTINGS_ES_KEY, make_config(temp_path), candidate)
-            if backup.exists():
+            filesystem.save(AGENT_LOOP_SETTINGS_ES_KEY, make_config(temp_path), candidate)
+            if filesystem.exists(backup):
                 raise FileExistsError(f"Temporary settings backup was retained: {backup}")
-            replace_atomic(temp_path, self._path)
+            filesystem.replace_atomic(temp_path, self._path)
         except BaseException as original_error:
             # 只清理本次拥有的临时资源；绝不删除正式目标的冲突备份。
             failures: list[BaseException] = [original_error]
             for owned_path in (temp_path, backup):
                 try:
-                    owned_path.unlink(missing_ok=True)
+                    filesystem.unlink(owned_path, missing_ok=True)
                 except BaseException as cleanup_error:
                     failures.append(cleanup_error)
             if len(failures) > 1:

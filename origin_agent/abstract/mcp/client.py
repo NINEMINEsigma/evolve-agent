@@ -86,7 +86,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import sys
 import threading
 import time
@@ -98,6 +97,7 @@ from urllib.parse import urlparse
 from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
 from entity.messages import MessageBlock, StructuredDataBlock, TextBlock
 from entity.puretype import JSONObject, JSONValue
+from interface.filesystem import IFileSystem
 from entity.puretype_after import ToolOutput
 from util.tool_results import error_output, output_from_data
 from util.convert import as_bool
@@ -584,7 +584,7 @@ class MCPCore:
 # per-profile log file (agentspace/logs/mcp-stderr.log), tagged with the
 # server name so individual servers remain debuggable.
 #
-# Fallback is os.devnull if opening the log file fails for any reason.
+# Directory creation and opening failures follow the existing connection error boundary.
 
 
 def _get_mcp_stderr_log(core: MCPCore) -> IO[str]:
@@ -592,15 +592,17 @@ def _get_mcp_stderr_log(core: MCPCore) -> IO[str]:
 
     Opened once per process and reused for every stdio server.  Must have a
     real OS-level file descriptor (``fileno()``) because asyncio's subprocess
-    machinery wires the child's stderr directly to that fd.  Falls back to
-    ``/dev/null`` if opening the log file fails.
+    machinery wires the child's stderr directly to that fd. Opening failures
+    propagate; MCPCore owns and closes the returned stream.
     """
     with core.stderr_log_lock:
         if core.stderr_log_fh is not None:
             return core.stderr_log_fh
+        from system.application import Application
+        filesystem = Application.current().get_system(IFileSystem)
         log_dir = core.context.agentspace / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        core.stderr_log_fh = open(
+        filesystem.mkdir(log_dir, parents=True, exist_ok=True)
+        core.stderr_log_fh = filesystem.open_text(
             log_dir / "mcp-stderr.log", "a", encoding="utf-8",
             errors="replace", buffering=1,
         )
@@ -908,8 +910,10 @@ def _resolve_stdio_command(command: str, env: dict) -> tuple[str, dict]:
     resolved_env = dict(env or {})
 
     if os.sep not in resolved_command:
+        from system.application import Application
+        filesystem = Application.current().get_system(IFileSystem)
         path_arg = resolved_env["PATH"] if "PATH" in resolved_env else None
-        which_hit = shutil.which(resolved_command, path=path_arg)
+        which_hit = filesystem.which(resolved_command, path=path_arg)
         if which_hit:
             resolved_command = which_hit
         elif resolved_command in {"npx", "npm", "node"}:
@@ -917,7 +921,7 @@ def _resolve_stdio_command(command: str, env: dict) -> tuple[str, dict]:
                 os.path.join(os.path.expanduser("~"), ".local", "bin", resolved_command),
             ]
             for candidate in candidates:
-                if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                if filesystem.is_file(candidate) and filesystem.access(candidate, os.X_OK):
                     resolved_command = candidate
                     break
 

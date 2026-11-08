@@ -9,6 +9,7 @@ LLM 调用、工具执行和 hooks 能力。
 from __future__ import annotations
 
 from interface.agentspace_service import IAgentspaceService
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
@@ -17,7 +18,6 @@ from interface.tool_registry import IToolRegistry
 
 import asyncio
 import logging
-import shutil
 import uuid
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
@@ -1131,8 +1131,9 @@ class BaseAgentLoop(ABC):
         if self._session_store is None:
             return
         session_path = self._session_store.session_dir(self.session_id)
-        if session_path.exists():
-            shutil.rmtree(str(session_path), ignore_errors=True)
+        filesystem = self.app.get_system(IFileSystem)
+        if filesystem.exists(session_path):
+            filesystem.rmtree(str(session_path), ignore_errors=True)
             logger.info("Cleared persisted data for session %s", self.session_id)
 
     def freeze_inputs(self) -> None:
@@ -1703,7 +1704,7 @@ class BaseAgentLoop(ABC):
             extract_last_rounds,
         )
         from entity.error import SessionMetadataError
-        from util.templates import read_template
+        from system.templates import read_template
 
         summaries: list[tuple[str, str]] = []
         for source_id in sources:

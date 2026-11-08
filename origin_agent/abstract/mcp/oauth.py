@@ -53,7 +53,7 @@ from urllib.parse import parse_qs, urlparse
 
 logger = logging.getLogger(__name__)
 
-from util.atomic_io import replace_atomic
+from interface.filesystem import IFileSystem
 
 # OAuth lifecycle constants from entity.constant
 from entity.constant.mcp_oauth import (
@@ -139,8 +139,10 @@ def _can_open_browser() -> bool:
 
 def _read_json(path: Path) -> dict | None:
     """Read existing credentials strictly; only a missing file is optional."""
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = filesystem.read_text(path, encoding="utf-8")
     except FileNotFoundError:
         return None
     data = json.loads(text)
@@ -152,34 +154,36 @@ def _read_json(path: Path) -> dict | None:
 def _write_json(path: Path, data: dict) -> None:
     """Write a dict as JSON with restricted permissions (0o600).
 
-    Uses ``os.open`` with ``O_EXCL`` and an explicit mode so the file is
+    Uses filesystem.open_fd with ``O_EXCL`` and an explicit mode so the file is
     created atomically at 0o600. The previous ``write_text`` + post-write
     ``chmod`` opened a TOCTOU window where the temp file briefly inherited
     the process umask (commonly 0o644 = world-readable), exposing OAuth
     tokens to other local users between create and chmod. Mirrors the fix
     in ``agent/google_oauth.py`` (#19673).
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    filesystem.mkdir(path.parent, parents=True, exist_ok=True)
     # POSIX权限收紧属于凭据写入要求，失败不能伪装成功。
     if os.name != "nt":
-        os.chmod(path.parent, 0o700)
+        filesystem.chmod(path.parent, 0o700)
     # Per-process random suffix avoids collisions between concurrent
     # writers and stale leftovers from a prior crashed write.
     tmp = path.with_suffix(f".tmp.{os.getpid()}.{secrets.token_hex(4)}")
     try:
-        fd = os.open(
-            str(tmp),
+        fd = filesystem.open_fd(
+            tmp,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL,
             stat.S_IRUSR | stat.S_IWUSR,
         )
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with filesystem.fdopen_text(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2, default=str)
             fh.flush()
-            os.fsync(fh.fileno())
-        replace_atomic(tmp, path)
+            filesystem.fsync(fh.fileno())
+        filesystem.replace_atomic(tmp, path)
     except BaseException as original:
         try:
-            tmp.unlink(missing_ok=True)
+            filesystem.unlink(tmp, missing_ok=True)
         except BaseException as cleanup:
             raise BaseExceptionGroup("OAuth write and temporary cleanup failed", [original, cleanup])
         raise
@@ -207,6 +211,11 @@ class McpTokenStorage:
         ):
         self._server_name = _safe_filename(server_name)
         self._token_dir = token_dir
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     def _tokens_path(self) -> Path:
         return self._token_dir / f"{self._server_name}.json"
@@ -242,7 +251,7 @@ class McpTokenStorage:
         if absolute_expiry is not None:
             data["expires_in"] = int(max(absolute_expiry - time.time(), 0))
         elif data.get("expires_in") is not None:
-            file_mtime = self._tokens_path().stat().st_mtime
+            file_mtime = self._filesystem.stat(self._tokens_path()).st_mtime
             implied_expiry = file_mtime + int(data["expires_in"])
             data["expires_in"] = int(max(implied_expiry - time.time(), 0))
         return OAuthToken.model_validate(data)
@@ -297,11 +306,11 @@ class McpTokenStorage:
     def remove(self) -> None:
         """Delete all stored OAuth state for this server."""
         for p in (self._tokens_path(), self._client_info_path(), self._meta_path()):
-            p.unlink(missing_ok=True)
+            self._filesystem.unlink(p, missing_ok=True)
 
     def has_cached_tokens(self) -> bool:
         """Return True if we have tokens on disk (may be expired)."""
-        return self._tokens_path().exists()
+        return self._filesystem.exists(self._tokens_path())
 
 
 # ---------------------------------------------------------------------------

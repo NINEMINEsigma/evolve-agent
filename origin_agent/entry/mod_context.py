@@ -1,4 +1,4 @@
-"""Pure, invocation-local preparation of keyword-triggered mod fixators."""
+"""Invocation-local preparation of keyword-triggered mod fixators."""
 
 from __future__ import annotations
 

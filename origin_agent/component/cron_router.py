@@ -25,9 +25,9 @@ from entity.constant import (
     SYSTEM_CHARACTER_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS,
 )
 from entity.puretype import CronTaskInfo
-from util.atomic_io import write_text_atomic
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from interface.cron_router import ICronRouter
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 from interface.subprocess_runner import ISubprocessRunner
 
@@ -41,7 +41,7 @@ class CronRouter(ICronRouter):
     """加载不调度；关闭只冻结运行资源，不删除持久任务。"""
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ISandbox, ISubprocessRunner))
+        super().__init__(dependencies=(ISandbox, ISubprocessRunner, IFileSystem))
         self._sandbox: ISandbox | None = None
         self._runner: ISubprocessRunner | None = None
         self._routes: dict[str, BaseAgentLoop] = {}
@@ -164,12 +164,15 @@ class CronRouter(ICronRouter):
             # 快照与同路径临时文件写入在同一事务锁内，禁止陈旧快照覆盖。
             with self._lock:
                 path = self._store_path()
-                path.parent.mkdir(parents=True, exist_ok=True)
+                filesystem = self.get_system(IFileSystem)
+                filesystem.mkdir(path.parent, parents=True, exist_ok=True)
                 payload = {
                     sid: {tid: task.model_dump() for tid, task in tasks.items()}
                     for sid, tasks in self._tasks.items()
                 }
-                write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2), tmp_suffix=".tmp")
+                filesystem.write_text_atomic(
+                    path, json.dumps(payload, ensure_ascii=False, indent=2), tmp_suffix=".tmp",
+                )
         except Exception as error:
             failure = LifecycleFailure("Failed to persist cron tasks")
             failure.__cause__ = error
@@ -189,7 +192,7 @@ class CronRouter(ICronRouter):
 
     def _load_all_tasks(self) -> None:
         try:
-            text = self._store_path().read_text(encoding="utf-8")
+            text = self.get_system(IFileSystem).read_text(self._store_path(), encoding="utf-8")
         except FileNotFoundError:
             return
         raw = json.loads(text)
@@ -338,8 +341,9 @@ class CronRouter(ICronRouter):
             run_count = task.run_count
         if log_path:
             path = self.sandbox.resolve_write(log_path).real
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as stream:
+            filesystem = self.get_system(IFileSystem)
+            filesystem.mkdir(path.parent, parents=True, exist_ok=True)
+            with filesystem.open_text(path, "a", encoding="utf-8") as stream:
                 stream.write(f"\n{'=' * 60}\n[{datetime.datetime.now().isoformat()}] Run #{run_count} | Exit: {exit_code}\n")
                 if not task.is_wait:
                     stream.write(f"Command: {' '.join(command)}\n")

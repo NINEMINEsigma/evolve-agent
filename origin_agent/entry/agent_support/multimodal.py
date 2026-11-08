@@ -24,7 +24,7 @@ from entity.constant import (
 from entry.history_media import HistoryMediaOccurrence, project_media_item
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IRuntimeSystem
-from util.templates import read_template
+from system.templates import read_template
 from util.message_content import copy_message_content, iter_message_blocks, replace_message_block
 from system.lifecycle import requires_lifecycle_propagation
 from system.modality_capability import (

@@ -9,6 +9,7 @@ from entity.constant import (
 from gateway.frontend_assets import frontend_dist, guess_media_type_with_charset
 from gateway.http_boundary import business_http_error
 from interface.api_component import APIComponent
+from interface.filesystem import IFileSystem
 
 
 class SpaFallbackAPI(APIComponent):
@@ -28,11 +29,12 @@ class SpaFallbackAPI(APIComponent):
             raise business_http_error(404, GatewayErrorCode.ROUTE_NOT_FOUND, f"Not found: {full_path}")
         dist = frontend_dist()
         candidate = dist / full_path
-        if full_path and candidate.is_file():
+        filesystem = self.get_system(IFileSystem)
+        if full_path and filesystem.is_file(candidate):
             return FileResponse(str(candidate), media_type=guess_media_type_with_charset(candidate), headers=dict(HTTP_NO_CACHE_HEADERS))
         index_html = dist / "index.html"
-        if index_html.exists():
-            return HTMLResponse(index_html.read_text(encoding="utf-8"), headers=dict(HTTP_NO_CACHE_HEADERS))
+        if filesystem.exists(index_html):
+            return HTMLResponse(filesystem.read_text(index_html, encoding="utf-8"), headers=dict(HTTP_NO_CACHE_HEADERS))
         raise HTTPException(status_code=404, detail=f"Not found: {full_path}")
 
 

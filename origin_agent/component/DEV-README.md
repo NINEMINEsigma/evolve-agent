@@ -1,5 +1,13 @@
 # component/ — MCP、Cron 与动态端点服务
 
+## Cron与动态端点FileSystem接入（2026-11-08，阶段11）
+
+CronRouter与DynamicEndpointSystem显式依赖IFileSystem，在实际I/O入口用自身get_system查询，不接收或缓存文件服务实例。两者仍拥有业务状态、锁、JSON编码及提交顺序；FileSystem只处理物理目录、读取、文本流和原子写入，不依赖Runtime。
+
+Cron保持同一锁内的任务快照与.tmp原子保存，加载仅缺文件时初始化。日志路径仍先经Sandbox.resolve_write授权，再由FS创建目录并以UTF-8追加；时间、次数、退出码、命令、合并输出和原换行保持，先关闭日志流再保存任务状态并投递结果。try_when_no_agent_notification的内存准入动作没有增加I/O；Timer、进程与真实退出等待不变。
+
+动态端点继续v2优先，仅v2不存在才读取legacy；坏v2不回退，启动不写迁移，首次真实变更才原子写v2。稳定排序、严格解码、.tmp后缀与写成功后发布候选表的顺序保持，存储格式不变。阶段11仅完成源码与只读审阅，未运行导入、校验、测试或应用。
+
 ## 动态端点三元归属与JSON v2（2026-11-07，当前约定）
 
 本节覆盖下文动态端点旧名称键、只加载现存会话记录及单文件保存约定。DynamicEndpointSystem仍为唯一所有者，`_records`以(session_id, agent_name, name)为键，保存全部合法不可变记录，缺失会话仅在lookup/list中过滤；查询返回副本，跨会话/Agent同名互不覆盖。lookup/unregister均必需完整归属，注册重复、注销缺失和输入拒绝使用专属异常。
@@ -84,7 +92,7 @@ MCP 配置示例（`workspace/mcp_config.json`）：
 
 ### `component/cron_router.py`
 
-- `CronRouter` 已改为依赖 RuntimeSystem、Sandbox、SubprocessRunner 的 AsyncSystem，经 `get_system(ICronRouter)` 访问。`_CronTask` 与原时间解析迁至 `component/cron_tasks.py`；工具层只解析参数、调用公开 `schedule_task/reschedule_task/list/trigger/cancel` 方法并适配结果，不读取注册表或调用私有调度/持久化。
+- `CronRouter` 已改为依赖 RuntimeSystem、Sandbox、SubprocessRunner、FileSystem 的 AsyncSystem，经 `get_system(ICronRouter)` 访问。`_CronTask` 与原时间解析迁至 `component/cron_tasks.py`；工具层只解析参数、调用公开 `schedule_task/reschedule_task/list/trigger/cancel` 方法并适配结果，不读取注册表或调用私有调度/持久化。
 - `virtual_awake` 严格加载原 JSON 并校验身份/调度；缺文件可初始化，已有文件损坏或任务非法直接失败。此阶段不安排 Timer；全应用 RUNNING 后由 `activate` 开放调度。
 - Timer 直接执行单次命令，所有真实 Timer（含已取消尚未退出）保留在实例集合中，只有 join/实际结束确认后移除。回调登记、立即触发与冻结受接收边界和实例锁协调；已被替换/取消的 Timer 不能执行另一轮。任务与运行中命令分别登记，删除会话或取消任务不会丢失尚在执行的进程所有权。
 - 命令统一通过 SubprocessRunner 执行，使用独立 `CRON_PROCESS_SESSION_PREFIX` 键；关闭先冻结和终止命令，再在线程中 join 全部 Timer。期限内未结束保留资源、错误汇总传播；不以清空集合宣告成功，主事件循环不阻塞 join。
@@ -98,7 +106,7 @@ MCP 配置示例（`workspace/mcp_config.json`）：
 
 ## 动态端点服务
 
-`component/dynamic_endpoints.py::DynamicEndpointSystem` 是依赖 `RuntimeSystem`、`SessionManager` 的 framework `AsyncSystem`，唯一持有动态端点字典、锁和 `dynamic_endpoints.json`。`virtual_awake` 严格恢复合法记录，缺失会话只跳过内存加载但保留磁盘条目；损坏文件、非法记录和持久化失败直接传播。工具、Gateway、会话删除和旋转只通过 `get_system(IDynamicEndpointSystem)` 调用公开实例方法。`close_admission()` 只停止新注册、迁移和显式注销，不删除持久端点配置；永久删除会话的清理由独立公开清理方法负责。
+`component/dynamic_endpoints.py::DynamicEndpointSystem` 是依赖 `RuntimeSystem`、`SessionManager`、`FileSystem` 的 framework `AsyncSystem`，唯一持有动态端点字典、锁和JSON存储路径；v2、legacy及缺失会话策略以上文当前约定为准。`virtual_awake` 严格恢复合法记录，损坏文件、非法记录和持久化失败直接传播。工具、Gateway、会话删除和旋转只通过 `get_system(IDynamicEndpointSystem)` 调用公开实例方法。`close_admission()` 只停止新注册、迁移和显式注销，不删除持久端点配置；永久删除会话的清理由独立公开清理方法负责。
 
 工具适配层现位于 `buildin_tools/extools/dynamic_endpoint_tools.py`，仅解析参数并适配公开服务结果；动态端点的恢复、持久化与关闭所有权仍留在本模块，不随工具迁移。
 

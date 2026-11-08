@@ -5,17 +5,24 @@ import mimetypes
 from pathlib import Path
 
 from entity.constant import HTTP_TEXT_MIME_EXTENSIONS, HTTP_TEXT_MIME_PREFIXES
+from interface.filesystem import IFileSystem
 
 
 def frontend_dist() -> Path:
-    return Path(__file__).resolve().parent.parent / "frontend" / "dist"
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    return filesystem.resolve(Path(__file__)).parent.parent / "frontend" / "dist"
 
 
 def compute_build_hash() -> str:
+    from system.application import Application
+
     index = frontend_dist() / "index.html"
-    if not index.exists():
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.exists(index):
         return ""
-    return hashlib.md5(index.read_bytes()).hexdigest()[:12]
+    return hashlib.md5(filesystem.read_bytes(index)).hexdigest()[:12]
 
 
 def guess_media_type_with_charset(path: Path) -> str:

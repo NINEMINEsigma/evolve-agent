@@ -1,5 +1,68 @@
 # Agent Loop 类关系图
 
+## 失败启动查询与内部文件标记（2026-11-08，P5实施）
+
+Application.start的注册/唤醒错误分支先进入STOPPING；_cleanup_startup_failure向内部_unregister_systems显式传startup_failure=True，后者默认False供普通关闭使用。失败awake准备、真实工具工作屏障和全部System准备正常完成后，失败启动才进入FAILED，再沿原Logger根级联和已持有Runtime清理资源。准备期间current允许架构查询，Runtime仍拒绝新业务；准备失败或取消保留原hold、绑定依赖和硬截止，不提前终态。current对FAILED/CLOSED的拒绝规则保持，终态之后的清理只用原已持有对象，不新增FS字段、任务或资源所有者。
+
+纯常量依赖为entity.constant.agentspace→entity.constant.filesystem：旧AGENTSPACE_ATOMIC_TMP_SUFFIX引用新FILESYSTEM_INTERNAL_ATOMIC_TMP_SUFFIX（.agentspace.tmp），模型保存用该内部标记，普通文本默认FILESYSTEM_ATOMIC_TMP_SUFFIX仍为.tmp。Watcher/Profile/编辑器沿旧名称取得原值，FileSystem不反向导入Agentspace或Runtime。此处修正下文阶段15中失败启动查询无遗漏的旧判断；P5源码已实施，仍待用户确认与重新REVIEW，未运行验收。
+
+## FileSystem依赖与资源归属（2026-11-08，最终实施）
+
+```mermaid
+flowchart LR
+    Tools[filesystem 工具集] --> Sandbox
+    Sandbox --> FileSystem
+    Runtime[RuntimeSystem] --> FileSystem
+    Stores[运行期消费者] --> FileSystem
+    FileSystem --> Logger[LoggerSystem]
+```
+
+Application持有唯一IFileSystem槽位，manifest顺序以Logger、FileSystem、Runtime开始，共22个System。图中箭头表示使用/依赖方向，FileSystem没有返回Runtime的依赖；非System消费者在操作时查询架构，不另存服务。以下阶段记录共同描述最终实现；部署、例外和用户验收见[FileSystem文档](origin_agent/system/filesystem/DEV-README.md)。
+
+新增IFileSystem槽位与`system/filesystem/FileSystem`实现；继承ILoggableSystem，仅声明Logger依赖，不继承IDPRuntimeSystem。Application持有唯一实例，Runtime、LLMProfileStore、ApprovalSystem与ModalityCapabilitySystem显式依赖FileSystem；AgentLoopSettingsStore由Runtime持有，构造只接收业务路径，I/O通过私有只读_filesystem属性查询Application架构。依赖方向为Runtime→FileSystem→Logger，避免FileSystem反向依赖Runtime。
+
+FileSystem无后台/缓存/自有流资源；返回的流、fd、目录上下文归调用者。业务锁、配置备份校验、Profile引用图及内存提交点仍由原Store拥有，实际物理I/O统一委托。Sandbox新增IFileSystem依赖，通过自身get_system查询服务，仍拥有命名空间、动态空间锁及权限解释。bind_read从同次解析取得ResolvedPath和根快照，创建单次调用持有的ISandboxReadAccess；其namespace为str，支持动态名称，不登记到Application或持久化。绑定读取对象及目录项在实际I/O时查询Application架构，不接收或缓存FS实例；ISandboxDirectoryEntry只开放元信息，不扩大内容读取权限，流仍由打开方关闭。
+
+11个filesystem工具已各自独立声明在`buildin_tools/tools/filesystem/`，共享_access/_metadata/_lsp只提供无状态辅助，修改记录仍由父目录FileChangeRecorder处理。读取保存ISandboxReadAccess，目录项使用元信息接口；不向Application/工具共享实例写入单次调用材料，也不直接查询物理IFileSystem。没有新增protected字段跨类读取、持久化模型或key变化；整批计划内迁移已实施，用户验收未执行。未运行导入、校验、测试、构建或应用。
+
+SessionStore、SessionFileChangeStore和SessionGoalStore通过私有只读_filesystem属性在使用时查询Application.current().get_system(IFileSystem)，不新增构造参数或实例缓存。文件修改记录的_cache/_locks仍由原Store持有，目标状态仍由SessionGoalService持有。SubAgentOrchestrator、Gateway及其他消费者System保留FS依赖；_OrchestratorContext、SessionExportService和Store之间不传播FS参数。共享util/history_storage的load_history_file(path)在函数内部延迟导入并查询架构，纯转换仍无需运行期服务。68项已核对三处Profile API的SessionStore原构造及指针链，未改变锁、根对象提交、缓存失效或广播顺序。没有新增模型字段、持久化key或后台资源。
+
+AgentspaceService已将编辑器、路径身份及版本复核的物理操作委托FileSystem，通过自身只读_filesystem属性查询架构。其拥有的AgentspaceTrashStore、AgentspaceWatcher、SessionVariableService及SessionVisualResourceService保持原业务构造参数，通过只读属性或静态I/O函数内部查询Application架构，不另持FS字段。垃圾桶状态、变量预算/继承身份、视觉解析与版本计算仍由原叶对象负责；watchdog及Timer资源仍归Watcher，服务在解绑前完成原恢复任务及监听线程的退出等待。目录扫描返回的IFileSystemEntry只在扫描上下文内使用，流仍由业务调用者关闭。没有新增System、持久化字段或跨类protected访问。
+
+SessionExportService、ApprovalModeStore与ToolAllowlistStore同样在私有只读属性中查询FileSystem；导出线程池、并发票据、取消与真实工作退出仍归原服务，关闭流不需要再次查询架构。local_fonts与能力缓存函数在I/O入口内部查架构；字体MIME等纯转换不查询。角色档案目录、附加提示词与头像校验使用Sandbox绑定访问，检查与正文读取沿同一授权目标。普通审批模式和白名单保留尽力保存，strict模式用FS.save_model_atomic成功后发布；能力缓存使用原默认EasySaveConfig类型配置和原key，不改存储图。各对象未增加FS构造参数、服务缓存或外部protected访问。
+
+新增system.paths/templates/pkgmgr为无状态运行期函数模块，内部查IFileSystem，基于util.pathutils.__file__保留原路径基准；不注册新System。ToolDiscoverySystem显式增加IFileSystem依赖，路径与源码扫描均已接入；插件/客户端发现器及技能/mod文件访问截至阶段9也已委托。prompt和mods的自身磁盘访问通过架构查询，纯渲染不查询。entity.messages的CharacterConversationMessage.as_content仅新增可选template_reader方法参数，角色/身份前缀全局缓存、模型字段和持久化key保持；格式转换器显式传递回调且只交给角色对话分支，不进入普通消息kwargs。两份宿主客户端在普通/流式和resume中传system.templates.read_template，entity与格式转换模块均不导入Application，离线默认读法保留。
+
+截至阶段8，LSPManager与ShellManager显式增加IFileSystem依赖，自身get_system执行文件/目录/可执行探测；pyright、ConPTY及读取/清理线程和任务的拥有关系保持。ShellManager._resolve_shell由私有静态方法改为实例方法，仅现有self调用，用于自身架构查询，没有新增业务参数。SearchEngine函数在I/O入口内部查FS，操作局部流/迭代与ripgrep回调局部服务引用仍归真实工具工作，纯匹配/忽略组装不查询架构；入口检查沿Sandbox绑定目标，子进程与溢出日志仍经Sandbox。StrictDiscovery通过私有只读_filesystem属性查询，ToolDiscovery的源码/遍历/元信息访问也已全部委托；无新FS字段、构造参数、全局服务定位器或System槽位。Gateway原调用时点和无参发现器构造保持，FileSystem就绪独立于Gateway自身awake完成，不形成回环依赖。
+
+阶段9的插件/客户端发现、skills loader/manager及mod loader均为原函数入口内部查询FS，调用者不保存或传播服务实例。技能提示词、CreateSkill/RecallSkill、RecallMod、mod候选及客户端/技能列表保持原业务签名；列表API由所属Gateway查询FS完成自己的存在检查，Gateway原依赖已覆盖。mod有界流仍由原with持有并关闭，身份/类型/预算错误不降级，纯关联/关键词/模板/序列化不查询架构。没有新增数据模型、类型映射、持久化key、共享能力字段或System槽位。
+
+阶段10的MCPSystem增加IFileSystem依赖，在自身查询下完成配置读/独占创建。MCPCore、MCPOAuthManager、McpTokenStorage与remove_oauth_tokens保持原业务签名，实际文件helper或只读属性内部查询架构；原Core Runtime引用、专用loop/thread、MCPThreadWork、OAuth请求/回调等拥有关系不改。stderr仍沿Core共享句柄/锁，开流经FS，关闭只操作已有流；P4文本流buffering可选参数从接口到stdlib透传，MCP传1保持行缓冲。OAuth JSON、0700/0600、O_EXCL、fsync、原子替换和mtime/到期恢复保持，不引入FS字段或数据模型变化。MCPSystem绑定期间等待原Core/Manager/工作线程真实退出，FileSystem仍无Runtime反向依赖。
+
+阶段11的CronRouter和DynamicEndpointSystem显式依赖IFileSystem，在自身get_system查询下处理JSON、目录、日志流及原子发布，业务状态、锁和Timer/进程所有权不变；日志仍经Sandbox授权，流在原with中关闭。chat.SessionManager通过私有只读_filesystem属性查Application，保持原业务构造及普通/严格索引恢复和提交边界，不缓存FS。正式SessionManager已有FS依赖，多Agent模板流由自身查询打开并完整读取，ChatSessionManager及两个Store构造保持原参数。没有新增共享服务字段、protected跨类访问、数据模型/key或System槽位。
+
+阶段12的MessageRouter上传和frontend_assets运行期函数在实际I/O时内部查询Application；server与API组件通过已绑定Gateway查询FS，启动装配不反查尚未awake的Gateway槽位。上传源与结果、页面/静态文件、视觉探测及ZIP材料仍属单次调用，未存入共享组件或System。原文件选择器子进程/执行器、serve/ZIP同步线程池及流with关闭保持；FileResponse、StaticFiles与zipfile内部访问仍归库边界。字体及Profile API调用核对完成，无FS形参/实例缓存、新System、protected跨类访问或持久化结构变化。
+
+阶段13的Base/Multi Loop、SubAgentLoop通过已有app属性查询FS，app本身仍返回Application.current，没有新增服务字段或构造参数。钩子扫描、子Agent临时目录及evolve运行期I/O函数内部查询架构；已有SubAgentOrchestrator、SessionManager和Gateway的依赖与关闭编排覆盖原业务工作。History继续按原key、类型配置和校验时点直接保存模型，模板全局缓存/纯渲染、钩子模块身份及任务/客户端退出所有权保持。进化、前端和多Agent工具沿原Sandbox授权与架构查询，命令/后处理不改；其他共享模板、角色绑定与构造调用只核对原接口。没有新增System、持久化字段/key、protected跨类访问或后台资源。
+
+阶段14的归档/差异、浏览器/自动化及已知宿主记忆钩子均在实际I/O函数内部查询FS，业务签名与原资源拥有关系保持，无服务字段或参数传播。差异工具移除导入期磁盘resolve，在业务调用按同一__file__基准计算fast/origin根，保留原fork路径缓存；没有新增FS缓存。浏览器进程、CDP连接、截图与GDI/Pillow/OpenCV仍归原业务或库，FS只处理自有目录、探测和字节读取。钩子内部导入与查询位于函数体，五区快照、独立JSON版本及标记先于返回的提交关系保持，不查询History或新增后台工作。FileSystem仍只依赖Logger，不持有这些工具、钩子或Runtime。
+
+阶段15只读核对运行期/离线调用与关闭链后，删除无外部调用的util/atomic_io.py和util/easysave_io.py，不保留转发。Application仍先封闭并等待真实工具工作，提交主/子History，在绑定期间完成MCP、Watcher/Timer、Cron和导出线程池准备，再由Logger根级联注销。Runtime在FS之后唤醒并依赖FS；FileSystem不属于Runtime准备类、无自有资源，唤醒/注销均空操作；解绑后Runtime只更新内存，最终cleanup使用已捕获对象引用。MCP stderr关闭仅操作已持有流，不重新查询架构。此结论为源码审阅，未验证真实退出；四个非退役依赖的宿主钩子按FS-D4/FS-D6范围外保留，未新增其架构依赖或改变持久化。
+
+## ReadForward内置工具与调用资源归属（2026-11-07）
+
+`buildin_tools/tools/filesystem/read_forward.py::ReadForwardTool`继承TypedTool[None]，由独立filesystem TOOLSET交给既有ToolDiscoverySystem/ToolRegistry发现、预热与merge注册；宿主旧自定义声明删除。无新增System或发现器入口，工具共享实例不保存本次会话、文件、Profile、客户端、结果或状态。旧read_forward加载记录不迁移，当前工具按filesystem过滤，工具名与History消息结构保持。
+
+| 所有者/边界 | 材料及公开访问 | 生命周期 |
+| --- | --- | --- |
+| ReadForward本次handler | 参数、经Sandbox解析的文件验证表、有序正式块及JSON计量 | 本次调用局部，不保存到共享工具或持久化 |
+| 唯一ILLMProfileStore | locked内get_profile后snapshot_profile，完整保留引用图 | 根对象仍归Store；独立快照只用于本次请求，不在await后重新选择 |
+| 本次LLMClientScope/ManagedLLMClient | 通过IRuntimeSystem取得既有资源预留能力，get_client后一次逻辑chat，finally close | Scope退役，真实请求/SDK关闭由既有Runtime登记器持续持有；取消/双失败/迟到失败不转成功 |
+| ToolContext/AgentspaceService | agentspace_access逐个登记明确文件，recursive=False | 登记上下文不跨await，锁保留到所属回复轮次统一释放；非ws按原服务忽略 |
+| entity.constant/util.media_files | 七项MIME/单文件限制/音频映射，公开推断/分类函数 | 静态共享定义及无目标媒体读取的辅助接口，无业务Owner；标准库MIME初始化保持 |
+
+Read只改变公共依赖来源，原媒体路由、meta及文件锁保持。两工具之间无私有导入，新handler只通过ToolContext和I...接口访问服务，异常从entity.error统一导入；没有新protected字段外部访问、调用状态模型、接口签名、typeref或easysave key变化。结果为ToolOutput的一个StructuredDataBlock，媒体仅发送到指定目标，不加入调用方History或user follow-up。完整依赖、错误和部署边界见buildin_tools文档；未运行导入、校验、测试、构建、应用或模型请求，人工验收仍待用户执行。
+
 ## 动态端点归属与三条输入接收路径（2026-11-07，当前约定）
 
 DynamicEndpointSystem继续占用IDynamicEndpointSystem槽位，唯一持有`_records: dict[tuple[str,str,str], DynamicEndpointInfo]`、锁及v2 JSON路径；记录不可变，候选验证/原子写成功后才替换表。三元键依次为session、Agent、name，公开查询返回副本；合法缺失会话记录保留但不开放。旧_endpoints名称键与按名称覆盖/删除机制退役，legacy只读加载、v2优先且坏版本不回退。DynamicEndpointAddress/StoreV2属于puretype，不依赖messages，不进入typeref。

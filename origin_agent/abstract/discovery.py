@@ -8,10 +8,16 @@ import stat
 from types import ModuleType
 
 from framework.core.discovery import Discovery
+from interface.filesystem import IFileSystem
 
 
 class StrictDiscovery(Discovery):
     """Import every source candidate or propagate its failure to the caller."""
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     def discover(
         self,
@@ -24,7 +30,7 @@ class StrictDiscovery(Discovery):
         path = Path(source)
         if path.name != "__init__.py":
             raise ValueError(f"Strict discovery requires a source package: {path}")
-        if not stat.S_ISREG(path.stat().st_mode):
+        if not stat.S_ISREG(self._filesystem.stat(path).st_mode):
             raise ValueError(f"Package source must be a regular file: {path}")
         # 动态发现必须枚举模块变量；复用父类类型收集及身份去重，不反射业务字段。
         module_fn(root)
@@ -39,21 +45,21 @@ class StrictDiscovery(Discovery):
         candidates: list[tuple[str, Path, bool]] = []
         sources: dict[str, Path] = {}
         # 当前层候选完整预检后才导入，避免同名文件/包被模块缓存静默合并。
-        for path in sorted(directory.iterdir(), key=lambda item: item.name):
-            metadata = path.stat()
+        for path in sorted(self._filesystem.iterdir(directory), key=lambda item: item.name):
+            metadata = self._filesystem.stat(path)
             is_package = stat.S_ISDIR(metadata.st_mode)
             if is_package:
                 if path.name == "__pycache__" or path.name.startswith("."):
                     continue
-                link_metadata = path.lstat()
-                if path.is_symlink() or (
+                link_metadata = self._filesystem.lstat(path)
+                if self._filesystem.is_symlink(path) or (
                     os.name == "nt"
                     and link_metadata.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 ):
                     raise ValueError(f"Discovery cannot traverse a linked directory: {path}")
                 name = path.name
                 source = path / "__init__.py"
-                if not stat.S_ISREG(source.stat().st_mode):
+                if not stat.S_ISREG(self._filesystem.stat(source).st_mode):
                     raise ValueError(f"Package source must be a regular file: {source}")
             elif path.suffix == ".py" and path.name != "__init__.py":
                 name = path.stem

@@ -23,7 +23,7 @@ from entity.puretype import (
 )
 from entity.error import LifecycleFailure
 from entity.constant.timeouts import RESOURCE_CLEANUP_POLL_SECONDS
-from util.atomic_io import read_bytes_shared_delete
+from interface.filesystem import IFileSystem
 from .event_hub import AgentspaceEventHub
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ class AgentspaceWatcher:
         debounce_ms: int,
         ignored_relative_roots: set[str]
         ) -> None:
-        self._root = root.resolve()
+        self._root = self._filesystem.resolve(root)
         self._event_hub = event_hub
         self._debounce_seconds = debounce_ms / 1000.0
         self._ignored_roots = ignored_relative_roots
@@ -47,6 +47,11 @@ class AgentspaceWatcher:
         self._timer_lock = threading.Lock()
         self._stopping = False
         self._publish_lock = threading.RLock()
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     def request_stop(self) -> None:
         """Close publication before native observer and timer threads exit."""
@@ -114,7 +119,7 @@ class AgentspaceWatcher:
 
     def _relative(self, raw_path: str) -> str | None:
         try:
-            return Path(raw_path).resolve(strict=False).relative_to(self._root).as_posix()
+            return self._filesystem.resolve(raw_path, strict=False).relative_to(self._root).as_posix()
         except (ValueError, OSError):
             return None
 
@@ -122,8 +127,10 @@ class AgentspaceWatcher:
     def _version(raw_path: str, is_directory: bool) -> str | None:
         if is_directory:
             return None
+        from system.application import Application
+        filesystem = Application.current().get_system(IFileSystem)
         try:
-            raw = read_bytes_shared_delete(raw_path)
+            raw = filesystem.read_bytes_shared_delete(raw_path)
             try:
                 content = raw.decode("utf-8", errors="strict")
                 content = content.replace("\r\n", "\n").replace("\r", "\n")

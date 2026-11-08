@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
+from interface.filesystem import IFileSystem
+
 logger = logging.getLogger(__name__)
 
 
@@ -21,8 +23,11 @@ def validate_syntax(file_path: Path) -> dict[str, Any]:
 
     返回 ``{"status": "ok"}`` 或 ``{"status": "syntax_error", "line": ..., "message": ...}``。
     """
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        source: str = file_path.read_text(encoding="utf-8")
+        source: str = filesystem.read_text(file_path, encoding="utf-8")
         ast.parse(source, filename=str(file_path))
         return {"file": file_path.name, "status": "ok"}
     except SyntaxError as exc:
@@ -86,11 +91,14 @@ def validate_directory(
 
     返回每个文件的验证结果字典列表。
     """
+    from system.application import Application
+
     results: list[dict[str, Any]] = []
-    if not dir_path.is_dir():
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(dir_path):
         return [{"file": str(dir_path), "status": "error", "message": "Not a directory"}]
 
-    for py_file in sorted(dir_path.rglob("*.py")):
+    for py_file in sorted(filesystem.rglob(dir_path, "*.py")):
         # 跳过 __pycache__ 和其他生成目录
         if "__pycache__" in py_file.parts:
             continue

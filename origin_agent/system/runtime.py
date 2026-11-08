@@ -11,6 +11,7 @@ import sys
 import threading
 from pathlib import Path
 
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 
 from entity.constant import (
@@ -34,7 +35,7 @@ from system.resource_cleanup import CleanupProducer, ResourceCleanupRegistry
 logger = logging.getLogger(__name__)
 
 
-def _read_main_agent_character_name_from_soul_meta(meta_path:Path) -> str:
+def _read_main_agent_character_name_from_soul_meta(meta_path: Path) -> str:
     """从 SOUL.md.meta 读取主Agent角色名。
 
     文件不存在、无 [character_name] 键或解析失败时回退默认角色名。
@@ -43,12 +44,14 @@ def _read_main_agent_character_name_from_soul_meta(meta_path:Path) -> str:
     import logging
     from util.file_metadata import parse_meta_content
     from entity.error import MetaFormatError
+    from system.application import Application
 
     logger = logging.getLogger(__name__)
-    if not meta_path.is_file():
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_file(meta_path):
         return DEFAULT_MAIN_AGENT_CHARACTER_NAME
     try:
-        content = meta_path.read_text(encoding="utf-8")
+        content = filesystem.read_text(meta_path, encoding="utf-8")
     except OSError as exc:
         logger.warning("Failed to read %s: %s; falling back to default main agent name", meta_path, exc)
         return DEFAULT_MAIN_AGENT_CHARACTER_NAME
@@ -72,7 +75,7 @@ class RuntimeSystem(IRuntimeSystem):
     """所有业务接收与关闭请求共享同一把进程内锁。"""
 
     def __init__(self, ctx: RuntimeContext) -> None:
-        super().__init__()
+        super().__init__([IFileSystem])
         self._context = ctx
         self._lock = threading.RLock()
         self._state = ApplicationState.NEW

@@ -16,8 +16,9 @@ import logging
 
 from abstract.tools.registry import tool_result, tool_error
 from evolve.validator import validate_directory, summary
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
-from util.templates import read_template
+from system.templates import read_template
 from typing import Any, TYPE_CHECKING
 from entity.constant import SUBPROCESS_TIMEOUT_DEFAULT
 
@@ -56,8 +57,11 @@ def finalize_evolution(
     except Exception as exc:
         return tool_error(f"Cannot resolve fork: namespace: {exc}", evolved=False)
 
+    from system.application import Application
+
     fork_dir: Any = fork_resolved.real
-    if not fork_dir.is_dir():
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(fork_dir):
         return tool_error(f"Fork directory does not exist: {fork_dir}", evolved=False)
 
     logger.info("Validating evolved code in %s (deep=%s)", fork_dir, deep)

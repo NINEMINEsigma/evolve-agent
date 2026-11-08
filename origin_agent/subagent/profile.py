@@ -42,10 +42,10 @@ class CharacterProfileResolver:
         ):
             root = f"ws:{CHARACTERS_DIR_NAME}/{type_dir}"
             try:
-                root_resolved = self._sandbox.resolve_read(root)
-                if not root_resolved.real.exists():
+                root_access = self._sandbox.bind_read(root)
+                if not root_access.exists():
                     continue
-                names = self._sandbox.list_dir(root)
+                names = sorted(entry.name for entry in root_access.iterdir())
             except SandboxError:
                 continue
 
@@ -208,16 +208,16 @@ def _load_system_prompts(
     for prompt_path in system_prompt_paths:
         if prompt_path == profile_path:
             continue
-        resolved = sandbox.resolve_read(prompt_path)
-        if not resolved.real.exists():
+        access = sandbox.bind_read(prompt_path)
+        if not access.exists():
             raise CharacterProfileError(
                 f"System prompt file not found: {prompt_path}"
             )
-        if not resolved.real.is_file():
+        if not access.is_file():
             raise CharacterProfileError(
                 f"System prompt path is not a file: {prompt_path}"
             )
-        prompt = sandbox.read(prompt_path, limit=0)
+        prompt = access.read(limit=0)
         if prompt.strip():
             prompts.append(prompt)
     return prompts

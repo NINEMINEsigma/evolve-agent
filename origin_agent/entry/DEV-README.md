@@ -1,5 +1,27 @@
 # entry/ — Agent 主循环
 
+## Loop剩余文件操作与FileSystem（2026-11-08，阶段13）
+
+69—70及细分项已完成实际I/O迁移或原调用核对。BaseAgentLoop.clear_session通过原app属性查询IFileSystem，保留无Store直接返回、存在检查和ignore_errors=True删除政策。MultiAgentLoop最终轮模板用同一架构查询打开UTF-8文本流，保留完整正文、纯render_multi_agent_prompt、原全局缓存及渲染时点；未改为会strip/缺失返回空串的共享reader。
+
+load_message_hooks保持原hooks_dir/logger签名，在函数内部查询Application架构，用FS检查目录并按原排序glob。根仍由Sandbox选择，原custom_hooks父包/sys.modules身份、下划线过滤、动态接口发现、逐模块导入异常处理和回调保存保持；importlib内部源码加载归标准库。实际I/O需要运行期架构，模块导入与纯消息/文字构造不查询服务，不向Loop、消息或钩子参数传播FS。
+
+ParentAgentLoop、MultiAgentWorker、会话辅助、摘要及媒体占位模板在阶段7已改用system.templates，本轮核对全部相关调用仍匹配；History继续经SessionStore委托，业务版本、输入提交、保存时点和资源退出顺序保持。没有新增System、服务缓存、模型字段或持久化key，未运行钩子、模型、History保存、导入、校验、构建或应用。
+
+## 技能目录与mod加载（2026-11-08，阶段9）
+
+collect_skill_prompts保持原skills_dir参数和默认Sandbox技能根选择，调用内部查FS的list_skills，既有错误与名称简介清单保持，不给主Loop/Profile构造传播服务参数。mod_context与BaseAgentLoop继续按原参数调用discover_mods/read_mod_documents，文件操作由loader内部查FS；只有实际读文档需要运行期架构，文字提取、可见性/去重与候选构造仍按原职责执行。模块说明不再把包含文件读取的准备流程称为纯函数，History提交、预算、消息身份与失败边界保持。入口层剩余自有文件操作现已按69—70处理，未运行技能、mod、导入、校验或应用。
+
+## 共享模板运行期入口（2026-11-08，阶段7）
+
+主/多Agent Loop、MultiAgentWorker、会话组装、agent_support的摘要与媒体等共享模板读取改用system.templates.read_template；需要模板目录的路径函数改用system.paths。这些入口内部查询IFileSystem，模块导入不查架构、不向Loop或消息传FS。纯render_multi_agent_prompt继续使用util.templates。此前直接open读取多Agent最终轮模板已在69.3改由架构查询FS.open_text，保持完整正文、读取失败和纯渲染口径；其他共享模板入口本轮核对保持。未运行导入、构建、校验或应用。
+
+## SessionStore文件能力查询（2026-11-08，P3修正）
+
+ParentAgentLoop与MultiAgentLoop在既有history_store_dir分支按原业务签名构造SessionStore，不传递IFileSystem。Store在实际I/O时通过私有只读属性查询Application.current().get_system(IFileSystem)。Loop公开构造参数、Profile选择、History/辅助JSON的业务流程及保存失败边界不变；SessionStore不再自行执行物理Path/easysave/旧原子辅助调用。
+
+当前已完成存储委托、P3架构查询修正、共享模板入口及69—70的目录清理、直接模板打开与钩子扫描迁移；全量迁移与后续遗漏审阅仍以任务清单为准。未运行导入、校验、测试、构建或应用。
+
 ## 动态回调目标与级联交替接收（2026-11-07，当前约定）
 
 `input_routing.py`集中动态来源的单目标匹配及既有强制调用工具/目标续行屏障。InputDeliveryBuffer.reserve_pending增加include；未ready停止，硬屏障连同RESERVED记录先检查，匹配者选完后才统一预订。不匹配的就绪动态回调原样保留，允许当前角色继续寻找自己的回调，保持同目标sequence顺序。

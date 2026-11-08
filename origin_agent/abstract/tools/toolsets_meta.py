@@ -31,7 +31,7 @@ BUILTIN_TOOLSETS = (
     ),
     BaseToolSet(
         name="filesystem",
-        description="Read, write, edit, delete, copy, move, and search files in logical namespaces.",
+        description="Read, write, edit, delete, copy, move, and search files in logical namespaces; forward multiple media files to an explicit LLM profile.",
         usage_guide="""Filesystem tools operate on logical namespace prefixes (ws:, fork:, fix:, skills:, etc.).
 
 Session variable pool conventions:
@@ -48,7 +48,15 @@ Multimodal Read conventions:
 - If the model supports image (or audio or video) only in user messages, Read still reads the file — the content is delivered via a follow-up user message after the current tool round completes. The tool result text will explicitly advise you to stop calling tools and respond directly to receive the media content.
 - If both tool and user message paths are unsupported but a reference profile is configured, the content is forwarded to the referenced profile's model for a text description, returned in the `description` field.
 - If both paths are unsupported and no reference is configured, Read returns an error and does not read the file.
-- In the user-message fallback path, do NOT call any more tools after receiving the result containing `_user_blocks` — respond directly so the follow-up user message with the media content is delivered to you in the next turn.""",
+- In the user-message fallback path, do NOT call any more tools after the result explicitly reports that media will be delivered in a follow-up user message — respond directly so that message is delivered to you in the next turn.
+
+Explicit-profile media forwarding:
+- After loading filesystem, call ReadForward with ordered paths, profile_name, and one prompt to analyze multiple image/audio/video files together. The former read_forward toolset is no longer registered; existing sessions must load filesystem explicitly if needed.
+- Files retain their order and duplicates. Each media block is preceded by `File <1-based index>: <logical path> (<MIME type>)`; reference these numbers or paths in prompt. The prompt is appended exactly once.
+- All files must be valid before a request is sent. Per-file limits are 20 MiB for images, 25 MiB for audio, and 50 MiB for video; generated compact content-block JSON, including Base64, labels, and prompt, must fit within 45 MiB. There is no separate file-count limit.
+- ReadForward uses a complete snapshot of the named Profile and sends one user message through one logical chat call. Existing client/provider retries still apply; this is not a one-HTTP-request guarantee. The tool adds no retry, partial request, or split batch.
+- Unlike Read's automatic media routing, ReadForward does not probe the caller's capabilities, use active/global reference fallback, or apply force_read_media_as_user. The target client must support every media block or report an error.
+- Only response text is returned. ReadForward does not add raw media to the caller's History or schedule a user follow-up. It registers explicit workspace files for the reply and retires its managed client through the existing cleanup flow.""",
     ),
     BaseToolSet(
         name="shell",

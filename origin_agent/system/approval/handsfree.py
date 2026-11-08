@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from interface.approval_system import IApprovalSystem
 from interface.frontend_sink import IFrontendSink
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.tool_registry import IToolRegistry
 
@@ -145,7 +146,7 @@ async def _handsfree_confirm(
         _approval_profile.model if _approval_profile else None,
     )
 
-    from util.pathutils import get_templates_dir
+    from system.paths import get_templates_dir
 
     # 获取工具的参数 schema，使审批模型能理解每个参数的类型、描述、
     # 默认值和是否必填，从而区分"必需信息缺失"与"可选参数省略"。
@@ -153,9 +154,10 @@ async def _handsfree_confirm(
     tool_registry = Application.current().get_system(IToolRegistry)
     tool_schema = tool_registry.get_schema(tool_name)
 
-    system_prompt = (
-        get_templates_dir() / "approval" / "system_prompt.md"
-    ).read_text(encoding="utf-8")
+    filesystem = Application.current().get_system(IFileSystem)
+    system_prompt = filesystem.read_text(
+        get_templates_dir() / "approval" / "system_prompt.md", encoding="utf-8",
+    )
     user_prompt_data: dict[str, Any] = {
         "tool": tool_name,
         "schema": tool_schema,

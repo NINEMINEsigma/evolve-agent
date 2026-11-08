@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from interface.llm_profile_store import ILLMProfileStore
+from interface.filesystem import IFileSystem
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.sandbox import ISandbox
 
@@ -27,8 +28,8 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-from util.pathutils import find_repo_root
-from util.templates import read_template
+from system.paths import find_repo_root
+from system.templates import read_template
 from system.context import RuntimeContext
 from entity.constant import STATIC_FILE_HTTP_PREFIX, DOWNLOADS_HTTP_PREFIX
 from entity.puretype import SystemInfo, ToolAvailability, LLMProfile
@@ -108,10 +109,12 @@ def _system_info() -> SystemInfo:
 
 def _read_if_exists(path: Path) -> str:
     """返回文件内容的去空白字符串，缺失时返回 ''。"""
-    if not path.is_file():
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_file(path):
         return ""
     try:
-        return path.read_text(encoding="utf-8").strip()
+        return filesystem.read_text(path, encoding="utf-8").strip()
     except OSError as exc:
         logger.warning("Failed to read template %s: %s", path, exc)
         return ""

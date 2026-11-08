@@ -1,5 +1,21 @@
 # subagent/ — 子代理与多代理系统
 
+## 子Agent保存与目录FileSystem接入（2026-11-08，阶段13）
+
+71及细分项已完成。SubAgentLoop.save_history通过继承的app属性查询IFileSystem，先按原位置创建父目录，再在原try范围内验证新版History并用FS.save(__History_Version__, make_config(path), self._history)直接保存模型。版本key、类型配置、校验/记录/重抛范围及普通子Agent原保存时点保持，不改成另一种外层原子提交，也不在保存前model_dump。
+
+_OrchestratorContext._history_path保持静态业务签名，在内部查询Application的FS创建原agentspace临时目录；SubAgentOrchestrator已有显式FS依赖，上下文不接收或缓存服务。恢复继续调用内部查架构的load_history_file，角色检查继续沿Sandbox及绑定访问，共享模板沿system.templates；本轮核对这些原调用匹配，未新增参数。普通子Agent等待停止/刷新History、临时Agent不持久化及真实任务/资源退出顺序保持，无新模型/key/System或后台资源，未运行保存、恢复、导入、校验、构建或应用。
+
+## 角色档案的Sandbox绑定读取（2026-11-08，阶段6）
+
+CharacterProfileResolver的类型根目录枚举与[profile]附加提示词通过Sandbox.bind_read访问；同一提示词的存在/类型检查及正文读取沿同一绑定目标，不再直接操作ResolvedPath.real。目录排序、正文与元数据错误、重复角色名、附加提示词顺序和Profile查询保持，不给resolver或helper增加FS参数。头像校验同样使用绑定对象的is_file/stat，错误仍归条目；逻辑权限和实际I/O分别由Sandbox与FileSystem负责，角色来源不绕过Sandbox。
+
+## History恢复的FileSystem查询（2026-11-08，P3修正）
+
+SubAgentOrchestrator显式依赖IFileSystem，_OrchestratorContext保持原业务构造签名，不保存或传递FS实例。上下文恢复History调用load_history_file(path)，由加载函数内部延迟导入并通过Application.current().get_system(IFileSystem)取得正式服务。纯版本选择/内存迁移、工具配对清理及恢复失败边界保持，不创建备用FS或在架构查询失败时回退直接I/O。
+
+共享模板读取已改用system.templates运行期入口，不增加FS参数或在模块导入时查询Application；子Agent自身保存和临时目录的I/O现已按71项完成。原启动/取消/真实任务所有权不变，未运行导入、验证、应用或模型请求。
+
 ## 类型化工具媒体与持久化（2026-11-07，当前约定）
 
 普通子Agent与临时Agent通过工具工厂创建执行，使用ToolOutput/PreparedToolResult和正式工具消息；Read后续user输入仍在原批次出口交付一次。每次chat前使用实例固定Profile及当前round_id构造ToolContext，只对工具正文/嵌入媒体执行共享能力与转发准备，传入隔离的messages与对应last_user_message，避免动态后缀重复或修改原History。

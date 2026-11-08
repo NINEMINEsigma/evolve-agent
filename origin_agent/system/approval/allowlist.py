@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from interface.approval_system import IApprovalSystem
+from interface.filesystem import IFileSystem
 
 import json
 import logging
@@ -45,11 +46,16 @@ class ToolAllowlistStore:
         self._path = workspace / TOOL_ALLOWLIST_FILENAME
         self._lock = threading.RLock()
 
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
+
     def _load_store(self) -> list[ToolAllowlistEntry]:
-        if not self._path.exists():
+        if not self._filesystem.exists(self._path):
             return []
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            data = json.loads(self._filesystem.read_text(self._path, encoding="utf-8"))
             if isinstance(data, list):
                 return [ToolAllowlistEntry(**entry) for entry in data if isinstance(entry, dict)]
             if isinstance(data, dict):
@@ -64,8 +70,9 @@ class ToolAllowlistStore:
     def _save_store(self, entries: list[ToolAllowlistEntry]) -> None:
         # 保持既有白名单的尽力保存语义；本迁移不更改审批业务策略。
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(
+            self._filesystem.mkdir(self._path.parent, parents=True, exist_ok=True)
+            self._filesystem.write_text(
+                self._path,
                 json.dumps([entry.model_dump() for entry in entries], ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )

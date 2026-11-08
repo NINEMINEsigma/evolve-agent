@@ -3,8 +3,6 @@
 import asyncio
 import json
 import logging
-import os
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -16,6 +14,7 @@ from fastapi import APIRouter
 from entity.constant import GatewayErrorCode, SUBPROCESS_TIMEOUT_DEFAULT, UPLOADS_DIR_NAME, UPLOADS_WS_PREFIX, UPLOAD_FILENAME_TIME_FORMAT
 from gateway.http_boundary import business_http_error, require_business_http
 from interface.api_component import APIComponent
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 
 logger = logging.getLogger(__name__)
@@ -54,11 +53,12 @@ class FilePickerAPI(APIComponent):
             return {"uploaded": False, "files": []}
         require_business_http(self.gateway.admission)
         upload_dir = self.get_system(IRuntimeSystem).context.agentspace / UPLOADS_DIR_NAME
-        upload_dir.mkdir(parents=True, exist_ok=True)
+        filesystem = self.get_system(IFileSystem)
+        filesystem.mkdir(upload_dir, parents=True, exist_ok=True)
         results: list[dict[str, Any]] = []
         for path in paths:
             src = Path(path)
-            if not src.is_file():
+            if not filesystem.is_file(src):
                 continue
             safe_name = src.name
             timestamp = datetime.now(timezone.utc).strftime(UPLOAD_FILENAME_TIME_FORMAT)
@@ -66,16 +66,16 @@ class FilePickerAPI(APIComponent):
             dest = upload_dir / unique_name
             method = "hardlink"
             try:
-                os.link(str(src), str(dest))
+                filesystem.link(str(src), str(dest))
             except OSError:
                 try:
-                    shutil.copy2(str(src), str(dest))
+                    filesystem.copy_file(str(src), str(dest))
                     method = "copy"
                 except OSError as exc:
                     results.append({"uploaded": False, "filename": safe_name, "error": str(exc)})
                     continue
             logger.info("File %s | picker src=%s dest=%s", method, src, dest)
-            results.append({"uploaded": True, "path": f"{UPLOADS_WS_PREFIX}{unique_name}", "filename": safe_name, "size": dest.stat().st_size, "method": method})
+            results.append({"uploaded": True, "path": f"{UPLOADS_WS_PREFIX}{unique_name}", "filename": safe_name, "size": filesystem.stat(dest).st_size, "method": method})
         return {"uploaded": True, "files": results}
 
 

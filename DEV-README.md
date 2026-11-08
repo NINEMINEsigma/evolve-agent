@@ -1,5 +1,37 @@
 # Evolve Agent — 开发者文档
 
+## FileSystem审查修订（2026-11-08，P5实施）
+
+R1发现的失败启动查询窗口与模型临时后缀偏差已按P5实施修正，源码结果仍待用户确认与重新REVIEW，未运行验收。Application在注册/唤醒失败后进入STOPPING，依次完成失败awake准备、真实工具工作屏障及全部System关闭准备，随后才进入FAILED并执行原Logger根级联与最终资源清理。准备期间Application.current仍可取得架构；业务准入由Runtime原关闭门禁拒绝。准备失败或取消沿原hold/硬截止处理，不在finally提前写入终态；普通关闭保持原路径。
+
+普通原子文本默认后缀仍为FILESYSTEM_ATOMIC_TMP_SUFFIX（.tmp）；模型外层唯一候选恢复为FILESYSTEM_INTERNAL_ATOMIC_TMP_SUFFIX（.agentspace.tmp）。后者是保留历史值的物理内部标记，原AGENTSPACE_ATOMIC_TMP_SUFFIX通过窄模块引用同一常量；常量依赖单向，FileSystem不依赖Agentspace或Runtime。Watcher继续按内部标记过滤，不扩大到普通.tmp/.bak/.es。正式模型/key不变，配套部署及待验收场景见[FileSystem文档](origin_agent/system/filesystem/DEV-README.md)。
+
+## FileSystem物理层与filesystem工具集（2026-11-08，实施完成）
+
+Application 新增 IFileSystem/FileSystem 槽位，当前清单为22个System。FileSystem只依赖Logger，Runtime新增FileSystem依赖；同步物理路径、元信息、流、普通/原子读写和easysave实现在`system/filesystem/`按职责拆分。Runtime的身份meta、全局工具循环配置与LLMProfileStore已委托该服务，业务锁、版本key、候选内存提交和各自临时文件策略保持。
+
+所有计划内运行期消费者已接入：System显式声明IFileSystem依赖并通过自身get_system获取；Store、Watcher、发现器、MCP/OAuth及独立I/O函数保持原业务参数，在实际入口或私有只读属性中查询Application架构，不传递或缓存FS实例。SessionStore/History、Profile/目标/审批、Agentspace/导出/变量、搜索/加载器、Cron/动态端点、网关、Loop/子Agent及工具的业务锁、版本、预算、恢复和发布策略仍由原所有者负责。
+
+物理层保持普通覆盖、追加、独占创建、原子替换及类型保留easysave的区别，不把它们统一改成另一种提交方式。模型直接保存BaseModel，FileSystem接收调用方EasySaveConfig，不导入业务typeref；返回的流/fd/扫描上下文仍由调用者关闭。MCP的open_text(buffering=1)保留原行缓冲；关闭准备在依赖解绑前等待真实工作，FileSystem不持有后台资源。旧util/atomic_io.py与util/easysave_io.py已删除。
+
+编号实施清单1—83的源码、文档、调用分类及交付记录已完成；仅经源码、限定rg和git diff审阅，未运行测试、导入、校验、构建、应用或用户验收。整批部署、七个旧入口的定向清理和人工验收场景统一见[FileSystem交付文档](origin_agent/system/filesystem/DEV-README.md#整批部署与回滚)。
+
+范围仍按已确认FS-D4/FS-D6：统一origin仓库运行期及因旧入口退役必须适配的宿主调用方，保留启动前、离线和第三方内部I/O。四个不依赖退役入口的宿主钩子time_hook.py、session_meta_hook.py、recent_uploads_hook.py、client_info_hook.py仍有各自直接I/O，明确保留为本批范围外例外，未将所有宿主扩展纳入重构。离线pre-skills/office/docx/scripts/comment.py继续使用util.pathutils，消息模型默认离线reader继续可独立使用；具体分类和关闭审阅见任务E15。
+
+FileSystem不解释逻辑命名空间；Sandbox将实际文件操作、动态空间存储及子进程工作目录探测委托它，保留权限和逻辑结果。bind_read将已授权目标与命名空间根绑定在同次解析结果上，目录项仅提供元信息，内容读取仍独立授权。filesystem工具集位于`buildin_tools/tools/filesystem/`的11个独立模块，Read/ReadForward沿绑定目标访问，工具不查询IFileSystem；包入口为空，沿原递归发现/merge注册。原四个工具入口已删除，ReadForward的既有参数、完整Profile快照、媒体预算和客户端收尾保持。运行期路径、模板和包管理器入口内部查询架构，启动前/离线util保留；消息模型通过可选template_reader业务回调保持独立，两份宿主客户端显式接入运行期reader。通用参数位于`entity/constant/filesystem.py`并显式再导出，原值100行、5次尝试、0.005秒初始退避和.tmp后缀不变。
+
+## ReadForward正式归入filesystem（2026-11-07，当前约定）
+
+指定Profile多媒体转发现由`buildin_tools/tools/filesystem/read_forward.py`独立声明，按既有merge=True流程加入filesystem；名称仍为ReadForward，safe/EVERY、异步、no_timeout、接受同批后续调用，工具集仍按需加载。宿主原自定义入口删除，不保留read_forward工具集或别名。旧加载记录不迁移；仅加载过旧工具集的会话需显式LoadToolset filesystem，已有History无需改写。随意聊聊沿原filesystem白名单使用，其他Agent沿既有授权交集。
+
+保留paths/profile_name/prompt、原字符串化/trim、输入顺序/重复项、单文件20/25/50 MiB及最终内容块JSON45 MiB预算。全文件验证和回复轮次接触登记完成后，按标签与媒体交替、唯一末尾prompt构造一条Role.USER消息，调用一次逻辑chat，仅返回文字。一次逻辑调用仍受客户端/Provider既有重试影响，不保证仅一次HTTP请求；额度也不等于最终HTTP体积或进程内存限制。文件变化不具备事务快照保证。
+
+指定名称的完整Profile图在Store同一共享锁内捕获，目标编辑/删除不改变在途调用，不选择调用方活动或全局引用回退。Read/ReadForward复用entity.constant中的媒体定义和util.media_files公开函数，工具之间不再导入私有MIME接口。Read原模态路由/强制user策略保持；ReadForward不探针、不消费该策略、不向调用方History写原始媒体或安排user follow-up。
+
+本次接入调用局部LLMClientScope及原真实请求/关闭登记器，唯一finally负责退役，双失败保留标准异常组；退役不表示SDK已物理释放。明确文件、目标和模型错误单独处理，未知错误及取消/停止/生命周期保持既有边界。新增文件只包含工具模块与前置辅助模块，没有新System、接口、依赖、前端或持久化类型/key。
+
+用户须保护本地进化内容后停机，成组部署新模块、共用依赖、Read与工具集元数据到所有可能运行/提升/修复的版本，并定向移除宿主旧custom_tools/read_forward.py，否则同名注册失败。已有fast普通重启不自动同步origin，force_init不是无损部署；回滚须成组恢复旧依赖与唯一扩展入口。无需因本次单独构建前端，开发助手AI不操作workspace。仅源码/文档实施和只读审阅，未运行导入、测试、校验、构建、应用或模型请求；用户人工验收见任务2026-11-05_2的V01—V24，详细契约见内置工具和util开发文档。
+
 ## 动态端点定向与URL（2026-11-07，当前约定）
 
 动态端点按会话、执行Agent、逻辑名称共同确定归属，不同归属可以同名；注销只删除自身记录。注册和列表复用统一URL辅助模块，中文名称保持为逻辑值，三个路径段各自编码，返回地址可直接使用，不应重复编码。监听0.0.0.0时返回绝对地址使用127.0.0.1并注明仅供同机；浏览器使用相对url，异机调用按实际服务器IP或域名及部署入口处理，不增加外部地址配置或IPv6监听支持。
@@ -108,7 +140,7 @@ StartGoal critical，审批前捕获guard，成功时手动转脱手、YOLO保�
 
 ## 模型配置保存的Windows文件占用缓解（2026-11-03，当前约定）
 
-模型配置的外层同目录临时文件采用既有`.agentspace.tmp`共享忽略标记，easysave嵌套备份/临时文件继承标记，原工作空间监听器在读内容前忽略。正式文件仍正常通知，普通`.tmp`/`.bak`/`.es`用户文件不新增过滤。监听器的版本读取通过`util.atomic_io.read_bytes_shared_delete`在Windows仅以只读访问和读/写/删除共享打开，避免本读者阻挡正式文件替换；其他平台、换行归一化和哈希保持。允许删除共享不是权限提升或最新路径事务快照，也不能强制解除其他程序的独占句柄。
+模型配置的外层同目录临时文件采用既有`.agentspace.tmp`共享忽略标记，easysave嵌套备份/临时文件继承标记，原工作空间监听器在读内容前忽略。正式文件仍正常通知，普通`.tmp`/`.bak`/`.es`用户文件不新增过滤。监听器的版本读取通过`IFileSystem.read_bytes_shared_delete`在Windows仅以只读访问和读/写/删除共享打开，避免本读者阻挡正式文件替换；其他平台、换行归一化和哈希保持。允许删除共享不是权限提升或最新路径事务快照，也不能强制解除其他程序的独占句柄。
 
 辅助读取的HANDLE/CRT fd/借用流在调用局部持有；流不拥有fd，各阶段单次释放，释放失败保留真实错误与阶段日志。单OSError仍是非权威版本观察失败，纯I/O异常组记录后返回None，混合原因原样传播。Profile保存采用missing_ok清理本次外层临时文件，主失败与清理失败同时发生时保留标准异常组，不扫描或删除未知备份、不重放保存、不伪成功；mkstemp初始fd关闭保持原有边界。外层提交隔离、先保存后原地提交、直接BaseModel引用图、v2.1与冻结v2均不变。
 
@@ -551,7 +583,7 @@ fast 模式的动态沙盒空间由 Application 持有的 Sandbox 单例统一�
 - `util/error_utils.py`：异常降级与日志辅助，用于可恢复副作用失败时记录日志但不中断主流程；原策略不随迁移改变。
 - `util/local_fonts.py`：在线路由与离线导出的共享字体路径/MIME校验，导出额外拒绝 reparse，在线权限口径不变。
 - `util/pkgmgr.py`：包管理器检测，优先 pnpm，回退 npm，Windows 返回显式 `.cmd` 名称。
-- `util/atomic_io.py`：原子替换、独占创建及无覆盖文件/目录操作；Windows 显式导入该模块时仍绑定 kernel32 DLL，其他辅助模块不因包入口顺带加载它。
+- `util/atomic_io.py`、`util/easysave_io.py` 已退役删除；原子替换、独占/无覆盖操作、共享删除读取及模型原子发布统一经IFileSystem，正式实现位于`system/filesystem/`。
 
 原 system 下十模块已移除，不保留旧路径转发。用户须完整部署新模块与所有调用方，再重启对应运行进程；合并复制不保证清除目标侧旧文件。预置技能源更新不会覆盖已有 `skills/`，需由用户定向同步对应脚本并保留其他修改。开发助手AI不操作运行时副本或已生成技能。本次仅完成源码和只读静态审阅，未运行校验、构建、实际导入或应用；持久化类型、easysave key 与 System 装配均未改变。详细约束见 [util/DEV-README.md](origin_agent/util/DEV-README.md)。
 
@@ -559,6 +591,8 @@ fast 模式的动态沙盒空间由 Application 持有的 Sandbox 单例统一�
 
 - `evolve/code.py`：进化编排，提供 `finalize_evolution()` 触发退出码 `-1`。
 - `evolve/validator.py`：Python 语法与 `py_compile` 目录级检查。
+
+运行期读取/目录扫描在validator函数内部查询IFileSystem；finalize_evolution在Sandbox授权后委托FS检查物理目录。原函数签名、语法结果和纯summary保持，validate_compile的原有子进程调用流程未改。此次仅迁移正式源码中的文件操作，开发助手AI未调用验证器、编译或进化。
 
 ### `entity/`
 

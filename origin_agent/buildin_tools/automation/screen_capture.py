@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import ctypes
@@ -189,9 +190,12 @@ def _handle_screen_capture(args: dict[str, Any]) -> dict:
         save_path = f"ws:uploads/screenshot_{timestamp}.png"
 
     # 通过沙箱解析路径并保存
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     try:
         resolved = _s().resolve_write(save_path)
-        resolved.real.parent.mkdir(parents=True, exist_ok=True)
+        filesystem.mkdir(resolved.real.parent, parents=True, exist_ok=True)
         img.save(str(resolved.real), format="PNG")
     except SandboxError as exc:
         return tool_error(str(exc), hwnd=hwnd, save_path=save_path)

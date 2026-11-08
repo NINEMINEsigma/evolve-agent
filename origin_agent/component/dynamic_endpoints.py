@@ -13,7 +13,6 @@ from entity.constant import (
     DYNAMIC_ENDPOINTS_SCHEMA_VERSION,
 )
 from entity.puretype import DynamicEndpointInfo, DynamicEndpointStoreV2
-from util.atomic_io import write_text_atomic
 from util.dynamic_endpoint_urls import (
     build_dynamic_endpoint_address,
     build_dynamic_endpoint_path,
@@ -27,6 +26,7 @@ from entity.error import (
     LifecycleFailure,
 )
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
+from interface.filesystem import IFileSystem
 from interface.session_manager import ISessionManager
 
 
@@ -34,7 +34,7 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
     """Own scoped registrations, their lock, and versioned JSON persistence."""
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ISessionManager,))
+        super().__init__(dependencies=(ISessionManager, IFileSystem))
         self._session_manager: ISessionManager | None = None
         self._store_path: Path | None = None
         self._records: dict[tuple[str, str, str], DynamicEndpointInfo] = {}
@@ -226,13 +226,14 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
 
     def _load_all_endpoints(self) -> None:
         with self._lock:
-            if self.store_path.exists():
-                raw = json.loads(self.store_path.read_text(encoding="utf-8"))
+            filesystem = self.get_system(IFileSystem)
+            if filesystem.exists(self.store_path):
+                raw = json.loads(filesystem.read_text(self.store_path, encoding="utf-8"))
                 self._records = self._decode_v2(raw)
                 return
             legacy_path = self.runtime.context.workspace / DYNAMIC_ENDPOINTS_STORE_FILENAME
-            if legacy_path.exists():
-                raw = json.loads(legacy_path.read_text(encoding="utf-8"))
+            if filesystem.exists(legacy_path):
+                raw = json.loads(filesystem.read_text(legacy_path, encoding="utf-8"))
                 self._records = self._decode_legacy(raw)
 
     def _validate_record(self, info: DynamicEndpointInfo) -> None:
@@ -249,8 +250,9 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
             endpoints=[candidate[identity] for identity in sorted(candidate)],
         )
         payload = data.model_dump_json(indent=2)
-        self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(
+        filesystem = self.get_system(IFileSystem)
+        filesystem.mkdir(self.store_path.parent, parents=True, exist_ok=True)
+        filesystem.write_text_atomic(
             self.store_path,
             payload,
             tmp_suffix=".tmp",

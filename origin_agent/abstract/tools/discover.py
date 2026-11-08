@@ -22,7 +22,8 @@ from entity.constant import (
     TOOLSET_DECLARATION_NAME,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure
-from util.pathutils import find_repo_root, get_agent_dir
+from system.paths import find_repo_root, get_agent_dir
+from interface.filesystem import IFileSystem
 from interface.approval_system import IApprovalSystem
 from interface.agentspace_service import IAgentspaceService
 from interface.browser_system import IBrowserSystem
@@ -52,7 +53,9 @@ class ToolModule(Protocol):
 
 def _module_declares_toolset(module_path: Path) -> bool:
     """Find TOOLSET and reject retired or import-time registration contracts."""
-    tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    tree = ast.parse(filesystem.read_text(module_path, encoding="utf-8"), filename=str(module_path))
     declarations = 0
     for node in tree.body:
         if isinstance(node, ast.Assign):
@@ -91,8 +94,10 @@ def _module_declares_toolset(module_path: Path) -> bool:
 
 def _iter_tool_paths(directory: Path) -> Iterator[Path]:
     # iterdir 的读取失败直接传播，避免 rglob 在部分 Python 版本中跳过目录错误。
-    for path in sorted(directory.iterdir()):
-        if stat.S_ISDIR(path.stat().st_mode):
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    for path in sorted(filesystem.iterdir(directory)):
+        if stat.S_ISDIR(filesystem.stat(path).st_mode):
             yield from _iter_tool_paths(path)
         elif (
             path.suffix == ".py"
@@ -145,8 +150,10 @@ def discover_builtin_tools(
     registry: IToolRegistry
     ) -> list[str]:
     """Import and register object declarations in path order; failures propagate."""
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     return _discover_tools(
-        Path(tools_dir).resolve(), package_prefix, registry=registry, loaded_modules=set(),
+        filesystem.resolve(Path(tools_dir)), package_prefix, registry=registry, loaded_modules=set(),
     )
 
 
@@ -174,6 +181,7 @@ class ToolDiscoverySystem(IToolDiscoverySystem):
             IAgentspaceService, ISessionMetadataService, IApprovalSystem,
             ILSPManager, IBrowserSystem, IModalityCapabilitySystem, ICronRouter,
             ISessionManager, ISubAgentOrchestrator, IDynamicEndpointSystem, IMCPSystem,
+            IFileSystem,
         ))
         self._loaded_modules: set[str] = set()
         self._started = False
@@ -206,7 +214,7 @@ class ToolDiscoverySystem(IToolDiscoverySystem):
             custom_dir = sandbox.get_base(Namespace.CUSTOM_TOOLS)
             # 只有明确不存在的可选扩展目录允许跳过；非目录和权限失败继续传播。
             try:
-                custom_dir.stat()
+                self.get_system(IFileSystem).stat(custom_dir)
             except FileNotFoundError:
                 pass
             else:

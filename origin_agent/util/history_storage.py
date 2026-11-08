@@ -7,8 +7,6 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
-from easysave import contains, load
-
 from entity.constant import History_Version, LEGACY_HISTORY_VERSION, LEGACY_HISTORY_V2_VERSION
 from entity.puretype import JSONObject, Role, ToolCallMeta
 from entity.messages import (
@@ -401,15 +399,19 @@ def normalize_loaded_history(
 
 
 def load_history_file(path: Path) -> History:
-    if not path.exists():
+    from interface.filesystem import IFileSystem
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.exists(path):
         raise FileNotFoundError(f"History file not found: {path}")
     config = make_config(path)
     keys = [
         key for key in (History_Version, LEGACY_HISTORY_V2_VERSION, LEGACY_HISTORY_VERSION)
-        if contains(key, config)
+        if filesystem.contains(key, config)
     ]
     selected = select_history_key(keys)
-    loaded = load(
+    loaded = filesystem.load(
         selected, make_history_read_config(path, selected),
         ignore_missing_fields=selected == LEGACY_HISTORY_VERSION,
     )

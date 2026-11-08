@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
@@ -29,7 +30,7 @@ from util.tool_results import error_output, output_from_data
 from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.messages import CharacterConversationMessage
 from entry.parent_agent_loop import ParentAgentLoop
-from util.pathutils import get_templates_dir
+from system.paths import get_templates_dir
 from entry.multi_agent_loop import MultiAgentLoop
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ async def _prepare_enter_multi_agent(execution: TypedToolExecution[EnterMultiAge
 
     # 加载多 Agent 系统提示词模板
     template_path = get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt"
-    with open(template_path, "r", encoding="utf-8") as f:
+    with app.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as f:
         system_prompt_template = f.read()
 
     from buildin_tools.multiagenttools.profile_builder import build_agent_profiles

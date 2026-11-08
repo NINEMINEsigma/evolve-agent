@@ -7,11 +7,10 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
-import os
-import shutil
 import tarfile
 import zipfile
 from pathlib import Path
@@ -111,25 +110,28 @@ def _handle_compress(args: dict[str, Any]) -> dict:
     except SandboxError as exc:
         return tool_error(str(exc))
 
-    if not r_src.real.exists():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.exists(r_src.real):
         return tool_error(f"Source does not exist: {source}", source=source)
 
-    r_out.real.parent.mkdir(parents=True, exist_ok=True)
+    filesystem.mkdir(r_out.real.parent, parents=True, exist_ok=True)
 
     # 如果输出路径已存在，先删除
-    if r_out.real.exists():
-        if r_out.real.is_dir():
-            shutil.rmtree(str(r_out.real))
+    if filesystem.exists(r_out.real):
+        if filesystem.is_dir(r_out.real):
+            filesystem.rmtree(str(r_out.real))
         else:
-            r_out.real.unlink()
+            filesystem.unlink(r_out.real)
 
     try:
         if fmt == "zip":
             with zipfile.ZipFile(str(r_out.real), "w", zipfile.ZIP_DEFLATED) as zf:
-                if r_src.real.is_file():
+                if filesystem.is_file(r_src.real):
                     zf.write(r_src.real, r_src.real.name)
                 else:
-                    for root, _dirs, files in os.walk(r_src.real):
+                    for root, _dirs, files in filesystem.walk(r_src.real):
                         for f in files:
                             abs_path = Path(root) / f
                             arcname = abs_path.relative_to(r_src.real)
@@ -143,7 +145,7 @@ def _handle_compress(args: dict[str, Any]) -> dict:
                     source=source, output=output, format=fmt,
                 )
             with py7zr.SevenZipFile(str(r_out.real), "w") as zf:
-                if r_src.real.is_file():
+                if filesystem.is_file(r_src.real):
                     zf.write(r_src.real, arcname=r_src.real.name)
                 else:
                     zf.writeall(r_src.real, arcname=r_src.real.name)
@@ -158,7 +160,7 @@ def _handle_compress(args: dict[str, Any]) -> dict:
         source=source,
         output=output,
         format=fmt,
-        source_is_dir=r_src.real.is_dir(),
+        source_is_dir=filesystem.is_dir(r_src.real),
     )
 
 
@@ -179,9 +181,12 @@ def _handle_decompress(args: dict[str, Any]) -> dict:
     except SandboxError as exc:
         return tool_error(str(exc))
 
-    if not r_src.real.exists():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.exists(r_src.real):
         return tool_error(f"Source does not exist: {source}", source=source)
-    if not r_src.real.is_file():
+    if not filesystem.is_file(r_src.real):
         return tool_error(f"Source is not a file: {source}", source=source)
 
     # 自动推断格式
@@ -200,7 +205,7 @@ def _handle_decompress(args: dict[str, Any]) -> dict:
             format=fmt,
         )
 
-    r_out.real.mkdir(parents=True, exist_ok=True)
+    filesystem.mkdir(r_out.real, parents=True, exist_ok=True)
 
     try:
         if fmt == "zip":

@@ -30,7 +30,7 @@ from entity.puretype.session_goals import (
     SessionGoalsSummary, SessionTodoItem, SessionTodosPage, SessionTodoView,
     TodoCreateInput, TodoMutationRequest, TodoStatus, TodoStatusCounts,
 )
-from util.templates import read_template
+from system.templates import read_template
 from interface.frontend_sink import IFrontendSink
 from .store import SessionGoalStore
 from .validation import require_counter, validate_mutation_request, validate_page, validate_state

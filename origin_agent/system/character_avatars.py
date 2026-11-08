@@ -55,10 +55,10 @@ def _validated_avatar_entry(
     if not path:
         return CharacterAvatarEntry(name=name)
     try:
-        resolved = sandbox.resolve_read(path)
-        if not resolved.real.is_file():
+        access = sandbox.bind_read(path)
+        if not access.is_file():
             raise SandboxError(f"Avatar path is not a file: {path}")
-        if resolved.real.stat().st_size > AVATAR_MAX_BYTES:
+        if access.stat().st_size > AVATAR_MAX_BYTES:
             raise SandboxError(
                 f"Avatar file exceeds {AVATAR_MAX_BYTES} byte limit: {path}"
             )

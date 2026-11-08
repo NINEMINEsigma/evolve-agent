@@ -1,4 +1,4 @@
-"""当前主会话变量池的只读整池工具；写入仍复用文件工具。"""
+"""Read the current main session variable pool; mutations use file tools."""
 
 from __future__ import annotations
 

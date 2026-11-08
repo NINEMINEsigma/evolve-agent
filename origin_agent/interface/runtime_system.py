@@ -21,8 +21,9 @@ if TYPE_CHECKING:
 class IRuntimeSystem(ILoggableSystem, ABC):
     """Declare the process-wide runtime contract for state, admission and shutdown.
 
-    Every other System reads lifecycle state through this slot; the concrete
-    implementation owns the single process-level state machine and the failure set.
+    Runtime-dependent Systems read lifecycle state through this slot; physical
+    infrastructure can remain independent. The concrete implementation owns the
+    single process-level state machine and the failure set.
     """
 
     @property

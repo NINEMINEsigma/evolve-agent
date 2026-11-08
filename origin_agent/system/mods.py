@@ -9,7 +9,8 @@ from entity.constant import (
 )
 from entity.puretype import ModCatalog, ModRenderContext
 from system.context import RuntimeContext
-from util.pathutils import find_repo_root
+from interface.filesystem import IFileSystem
+from system.paths import find_repo_root
 
 
 def get_mods_root() -> Path:
@@ -22,8 +23,10 @@ def build_mod_render_context(
 ) -> ModRenderContext:
     if not resource_session_id:
         raise ValueError("Mod rendering requires a resource main session")
-    agentspace = runtime_context.agentspace.resolve()
-    mcp_path = Path(runtime_context.mcp_config_path).resolve() if runtime_context.mcp_config_path is not None else None
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    agentspace = filesystem.resolve(runtime_context.agentspace)
+    mcp_path = filesystem.resolve(Path(runtime_context.mcp_config_path)) if runtime_context.mcp_config_path is not None else None
     mcp_logical_path = (
         f"ws:{mcp_path.relative_to(agentspace).as_posix()}"
         if mcp_path is not None and mcp_path.is_relative_to(agentspace) else ""

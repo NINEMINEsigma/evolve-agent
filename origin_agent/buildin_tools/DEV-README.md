@@ -1,5 +1,81 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## FileSystem拆分最终交付（2026-11-08）
+
+filesystem工具集只通过Sandbox文件接口处理逻辑路径，包入口为空，独立模块各声明一个TOOLSET并沿既有发现器merge；共享_access/_metadata/_lsp不声明工具。工具名称、schema、原安全级别/可用范围、同步或异步/no_timeout及后续调用边界保持。ReadForward既有内置化、完整Profile图、媒体预算/顺序和单次材料归属保留；工具共享实例不存当前会话或文件状态。
+
+| 工具 | 独立模块 |
+| --- | --- |
+| Read | tools/filesystem/read.py |
+| Write | tools/filesystem/write.py |
+| Delete | tools/filesystem/delete.py |
+| PatchEdit | tools/filesystem/patch_edit.py |
+| Copy | tools/filesystem/copy.py |
+| Move | tools/filesystem/move.py |
+| SearchFiles | tools/filesystem/search_files.py |
+| Grep | tools/filesystem/grep.py |
+| ReadForward | tools/filesystem/read_forward.py |
+| ReadSessionVariables | tools/filesystem/read_session_variables.py |
+| ListUploads | tools/filesystem/list_uploads.py |
+
+其他工具的项目自有物理操作在原Sandbox授权后经架构查询FS，压缩/截图/解码等库边界保留。原四个工具文件、两个util I/O模块和宿主ReadForward入口均已退役；确切清单、成组部署及用户人工验收见[FileSystem文档](../system/filesystem/DEV-README.md#整批部署与回滚)。只做源码与差异审阅，未运行工具、发现器、校验、测试、构建或应用。
+
+## 归档、差异与媒体文件访问（2026-11-08，阶段14）
+
+74—75及细分项已完成。归档仍先由Sandbox授权源与目标，再在handler内部查询IFileSystem完成存在/类型检查、目录准备、原目标删除及ZIP分支自有walk；保留原覆盖顺序、格式推断、归档名、错误边界和结果。zipfile/tarfile/py7zr的压缩、解压及其内部读写归库边界，不新增回滚或改变原递归规则。
+
+差异工具的扫描、文本探测和正文读取均委托FS，纯过滤/unified diff/限额和输出算法保持。为遵守模块导入不查询架构，原_FAST_ROOT/_ORIGIN_ROOT导入期resolve改到业务调用中的_resolve_fast_root：仍先解析本模块__file__再上溯原层数，origin相对fast的推导不变，不缓存FS实例。fork仍经原Sandbox路径解析与既有_FORK_ROOT_CACHE缓存；原UTF-8探测的两次读取、目录收集和错误结果保持。
+
+Edge候选路径存在检查及浏览器截图/profile目录准备由FS完成；Sandbox授权、候选顺序、原CDP探测、进程登记和BrowserSystem关闭所有权保持。ScreenCapture保留Win32/GDI采集及Pillow.save，仅将授权后的目录准备委托FS。TemplateMatch的存在/类型与原始字节读取也委托FS，numpy.frombuffer仅解释字节、cv2.imdecode继续解码；原Unicode路径支持、空文件/OSError返回None、ROI/匹配/NMS及逐模板结果保持。Playwright/Pillow内部媒体写入不重新实现。
+
+所有文件服务查询位于业务函数中，不新增FS参数、服务字段、System或后台任务。77—80项的全量调用与例外审阅已完成，分类见任务E15及[正式交付文档](../system/filesystem/DEV-README.md)。未运行归档/差异、浏览器、截图、图像匹配、导入、校验、构建或应用。
+
+## 代码、前端与多Agent文件访问（2026-11-08，阶段13）
+
+72—73及细分项已完成自有I/O迁移或调用核对。ValidateCode的语法/目录函数保持原业务签名，evolve.validator在实际读取、类型检查和递归扫描入口内部查询FS；纯summary不查询，validate_compile原subprocess流程不改。finalize_evolution仍先经Sandbox解析fork，再由FS检查目录，原运行期模板、报告及调用级进化意图保持。tools/code.py原调用无需加FS实参；开发助手AI只编辑这些正式运行期函数，没有调用验证器或进化工具。
+
+ValidateFrontend仍先由Sandbox解析目标，目录/package.json检查在函数内部查询FS；system.pkgmgr已内部使用FS.which，原pnpm/npm与Windows.cmd策略保持。install/build命令、环境、超时、输出与错误边界保持，未执行命令。EnterMultiAgent模板流通过已有app.get_system(IFileSystem)打开，保留完整正文及原业务提交；RunSubAgent的显式历史路径仍先由Sandbox授权，再由FS检查存在/类型，恢复流程和错误范围保持。
+
+ListSubAgents、profile_builder及角色resolver原业务签名已核对；目录/提示词沿Sandbox绑定访问，技能与共享模板loader内部查FS，纯render不查询。无FS参数传播、实例缓存、新工具/schema、System或存储key；模块导入只创建原TOOLSET，无架构查询。归档/差异及浏览器/自动化自有I/O现已按74—75处理，未运行工具、导入、校验、构建或应用。
+
+## 技能和功能指导文件访问（2026-11-08，阶段9）
+
+CreateSkill/RecallSkill继续通过Sandbox取得skills根，调用原签名的loader/manager；实际探测、扫描、读取、目录/占位文件创建和写入已由内部架构查询统一交给FS。参数校验、创建失败后的既有更新路径、逐支持文件错误、返回结构与命令策略保持，无FS参数传播。RecallMod继续使用原discover_mods/read_mod_documents及运行期路径上下文，loader负责经FS完成严格类型/身份/预算读取；关联/模板/可见性、单次消息及History职责不下沉。未运行工具、命令、导入、校验或应用。
+
+## 搜索后端的物理I/O（2026-11-08，阶段8）
+
+filesystem的SearchFiles/Grep工具继续委托system.search_engine，不在工具模块查询IFileSystem。后端入口通过Sandbox.bind_read检查授权目标，自有目录/忽略文件/正文与上下文读取、元信息、路径解析及ripgrep校验哈希统一经FS；子进程和溢出日志仍走Sandbox。Python回退、LF逐行处理、忽略规则、限额、结果结构及错误策略保持，算法未搬入FileSystem。工具发现器的源码/目录I/O也已委托，11个独立TOOLSET与既有排序/归并规则不变，未运行发现器、搜索、校验或应用。
+
+## 运行期路径与包管理器（2026-11-08，阶段7）
+
+tools/frontend.py的detect_package_manager改用system.pkgmgr，在函数内部查询FS.which；pnpm/npm顺序、Windows.cmd和缺失异常保持，不向工具增加FS参数。EnterMultiAgent的模板目录改用system.paths，纯render_multi_agent_prompt仍在util.templates；直接模板打开和前端目录探测已在73项委托FS。模块导入只建立工具声明，不查询架构或探测包管理器，未运行ValidateFrontend、构建、校验或应用。
+
+## filesystem独立工具目录（2026-11-08，阶段3）
+
+filesystem已改为`tools/filesystem/`子目录，11个工具各自放置handler、schema、工具类和单工具TOOLSET。包入口为空，无聚合声明；`_access.py`共享Sandbox/业务服务访问与修改记录辅助，`_metadata.py`负责同级meta解释，`_lsp.py`负责可选诊断；修改记录继续复用父目录`_file_changes.py`。图片尺寸和Read媒体路由仅由Read使用，留在read.py，不新增无实际复用的_media模块。
+
+工具继续使用Sandbox逻辑API，不获取IFileSystem或直接对real Path执行文件I/O。Read与ReadForward保存已绑定访问对象，元信息及正文使用同一目标；Read文本正文分页与独立全文计行读取均沿同一绑定，保留原两次读取及LF计行语义，不宣称文件内容快照。目录列表按名称排序，目录项元信息沿原链接语义查询；同级meta按逻辑别名单独授权。
+
+Read/ReadForward保留媒体能力/显式Profile/额度/客户端所有权；PatchEdit保留exact/regex/range、strict UTF-8、匹配错误和差异结果；五个写工具保持接触登记及必要修改记录在错误转换外提交。Move先执行源写权限检查，再读取元信息、建立目标父目录，实际移动仍由Sandbox再次校验两端。SearchFiles/Grep继续委托SearchEngine，后端物理I/O已委托FileSystem，搜索算法、回退和结果语义保持。
+
+发现器继续递归扫描、跳过下划线与__init__模块、按路径导入并merge同名工具集；ToolRegistry现有工具名/定义查询按名称排序。旧`tools/filesystem.py`、`tools/read_forward.py`、`tools/session_variables.py`、`tools/list_uploads.py`已删除，不留TOOLSET转发。部署须同步整个新目录并定向清理这四个旧文件，合并复制不会自动清除旧声明；开发助手AI不操作workspace。当前只完成源码和阅读，未运行注册、导入、测试、构建或应用验证。
+
+## 指定 Profile 多媒体转发内置化（2026-11-07，当前约定）
+
+`tools/filesystem/read_forward.py` 独立声明 filesystem 的 TOOLSET，与同目录其他十个工具经既有 merge=True 流程合并。工具名仍为 ReadForward，safe/EVERY、异步、no_timeout，接受同批后续调用，无state或专属after；filesystem仍按需加载。宿主原自定义入口已移除，不保留read_forward工具集或别名。旧会话的加载记录不改写，仅有旧标记时需显式LoadToolset加载filesystem；旧History继续按ReadForward名称展示。随意聊聊沿已有filesystem白名单使用，其他Agent沿既有scope和safe交集。
+
+参数仍为非空有序paths、profile_name和prompt，保留原字符串化/trim规则、重复路径与无独立文件数量上限。所有元数据校验通过后，在ILLMProfileStore同一个locked边界内完成按名称取得根成员和snapshot_profile，保留完整普通字段、自引用/互引用及共享节点。快照在首次await前完成，不随本次请求期间的配置编辑或删除改变；下一次调用重新按名称查询。目标必须配置llm_client_name，不使用调用方活动Profile或全局引用作回退，不递归转发，也不调用能力探针或消费Read的force_read_media_as_user。
+
+Read与ReadForward共用entity.constant中七项媒体定义，以及util.media_files的guess_media_mime/classify_media_mime。MIME推断保持mimetypes既有语义，不新增格式/归一化或读取目标媒体来嗅探。单文件上限为图片20 MiB、音频25 MiB、视频50 MiB；原READ_FORWARD_MAX_PAYLOAD_BYTES继续限制最终内容块JSON为45 MiB。初检Base64长度只是拒绝用的下界，最终逐块as_object紧凑JSON的UTF-8计量包含data URL、标签、prompt、转义、数组括号和逗号，等于上限允许。文件读取后再次核对非空和单文件大小；文件变化不构成事务快照，额度不等于最终HTTP请求体或总进程内存限制。
+
+正文读取前按顺序登记全部明确文件的ToolContext.agentspace_access，recursive=False；任一登记失败停止，非ws路径由既有服务忽略。登记上下文立即退出、不跨await，轮次锁仍由所属Loop收尾统一释放，不因后续文件失败撤销已登记项。文件按paths原顺序组成 `File <1-based index>: <logical path> (<MIME type>)` 标签和媒体交替块，末尾只附一次prompt，全部成功后才通过唯一Role.USER消息和一次逻辑chat交付。媒体可混合、重复项不去重，不拆批或发送文件级部分结果。
+
+客户端由本次调用局部LLMClientScope取得，真实请求由ManagedLLMClient持有，唯一finally负责退役；原失败与同步退役失败不同则保留标准异常组。退役登记返回不代表SDK已物理关闭，迟到关闭失败仍归Runtime清理登记器。既有客户端/Provider重试保持，因此一次逻辑chat不保证只有一次HTTP请求，本工具不额外重试。发送前再次核对公开中断状态及Runtime准入，不为已取消/关闭调用创建客户端。
+
+文件检查/读取仅转换SandboxError/OSError，Profile缺失只转换ProfileNotFoundError，登记只转换AgentspaceError；未知内部错误继续传播。作用域退役之后，仅已知UnsupportedModalityError/LLMAPIStatusError/LLMEmptyResponseError转换为明确目标错误，取消、停止、生命周期错误及相关异常组保持原边界。纯空白响应同样失败。正式ToolOutput仅含一个结构化content文字或明确error，错误标志独立；不向调用方History添加原始媒体或user follow-up，不自行保存History。诊断不输出媒体载荷、prompt或密钥。
+
+用户须保护本地进化内容后停机，成组部署新内置模块、共用常量/辅助模块、Read依赖和工具集元数据到所有可能执行/提升/修复的版本，并从宿主custom_tools定向移除旧read_forward.py，否则同名工具注册直接失败。已有fast普通重启不自动同步origin，force_init不是无损部署；开发助手AI不操作workspace。回滚须成组恢复旧源码和唯一宿主扩展入口。无前端、System或存储格式/key变化，无需因本次单独构建前端。仅完成源码/文档与只读审阅，未运行实际导入、校验、测试、构建、应用或模型请求；人工验收见任务2026-11-05_2的V01—V24。
+
 ## 动态端点归属与编码返回值（2026-11-07）
 
 dynamic工具集继续为TypedTool[None]，仅MAIN/MULTI_AGENT开放。Register/List/Unregister直接使用本次ToolContext.session_id及character_name，核对注入身份；缺失时明确拒绝，不能回退全会话查询或按全局name注销。handler只捕获专属Input/Conflict/NotFound业务异常，存储与意外错误继续交既有边界。
@@ -92,11 +168,11 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 ## 文件结构与边界
 
-沿用既有62个Python文件／50个TOOLSET模块的登记基线，本次仅因新增`tools/session_query.py`各加一，登记为63／51；此前automation/_win32.py的增加已包含在基线中。未重新核对全部历史数量，下面的数量不是运行校验结果，不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
+沿用此前新增`tools/session_query.py`后的63个Python文件／51个TOOLSET模块登记基线，本次因新增`tools/read_forward.py`各加一，登记为64／52；此前automation/_win32.py的增加已包含在基线中。未重新核对全部历史数量，下面的数量不是运行校验结果，不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
 
 | 子包 | 完整文件名 | 文件数 | TOOLSET 声明模块数 |
 |---|---|---:|---:|
-| `tools/` | `__init__.py`、`_file_changes.py`、`_history_compression.py`、`ask_question.py`、`code.py`、`compress_history.py`、`compress_tool_chains.py`、`filesystem.py`、`frontend.py`、`list_uploads.py`、`load_toolset.py`、`lsp.py`、`progress_tools.py`、`refresh_identity.py`、`sandbox_spaces.py`、`session_query.py`、`session_search.py`、`session_variables.py`、`shell.py`、`show_tool.py`、`skills.py` | 21 | 18 |
+| `tools/` | `__init__.py`、`_file_changes.py`、`_history_compression.py`、`ask_question.py`、`code.py`、`compress_history.py`、`compress_tool_chains.py`、`filesystem.py`、`frontend.py`、`list_uploads.py`、`load_toolset.py`、`lsp.py`、`progress_tools.py`、`read_forward.py`、`refresh_identity.py`、`sandbox_spaces.py`、`session_query.py`、`session_search.py`、`session_variables.py`、`shell.py`、`show_tool.py`、`skills.py` | 22 | 19 |
 | `multiagenttools/` | `__init__.py`、`agents_group.py`、`approval_subagent.py`、`chat_subagent.py`、`enter_multi_agent.py`、`exit_multi_agent.py`、`list_subagents.py`、`profile_builder.py`、`run_subagent.py`、`run_taskagent.py`、`stop_subagent.py`、`stop_taskagent.py` | 12 | 9 |
 | `extools/` | `__init__.py`、`archive_tools.py`、`cron_tools.py`、`diff_tools.py`、`dynamic_endpoint_tools.py`、`web_fetch.py` | 6 | 5 |
 | `browser/` | `__init__.py`、`_connection.py`、`close.py`、`connect.py`、`interact.py`、`launch.py`、`list_tabs.py`、`navigate.py`、`query.py`、`screenshot.py`、`system.py`、`tab.py`、`wait.py` | 13 | 10 |
@@ -120,7 +196,7 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 ### 注册与发现
 
-`buildin_tools/` 下全部工具来源（沿用登记基线加本次新模块：`tools/` 18、`extools/` 5、`multiagenttools/` 9、`browser/` 10、`automation/` 9 个模块）均使用 `BaseTool` 子类与顶层 `TOOLSET = BaseToolSet(...)` 声明；每个模块导入只创建无连接工具对象，不取得 Application、不注册、不创建运行时连接。自定义工具与 MCP 来源使用同一对象契约。历史来源迁移与完整用户验收不因本次数量登记被宣称完成，不能启动中间源码。
+`buildin_tools/` 下全部工具来源（沿用登记基线加本次新模块：`tools/` 19、`extools/` 5、`multiagenttools/` 9、`browser/` 10、`automation/` 9 个模块）均使用 `BaseTool` 子类与顶层 `TOOLSET = BaseToolSet(...)` 声明；每个模块导入只创建无连接工具对象，不取得 Application、不注册、不创建运行时连接。自定义工具与 MCP 来源使用同一对象契约。历史来源迁移与完整用户验收不因本次数量登记被宣称完成，不能启动中间源码。
 
 `ToolRegistry` 是依赖 RuntimeSystem 的 AsyncSystem，运行期通过 `get_system(IToolRegistry)` 取得唯一实例；注册期由 `ToolDiscoverySystem` 按 AST 识别顶层 `TOOLSET` 后，以 `register_toolset(toolset, merge=True)` 装载并执行一次 `preheat()`。模块级 registry 单例、函数式 `register`、`ToolEntry`/`ToolsetEntry` 镜像、`HandlerToolAdapter` 与 `UIEventRouter` 均已移除；AST 发现对退役的 `register_tools`、旧全局注册表导入与导入期注册直接失败。
 
@@ -148,7 +224,15 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 | 工具文件 | 主要工具 | 用途 |
 |----------|----------|------|
-| `filesystem.py` | `Read`, `Write`, `PatchEdit`, `Delete`, `Copy`, `Move`, `SearchFiles`, `Grep`, `file_exists` | 沙盒内文件操作；`Read` 文本分支自动尝试 UTF-8、系统编码和 Windows 常见编码，按 `offset`/`limit` 选择原文行后逐行应用 `max_line_chars`（默认 1000）；未截断内容保持原文，超长行返回前缀加 ` ... [truncated]`，不添加行号或规范化换行，保留 CRLF、孤立 CR 与末尾 LF，行位置仍由原文件 `offset`/`total_lines` 给出；`PatchEdit` 的 exact/range 均按原始 UTF-8 文本逐字符匹配并原样写入 `new_string`，regex 仅按 Python `re.sub` 语法展开显式引用；三种模式都不自动补换行。`Sandbox.write()`/`append()` 禁用操作系统换行转换；`SearchFiles`/`Grep` 在 Windows x64 优先使用内置 `ripgrep`，不可用或单次不兼容时回退 Python；`Grep` 上下文与回退行号都按 LF 分行；默认遵循 ignore/hidden 过滤，返回 `engine`、`truncated`，`full_scan` 可完整包含隐藏/忽略路径，`exhaustive` 可完整扫描并写超限日志 |
+| `filesystem/read.py` | `Read` | Sandbox绑定读取文本/目录/图片/音频/视频；保留原换行、分页、单行截断、meta及媒体路由 |
+| `filesystem/write.py` | `Write` | 普通覆盖、追加及目录创建；保留截断尾部与修改记录 |
+| `filesystem/delete.py` | `Delete` | 逐目标删除及逐目标结果/修改记录 |
+| `filesystem/patch_edit.py` | `PatchEdit` | strict UTF-8文本的exact/regex/range匹配，原样写入换行 |
+| `filesystem/copy.py` | `Copy` | 源可读、目标可写，记录实际目的路径 |
+| `filesystem/move.py` | `Move` | 源与目标均可写，先拒绝只读源再创建目标父目录 |
+| `filesystem/search_files.py` | `SearchFiles` | SearchEngine文件名搜索，保留ignore/hidden/full_scan/exhaustive策略 |
+| `filesystem/grep.py` | `Grep` | SearchEngine正文搜索，保留LF行号、上下文与超限日志 |
+| `filesystem/read_forward.py` | `ReadForward` | filesystem的指定Profile多媒体转发；按顺序发送多文件与唯一prompt，只返回模型文字，复用完整Profile快照、回复轮次文件登记和受控客户端退役 |
 | `code.py` | `ValidateCode`, `EvolveCode` | 自我进化 |
 | `shell.py` | `StartShell`、`ReadShell`、`WriteShell`、`InterruptShell`、`StopShell` | Windows ConPTY 长期 Shell会话：启动并输入、字符位置读取、复用输入、Ctrl-C 与强制停止 |
 | `frontend.py` | `ValidateFrontend` | 前端构建验证 |
@@ -158,10 +242,10 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 | `ask_question.py` | `Ask` | 向前端提问（多问题表单：一次调用携带 1~N 个问题，每题独立单选/多选 + 可选自定义文本，推送 ask_request 后阻塞等待整表提交；answers 按题返回） |
 | `progress_tools.py` | `UpdateTaskProgress`, `ClearTaskProgress` | 任务进度 |
 | `show_tool.py` | `ShowTool` | 查看工具/工具集元数据；可见性按当前 Loop 口径分派，子Agent（SubAgentLoop/TaskAgentLoop）按动态口径（已加载工具集 ∩ scope ∩ check_fn）返回，与各自 LLM 工具表一致 |
-| `list_uploads.py` | `ListUploads` | 列出上传文件 |
+| `filesystem/list_uploads.py` | `ListUploads` | 列出上传文件 |
 | `compress_history.py` | `CompressHistory`（`CompressHistoryTool` + `TOOLSET`） | 会话历史压缩：`handle` 只校验参数并把 `summary`、保留轮次起点登记为调用态材料；结果提交后的 `after_handle` 重新扫描历史，把旧轮次替换为 Agent 撰写的会话摘要，并把保留轮次内的完整工具链重打包为伪造的 `CompressedToolChain` 调用 + 工具链摘要 Profile 生成的链摘要（`no_timeout`）。摘要模型调用前发「正在压缩历史...」，替换、`save_history()` 与 `reset_context_tokens()` 成功后发「压缩完成」；链摘要任一步失败直接传播、历史不变。排除当前调用所在链，故当前轮不被压缩 |
 | `compress_tool_chains.py` | `CompressToolChains`（`CompressToolChainsTool` + `TOOLSET`） | 无业务参数；`after_handle` 在自身结果提交后扫描全部历史中的完整工具链并替换为链摘要，不截断轮次或插入会话摘要；普通用户消息与不带工具调用的回复保留，未完成链及纯压缩占位链跳过；本次调用自身所在链此时已完整，可一并被压缩（D11）。`core` / `MAIN` / `critical` / `no_timeout`，无符合条件链时更新已保存结果为零计数且不写历史 |
-| `session_variables.py` | `ReadSessionVariables` | filesystem工具集的safe整池只读工具；按ToolContext.resource_session_id读取全部数字/字符串、meta和问题，写入仍使用通用文件工具 |
+| `filesystem/read_session_variables.py` | `ReadSessionVariables` | filesystem工具集的safe整池只读工具；按ToolContext.resource_session_id读取全部数字/字符串、meta和问题，写入仍使用通用文件工具 |
 | `session_search.py` | `ReadSession`、`RecallSession` | 会话区间读取与内容搜索；`RecallSession` 通过 `ToolRegistry` 的同步工具线程池执行全会话 History 读取与 BM25/RRF 计算，避免长时间检索占用事件循环，结果协议不变 |
 | `session_query.py` | `ListSessions` | 在主事件循环只读查询主会话概况或已加载主会话Loop，按最后活动时间分页；不读取History或创建Loop |
 | `lsp.py` | LSP 诊断 | LSP 服务器进程管理与代码诊断 |
@@ -298,7 +382,7 @@ ShellManager 使用 pywinpty 高层 `PtyProcess` 的 socket reader；通过受�
 
 ## 成功文件目标操作记录
 
-`buildin_tools/tools/filesystem.py`的五种写工具私有handler统一接收`ToolExecution`；`buildin_tools/tools/_file_changes.py::FileChangeRecorder`在本次调用开始时固定`resource_session_id`、实际会话ID与角色，取得唯一`AgentspaceService.file_changes`。模块导入不访问Application，也不新增TOOLSET。
+`buildin_tools/tools/filesystem/`的五种写工具私有handler统一接收`ToolExecution`；`buildin_tools/tools/_file_changes.py::FileChangeRecorder`在本次调用开始时固定`resource_session_id`、实际会话ID与角色，取得唯一`AgentspaceService.file_changes`。共享模块导入不访问Application，也不新增TOOLSET。
 
 每个显式目标的文件操作成功后，同步把`SessionFileChangeOperation`纯元数据交Store保存；必要保存放在原SandboxError/Exception转换范围之外，失败沿LifecycleFailure触发应用级失败关闭，不包装为普通工具error继续批次。Write和PatchEdit先登记成功，再执行原有可选LSP诊断；公开schema、结果payload、审批与工具权限不变。
 

@@ -7,6 +7,7 @@ MultiAgentLoop — 多 Agent 广播协作循环。
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
@@ -39,7 +40,7 @@ from entity.constant import (
     ALL_AGENTS_CHARACTER_REF_NAME,
     DYNAMIC_SANDBOX_MANAGEMENT_TOOL_NAMES,
 )
-from util.pathutils import get_templates_dir
+from system.paths import get_templates_dir
 from util.templates import render_multi_agent_prompt
 from system.session_store import SessionStore
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -989,7 +990,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 global _Final_Round_Prompt
                 if _Final_Round_Prompt is None:
                     template_path = get_templates_dir() / "multiagent" / "multi_agent_final_round_prompt.txt"
-                    with open(template_path, "r", encoding="utf-8") as source:
+                    with self.app.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as source:
                         _Final_Round_Prompt = render_multi_agent_prompt(source.read(), character_name)
                 prompts.append(_Final_Round_Prompt)
             return prompts

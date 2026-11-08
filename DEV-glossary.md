@@ -1,5 +1,11 @@
 # Evolve Agent — 项目术语表
 
+## 指定 Profile 多媒体转发（2026-11-07）
+
+| 规范称谓 | 定义 | 英文锚点 |
+| --- | --- | --- |
+| 指定 Profile 多媒体转发 | filesystem 内置工具 ReadForward 按 paths 顺序把多份图片、音频、视频及唯一末尾 prompt 发给 profile_name 指定的完整配置快照，仅返回模型文字；沿一次 Role.USER 消息与一次逻辑 chat 执行，不探测调用方能力、不选择活动或全局引用回退，不向调用方 History 写入原始媒体。一次逻辑调用仍受既有客户端重试策略影响 | explicit-profile media forwarding |
+
 ## 动态端点（2026-11-07）
 
 | 规范称谓 | 定义 | 英文锚点 |
@@ -29,7 +35,7 @@
 | 结构化HTTP业务错误 | 英文锚点：HTTP business error detail。明确业务拒绝使用非 2xx 状态和 `detail: {code, message, ...}`，保留专属附加信息；请求校验仍为标准422列表，未知异常直接传播。只有明确执行前准入拒绝标记 `request_accepted=false`，不能据任意503推断操作未提交。 |
 | 术语双锁定 | 中文规范称谓 + 英文锚点；prompt 模板使用规范英文形态 |
 | 异常定义包 | 英文锚点：exception definitions package。`origin_agent/entity/error/` 是 origin仓库所有自定义异常（含内部控制信号）的唯一定义位置，按职责子模块组织；公共异常由 `__init__.py` 显式导出，调用方使用 `from entity.error import X`。私有 `_SourceUnavailable` 仅从 `entity.error.session_export` 显式导入，不纳入公共导出。标准库与第三方异常继续从原来源导入；保留原 Exception 家族、抛出/捕获策略及快速失败语义，不作为 BaseModel 或持久化类型。 |
-| 前置辅助模块 | 英文锚点：pre-runtime utility module。`origin_agent/util/` 中无需 Application 装配即可导入和复用的辅助函数模块；项目内依赖限于已核实无反向业务依赖的 `entity/`、`interface/` 子模块及其他前置辅助模块。不依赖具体 System、Agent Loop 或业务实现，不拥有业务生命周期；不等于无 I/O 纯函数，也不要求早于全部 entity 模块统一导入。 |
+| 前置辅助模块 | 英文锚点：pre-runtime utility module。`origin_agent/util/` 中无需 Application 装配即可导入的辅助函数模块；纯转换、启动前和离线函数的项目内依赖限于已核实无反向业务依赖的 `entity/`、`interface/` 子模块及其他前置辅助模块。明确属于运行期的文件 I/O 入口在函数内部延迟导入并通过 `Application.current().get_system(IFileSystem)` 获取文件服务，不传递或缓存服务实例；这类函数调用要求 Application 可用。模块导入和纯转换不查询架构，不拥有业务生命周期；不等于无 I/O 纯函数，也不要求早于全部 entity 模块统一导入。 |
 | 结构化数据块 | 英文锚点：structured data block。`StructuredDataBlock` 保存普通 JSON 对象，仅在模型或传输边界编码为文字；不从其中猜测媒体，也不重复保存 JSON 文本。 |
 | 嵌入用户消息 | 英文锚点：embedded user message。`EmbeddedUserMessage` 保存工具链期间到达的用户正文、正式媒体块及来源信息，由承载工具结果展开，不产生新的顶层用户轮次。不同于 Read 显式选择的后续用户消息。 |
 | 类型化工具执行 | 英文锚点：typed tool execution。`TypedToolExecution[S]` 将单次调用的工具、结果和具体状态类型关联；异构注册表经公共执行接口调度，状态不落入共享工具实例或 History。 |
@@ -522,8 +528,11 @@
 | 规范称谓 | 定义 | 英文锚点 |
 |---|---|---|
 | 运行时系统 | Application 内的唯一配置与进程生命周期系统；持有运行状态、输入接收同步边界、关闭信号及失败记录，不代替各业务 System 的资源所有权 | RuntimeSystem |
+| 物理文件系统 | Application 注册的通用物理文件 I/O 系统；接口为 `IFileSystem`，实现为 `FileSystem`，只依赖Logger，提供元信息、流、普通读写、原子操作与 easysave 存取，不依赖 Runtime，不解释逻辑命名空间或工具业务；消费者在实际I/O入口通过架构get_system获取，不传递或缓存服务实例。能力与资源边界见[FileSystem文档](origin_agent/system/filesystem/DEV-README.md) | FileSystem / IFileSystem |
+| 沙盒文件接口 | Sandbox 提供的逻辑路径与权限边界；实际物理 I/O 委托 FileSystem，返回逻辑结果，保留命名空间及会话业务约束 | Sandbox file API |
+| filesystem 工具集 | 面向 Agent 的文件工具集合；文件访问使用 Sandbox 逻辑路径，每个工具在独立模块声明，不等同于物理 FileSystem 服务 | filesystem toolset |
 | Runtime 依赖公共基类 | `IDPRuntimeSystem`：继承 `ILoggableSystem`，自动声明 `IRuntimeSystem` 依赖，并在架构绑定期间通过只读 `runtime` 属性查询唯一运行时系统；自身不是注册槽位或运行时服务实现。具体 System 不缓存 Runtime 或覆写该属性；公共基类持有关闭准备和失败启动清理的任务，真正解绑后的钩子只核对准备结果 | IDPRuntimeSystem |
-| 关闭准备 | 在 framework 解除架构绑定前，由各 System 完成依赖查询、业务工作退出及必要资源释放或纯资源交接的阶段；Application 先处理失败唤醒清理和真实工具工作屏障，再逆依赖等待准备。准备成功不等于所有允许 pending 的纯资源已经物理释放 | shutdown preparation |
+| 关闭准备 | 在 framework 解除架构绑定前，由各 System 完成依赖查询、业务工作退出及必要资源释放或纯资源交接的阶段；Application 先处理失败唤醒清理和真实工具工作屏障，再逆依赖等待准备。失败启动在此期间保持STOPPING、允许架构查询，业务准入仍由Runtime关闭门禁拒绝；全部准备成功后才进入FAILED并继续根级联。准备成功不等于所有允许 pending 的纯资源已经物理释放 | shutdown preparation |
 | 输入投递记录 | 关闭前已接受输入的非持久化提交记录，包含进程内序号、原始消息、准备状态和 History 提交状态；不同于 client_message_id，也不是可在重启后自动执行的持久队列 | InputDelivery |
 | 只落历史关闭 | 停止新工作与模型生成，把已接受但未提交的输入加入所属会话 History 并按原约定保存；重启不自动补跑，临时Agent不新增持久化 | history-only shutdown |
 | 资源清理待完成 | 外部资源清理已超过前台观察期限，但进程、线程、连接或 SDK 上下文尚未证明释放。应用停用该旧实例并保留引用继续收尾，不因该明确清理超时请求全应用失败；持久化失败、内部逻辑错误、必要业务交接失败和 60 秒最终退出保护不降级。自动收尾只记录日志；显式停止操作返回真实未完成状态，不宣称释放成功 | resource cleanup pending |

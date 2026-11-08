@@ -14,7 +14,7 @@ from typing import Any, TYPE_CHECKING
 
 from entity.puretype import Role
 from entity.messages import BaseMessage
-from util.templates import read_template
+from system.templates import read_template
 from util.message_content import message_to_plain_text
 from entity.constant import SUMMARY_INPUT_MAX_CHARS, INHERIT_LAST_ROUNDS, TOOL_RESULT_PREVIEW_CHARS, META_EXTRACTOR_CHARACTER
 

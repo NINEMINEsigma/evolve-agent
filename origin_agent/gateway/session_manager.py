@@ -18,6 +18,7 @@ from interface.approval_system import IApprovalSystem
 from interface.agentspace_service import IAgentspaceService
 from interface.cron_router import ICronRouter
 from interface.frontend_sink import IFrontendSink
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.session_manager import ISessionManager
@@ -62,7 +63,7 @@ class SessionManager(ISessionManager):
         super().__init__(dependencies=(
             ILLMProfileStore, ISessionMetadataService, IApprovalSystem,
             IFrontendSink, IToolRegistry, ICronRouter, IAgentspaceService,
-            IShellManager, IModalityCapabilitySystem,
+            IShellManager, IModalityCapabilitySystem, IFileSystem,
         ))
         self._chat_sm: ChatSessionManager
         self._goals: SessionGoalService | None = None
@@ -524,7 +525,7 @@ class SessionManager(ISessionManager):
         from interface.runtime_system import IRuntimeSystem
         from entry.multi_agent_loop import MultiAgentLoop
         from subagent.profile import CharacterProfileResolver
-        from util.pathutils import get_templates_dir
+        from system.paths import get_templates_dir
         from system.session_store import SessionStore
         from buildin_tools.multiagenttools.profile_builder import build_agent_profiles
 
@@ -559,7 +560,7 @@ class SessionManager(ISessionManager):
 
         # 加载多 Agent 系统提示词模板
         template_path = get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt"
-        with open(template_path, "r", encoding="utf-8") as f:
+        with self.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as f:
             system_prompt_template = f.read()
 
         agent_profiles = build_agent_profiles(

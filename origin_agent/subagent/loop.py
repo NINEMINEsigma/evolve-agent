@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from interface.cron_router import ICronRouter
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 from interface.tool_registry import IToolRegistry
@@ -81,7 +82,7 @@ def format_user_message(
     co_recipients: list[str] | None = None
     ) -> str:
     """包装进入子 Agent 的用户消息，明确标识真实发送者身份。"""
-    from util.templates import read_template
+    from system.templates import read_template
 
     template_map = {
         "direct": "subagent/user_message_direct.txt",
@@ -728,14 +729,14 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
 
     def save_history(self, session_id: str | Path) -> None:
         """将 History 实例以 easysave 多态序列化写入磁盘。"""
-        from easysave import save
         from entity.typeref import make_config
         from util.history_storage import validate_current_history
         path = Path(session_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        filesystem = self.app.get_system(IFileSystem)
+        filesystem.mkdir(path.parent, parents=True, exist_ok=True)
         try:
             validate_current_history(self._history)
-            save(__History_Version__, make_config(path), self._history)
+            filesystem.save(__History_Version__, make_config(path), self._history)
         except Exception as exc:
             logger.exception("Failed to save subagent history to %s: %s", path, exc)
             raise

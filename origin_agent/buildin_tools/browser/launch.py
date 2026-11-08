@@ -9,6 +9,7 @@ profile（user-data-dir）持久化在 agentspace（ws:browser_profile），
 from __future__ import annotations
 
 from interface.browser_system import IBrowserSystem
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 
@@ -74,7 +75,7 @@ async def _handle_browser_launch(args: dict[str, Any]) -> dict:
         )
 
     resolved = Application.current().get_system(ISandbox).resolve_write(_PROFILE_LOGICAL)
-    resolved.real.mkdir(parents=True, exist_ok=True)
+    Application.current().get_system(IFileSystem).mkdir(resolved.real, parents=True, exist_ok=True)
     Application.current().get_system(IRuntimeSystem).require_running()
     proc = _launch_edge_process(str(resolved.real), endpoint, headless=headless)
     if headless:

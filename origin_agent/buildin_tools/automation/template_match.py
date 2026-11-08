@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
@@ -56,13 +57,15 @@ def _imread_unicode(path: str, flags: int) -> "MatLike | None":
 
     cv2.imread 在 Windows 上使用 C 标准 API 打开文件，
     不支持 Unicode 路径（如中文文件名）。
-    使用 numpy.fromfile + cv2.imdecode 替代。
+    由 FileSystem 读取字节，再使用 numpy.frombuffer + cv2.imdecode 解码。
     """
     import cv2
     import numpy as np
+    from system.application import Application
 
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        data = np.fromfile(path, dtype=np.uint8)
+        data = np.frombuffer(filesystem.read_bytes(path), dtype=np.uint8)
     except OSError:
         return None
     if data.size == 0:
@@ -166,7 +169,10 @@ def _handle_template_match(args: dict[str, Any]) -> dict:
     except SandboxError as exc:
         return tool_error(str(exc), image=image_path)
 
-    if not img_resolved.real.is_file():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_file(img_resolved.real):
         return tool_error(f"Image not found: {image_path}", image=image_path)
 
     image = _imread_unicode(str(img_resolved.real), cv2.IMREAD_COLOR)
@@ -188,7 +194,7 @@ def _handle_template_match(args: dict[str, Any]) -> dict:
             results[tp] = {"matched": False, "match_count": 0, "matches": [], "best": None, "error": str(exc)}
             continue
 
-        if not tpl_resolved.real.is_file():
+        if not filesystem.is_file(tpl_resolved.real):
             results[tp] = {"matched": False, "match_count": 0, "matches": [], "best": None, "error": f"Template not found: {tp}"}
             continue
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.sandbox import ISandbox
 from interface.subagent_orchestrator import ISubAgentOrchestrator
@@ -59,7 +60,8 @@ async def _handle_run_subagent(args: dict[str, Any]) -> dict:
             resolved = app.get_system(ISandbox).resolve_read(history_path)
         except Exception as exc:
             return tool_error(f"Invalid history_path: {exc}")
-        if not resolved.real.exists() or not resolved.real.is_file():
+        filesystem = app.get_system(IFileSystem)
+        if not filesystem.exists(resolved.real) or not filesystem.is_file(resolved.real):
             return tool_error(f"history_path not found: {history_path}")
         resolved_history_path = str(resolved.real)
 
