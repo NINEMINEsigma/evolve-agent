@@ -1,5 +1,11 @@
 # Evolve Agent — 开发者文档
 
+## LSP首次启动与替换修复（2026-11-08）
+
+`LSPManager.start` 移除无来源的 `_closing_handle` 读取，修复首次启动被“已有进程”条件跳过的问题，并把预检查、旧实例释放、新进程创建/初始化、失败收尾及成功返回恢复到同一操作锁内。启动、替换和最终清理共用 `_operation_lock`；状态锁不覆盖响应等待或thread.join。输入拒绝、释放False的cleanup_pending结果、异常聚合、准入复核和成功结果字段均保留既有边界，不新增字段、依赖、System或持久化版本。详细契约见[system开发文档](origin_agent/system/DEV-README.md#lsp首次启动与替换控制流修复2026-11-08)。
+
+仅完成源码/文档实施与只读审阅，未运行测试、导入、校验、构建或应用；用户验收见任务2026-11-08_3的V01—V10及V06a。用户须保护本地进化修改、停机并配套部署到所有可能运行、提升或执行修复的fast/slow/fallback仓库，完整重启Python进程；已有fast普通重启不自动同步origin，force_init不是无损部署。此次无需前端构建、数据迁移或旧文件删除；回滚须恢复该源码及配套文档并完整重启。开发助手AI不操作运行时副本。
+
 ## FileSystem审查修订（2026-11-08，P5实施）
 
 R1发现的失败启动查询窗口与模型临时后缀偏差已按P5实施修正，源码结果仍待用户确认与重新REVIEW，未运行验收。Application在注册/唤醒失败后进入STOPPING，依次完成失败awake准备、真实工具工作屏障及全部System关闭准备，随后才进入FAILED并执行原Logger根级联与最终资源清理。准备期间Application.current仍可取得架构；业务准入由Runtime原关闭门禁拒绝。准备失败或取消沿原hold/硬截止处理，不在finally提前写入终态；普通关闭保持原路径。

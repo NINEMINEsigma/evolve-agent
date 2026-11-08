@@ -73,7 +73,8 @@ class LSPManager(ILSPManager):
     """pyright LSP server 的全局单例管理器。
 
     生命周期: IDLE → STARTING → READY → (lsp_start 替换) → STARTING → READY → ...
-    线程安全: 所有公开方法通过 ``_lock`` 序列化。
+    Synchronization: ``_operation_lock`` serializes startup, replacement and final cleanup.
+    ``_lock`` protects short shared-state accesses and is not held during waits or joins.
     """
 
     def __init__(self) -> None:
@@ -222,6 +223,9 @@ class LSPManager(ILSPManager):
         *root_logical* — 逻辑路径（如 ``"fork:"``），通过 sandbox 解析为真实路径。
         路径映射使用唤醒时取得的唯一 Sandbox。
 
+        The full startup path, including replacement, holds ``_operation_lock``.
+        First starts and replacements share process creation and initialization.
+
         返回 dict:
         - 成功: ``{"started": true, "root": "<逻辑路径>", "root_uri": "<file URI>"}`
         - 替换: 额外包含 ``"replaced": true, "previous_root": "<旧逻辑路径>"}``
@@ -246,21 +250,15 @@ class LSPManager(ILSPManager):
                 return {"error": "pyright-langserver not found. Install with: pip install pyright"}
 
             # 如果已有运行实例，先清理
-        if self._closing_handle is not None and not self._closing_handle.snapshot().complete:
-            return {
-                "started": False,
-                "cleanup_pending": True,
-                "error": "Previous language server cleanup is still pending",
-            }
-        previous_root: str | None = None
-        if self._process is not None:
-            previous_root = self._root_uri or ""
-            if not self._kill_existing():
-                return {
-                    "started": False,
-                    "cleanup_pending": True,
-                    "error": "Previous language server cleanup is still pending",
-                }
+            previous_root: str | None = None
+            if self._process is not None:
+                previous_root = self._root_uri or ""
+                if not self._kill_existing():
+                    return {
+                        "started": False,
+                        "cleanup_pending": True,
+                        "error": "Previous language server cleanup is still pending",
+                    }
 
             # 更新状态
             self._state = LSPState.STARTING

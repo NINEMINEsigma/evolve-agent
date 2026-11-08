@@ -277,6 +277,14 @@ LSPManager继承AsyncSystem并依赖RuntimeSystem、Sandbox；virtual_awake只�
 
 关闭使用独立释放动作聚合：原生清理失败或超时仍检查响应等待线程，所有错误最终一起传播；不会因首个清理异常跳过其他已持有工作。文件写入完成后仅将明确的ApplicationStoppingError转换为跳过可选诊断，其他异常继续传播，保留真实写入结果。原生响应线程的异步包装使用shield隔离正常请求取消，直接取消原生包装仍属生命周期失败，不借TaskOwner取消包装冒充原生线程结束。
 
+### LSP首次启动与替换控制流修复（2026-11-08）
+
+`start(root_logical)` 已移除没有定义、赋值或登记路径的 `_closing_handle` 检查；从准入与路径/pyright检查、旧实例释放，到新进程创建、线程启动、握手、可用性检查、失败收尾和成功返回，完整流程均在同一 `_operation_lock` 内。首次启动直接进入公共创建流程；替换只在旧实例成功释放后进入。状态锁 `_lock` 只保护既有短时共享状态访问，不覆盖Event等待、进程等待、跨线程协程等待或thread.join；最终清理继续在工作线程内使用同一操作锁。
+
+输入拒绝或缺pyright仍先于旧实例清理。替换时释放False仍返回原cleanup_pending拒绝，释放抛错不创建新进程；Popen失败保留原错误返回。初始化失败仍先清理：清理未抛错时设置IDLE并重抛原异常，包括清理False时保留未释放引用；清理另抛错时保留原异常组。不新增清理句柄、资源所有者或持久化字段，原Runtime/Sandbox/FileSystem依赖及接口不变，成功结果和previous_root的旧URI语义保持。关闭准入及最终复核沿用原边界，不增加与Popen或成功返回的原子事务。
+
+本次仅源码与文档实施及只读审阅，未运行测试、导入、校验、构建或应用。用户须保护本地进化修改后停机，配套部署到可能运行、提升或执行修复的fast/slow/fallback仓库并完整重启；普通重启不自动同步已有fast，force_init不是无损部署方案。无需前端构建或数据迁移；开发助手AI不操作运行时副本。用户验收及回滚见任务 `.tasks/2026-11-08_3_lsp-start-lifecycle-fix.md` 的P4/P5、V01—V10及V06a，运行验收仍待用户执行。
+
 ## BrowserSystem接入
 
 buildin_tools/browser/system.py 的 BrowserSystem 为依赖RuntimeSystem的AsyncSystem。CDP/Playwright/端点与所有应用自有无头进程仅由该System持有，唤醒不启动可选浏览器；_connection保留纯函数。请求使用TaskOwner，独立断连/原生进程回收任务保留至真实结束，取消异步等待不代表原生结束。只停止已登记无头进程，普通CDP连接仅断开，不停止用户浏览器。多进程句柄不互相覆盖，释放错误汇总传播。Application 关闭先停止在途工具调用，再逆拓扑注销并释放浏览器资源。

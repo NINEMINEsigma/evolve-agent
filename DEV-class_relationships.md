@@ -1953,6 +1953,14 @@ Python模块级实例保留正常缓存引用，已有父System时framework拒�
 
 普通 `custom_mods:` 文件读取不产生 ModTextBlock，不渲染模板或递归关联，不参与固着器去重；正式 mod 加载器与权限无变化。没有持久化字段、对象图、typeref 或 easysave key 变更。新增静态表项会沿原规则拒绝已有同名/目录重叠动态配置，部署前由用户处理，不自动迁移。本次仅源码、文档和只读审阅，未运行测试、校验、导入、构建或应用。
 
+### LSP启动控制流与锁归属修复（2026-11-08）
+
+`LSPManager.start(root_logical)` 删除没有归属或创建路径的 `_closing_handle` 读取，不新增同名字段或清理所有者。原 `_operation_lock` 现在覆盖完整准入/根目录/pyright检查、可选旧实例释放、公共创建与初始化、失败收尾及成功返回，与工作线程中的 `_cleanup` 串行。首次启动和替换共用创建流程，旧实例释放False或抛错时不覆盖旧资源、不创建新进程；`previous_root` 仍为旧URI。
+
+原 `_lock` 只承担短时共享状态访问，不跨Event等待、进程等待、跨线程协程等待或thread.join，也不由释放方法重入取得操作锁。reader/stderr、pending、响应等待、原生清理task和进程句柄仍由同一LSPManager持有，`ILSPManager`槽位、继承关系、Runtime/Sandbox/FileSystem依赖和生命周期编排保持。初始化异常与清理双失败仍保留原异常组；清理False而不抛错时仍设置IDLE并重抛原初始化异常、保留未释放引用。未扩大关闭准入与创建/返回之间的原子性保证。
+
+本次无新模型、持久化字段、easysave key或跨类protected访问；仅源码/文档实施与只读审阅，未运行测试、导入、校验、构建或应用。部署与待用户验收场景见任务2026-11-08_3及system开发文档。
+
 
 
 
