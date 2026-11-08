@@ -271,9 +271,11 @@ class ISessionManager(IDPRuntimeSystem, ABC):
     async def replace_loop(
         self,
         session_id: str,
-        new_loop: IMainSessionLoop
+        new_loop: IMainSessionLoop,
+        *,
+        continue_reply: bool = False,
         ) -> None:
-        """Replace a session Loop while preserving ownership and routing."""
+        """Replace a Loop; optionally continue History after the source fully settles."""
         ...
 
     @abstractmethod

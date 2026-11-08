@@ -25,7 +25,7 @@ from abstract.tools.tool import (
     TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, ToolPostprocessEffect,
     tool_result,
 )
-from entity.puretype import CharacterProfile, EnterMultiAgentState, Role, ToolAvailability, ToolDangerLevel
+from entity.puretype import CharacterProfile, EnterMultiAgentState, Loop, Role, ToolAvailability, ToolDangerLevel
 from util.tool_results import error_output, output_from_data
 from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.messages import CharacterConversationMessage
@@ -55,6 +55,11 @@ async def _prepare_enter_multi_agent(execution: TypedToolExecution[EnterMultiAge
         parent_loop = _parent_loop.loop
     else:
         return ToolHandlerResult[EnterMultiAgentState](output=error_output(f"loop is not {ParentAgentLoop.__name__}"))
+
+    if parent_loop.loop_type is Loop.colloquy:
+        return ToolHandlerResult[EnterMultiAgentState](
+            output=error_output("Colloquy sessions cannot enter multi-agent mode"),
+        )
 
     main_agent_name = parent_loop.current_character_agent
 
@@ -175,7 +180,8 @@ class EnterMultiAgentTool(TypedTool[EnterMultiAgentState]):
             # - multiagent 工具集被禁用。
             # - 主 Agent 会被无条件加入参与者列表。
             # - 可通过 ExitMultiAgent 退出回普通模式。
-            # - 工具返回成功后，模式切换将在你本轮回复完成后生效。请直接给用户一个简短确认，不要再调用任何工具。
+            # - 工具结果提交后切换，旧执行段收尾后由新模式主Agent自动接续。
+            # - 本工具为批次末项；新模式接续仍可正常调用工具并指定级联响应者。
             #
             # ## 用户侧控制
             # - 用户每次发送消息时可从前端指定 visible_characters（消息对哪些 Agent 可见）
@@ -213,7 +219,8 @@ class EnterMultiAgentTool(TypedTool[EnterMultiAgentState]):
 - The multiagent toolset is disabled.
 - The main agent is always forcibly included in the participant list.
 - Use `ExitMultiAgent` to exit back to normal mode.
-- After this tool returns success, the mode switch takes effect after your current reply completes. Simply give the user a brief confirmation and do NOT call any other tools in your response. The new multi-agent loop will handle all subsequent user messages.
+- The mode switches after the tool result is committed. The old execution segment then finishes cleanup, and the main Agent automatically continues from the committed history in multi-agent mode without another user message.
+- This tool ends the accepted tool batch; later calls in the same batch are discarded. The continued main Agent may use tools normally and nominate other participants through response_characters.
 
 ## User-Side Controls
 - When sending each message, the user can specify `visible_characters` (which agents can see the message) and `response_characters` (which agents should respond) from the frontend.
@@ -232,6 +239,7 @@ class EnterMultiAgentTool(TypedTool[EnterMultiAgentState]):
             },
         },
         is_async=True,
+        accepts_following_calls=False,
     )
 
     async def handle(self, execution: TypedToolExecution[EnterMultiAgentState]) -> ToolHandlerResult[EnterMultiAgentState]:
@@ -260,7 +268,7 @@ class EnterMultiAgentTool(TypedTool[EnterMultiAgentState]):
             history_store_dir=parent_loop.history_store_dir,
         )
         multi_loop.load_toolsets(list(parent_loop.get_loaded_toolsets()))
-        await manager.replace_loop(context.session_id, multi_loop)
+        await manager.replace_loop(context.session_id, multi_loop, continue_reply=True)
         return ToolPostprocessEffect(loop_replaced=True, stop_current_round=True)
 
 

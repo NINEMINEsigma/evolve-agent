@@ -17,6 +17,7 @@ from entity.error import MainAgentIdentityConflictError
 from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
+from interface.session_manager import ISessionManager
 from interface.sandbox import ISandbox
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
@@ -34,7 +35,7 @@ from entity.messages import (
     CharacterConversationMessage,
 )
 from entity.puretype import (
-    InputDelivery,
+    InputDelivery, LoopContinuationState, SessionStatus,
     Role, ToolAvailability, AgentProfile, LoopMeta, Loop, TokenUsageRecord,
     MessageContent, LLMProfile, QueuedMessage, SessionTerminationResult,
     MainSessionActivitySource, MainSessionActivityPhase,
@@ -492,6 +493,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         initial_main_request=initial_main_request,
                     )
 
+                    if not self.is_current_session_loop():
+                        return ""
                     if self._token_record.prompt_tokens > 0 and self._is_context_over_limit():
                         logger.warning(
                             "Context limit reached after cascade, rotating | session=%s",
@@ -650,7 +653,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             initial_main_request=initial_main_request,
                         )
                         if (
-                            self._token_record.prompt_tokens > 0
+                            self.is_current_session_loop()
+                            and self._token_record.prompt_tokens > 0
                             and self._is_context_over_limit()
                         ):
                             if not await self._try_rotate_session_for_context_limit():
@@ -677,31 +681,73 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         不追加任何 user 消息。
         返回空串（多 Agent 回复已通过 sink 独立推送前端）。
         """
-        self._cancel_event.clear()
-        self._disgust_event.clear()
-        activity_id = self.ensure_main_session_activity(MainSessionActivitySource.resume)
+        return await self._resume_from_history()
+
+    async def run_loop_continuation(self, state: LoopContinuationState) -> None:
+        await self._resume_from_history(continuation=state)
+
+    async def _resume_from_history(
+        self, *, continuation: LoopContinuationState | None = None,
+    ) -> str:
+        if continuation is not None and continuation.phase == "cancelled":
+            return ""
+        if continuation is None:
+            self._cancel_event.clear()
+            self._disgust_event.clear()
+        activity_id = (
+            continuation.activity_id if continuation is not None
+            else self.ensure_main_session_activity(MainSessionActivitySource.resume)
+        )
         try:
             async with self.reply_scope():
+                if continuation is not None:
+                    manager = self.app.get_system(ISessionManager)
+                    info = manager.get(self.session_id)
+                    if (continuation.phase == "cancelled" or not self.is_current_session_loop()
+                            or info is None or info.status is SessionStatus.archived
+                            or manager.is_session_deleting(self.session_id)):
+                        return ""
                 current_task = asyncio.current_task()
                 self.register_round_task(current_task)
-                self._processing = True
-                self.set_main_session_activity_phase(
-                    activity_id,
-                    MainSessionActivityPhase.preparing,
-                    stream_id=None,
-                )
                 try:
+                    if continuation is not None:
+                        if not self._message_queue.claim_loop_continuation(continuation):
+                            return ""
+                        self._cancel_event.clear()
+                        self._disgust_event.clear()
+                    self._processing = True
+                    self.set_main_session_activity_phase(
+                        activity_id,
+                        MainSessionActivityPhase.preparing,
+                        stream_id=None,
+                    )
+                    if continuation is not None and self.active_llm_profile is None:
+                        error_text = "No LLM Profile is selected."
+                        self.fail_active_goal(error_text)
+                        self.append_system_status(error_text, session_id=self.session_id)
+                        await self._sink.emit_system_message(self.session_id, error_text)
+                        return ""
                     self._history.remove_unpaired_tool_calls()
                     self.save_history(self.session_id)
-                    # 以全体 agent 为初始响应者重新启动级联
-                    initial_main_request = self.prepare_main_agent_request()
+                    try:
+                        initial_main_request = self.prepare_main_agent_request()
+                    except MainAgentIdentityConflictError as error:
+                        if continuation is None:
+                            raise
+                        error_text = str(error)
+                        self.fail_active_goal(error_text)
+                        self.append_system_status(error_text, session_id=self.session_id)
+                        await self._sink.emit_system_message(self.session_id, error_text)
+                        return ""
                     await self.publish_main_agent_identity()
                     await self._cascade(
-                        list(self._agent_names),
+                        [self.primary_agent_name] if continuation is not None else list(self._agent_names),
                         activity_id=activity_id,
                         input_sequences=[],
                         initial_main_request=initial_main_request,
                     )
+                    if not self.is_current_session_loop():
+                        return ""
                     if self._token_record.prompt_tokens > 0 and self._is_context_over_limit():
                         if not await self._try_rotate_session_for_context_limit():
                             return ""
@@ -711,7 +757,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     self._cancel_event.clear()
                     self.unregister_round_task(current_task)
         finally:
-            self.finish_main_session_activity(activity_id)
+            if continuation is None:
+                self.finish_main_session_activity(activity_id)
 
     # -- 级联调度 ----------------------------------------------------------
 

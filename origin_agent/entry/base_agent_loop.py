@@ -30,6 +30,7 @@ from pydantic import BaseModel, PrivateAttr
 from entity.puretype import (
     Role,
     Loop,
+    LoopContinuationState,
     GoalMutationGuard, GoalStatus,
     ToolAvailability,
     ToolCallRequest,
@@ -481,6 +482,9 @@ class BaseAgentLoop(ABC):
         """
         self._on_round_done = cb
 
+    def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
+        return self._on_round_done
+
     @property
     def history_store_dir(self) -> Path | None:
         """统一返回当前 loop 的 session 持久化根目录。"""
@@ -613,6 +617,8 @@ class BaseAgentLoop(ABC):
     def interrupt(self) -> None:
         """请求停止当前循环。"""
         logger.info("Interrupt requested | session=%s", self.session_id)
+        if self._message_queue is not None:
+            self._message_queue.cancel_loop_continuations()
         self._cancel_event.set()
 
     @property
@@ -769,6 +775,12 @@ class BaseAgentLoop(ABC):
     def reset_context_tokens(self) -> None:
         """Invalidate the previous prompt token count after History compression."""
         self._token_record.prompt_tokens = 0
+
+    def adopt_token_usage(self, *, token_usage: int, context_tokens: int) -> None:
+        """Adopt settled same-session usage without sharing mutable state or saving early."""
+        self._token_record = TokenUsageRecord(
+            token_usage=token_usage, prompt_tokens=context_tokens,
+        )
 
     def handoff_token_usage(self, old_sid: str, new_sid: str) -> None:
         """把当前用量原样封存到来源会话，再为延续会话换上独立的空记录。
@@ -1670,7 +1682,10 @@ class BaseAgentLoop(ABC):
 
     def is_active(self) -> bool:
         """返回用户可见的主会话活跃状态，包含尚未取得处理锁的排队窗口。"""
-        return self._main_session_activity is not None or self._processing
+        return (
+            self._main_session_activity is not None or self._processing
+            or (self._message_queue is not None and self._message_queue.has_loop_continuation())
+        )
 
     # -- IMainSessionLoop 默认实现 ----------------------------------------
 
@@ -2036,11 +2051,15 @@ class IMainSessionLoop(ABC):
                     queue.require_reply_admission()
                 entered = True
                 yield
-        except Exception as original:
-            try:
-                self.loop.fail_active_goal(f"Session reply failed: {original}")
-            except BaseException as closure:
-                raise BaseExceptionGroup("Session reply and goal closure failed", [original, closure]) from None
+        except BaseException as original:
+            queue = self.loop.message_queue
+            if queue is not None:
+                queue.fail_outgoing_continuation()
+            if isinstance(original, Exception):
+                try:
+                    self.loop.fail_active_goal(f"Session reply failed: {original}")
+                except BaseException as closure:
+                    raise BaseExceptionGroup("Session reply and goal closure failed", [original, closure]) from None
             raise
         finally:
             queue = self.loop.message_queue
@@ -2156,9 +2175,12 @@ class IMainSessionLoop(ABC):
             task = self._active_round_task
             if match_expected_round and task is not expected_round_task:
                 return MainSessionInterruptResult(accepted=True, status="idle", session_id=sid, reason=reason)
+            queue = self.loop.message_queue
+            cancelled_continuation = queue is not None and queue.cancel_loop_continuations()
             if task is None or task.done():
                 return MainSessionInterruptResult(
-                    accepted=True, status="idle", session_id=sid, reason=reason,
+                    accepted=True, status="cancelled" if cancelled_continuation else "idle",
+                    session_id=sid, reason=reason,
                 )
 
             self.loop._cancel_event.set()
@@ -2368,6 +2390,24 @@ class IMainSessionLoop(ABC):
         锁外末尾调用该回调以完成 WS 重映射/token 推送/进化触发。
         """
         pass
+
+    def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
+        return self.loop.get_on_round_done()
+
+    async def notify_round_done(self) -> None:
+        callback = self.get_on_round_done()
+        if callback is not None:
+            await callback(self)
+
+    def is_current_session_loop(self) -> bool:
+        from interface.session_manager import ISessionManager
+
+        return self.loop.app.get_system(ISessionManager).get_loop(self.loop.session_id) is self
+
+    @abstractmethod
+    async def run_loop_continuation(self, state: LoopContinuationState) -> None:
+        """Continue committed History once, under the replacement queue's ownership."""
+        ...
 
     @abstractmethod
     async def run_pending_round(self, *, reservation_id: str) -> bool:

@@ -15,6 +15,7 @@ from interface.agentspace_service import IAgentspaceService
 from interface.llm_profile_store import ILLMProfileStore
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IRuntimeSystem
+from interface.session_manager import ISessionManager
 from interface.sandbox import ISandbox
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
@@ -30,7 +31,7 @@ from typing import Any, Dict, List, TYPE_CHECKING
 
 from system.llm_clients import LLMClientScope
 from entity.puretype import (
-    InputDelivery,
+    InputDelivery, LoopContinuationState, SessionStatus,
     LLMResponse, ToolCallRequest, Role, Loop, ToolAvailability, TokenUsageRecord,
     MessageContent, LLMProfile, MessageMetrics, QueuedMessage, HistoryRowLink,
     MainAgentIdentity, MainAgentRequestSnapshot,
@@ -378,32 +379,63 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         不追加任何 user 消息。SystemStatusMessage 对 LLM 不可见，自动被过滤。
         返回助手回复文本（空串表示无回复）。
         """
+        return await self._resume_from_history()
+
+    async def run_loop_continuation(self, state: LoopContinuationState) -> None:
+        await self._resume_from_history(continuation=state)
+
+    async def _resume_from_history(
+        self, *, continuation: LoopContinuationState | None = None,
+    ) -> str:
+        if continuation is not None and continuation.phase == "cancelled":
+            return ""
         sid = self.session_id
-        self._cancel_event.clear()
-        self._disgust_event.clear()
+        if continuation is None:
+            self._cancel_event.clear()
+            self._disgust_event.clear()
         self._event_loop = asyncio.get_running_loop()
-        activity_id = self.ensure_main_session_activity(
-            MainSessionActivitySource.resume,
-            character_name=self.current_character_agent,
+        activity_id = (
+            continuation.activity_id if continuation is not None
+            else self.ensure_main_session_activity(
+                MainSessionActivitySource.resume,
+                character_name=self.current_character_agent,
+            )
         )
 
         try:
-            if self.active_llm_profile is None:
+            if continuation is None and self.active_llm_profile is None:
                 err_text = "尚未配置 LLM 模型。请在前端「模型配置」中新建或选择一个配置后重试。"
                 self.fail_active_goal(err_text)
                 self.append_system_status(err_text, session_id=sid)
                 return err_text
 
             async with self.reply_scope():
+                if continuation is not None:
+                    manager = self.app.get_system(ISessionManager)
+                    info = manager.get(sid)
+                    if (continuation.phase == "cancelled" or not self.is_current_session_loop()
+                            or info is None or info.status is SessionStatus.archived
+                            or manager.is_session_deleting(sid)):
+                        return ""
                 current_task = asyncio.current_task()
                 self.register_round_task(current_task)
-                self._processing = True
-                self.set_main_session_activity_phase(
-                    activity_id,
-                    MainSessionActivityPhase.preparing,
-                    character_name=self.current_character_agent,
-                )
                 try:
+                    if continuation is not None:
+                        if not self._message_queue.claim_loop_continuation(continuation):
+                            return ""
+                        self._cancel_event.clear()
+                        self._disgust_event.clear()
+                    self._processing = True
+                    self.set_main_session_activity_phase(
+                        activity_id,
+                        MainSessionActivityPhase.preparing,
+                        character_name=self.current_character_agent,
+                    )
+                    if self.active_llm_profile is None:
+                        err_text = "No LLM Profile is selected."
+                        self.fail_active_goal(err_text)
+                        await self._emit_persisted_system_status(sid, err_text)
+                        return err_text
                     initial_request = self.prepare_main_agent_request()
                     await self.publish_main_agent_identity()
                     rotated_sid = await self._check_over_limit_before_process(
@@ -431,7 +463,19 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     self._cancel_event.clear()
                     self.unregister_round_task(current_task)
         finally:
-            self.finish_main_session_activity(activity_id)
+            if continuation is None:
+                self.finish_main_session_activity(activity_id)
+
+    def _commit_tool_follow_up_messages(
+        self, prepared_results: list[PreparedToolResult], *, session_id: str,
+    ) -> None:
+        """Commit executed-prefix follow-ups once, removing each only after strict save."""
+        for prepared in prepared_results:
+            while prepared.follow_up_messages:
+                message = prepared.follow_up_messages[0]
+                self._history.add_message(message)
+                self.save_history(session_id)
+                del prepared.follow_up_messages[0]
 
     async def _run_tool_loop(
         self,
@@ -765,17 +809,19 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                                 resp.tool_calls, committed_tool_ids,
                                 request_character_name, "postprocess",
                             )
+                            if effect.loop_replaced:
+                                postprocessing = True
+                                self._commit_tool_follow_up_messages(
+                                    _executed_tool_results, session_id=sid,
+                                )
+                                postprocessing = False
                             if effect.completion_message:
                                 self._append(sid, Role.ASSISTANT, effect.completion_message, character_name=request_character_name)
                             return effect.completion_message or ""
 
 
                     # 延迟注入 follow_up 消息（当前轮所有工具调用完成后）
-                    for tool_result in _executed_tool_results:
-                        for fu_msg in tool_result.follow_up_messages:
-                            self._history.add_message(fu_msg)
-                            self.save_history(sid)
-                        tool_result.follow_up_messages.clear()
+                    self._commit_tool_follow_up_messages(_executed_tool_results, session_id=sid)
                 except asyncio.CancelledError:
                     # 已被 after 压缩移除的结果也属于已提交，禁止重新补回。
                     _assistant_ids = {t.id for t in resp.tool_calls}

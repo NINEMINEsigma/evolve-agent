@@ -1,5 +1,13 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 模式切换接续交接（2026-11-09）
+
+SessionManager.replace_loop新增keyword-only continue_reply=False；两个切换工具传True。True要求现有活跃来源回复、共享History和空闲目标，随意聊聊拒绝。同步交接现有Profile、身份刷新意图及轮次回调，登记目标queued活动和唯一state后发布新Loop；不在after等待新回复。
+
+退休协调task等待旧回复和队列consumer完整收尾，核对来源task取消/失败，转移原输入并以最终用量更新新Loop内存后release。正常取消仍交接真实输入；真实失败/关闭abort目标门禁，冻结输入、唤醒waiter使其明确拒绝，并由bool结算结果领取通知。来源出向引用按身份解绑；不覆盖发布后重连安装的新回调。退休task不等待新LLM整段回复。
+
+MessageRouter公开bind_round_done_callback，用户输入和WebSocket握手复用；新Loop在发布前继承来源当前回调。轮次History同步的processing与agents均按当前注册Loop判定，避免退役Loop的空闲状态覆盖接续状态；轮次统计保留原来源。没有新端点、前端事件、System或持久化版本。成组部署后端并重启，未运行测试、校验、构建或应用；V01—V32由用户验收。
+
 ## 会话身份与头像归属（2026-11-09）
 
 头像GET仍为/api/characters/avatars，必需query session_id，未知会话404、未加载409，归档已加载可读；不创建Loop。主loop同步捕获已应用身份，线程组装显式接收该会话ID。响应包含session_id、identity、main和characters，保留no-store。本文旧“不依赖会话”的头像约定由本节取代。

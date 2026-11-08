@@ -52,6 +52,7 @@ not re-exported here; import them from entity.puretype_after.
 """
 
 from .json_value import JSONObject, JSONValue
+from .loop_continuation import LoopContinuationState
 from .soul import (
     SoulFileSelection, MainAgentIdentity, MainAgentRequestSnapshot,
     AgentRequestSnapshot,
@@ -327,6 +328,7 @@ from .agentspace import (
 )
 
 __all__ = [
+    "LoopContinuationState",
     "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
     "AgentRequestSnapshot",
     "JSONObject", "JSONValue",

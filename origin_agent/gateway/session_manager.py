@@ -29,13 +29,17 @@ from entity.puretype import (
     Loop, LoopMeta, Role, SessionInfo, SessionView, ClientInfo, ShutdownInputReport,
     QueuedMessage, SubAgentFeedbackDelivery, LLMProfile, ApprovalMode, GoalStatus, GoalTransferState,
     SessionQueryRequest, SessionQueryItem, SessionQueryPage,
+    LoopContinuationState, MainSessionActivitySource, SessionStatus,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import close_resources
 from system.session_goals.service import SessionGoalService
 from system.session_goals.store import SessionGoalStore
 from gateway.chat import SessionManager as ChatSessionManager
-from entity.constant import SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS, SYSTEM_CHARACTER_NAME
+from entity.constant import (
+    SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS, SYSTEM_CHARACTER_NAME,
+    ApplicationState,
+)
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import IMainSessionLoop
@@ -709,11 +713,13 @@ class SessionManager(ISessionManager):
     async def replace_loop(
         self,
         session_id: str,
-        new_loop: IMainSessionLoop
+        new_loop: IMainSessionLoop,
+        *,
+        continue_reply: bool = False,
         ) -> None:
         """将 session 的当前 loop 替换为 new_loop。
 
-        旧 loop 被 interrupt 并从映射中移除；新 loop 继承 session_id
+        旧loop停止接收新输入并完整收尾；新loop继承session_id
         并重新注册到 CronRouter（如有需要）。同时更新索引中的 LoopMeta。
 
         若 session_id 不在当前映射中，则直接注册新 loop。
@@ -722,6 +728,8 @@ class SessionManager(ISessionManager):
         # colloquy session 保护：不允许替换 loop
         info = self._chat_sm.get(session_id)
         if info and info.loop_type == Loop.colloquy:
+            if continue_reply:
+                raise LifecycleFailure("Colloquy sessions cannot replace their Loop")
             logger.warning("Loop replace rejected for colloquy session | id=%s", session_id)
             return
 
@@ -729,6 +737,11 @@ class SessionManager(ISessionManager):
         if self._inputs_frozen:
             raise ApplicationStoppingError("Loop replacement has been closed")
         old_loop = self._loops.get(session_id)
+        if continue_reply and (
+            old_loop is None or info is None or info.status is SessionStatus.archived
+            or self.is_session_deleting(session_id)
+        ):
+            raise LifecycleFailure("Continuation requires an active existing session")
         if old_loop is not None:
             old_queue = old_loop.loop.message_queue
             new_queue = new_loop.loop.message_queue
@@ -736,16 +749,82 @@ class SessionManager(ISessionManager):
                 raise LifecycleFailure("Main loop replacement requires both input queues")
             if old_loop.loop.history is not new_loop.loop.history:
                 raise LifecycleFailure("Replacement loops must share the same History")
+            source_round = old_loop.active_round_task() if continue_reply else None
+            if continue_reply and (
+                source_round is None or source_round.done()
+                or new_loop.loop.session_id != session_id
+                or new_loop.get_main_session_activity() is not None
+                or new_queue.has_loop_continuation()
+            ):
+                raise LifecycleFailure("Continuation requires a source reply and an inactive target")
             from interface.llm_profile_store import ILLMProfileStore
             with self._app.get_system(ILLMProfileStore).locked():
                 new_loop.set_profile(old_loop.loop.active_llm_profile)
                 if old_loop.identity_refresh_pending:
                     new_loop.request_identity_refresh()
             new_queue.hold_for_handoff()
+            new_loop.set_on_round_done(old_loop.get_on_round_done())
+            state: LoopContinuationState | None = None
+            if continue_reply:
+                state = LoopContinuationState(
+                    activity_id=new_loop.ensure_main_session_activity(
+                        MainSessionActivitySource.resume,
+                        character_name=new_loop.primary_agent_name,
+                    ),
+                )
+                new_queue.set_incoming_continuation(state)
+                old_queue.set_outgoing_continuation(state)
             self.track_retiring_loop(old_loop)
             async def complete_handoff() -> None:
-                await old_loop.wait_reply_tasks()
-                await old_queue.transfer_after_round(new_queue)
+                primary_error: BaseException | None = None
+                notify_settlement = False
+                try:
+                    await old_loop.wait_reply_tasks()
+                    await old_queue.transfer_after_round(new_queue)
+                    if source_round is not None:
+                        if not source_round.done():
+                            await asyncio.wait((source_round,))
+                        if source_round.cancelled():
+                            if state is not None:
+                                state.phase = "cancelled"
+                        else:
+                            error = source_round.exception()
+                            if error is not None:
+                                raise error
+                    if state is not None and state.phase == "failed":
+                        raise LifecycleFailure("Source reply failed before continuation handoff")
+                    new_loop.loop.adopt_token_usage(
+                        token_usage=old_loop.get_token_usage(),
+                        context_tokens=old_loop.get_context_tokens(),
+                    )
+                    if (self._inputs_frozen or self.runtime.state is not ApplicationState.RUNNING
+                            or self.get_loop(session_id) is not new_loop):
+                        notify_settlement = new_queue.abort_handoff(state, failed=False)
+                    else:
+                        try:
+                            new_queue.release_handoff()
+                        except ApplicationStoppingError:
+                            notify_settlement = new_queue.abort_handoff(state, failed=False)
+                except BaseException as error:
+                    primary_error = error
+                    notify_settlement = new_queue.abort_handoff(
+                        state, failed=not isinstance(error, asyncio.CancelledError),
+                    )
+                    raise
+                finally:
+                    if state is not None:
+                        old_queue.clear_outgoing_continuation(state)
+                    if (notify_settlement and self.runtime.state is ApplicationState.RUNNING
+                            and self.get_loop(session_id) is new_loop):
+                        try:
+                            await new_loop.notify_round_done()
+                        except BaseException as notification_error:
+                            if primary_error is not None:
+                                raise BaseExceptionGroup(
+                                    "Loop handoff and final notification failed",
+                                    [primary_error, notification_error],
+                                ) from None
+                            raise
 
             handoff = asyncio.create_task(complete_handoff(), name=f"loop-handoff-{session_id}")
             self._retirement_tasks.add(handoff)
@@ -753,7 +832,7 @@ class SessionManager(ISessionManager):
                 self._retirement_done, on_failure=self.runtime.record_failure,
             ))
             # 标记旧队列停止但不取消 consumer task——让当前 run_pending_round
-            # 自然完成（含 tool_result 追加和 LLM 过渡回复）后再退出。
+            # 自然完成工具结果、媒体和资源收尾后再退出；接续由新队列执行。
             old_loop.loop.mark_queue_stopped()
             self._app.get_system(ICronRouter).unregister(session_id)
             logger.info(

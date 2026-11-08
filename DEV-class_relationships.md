@@ -1,5 +1,15 @@
 # Agent Loop 类关系图
 
+## 模式切换接续的所有权（2026-11-09）
+
+`LoopContinuationState`是entity/puretype中的非持久化纯模型，只含phase和目标activity_id。来源SessionMessageQueue的`_outgoing_continuation`与目标的`_incoming_continuation`引用同一实例；不保存Loop/Task/Profile/消息，不进入typeref。目标队列唯一consumer调度`IMainSessionLoop.run_loop_continuation`，child归原_round_tasks，关闭协调归原_stop_task；SessionManager的_retirement_tasks只等待交接，不持有新LLM整段回复。
+
+队列公开登记、claim、取消、finish、release_handoff及abort_handoff；finish/abort的bool结果只允许一个调用者领取最终通知。consumer在真实child结束后结算，停止协调者在consumer/child均结束后兜底未启动协程；超时保留真实工作并报告失败。mark_stopped只冻结退休来源，正式关闭才取消接续。
+
+BaseAgentLoop公开get_on_round_done和adopt_token_usage；IMainSessionLoop公开notify_round_done、is_current_session_loop及接续契约。中断在expected task匹配后取消待接续，reply_scope异常使出向接续失败。Parent/Multi共享各自resume主体；自动路径活动由队列按ID结束。Manager通过公开getter/setter交接回调、通过用量getter/adopt交接最终统计，未新增跨类protected访问或System槽位。
+
+Parent成功loop_replaced出口严格提交已执行前缀follow-up；Multi的三个级联外层出口核对当前注册身份，退役者不旋转。MessageRouter握手/输入绑定回调，processing按当前注册Loop投影。无持久化版本变化，未运行测试、校验、导入、构建或应用；完整约定及待用户验收见任务2026-11-09_1。
+
 ## 主会话SOUL身份归属（2026-11-09）
 
 IMainSessionLoop共同持有_main_agent_identity、_identity_reload_requested和_identity_notified；Parent及Multi显式初始化，owner复用BaseAgentLoop公开get_session_export_guard()[0]。prepare_main_agent_request捕获完整Profile并同步应用候选，publish沿唯一IFrontendSink发布；Runtime的全局名称字段、读取器及接口移除。system/soul.py只有无缓存函数，实际I/O内部查询IFileSystem，不新增System。

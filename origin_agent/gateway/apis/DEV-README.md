@@ -1,5 +1,11 @@
 # gateway/apis/ — API端点组件
 
+## 接续期间的WebSocket回调（2026-11-09）
+
+websocket/chat在创建MessageRouter后、receive循环前调用bind_round_done_callback，将当前连接的轮次通知安装到当前注册Loop。重连不需要额外用户消息也能接收模式切换接续结束的History同步；沿唯一WebSocket，不新增轮询/路由/事件。旧连接回调不在异步handoff完成时重新覆盖新连接。
+
+history/resume仍是用户手动恢复入口，参数、回复和History同步路径保持；自动接续由队列所有者负责最终通知，不通过REST调用。删除或应用停止后的旧接续只结算，不重建会话或发送过期通知。无前端构建或持久化迁移要求，未运行校验/应用；部署及人工验收见任务2026-11-09_1。
+
 ## 头像会话参数与身份握手（2026-11-09）
 
 characters/avatars.handler增加必需session_id查询参数，复用require_session_loop，不拒绝已加载归档会话，不隐式恢复Loop。同步捕获已应用身份后通过to_thread传Sandbox、身份和keyword-only真实session_id，线程不回查Loop/Runtime；响应no-store且包含会话归属。

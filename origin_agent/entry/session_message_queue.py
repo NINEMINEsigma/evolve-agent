@@ -15,7 +15,7 @@ from entity.constant import (
 )
 from entity.puretype import (
     InputDelivery, GoalExecutionTicket, MainSessionActivityPhase, MainSessionActivitySource,
-    MessageContent, QueuedMessage, ShutdownInputReport,
+    MessageContent, QueuedMessage, ShutdownInputReport, LoopContinuationState,
 )
 from entry.input_delivery import InputDeliveryBuffer, ToolInputReservation
 from entry.input_routing import blocks_tool_input, dynamic_endpoint_target
@@ -60,10 +60,75 @@ class SessionMessageQueue:
         self._handoff_pending = False
         self._handoff_ready = asyncio.Event()
         self._handoff_ready.set()
+        self._incoming_continuation: LoopContinuationState | None = None
+        self._outgoing_continuation: LoopContinuationState | None = None
         self.last_known_sid = loop.loop.session_id
+
+    def set_incoming_continuation(self, state: LoopContinuationState) -> None:
+        if asyncio.get_running_loop() is not self._event_loop:
+            raise LifecycleFailure("Continuation must be registered on its owning event loop")
+        if not self._handoff_pending or self._incoming_continuation is not None:
+            raise LifecycleFailure("Continuation requires an empty held replacement queue")
+        if state.phase != "held":
+            raise LifecycleFailure("A new continuation must be held")
+        activity = self._loop.get_main_session_activity()
+        if activity is None or activity.activity_id != state.activity_id:
+            raise LifecycleFailure("Continuation activity does not belong to its target Loop")
+        self._incoming_continuation = state
+
+    def set_outgoing_continuation(self, state: LoopContinuationState) -> None:
+        if asyncio.get_running_loop() is not self._event_loop:
+            raise LifecycleFailure("Continuation must be registered on its owning event loop")
+        if self._outgoing_continuation is not None or state.phase != "held":
+            raise LifecycleFailure("A source queue can own only one pending handoff")
+        self._outgoing_continuation = state
+
+    def clear_outgoing_continuation(self, state: LoopContinuationState) -> None:
+        if self._outgoing_continuation is state:
+            self._outgoing_continuation = None
+
+    def cancel_loop_continuations(self) -> bool:
+        cancelled = False
+        for state in (self._incoming_continuation, self._outgoing_continuation):
+            if state is not None and state.phase in ("held", "ready", "running"):
+                state.phase = "cancelled"
+                cancelled = True
+        if cancelled:
+            self._event_loop.call_soon_threadsafe(self._wakeup.set)
+        return cancelled
+
+    def fail_outgoing_continuation(self) -> None:
+        state = self._outgoing_continuation
+        if state is not None and state.phase in ("held", "ready", "running"):
+            state.phase = "failed"
+
+    def has_loop_continuation(self) -> bool:
+        return self._incoming_continuation is not None
+
+    def claim_loop_continuation(self, state: LoopContinuationState) -> bool:
+        if self._incoming_continuation is not state:
+            raise LifecycleFailure("Cannot claim another continuation")
+        if state.phase == "cancelled":
+            return False
+        if self._handoff_pending or state.phase != "ready":
+            raise LifecycleFailure("Continuation can be claimed exactly once after handoff")
+        state.phase = "running"
+        return True
+
+    def finish_loop_continuation(
+        self, state: LoopContinuationState, *, failed: bool = False,
+    ) -> bool:
+        if self._incoming_continuation is not state:
+            return False
+        if state.phase not in ("cancelled", "failed"):
+            state.phase = "failed" if failed else "finished"
+        self._incoming_continuation = None
+        self._loop.finish_main_session_activity(state.activity_id)
+        return True
 
     def is_idle_for_background_input(self) -> bool:
         return (not self._input_buffer.frozen and not self._handoff_pending
+                and not self.has_loop_continuation()
                 and not self._input_buffer.uncommitted() and not self._round_tasks
                 and not self._tool_reservations)
 
@@ -133,7 +198,7 @@ class SessionMessageQueue:
         if self._handoff_pending or self._input_buffer.frozen or self._runtime.state is not ApplicationState.RUNNING:
             return
         records = self._input_buffer.uncommitted()
-        if records:
+        if records and not self.has_loop_continuation():
             activity = self._loop.loop.get_main_session_activity()
             if activity is None or activity.phase is MainSessionActivityPhase.queued:
                 self._loop.loop.ensure_main_session_activity(activity_source_for_items([records[0].payload]))
@@ -174,9 +239,94 @@ class SessionMessageQueue:
                 self._record_failure(error)
         self.request_idle_check()
 
+    def _continuation_done(
+        self, task: asyncio.Task[None], state: LoopContinuationState,
+    ) -> None:
+        self._round_tasks.discard(task)
+        if not task.cancelled():
+            error = task.exception()
+            if error is not None and not (
+                isinstance(error, ApplicationStoppingError)
+                and (self._input_buffer.frozen or self._runtime.state is not ApplicationState.RUNNING)
+            ):
+                self._record_failure(error)
+
     async def _consume_loop(self) -> None:
         while not self._input_buffer.frozen and self._runtime.state is ApplicationState.RUNNING:
             self._wakeup.clear()
+            state = self._incoming_continuation
+            if state is not None:
+                if self._handoff_pending:
+                    await self._wakeup.wait()
+                    continue
+                if state.phase not in ("ready", "cancelled"):
+                    raise LifecycleFailure("Input consumer received an invalid continuation")
+                # 创建与登记之间不让出执行权，关闭快照不会漏掉新任务。
+                self.require_reply_admission()
+                self._runtime.require_running()
+                continuation_task = asyncio.create_task(
+                    self._loop.run_loop_continuation(state),
+                    name=f"loop-continuation-{self.last_known_sid}",
+                )
+                self._round_tasks.add(continuation_task)
+                continuation_task.add_done_callback(
+                    lambda done, expected=state: self._continuation_done(done, expected),
+                )
+                primary_error: BaseException | None = None
+                try:
+                    try:
+                        await asyncio.shield(continuation_task)
+                    except ApplicationStoppingError:
+                        if not self._input_buffer.frozen and self._runtime.state is ApplicationState.RUNNING:
+                            raise
+                        state.phase = "cancelled"
+                    except asyncio.CancelledError as cancellation:
+                        current = asyncio.current_task()
+                        if current is not None and current.cancelling():
+                            if not continuation_task.done() and not continuation_task.cancelling():
+                                continuation_task.cancel()
+                            try:
+                                await asyncio.shield(continuation_task)
+                            except asyncio.CancelledError:
+                                if not continuation_task.cancelled():
+                                    raise
+                            except BaseException as cleanup_error:
+                                raise BaseExceptionGroup(
+                                    "Continuation cancellation and cleanup failed",
+                                    [cancellation, cleanup_error],
+                                ) from None
+                            raise
+                        if not continuation_task.cancelled():
+                            raise
+                        state.phase = "cancelled"
+                except BaseException as error:
+                    primary_error = error
+                    raise
+                finally:
+                    # 二次取消可能打断等待；真实child仍由_round_tasks和停止协调者持有。
+                    if continuation_task.done():
+                        if continuation_task.cancelled():
+                            state.phase = "cancelled"
+                        failed = (
+                            not continuation_task.cancelled()
+                            and continuation_task.exception() is not None
+                        )
+                        settled = self.finish_loop_continuation(state, failed=failed)
+                        try:
+                            if (settled and self._runtime.state is ApplicationState.RUNNING
+                                    and self._loop.is_current_session_loop()):
+                                await self._loop.notify_round_done()
+                        except BaseException as notification_error:
+                            if primary_error is not None:
+                                raise BaseExceptionGroup(
+                                    "Continuation and final notification failed",
+                                    [primary_error, notification_error],
+                                ) from None
+                            raise
+                        finally:
+                            if self._runtime.state is ApplicationState.RUNNING:
+                                self.request_idle_check()
+                continue
             reservation_id = uuid.uuid4().hex
             if not self._input_buffer.uncommitted():
                 await self._wakeup.wait()
@@ -223,7 +373,7 @@ class SessionMessageQueue:
         await self._handoff_ready.wait()
 
     async def transfer_after_round(self, target: SessionMessageQueue) -> None:
-        self.freeze()
+        self.mark_stopped()
         tasks: set[asyncio.Task[Any]] = set(self._round_tasks)
         if self._consumer_task is not None:
             tasks.add(self._consumer_task)
@@ -237,10 +387,33 @@ class SessionMessageQueue:
         if self._failures:
             raise BaseExceptionGroup("Cannot hand off a failed input queue", list(self._failures))
         self._input_buffer.transfer_to(target._input_buffer)
-        target._handoff_pending = False
-        target._handoff_ready.set()
-        target._wake_on_loop()
-        target.request_idle_check()
+
+    def release_handoff(self) -> None:
+        if not self._handoff_pending:
+            raise LifecycleFailure("Queue handoff has already been released")
+        self.require_reply_admission()
+        self._runtime.require_running()
+        state = self._incoming_continuation
+        if state is not None:
+            if state.phase == "held":
+                state.phase = "ready"
+            elif state.phase != "cancelled":
+                raise LifecycleFailure("Cannot release an unsuccessful continuation")
+        self._handoff_pending = False
+        self._handoff_ready.set()
+        self._wake_on_loop()
+        self.request_idle_check()
+
+    def abort_handoff(
+        self, state: LoopContinuationState | None, *, failed: bool,
+    ) -> bool:
+        if state is not None and failed and state.phase != "cancelled":
+            state.phase = "failed"
+        self.freeze()
+        settled = state is not None and self.finish_loop_continuation(state, failed=failed)
+        self._handoff_pending = False
+        self._handoff_ready.set()
+        return settled
 
     def abort_tool_reservations(self) -> None:
         for reservation in self._tool_reservations:
@@ -283,6 +456,7 @@ class SessionMessageQueue:
         self._input_buffer.mark_persisted([item.sequence for item in items])
 
     def freeze(self) -> None:
+        self.cancel_loop_continuations()
         self._input_buffer.freeze()
         self._event_loop.call_soon_threadsafe(self._wakeup.set)
 
@@ -325,6 +499,7 @@ class SessionMessageQueue:
         for task in tasks:
             if not task.done() and not task.cancelling():
                 task.cancel()
+        pending: set[asyncio.Task[Any]] = set()
         if tasks:
             done, pending = await asyncio.wait(tasks, timeout=SYSTEM_QUIESCE_TIMEOUT_SECONDS)
             for task in done:
@@ -334,15 +509,31 @@ class SessionMessageQueue:
                         self._record_failure(error)
             if pending:
                 self._record_failure(LifecycleFailure("Session input tasks did not finish shutdown"))
+        if not pending:
+            state = self._incoming_continuation
+            if state is not None:
+                self.cancel_loop_continuations()
+                settled = self.finish_loop_continuation(state)
+                if (settled and self._runtime.state is ApplicationState.RUNNING
+                        and self._loop.is_current_session_loop()):
+                    try:
+                        await self._loop.notify_round_done()
+                    except BaseException as error:
+                        self._record_failure(error)
         if self._failures:
             raise BaseExceptionGroup("Session input shutdown failed", list(self._failures))
 
-    async def stop_processing(self) -> None:
-        self.freeze()
+    def _ensure_stop_task(self) -> asyncio.Task[None]:
+        if asyncio.get_running_loop() is not self._event_loop:
+            raise LifecycleFailure("Input stop must be requested on its owning event loop")
         if self._stop_task is None:
             self._stop_task = asyncio.create_task(self._stop_processing(), name=f"input-stop-{self.last_known_sid}")
             self._stop_task.add_done_callback(self._observe_stop)
-        await asyncio.shield(self._stop_task)
+        return self._stop_task
+
+    async def stop_processing(self) -> None:
+        self.freeze()
+        await asyncio.shield(self._ensure_stop_task())
 
     def _observe_stop(self, task: asyncio.Task[None]) -> None:
         if task.cancelled():
@@ -355,12 +546,9 @@ class SessionMessageQueue:
     def stop(self) -> None:
         """删除/终结入口只请求停止；实际等待由会话所有者负责。"""
         self.freeze()
-        self._event_loop.call_soon_threadsafe(self._cancel_consumer)
-
-    def _cancel_consumer(self) -> None:
-        if self._consumer_task is not None and not self._consumer_task.done() and not self._consumer_task.cancelling():
-            self._consumer_task.cancel()
+        self._event_loop.call_soon_threadsafe(self._ensure_stop_task)
 
     def mark_stopped(self) -> None:
         """替换Loop不取消正在执行切换工具的回复，记录交接由SessionManager负责。"""
-        self.freeze()
+        self._input_buffer.freeze()
+        self._event_loop.call_soon_threadsafe(self._wakeup.set)

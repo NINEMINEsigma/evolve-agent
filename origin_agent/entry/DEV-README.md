@@ -1,5 +1,17 @@
 # entry/ — Agent 主循环
 
+## 模式切换接续与取消收尾（2026-11-09）
+
+SessionMessageQueue增加共享LoopContinuationState的入向/出向槽位，目标activity_id沿现有resume来源登记。transfer_after_round只交接原sequence输入，Manager完成用量交接后显式release_handoff。consumer优先处理ready或cancelled接续，再处理真实输入；cancelled走零业务返回，绝不伪造用户消息。正式中断取消state但不删除输入，旧Loop退休的mark_stopped只冻结来源。
+
+接续child复用_round_tasks；consumer等待真实child结束后finish、结束匹配活动、notify_round_done。finish/abort返回bool领取一次通知；只有当前注册Loop且Runtime运行时通知。关闭复用唯一_stop_task，覆盖consumer尚未启动/未进while的残留；consumer二次取消时真实child继续归集合与停止协调者。超时不得假装清理完成；应用停止/删除仅结算，不恢复业务或发送过期会话通知。
+
+Parent/Multi的resume委托各自_resume_from_history，手动行为保持。自动run_loop_continuation先核对队列门禁、当前注册实例及会话状态，再登记task/claim，使用最新已提交Profile和既有身份快照。Multi自动仅先运行主Agent，手动仍全体；不重复强制工具调用，沿原全局工具上限和目标模式规则。当前接续再次切换时，旧state结算不能清除新state/活动。
+
+Parent成功loop_replaced出口在返回前严格保存已执行前缀follow_up_messages，保留Read强制user媒体；保存失败传播，不启动新Loop模型。普通错误或其他stop不因此扩大提交范围。Multi process_message、run_pending_round、resume级联返回后只允许当前注册Loop执行超限旋转或历史回复汇总，退役者仍完成原资源和通知收尾。
+
+BaseAgentLoop提供回调getter和同会话adopt_token_usage；IMainSessionLoop提供notify_round_done、is_current_session_loop。is_active包含尚未结算接续，request_interrupt保留expected task防误伤，异常不使待接续复活。新状态不持久化，无History/key变更。仅源码实施与只读审阅，未运行校验或应用，验收见任务2026-11-09_1的V01—V32。
+
 ## 主身份请求边界（2026-11-09）
 
 IMainSessionLoop共同持有主身份快照、待刷新标记和通知revision。Parent恢复Profile后初始化，Multi显式主槽位同步维护；Runtime名称接口已移除。输入启动前先选Profile并准备身份，再落新消息；已识别选择失败仍保存输入并报告，不假装存在跨文件事务。忙碌补充不应用新身份，原输入提交协议保持。

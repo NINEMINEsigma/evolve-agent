@@ -1,5 +1,13 @@
 # interface/ — System与事件、端点组件契约
 
+## 模式切换接续公开契约（2026-11-09）
+
+ISessionManager.replace_loop增加keyword-only continue_reply: bool=False，True用于已提交切换工具后的同会话自动接续，等待和失败仍由SessionManager/现有队列所有者负责。History、Profile及身份刷新交接保持；不新增System槽位。
+
+IMainSessionLoop（entry/base_agent_loop.py）新增run_loop_continuation(state)、is_current_session_loop、get_on_round_done及notify_round_done；BaseAgentLoop实现回调存取及adopt_token_usage，只接收来源收尾后累计值并构造独立内存记录，不写新存储。Parent/Multi实现接续入口，Colloquy继承Parent但不开放模式替换。LoopContinuationState来自消息前纯类型，仅phase/activity_id，不含运行对象且不持久化。
+
+队列finish/abort返回bool表示本次是否领取最终结算，只有领取者在当前注册且Runtime运行时通知；跨类只用公开契约。没有HTTP/WS参数或easysave key变化。仅源码实施与只读审阅，未运行导入、测试、校验、构建或应用。
+
 ## 会话SOUL身份接口（2026-11-09）
 
 IRuntimeSystem的main_agent_character_name与refresh_main_agent_character_name退役，不保留兼容入口。IMainSessionLoop声明/实现会话身份初始化、请求准备、只读main_agent_identity、登记刷新和发布；owner复用现有公开Loop实例身份。IFrontendSink增加emit_main_agent_identity(session_id, identity, *, agents=None)，沿原SYSTEM消息发送，不给子Agent Sink增加身份广播能力。

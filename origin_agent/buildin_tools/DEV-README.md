@@ -1,5 +1,13 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## 多Agent模式切换后接续（2026-11-09）
+
+EnterMultiAgent/ExitMultiAgent保持原参数、safe等级和可用范围，新增accepts_following_calls=False。接受批次止于切换工具，之前的Read/RefreshIdentity仍执行，之后的调用由原批次规划丢弃，不审批/执行/补配对。Enter准备明确拒绝随意聊聊。
+
+after_handle在工具结果提交后调用replace_loop(..., continue_reply=True)，继续返回loop_replaced和stop_current_round；旧Loop只收尾，新Loop自动从History继续，不需旧Agent再生成确认或用户补发消息。进入先由新身份主Agent开始，其他参与者按后续response_characters级联；退出由普通主Agent按原可见历史继续。非主参与者Exit权限保持，未扩大私有消息可见性。
+
+Parent在成功切换停止出口保存前缀Read的延迟user媒体，失败不会启动新接续。工具失败/业务拒绝不登记接续；状态仅调用/运行期持有，不新增工具集、System、History或存储key。更新英文schema说明与中文注释，成组部署后端并重启；未运行工具、校验、测试或应用，人工验收见任务2026-11-09_1的V01—V32。
+
 ## RefreshIdentity会话化（2026-11-09）
 
 core/safe的RefreshIdentity使用RefreshIdentityState保存本次预览，MAIN|MULTI_AGENT且main_agent_only；异步主体只读本次请求SOUL同级meta，返回applied=false/pending=true。结果提交后after_handle核对原Loop并登记重读，下一请求按最新已提交Profile应用；整批工具不改名，其他会话不受影响。同源改名需刷新，切换来源自动应用，头像编辑无须刷新。

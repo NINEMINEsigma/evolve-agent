@@ -91,8 +91,9 @@ class ExitMultiAgentTool(TypedTool[ExitMultiAgentState]):
             # ## 副作用 / 注意
             # - 当前会话的 loop 从 MultiAgentLoop 替换为 ParentAgentLoop。
             # - 正在进行的级联响应会被中断。
-            # - 共享历史保留，但多 Agent 特有的 visible_characters / response_characters 元数据在普通模式下被忽略。
-            # - 工具返回成功后，模式切换将在你本轮回复完成后生效。请直接给用户一个简短确认，不要再调用任何工具。
+            # - 共享历史保留，普通主Agent沿原可见性规则读取；退出后不继续多Agent级联。
+            # - 工具结果提交后切换，旧级联完整收尾后由普通模式主Agent自动接续。
+            # - 本工具为批次末项，接续仍可正常调用普通模式工具。
             "description": """Exit multi-agent collaboration mode and return to normal mode.
 
 ## Prerequisites
@@ -115,14 +116,16 @@ class ExitMultiAgentTool(TypedTool[ExitMultiAgentState]):
 ## Side Effects / Notes
 - The session loop is replaced from MultiAgentLoop to ParentAgentLoop.
 - Any in-progress cascade response is interrupted.
-- Shared history is preserved, but multi-agent specific metadata (visible_characters / response_characters) is ignored in normal mode.
-- After this tool returns success, the mode switch takes effect after your current reply completes. Simply give the user a brief confirmation and do NOT call any other tools in your response. The normal single-agent loop will handle all subsequent user messages.""",
+- Shared history is preserved and the main Agent continues under the existing visibility rules; the old multi-agent cascade does not continue.
+- The mode switches after the tool result is committed. After the old cascade finishes cleanup, the main Agent automatically continues from the committed history in normal mode without another user message.
+- This tool ends the accepted tool batch; later calls in the same batch are discarded. The continued main Agent may use normal-mode tools as needed, subject to the existing history visibility rules.""",
             "parameters": {
                 "type": "object",
                 "properties": {},
             },
         },
         is_async=True,
+        accepts_following_calls=False,
     )
 
     async def handle(self, execution: TypedToolExecution[ExitMultiAgentState]) -> ToolHandlerResult[ExitMultiAgentState]:
@@ -148,7 +151,7 @@ class ExitMultiAgentTool(TypedTool[ExitMultiAgentState]):
         parent_loop.set_session_manager(manager)
         parent_loop.load_history(multi_loop.history)
         parent_loop.load_toolsets(list(multi_loop.get_loaded_toolsets()))
-        await manager.replace_loop(context.session_id, parent_loop)
+        await manager.replace_loop(context.session_id, parent_loop, continue_reply=True)
         return ToolPostprocessEffect(loop_replaced=True, stop_current_round=True)
 
 

@@ -165,6 +165,7 @@ class ChatWebSocketAPI(APIComponent):
             agentspace_event_task.add_done_callback(_close_on_agentspace_failure)
             gateway.task_owner.track(agentspace_event_task)
             message_router = MessageRouter(ws, sid, conn_token=conn_token or "")
+            message_router.bind_round_done_callback()
             while True:
                 raw = await ws.receive_text()
                 try:

@@ -390,7 +390,7 @@ class MessageRouter:
 
         # 主会话：注册轮次后回调；输入记录已在接收阶段登记。
         if "main" in accepted.target_sessions:
-            loop.set_on_round_done(self._make_on_round_done())
+            self.bind_round_done_callback()
 
         # 等待子会话转发完成
         if subagent_tasks:
@@ -716,6 +716,11 @@ class MessageRouter:
 
     # -- SP-5 D2：轮次后编排回调 ------------------------------------------
 
+    def bind_round_done_callback(self) -> None:
+        loop = _get_loop(self.sid)
+        if loop is not None:
+            loop.set_on_round_done(self._make_on_round_done())
+
     async def _on_round_done_cb(self, loop: IMainSessionLoop) -> None:
         """轮次后编排：WS 重映射 + token 推送 + 正典历史同步。
 
@@ -811,7 +816,7 @@ class MessageRouter:
                         type=MessageType.HISTORY_SYNC,
                         session_id=self.sid,
                         history_count=loop.loop.history.count,
-                        processing=loop.loop.is_active(),
+                        processing=current_loop.is_active() if current_loop is not None else False,
                         token_usage=loop.get_token_usage(),
                         context_tokens=loop.get_context_tokens(),
                         agents=agents_info,
