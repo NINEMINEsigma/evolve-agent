@@ -1,5 +1,11 @@
 # Evolve Agent — 开发者文档
 
+## 子会话底部started气泡修复（2026-11-09）
+
+普通子Agent和临时Agent启动改为只通过现有`subagent_update`更新running状态，不再把started通知写入聊天反馈。此前该通知不属于子History，前端快照合并却将其作为wsOnly永久保留在末尾；唯一`useSubagentManager`现在在实时接收、快照首次接入及后续合并中定向清理精确`role=status/content=started`的旧通知，其他消息、状态与错误保持。
+
+无新增协议字段、依赖、System、History/easysave版本或持久化迁移。用户须保护本地进化内容，配套部署编排器及前端hook、重启后端，并在既有运行时前端目录自行构建刷新；普通重启不自动同步origin，force_init不是无损部署。开发助手AI仅完成源码/文档与只读审阅，未运行测试、导入、校验、构建或应用，人工验收见任务2026-11-09_2的V01—V12及P1-A1。详细边界见subagent和frontend开发文档。
+
 ## 钩子系统提示词与时间采集语义（2026-11-09）
 
 custom_hooks合法消息钩子新增可选同步`hook_system_prompt(session_id="", workspace="", **kwargs)`，在每次系统提示词组装时返回关于该hook的常态解释。普通主会话、随意聊聊、多Agent全部参与者及普通子Agent均接入；临时Agent继续无system。消息回调与说明回调独立，说明收集不调用tag/message/fixator，不更新计时或首次标记，不写入History。无此函数的旧hook保持兼容，单独只有说明函数的文件不成为合法消息hook。

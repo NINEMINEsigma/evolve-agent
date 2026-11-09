@@ -1,5 +1,13 @@
 # frontend/ — Web 前端
 
+## 子会话启动通知与反馈合并（2026-11-09）
+
+子会话启动由既有`subagent_update`的`status=running/feedback=[]`建立状态，名称、interactive和待审批信息照常更新，不生成启动气泡。`useSubagentManager`的私有`isSubagentStartupFeedback`只识别role精确为`status`且content精确为字符串`started`的旧通知，不折叠大小写、不trim、不解析内容块；其他Role的同名正文、其他状态和错误保留，工具`is_error`校验保持。
+
+实时入口在建立工具索引前过滤已有启动项，再跳过新启动项，确保工具索引与清理后数组一致。快照入口同时过滤新旧反馈，覆盖本地无existing的直接接入分支；匹配表与wsOnly均基于过滤后数组，避免旧启动通知永久追加到快照末尾。其余快照优先、工具合并、待审批及删除规则保持，不修改传入快照或旧状态。消息转换、条数和卡片直接使用清理后feedback，不增加展示层隐藏规则、全局扫描或清理计时器。
+
+类型、HTTP/WS字段和存储版本不变，无新增依赖。新前端可忽略旧后端启动通知；仅更新后端不会清除旧页面已有内存项，完整交付须配套部署后端与前端，由用户在既有运行时前端目录构建并刷新。开发助手AI仅完成源码/文档和只读审阅，未运行测试、类型检查、Lint、构建、校验或应用。人工验收见任务2026-11-09_2的V01—V12及P1-A1。
+
 ## 工具日期文本与前端数值协议（2026-11-06，适配类型化结果）
 
 会话／Shell／端点四个Agent工具的结果正文改为本地日期时间与UTC偏移：ListSessions.last_activity_at为string或null，StartShell／StopShell的嵌套起始／活动时间和ListDynamicEndpoints.created_at为string。转换在后端包装ToolOutput之前完成，正式StructuredDataBlock在传输边界投影为通用JSON供ToolCallCard经MessageBody／parseToolResult展示，不把这些正文写入导航栏或资源状态，故不增加前端日期解析器或number|string联合类型。

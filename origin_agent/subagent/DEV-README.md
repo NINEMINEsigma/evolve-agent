@@ -1,5 +1,13 @@
 # subagent/ — 子代理与多代理系统
 
+## 子会话启动只更新状态（2026-11-09）
+
+`_OrchestratorContext._start_subagent`与`_start_taskagent`在登记active/name后，复用`_push_subagent_ws`的空event发送`status=running`和`feedback=[]`，不再发送`role=status/content=started`聊天反馈。临时Agent继续`interactive=False`；普通子Agent继续先建立状态、再回放历史和初始提示，最后创建run任务与waiter，启动回滚、失败反馈、审批及停止语义保持。
+
+前端唯一`useSubagentManager`在实时接收和快照合并中定向忽略旧的精确启动反馈，并清理已有同类内存项；正常消息和其他状态/错误继续保留。协议字段、History与easysave key不变，无新增System、依赖或后台任务。
+
+用户须保护本地进化内容后配套部署编排器和前端hook，重启后端，并在既有运行时前端目录自行构建、刷新；普通重启不自动同步origin，force_init不是无损部署。开发助手AI仅完成源码/文档与只读审阅，未运行导入、测试、校验、构建或应用。人工验收见任务2026-11-09_2的V01—V12及P1-A1。
+
 ## 普通子Agent的钩子系统提示词（2026-11-09）
 
 `SubAgentLoop._build_system_prompt`在原mod目录之后追加继承的`_collect_hook_system_prompts()`结果，每次从`_ctx.system_prompts`的局部副本组装；不将说明写回档案或History。Base沿同一个按Loop实例缓存的`MessageHookDefinition`回调清单，向可选同步`hook_system_prompt`传当前子会话自身session_id、进程RuntimeContext.workspace及runtime_ctx，不能替换成资源所属父会话ID。

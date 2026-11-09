@@ -3,6 +3,10 @@ import { SubagentMessage, SubagentSession, WSMessage } from "../types";
 import { CONTENT_PREVIEW_LEN } from "../constants/session";
 import { contentToText } from "../features/chat/messageCollapse";
 
+function isSubagentStartupFeedback(message: SubagentMessage): boolean {
+  return message.role === "status" && message.content === "started";
+}
+
 function subagentFeedbackKey(message: SubagentMessage): string {
   if ((message.role === "tool_call" || message.role === "tool_result") && message.tool_call_id) {
     return JSON.stringify([message.role, message.tool_call_id]);
@@ -44,19 +48,25 @@ export function useSubagentManager(): SubagentManager {
       const merged: Record<string, SubagentSession> = {};
       for (const [sKey, snap] of Object.entries(incoming)) {
         const existing = prev[sKey];
+        const snapFeedback = (snap.feedback || []).filter(
+          (feedback) => !isSubagentStartupFeedback(feedback),
+        );
         if (!existing) {
-          merged[sKey] = snap;
+          merged[sKey] = { ...snap, feedback: snapFeedback };
           continue;
         }
-        const snapIds = new Set((snap.feedback || []).map(subagentFeedbackKey));
-        const existingFeedback = new Map<string, SubagentMessage>(
-          (existing.feedback || []).map((feedback) => [subagentFeedbackKey(feedback), feedback]),
+        const prevFeedback = (existing.feedback || []).filter(
+          (feedback) => !isSubagentStartupFeedback(feedback),
         );
-        const snapshotFeedback = (snap.feedback || []).map((feedback) => ({
+        const snapIds = new Set(snapFeedback.map(subagentFeedbackKey));
+        const existingFeedback = new Map<string, SubagentMessage>(
+          prevFeedback.map((feedback) => [subagentFeedbackKey(feedback), feedback]),
+        );
+        const snapshotFeedback = snapFeedback.map((feedback) => ({
           ...existingFeedback.get(subagentFeedbackKey(feedback)),
           ...feedback,
         }));
-        const wsOnly = (existing.feedback || []).filter(
+        const wsOnly = prevFeedback.filter(
           (feedback) => !snapIds.has(subagentFeedbackKey(feedback))
         );
         merged[sKey] = {
@@ -104,7 +114,9 @@ export function useSubagentManager(): SubagentManager {
           return nextMap;
         }
         const existing = prev[subId];
-        const prevFeedback = existing?.feedback || [];
+        const prevFeedback = (existing?.feedback || []).filter(
+          (feedback) => !isSubagentStartupFeedback(feedback),
+        );
         const prevApprovals = existing?.pending_approvals || [];
         const mergedFeedback = [...prevFeedback];
         const toolFeedbackIndexes = new Map<string, number>();
@@ -115,6 +127,7 @@ export function useSubagentManager(): SubagentManager {
         });
         for (const item of rawFeedback) {
           if (item.role === "countdown") continue;
+          if (isSubagentStartupFeedback(item)) continue;
           if (item.role === "status" && !item.content) continue;
           if ((item.role === "tool_call" || item.role === "tool_result") && item.tool_call_id) {
             const key = subagentFeedbackKey(item);

@@ -1,5 +1,13 @@
 # Agent Loop 类关系图
 
+## 子会话启动状态与反馈归属（2026-11-09）
+
+`_OrchestratorContext`的普通/临时Agent启动沿现有`_push_subagent_ws(event=None, status_override=running)`发布状态，`SubAgentUpdate.status`仍是运行状态载体，启动反馈为空。active/name登记、历史回放、初始提示、任务和waiter创建顺序及回滚所有权保持，不将启动通知加入History。
+
+前端反馈仍由唯一`useSubagentManager`持有，其私有纯函数`isSubagentStartupFeedback`在实时与快照两入口精确识别旧status/started通知，清理当前更新涉及的子会话反馈；工具索引和快照匹配都使用清理后的数组。`SubagentCard`与消息转换器保持原责任，无新增字段、缓存、服务、protected外部访问、轮询或生命周期所有者，正式模型与存储版本不变。
+
+本次仅源码/文档与只读审阅，未运行导入、测试、校验、构建或应用；配套部署、回滚和待用户人工验收边界见任务2026-11-09_2及subagent/frontend开发文档。
+
 ## 钩子系统提示词的声明与归属（2026-11-09）
 
 `entity/puretype/hooks.py::MessageHookDefinition`是无方法、非持久化BaseModel，显式保存source_name及tag_fn/msg_fn/fixator_fn/system_prompt_fn；仅依赖标准库和pydantic，由puretype入口导出，不依赖正式消息类、不进入typeref。`load_message_hooks`仍是动态发现边界，按文件名排序返回声明模型；BaseAgentLoop的既有`_message_hooks_cache`由`list[dict] | None`改为`list[MessageHookDefinition] | None`，所有权及首次加载缓存保持，不保存说明文本或当前请求。

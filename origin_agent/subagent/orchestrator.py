@@ -244,7 +244,6 @@ class _OrchestratorContext:
             await self._push_subagent_ws(
                 session_id,
                 "taskagent",
-                {"role": "status", "content": "started"},
                 status_override="running",
                 interactive=False,
             )
@@ -847,7 +846,6 @@ class _OrchestratorContext:
             await self._push_subagent_ws(
                 session_id,
                 name,
-                {"role": "status", "content": "started"},
                 status_override="running",
             )
             for event in history_events:
