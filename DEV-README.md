@@ -382,7 +382,7 @@ RIPER-5 模式与开发助手AI自身交互模式相互独立。复制或迁移�
 1. `run.py` 将 `origin_agent/` 复制到 `fast_agent_space/` 和 `slow_agent_space/`。
 2. 启动 `fast_agent_space/__main__.py`。
 3. `__main__.py` 解析 CLI、构造 `RuntimeContext`、构建前端，随后 `asyncio.run(App(ctx).run())`；返回后由 App 解除关闭硬截止 watchdog。
-4. `main.py::App` 只负责创建唯一 `Application`、平台信号处理（统一经 `RuntimeSystem.request_shutdown`）、等待关闭事件与退出码映射；不再持有 Gateway 实例、第二份关闭事件或各子系统清理逻辑。
+4. `main.py::App` 只负责创建唯一 `Application`、平台信号处理（统一经 `RuntimeSystem.request_shutdown`）、等待关闭事件与退出码映射；`run()` 在 `application_start()` 返回后按原控制流调用同步方法 `register_signal_handlers()` 注册 SIGINT/SIGTERM，方法内部通过 `Application.current().get_system(IRuntimeSystem)` 获取运行时系统，保留 Windows 的 `signal.signal` 回退及原异常处理；不再持有 Gateway 实例、第二份关闭事件或各子系统清理逻辑。
 5. `Application` 继承 `AsyncArchitecture`，`start()` 串行登记21个 System 接口槽位（含 `ILoggerSystem`），登记顺序不要求按依赖排列；graphlib 仅校验依赖图完整性，实际唤醒由 framework 在依赖就绪后完成。其余20个业务 System 接口通过 `ILoggableSystem` 间接继承 `AsyncSystem`，自动声明 `ILoggerSystem` 依赖。注册失败进入同一 Logger 根节点级联回收入口并传播；全部注册完成后获取 Runtime，调用 `mark_running()` 并激活 Cron，输入接收才开放。`AgentspaceService` 的垃圾桶恢复与 watcher 在 `virtual_awake` 完成，启动失败直接传播（D2）。
 6. `GatewaySystem` 启动 uvicorn，监听 `WS /ws/chat`、REST API 与 Agentspace SSE。聊天页的 Agent 舞台层、会话网页和会话聊天区自定义样式复用各自已有的会话 WebSocket接收 typed `agentspace_event`，不再建立额外 SSE；独立 Agentspace 编辑器继续使用一条 SSE。`server.py` 只保留 `build_router_app(gateway)` 工厂；`gateway/apis/` 按职责声明91个API端点组件实例，启动时按类型发现并交给 `GatewaySystem.display_apis` 统一绑定与按优先级登记（92条路由注册，文件GET/HEAD共用一个组件），运行实例、组件、socket、serve 任务与 ready 事件均由 `GatewaySystem` 持有；启动前端口占用按退出 0 的普通业务拒绝（`GatewayPortBusyError`），bind 竞态失败属启动失败。
 7. 用户连接后，`SessionManager` 创建新的 `ParentAgentLoop` 实例并绑定 `FrontendSink`。

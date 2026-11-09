@@ -32,14 +32,13 @@ class App:
 
     def __init__(self, ctx: RuntimeContext) -> None:
         self._ctx: RuntimeContext = ctx
-        self._application: Application | None = None
         # 只保存 asyncio.run 结束后执行的硬截止解除回调，不保存 Runtime 服务字段。
         self._shutdown_callbacks = ExitStack()
         self._wake_task: asyncio.Task[bool] | None = None
 
     async def application_start(self) -> int:
         try:
-            await self._application.start(shutdown_callbacks=self._shutdown_callbacks)
+            await Application.current().start(shutdown_callbacks=self._shutdown_callbacks)
             return 0
         except Exception as exc:
             # 端口占用是启动前的明确业务拒绝：按普通停止退出，不进入 fallback。
@@ -49,26 +48,9 @@ class App:
             logger.critical("Application startup failed: %s", exc, exc_info=True)
             return EXIT_FAILURE
 
-    async def run(self) -> int:
-        """阻塞直到关闭完成；失败关闭返回 1，绝不返回进化成功。"""
-        logger.info(
-            "App starting | mode=%s workspace=%s agentspace=%s fork=%s",
-            self._ctx.mode,
-            self._ctx.workspace,
-            self._ctx.agentspace,
-            self._ctx.fork_path,
-        )
-
-        self._application = Application(self._ctx)
-        application = self._application
-        
-        application_start_exit_code = await self.application_start()
-        if application_start_exit_code != 0:
-            return application_start_exit_code
-
-        runtime = application.get_system(IRuntimeSystem)
-
-        # ---- 信号处理（与 RuntimeSystem 共享同一关闭请求通道）----
+    def register_signal_handlers(self) -> None:
+        # 与 RuntimeSystem 共享同一关闭请求通道。
+        runtime = Application.current().get_system(IRuntimeSystem)
         loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
@@ -86,6 +68,26 @@ class App:
                     logger.warning(
                         "Cannot register signal handler for %s on this platform", sig
                     )
+
+    async def run(self) -> int:
+        """阻塞直到关闭完成；失败关闭返回 1，绝不返回进化成功。"""
+        logger.info(
+            "App starting | mode=%s workspace=%s agentspace=%s fork=%s",
+            self._ctx.mode,
+            self._ctx.workspace,
+            self._ctx.agentspace,
+            self._ctx.fork_path,
+        )
+
+        application = Application(self._ctx)
+        
+        application_start_exit_code = await self.application_start()
+        if application_start_exit_code != 0:
+            return application_start_exit_code
+
+        runtime = application.get_system(IRuntimeSystem)
+
+        self.register_signal_handlers()
 
         self._wake_task = asyncio.create_task(
             runtime.shutdown_event.wait(), name="app-shutdown-wait",

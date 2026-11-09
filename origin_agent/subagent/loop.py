@@ -82,6 +82,7 @@ def format_user_message(
     co_recipients: list[str] | None = None
     ) -> str:
     """包装进入子 Agent 的用户消息，明确标识真实发送者身份。"""
+    # TODO: 保留修饰前的原始 content，将身份包装移至模型请求阶段；子会话实时展示、快照和历史回放应展示原文，不将前后缀拼入正文。
     from system.templates import read_template
 
     template_map = {
