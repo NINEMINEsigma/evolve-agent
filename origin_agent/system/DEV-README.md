@@ -1,8 +1,10 @@
 # system/ — 基础设施与异步生命周期
 
-## Application接口导入（2026-11-09）
+## Application装配清单迁入util（2026-11-09）
 
-application.py中运行期使用的interface类统一在模块顶层按职责子模块显式导入，manifest、启动及关闭方法复用同一绑定，删除重复和未使用的局部导入。RuntimeContext仍只作TYPE_CHECKING引用，具体System实现仍在_build_system_manifest中延迟导入；注册、查询、失败启动及关闭流程保持原调用时序。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
+原`application.py::_build_system_manifest`迁至`util/system_manifest.py::build_system_manifest`，Application.start在原位置调用公开函数，不保留旧私有入口。22个接口槽位、实现构造参数及顺序保持，注册、依赖图校验、查询、失败启动和关闭流程不变。装配函数仅构造并返回新实例，不注册、唤醒或缓存System；具体实现仍只在函数调用时延迟导入，RuntimeContext仅作TYPE_CHECKING引用。
+
+application.py只保留自身生命周期使用的interface导入，装配模块显式导入完整清单需要的接口。该模块是util中明确的装配入口例外，不放宽其他辅助模块的具体业务依赖约束；详见[util文档](../util/DEV-README.md)。须配套部署Application和新模块并重启，已有fast仓库普通重启不自动同步origin。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
 
 ## SOUL路径与会话身份（2026-11-09）
 

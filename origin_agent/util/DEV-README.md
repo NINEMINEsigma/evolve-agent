@@ -1,5 +1,13 @@
 # util/ — 前置辅助模块
 
+## Application装配清单（2026-11-09）
+
+新增`system_manifest.py::build_system_manifest(context)`，承接原`system.application._build_system_manifest`，返回原22个有序「接口类型、实现实例」配对；参数、构造顺序和返回结构保持，不保留旧私有入口。Application.start在原调用位置获取清单，继续独立负责图校验、注册、唤醒和关闭，System仍归唯一Application的framework注册表持有。
+
+这是本包明确的装配入口例外：模块顶层只导入interface契约，AsyncSystem/RuntimeContext只在TYPE_CHECKING引用；函数调用时允许延迟导入abstract、buildin_tools、component、entry、gateway、subagent和system的具体实现并创建新实例。模块导入不构造System、不查询Application；函数不注册、唤醒、缓存System或持有生命周期，不是通用纯转换或离线入口。该例外不放宽其他util模块的业务依赖约束，包入口保持为空。
+
+须配套部署`system/application.py`和新模块并重启；无前端、持久化格式或easysave key变化。仅源码/文档与只读差异审阅，未运行导入、测试、校验、构建或应用。
+
 ## 启动端口占用识别（2026-11-09）
 
 `error_utils.contains_port_busy(error: BaseException) -> bool`由`main.py`迁入，识别直接的`GatewayPortBusyError`或嵌套`BaseExceptionGroup`中的任意匹配成员，保持原短路判断；不遍历异常cause/context，不改变启动端口占用按普通停止退出的策略。异常类型从`entity.error`显式导入，不依赖Gateway或Application实现，不查询架构。`main.py`仅导入并调用该函数，旧私有函数和未使用的局部异常导入删除。仅源码/文档整理，未运行导入、测试、校验、构建或应用。
@@ -117,7 +125,7 @@ llm_profile_graph.py公开clone_profile_graph(Sequence[LLMProfile])与same_profi
 ## 依赖与初始化边界
 
 - 允许标准库、第三方库、已经核实不会反向引入业务实现的 `entity/` 或 `interface/` 子模块，以及本包其他前置辅助模块。
-- 检查范围包括模块级、函数内部、平台条件分支和 `TYPE_CHECKING` 中的导入。明确属于运行期的文件I/O入口可在函数内部延迟导入Application/IFileSystem并查询架构，其余延迟导入不豁免依赖约束。
+- 检查范围包括模块级、函数内部、平台条件分支和 `TYPE_CHECKING` 中的导入。明确属于运行期的文件I/O入口可在函数内部延迟导入Application/IFileSystem并查询架构；`system_manifest.build_system_manifest`作为明确的装配入口，另允许在函数内部延迟导入并构造具体System，范围以上文说明为准。其余延迟导入不豁免依赖约束。
 - 纯转换、启动前和离线函数不导入具体System或查询Application；运行期I/O入口只通过Application.current().get_system(IFileSystem)取得文件服务，不传播FS参数，不捕获架构查询失败后回退直接I/O。模块导入期不查询或缓存服务，不持有业务生命周期、共享业务缓存或后台资源；不因此放宽对entry/subagent/gateway/component/abstract具体实现的依赖。
 - `__init__.py` 保持为空，调用方显式导入职责子模块，不建立全包聚合导出、运行时初始化、旧路径代理或 `sys.modules` 别名。
 - 项目内依赖按具体函数边界审查：常量、异常、模型与其他util模块须核实无反向依赖，运行期I/O入口另允许上述局部架构查询；不能把整个entity/interface包无条件视为安全依赖。
@@ -126,6 +134,7 @@ llm_profile_graph.py公开clone_profile_graph(Sequence[LLMProfile])与same_profi
 
 | 模块 | 职责 | 项目内依赖 |
 |---|---|---|
+| `system_manifest.py` | Application装配清单；调用时构造并返回22个有序接口/实现配对，不注册或缓存 | interface契约；TYPE_CHECKING引用framework.AsyncSystem/system.context.RuntimeContext；函数内延迟导入具体System（明确的装配入口例外） |
 | `pathutils.py` | 项目根、当前代码副本根与模板路径 | 无 |
 | `templates.py` | 模板读取、多Agent模板占位符渲染 | `util.pathutils`；渲染函数内 `entity.constant` |
 | `text_codec.py` | 编码探测、解码与 LF 分行/行尾处理 | 无 |

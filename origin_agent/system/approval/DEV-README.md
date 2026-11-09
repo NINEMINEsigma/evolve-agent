@@ -51,7 +51,7 @@ ProfileApprovalBackend和Manager构造改为接收IRuntimeSystem而非RuntimeCon
 
 ## System、对象归属和导入边界
 
-`ApprovalSystem`只继承`IApprovalSystem`，构造显式声明`ILLMProfileStore`和`IFileSystem`依赖；`IRuntimeSystem`和`ILoggerSystem`依赖由`IDPRuntimeSystem`继承链自动加入。Application在`_build_system_manifest(context)`内延迟导入具体实现，仍以`(IApprovalSystem, ApprovalSystem())`注册；当前加入FileSystem后的清单为22个槽位，审批仍使用原唯一槽位。业务入口统一经`Application.current().get_system(IApprovalSystem)`取得唯一实例。
+`ApprovalSystem`只继承`IApprovalSystem`，构造显式声明`ILLMProfileStore`和`IFileSystem`依赖；`IRuntimeSystem`和`ILoggerSystem`依赖由`IDPRuntimeSystem`继承链自动加入。`util.system_manifest.build_system_manifest(context)`内延迟导入具体实现，Application仍以`(IApprovalSystem, ApprovalSystem())`注册；当前加入FileSystem后的清单为22个槽位，审批仍使用原唯一槽位。业务入口统一经`Application.current().get_system(IApprovalSystem)`取得唯一实例。
 
 `virtual_awake`取得唯一RuntimeContext与Profile Store，构造唯一`mode_store`、`backend_manager`、`allowlist`及`TaskOwner`；三个叶对象不是独立System，不建立模块级配置、锁或服务单例。`mode_store`、`backend_manager`、`allowlist`为只读属性，接口契约见[interface文档](../../interface/DEV-README.md)。接口对具体叶类型只在`TYPE_CHECKING`内导入，包内Application查询相关导入继续在函数体内，不以反射、运行时类型求值或父包聚合代替依赖约定。
 

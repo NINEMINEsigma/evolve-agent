@@ -13,29 +13,21 @@ from framework import AsyncArchitecture, AsyncSystem
 
 from entity.constant import ApplicationState, ShutdownReason
 from entity.error import LifecycleFailure
-from interface.agentspace_service import IAgentspaceService
 from interface.approval_system import IApprovalSystem
-from interface.browser_system import IBrowserSystem
 from interface.cron_router import ICronRouter
-from interface.dynamic_endpoint_system import IDynamicEndpointSystem
-from interface.filesystem import IFileSystem
 from interface.frontend_sink import IFrontendSink
 from interface.gateway_system import IGatewaySystem
-from interface.llm_profile_store import ILLMProfileStore
 from interface.logger_system import ILoggerSystem
-from interface.lsp_manager import ILSPManager
 from interface.mcp_system import IMCPSystem
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IDPRuntimeSystem, IRuntimeSystem
-from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
 from interface.session_metadata_service import ISessionMetadataService
-from interface.shell_manager import IShellManager
 from interface.subagent_orchestrator import ISubAgentOrchestrator
 from interface.subprocess_runner import ISubprocessRunner
-from interface.tool_discovery_system import IToolDiscoverySystem
 from interface.tool_registry import IToolRegistry
 from system.lifecycle import close_resources
+from util.system_manifest import build_system_manifest
 
 if TYPE_CHECKING:
     from system.context import RuntimeContext
@@ -50,59 +42,6 @@ def _is_port_busy_rejection(error: BaseException) -> bool:
     return isinstance(error, BaseExceptionGroup) and all(
         _is_port_busy_rejection(member) for member in error.exceptions
     )
-
-
-def _build_system_manifest(
-    context: RuntimeContext,
-) -> list[tuple[type[AsyncSystem], AsyncSystem]]:
-    """Build the ordered interface-slot and implementation pairs without side effects."""
-    from abstract.mcp.system import MCPSystem
-    from abstract.tools.discover import ToolDiscoverySystem
-    from abstract.tools.registry import ToolRegistry
-    from system.approval.system import ApprovalSystem
-    from buildin_tools.browser.system import BrowserSystem
-    from component.cron_router import CronRouter
-    from component.dynamic_endpoints import DynamicEndpointSystem
-    from entry.agent_sink import FrontendSink
-    from gateway.session_manager import SessionManager
-    from gateway.system import GatewaySystem
-    from subagent.orchestrator import SubAgentOrchestrator
-    from system.agentspace.service import AgentspaceService
-    from system.llm_profile_store import LLMProfileStore
-    from system.filesystem import FileSystem
-    from system.logger import LoggerSystem
-    from system.lsp import LSPManager
-    from system.modality_capability import ModalityCapabilitySystem
-    from system.runtime import RuntimeSystem
-    from system.sandbox import Sandbox
-    from system.session_metadata import SessionMetadataService
-    from system.shell_manager import ShellManager
-    from system.subprocess_utils import SubprocessRunner
-
-    return [
-        (ILoggerSystem, LoggerSystem()),
-        (IFileSystem, FileSystem()),
-        (IRuntimeSystem, RuntimeSystem(context)),
-        (ISubprocessRunner, SubprocessRunner()),
-        (ISandbox, Sandbox()),
-        (IShellManager, ShellManager()),
-        (IAgentspaceService, AgentspaceService()),
-        (ILLMProfileStore, LLMProfileStore()),
-        (ISessionMetadataService, SessionMetadataService()),
-        (IApprovalSystem, ApprovalSystem()),
-        (IFrontendSink, FrontendSink()),
-        (IToolRegistry, ToolRegistry()),
-        (ILSPManager, LSPManager()),
-        (IBrowserSystem, BrowserSystem()),
-        (IModalityCapabilitySystem, ModalityCapabilitySystem()),
-        (ICronRouter, CronRouter()),
-        (ISessionManager, SessionManager()),
-        (ISubAgentOrchestrator, SubAgentOrchestrator()),
-        (IDynamicEndpointSystem, DynamicEndpointSystem()),
-        (IMCPSystem, MCPSystem()),
-        (IToolDiscoverySystem, ToolDiscoverySystem()),
-        (IGatewaySystem, GatewaySystem()),
-    ]
 
 
 class Application(AsyncArchitecture):
@@ -170,7 +109,7 @@ class Application(AsyncArchitecture):
         if self._state is not ApplicationState.NEW:
             raise LifecycleFailure(f"Application cannot start from state {self._state}")
         self._state = ApplicationState.STARTING
-        systems = _build_system_manifest(self._startup_context)
+        systems = build_system_manifest(self._startup_context)
         order = self._validate_system_graph(systems)
         try:
             for system_type, system in systems:

@@ -1,5 +1,11 @@
 # Evolve Agent — 开发者文档
 
+## Application装配清单迁入util（2026-11-09）
+
+原`system/application.py::_build_system_manifest`迁至`util/system_manifest.py::build_system_manifest`，Application.start在原位置调用，不保留旧私有入口。22个接口槽位、构造顺序与参数保持，依赖图校验、注册、唤醒和关闭仍由Application及framework负责。具体实现只在函数调用时延迟导入；函数仅返回本次新实例，不注册或缓存服务。此模块是util中明确的装配入口例外，不放宽其他辅助模块的具体业务依赖约束，详见[util文档](origin_agent/util/DEV-README.md)。
+
+须配套部署Application与新模块并完整重启；已有fast仓库普通重启不自动同步origin，保护本地进化内容，force_init不是无损部署。无前端或持久化格式变化。仅源码/文档与只读差异审阅，未运行实际导入、测试、校验、构建或应用；下文旧函数归属说明由本节覆盖。
+
 ## 输入目标恢复的握手名单补齐（2026-11-09）
 
 普通/随意聊聊握手和轮次同步明确发送agents=[]，Multi仍发送实际参与名单，主Agent名字独立沿既有身份消息传递。握手在身份发送await后重新查询当前Loop并同步序列化History载荷，避免等待期间模式切换被旧名单覆盖；当前Loop缺失不伪造普通模式。前端继续只接受明确名单，不以字段缺失猜模式。

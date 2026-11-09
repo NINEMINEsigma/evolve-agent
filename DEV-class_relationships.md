@@ -1,5 +1,11 @@
 # Agent Loop 类关系图
 
+## Application装配清单函数归属（2026-11-09）
+
+原`system.application._build_system_manifest`迁至`util.system_manifest.build_system_manifest`，由Application.start在原位置调用；22个接口槽位、实现实例构造参数与顺序保持。新模块只在函数调用时导入具体实现并返回本次新实例，不注册、唤醒、缓存或查询Application。Application继续独立负责依赖图校验和framework注册表中的唯一System所有权，生命周期、继承、依赖声明、protected访问和持久化格式均不变。
+
+此模块是util中明确的装配入口例外，不放宽其他辅助函数的业务依赖约束；旧函数不保留转发。须配套部署Application与新模块并重启。仅源码/文档与只读审阅，未运行导入、校验、测试、构建或应用；下文历史记录中的旧函数位置由本节覆盖。
+
 ## 握手与轮次的权威名单发送归属（2026-11-09）
 
 ChatWebSocketAPI持有原请求局部manager/Loop，在身份发送await之后重新查询当前注册Loop，同步捕获并序列化History同步的名单、processing、计数与用量；普通/随意聊聊明确空列表，Multi实际名单，缺失不提供模式。MessageRouter轮次同步继续由当前注册Loop决定名单/processing，轮次参数Loop仅提供原History/用量。主Agent实际名字仍由既有MainAgentIdentity/身份事件负责。
