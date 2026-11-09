@@ -17,7 +17,11 @@ import subprocess
 import sys
 from pathlib import Path
 from util.pathutils import get_agent_dir, find_repo_root
-from entity.constant import Namespace
+from entity.constant import (
+    FRONTEND_BUILD_SIGNATURE_FILE,
+    FRONTEND_BUILD_SIGNATURE_SOURCES,
+    Namespace,
+)
 
 # 确保 agent 自身目录在 sys.path 最前面，使
 # ``from main import App`` 和 ``from system.context import RuntimeContext``
@@ -38,32 +42,7 @@ from main import App  # noqa: E402
 from system.context import RuntimeContext  # noqa: E402
 from util.convert import as_bool
 from util.pkgmgr import detect_package_manager
-
-
-# ---------------------------------------------------------------------------
-# CLI 解析（run.py 编排器格式）
-# ---------------------------------------------------------------------------
-
-def _parse_cli() -> dict:
-    """从 sys.argv 解析 ``--key value`` 参数。
-
-    格式：``--key value`` 作为两个独立的 sys.argv 条目。
-    单独的 ``--flag``（无值）存储为 True。
-    """
-    parsed: dict = {}
-    args: list[str] = sys.argv[1:]
-    i: int = 0
-    while i < len(args):
-        arg: str = args[i]
-        if arg.startswith("--"):
-            body: str = arg[2:]
-            if i + 1 < len(args) and not args[i + 1].startswith("--"):
-                parsed[body] = args[i + 1].strip("\"'")
-                i += 1
-            else:
-                parsed[body] = True
-        i += 1
-    return parsed
+from util.parse_cli import parse_cli
 
 
 # ---------------------------------------------------------------------------
@@ -137,22 +116,6 @@ def _build_context(cli: dict) -> RuntimeContext:
 
 # ── 前端构建签名 ──────────────────────────────────────────────────────
 
-_SIGNATURE_FILE = ".frontend_build_signature.json"
-
-# 签名源文件清单（相对 frontend_dir）
-_SIGNATURE_SOURCES = [
-    "package.json",
-    ".npmrc",
-    "pnpm-workspace.yaml",
-    "tsconfig.json",
-    "tsconfig.app.json",
-    "tsconfig.node.json",
-    "vite.config.ts",
-    "vite.export.config.ts",
-    "index.html",
-]
-
-
 def _compute_frontend_signature(frontend_dir: Path) -> str:
     """计算 frontend 构建输入的确定性签名。
 
@@ -177,7 +140,7 @@ def _compute_frontend_signature(frontend_dir: Path) -> str:
         file_hashes.append(file_hash.hexdigest())
 
     # 根目录级的签名源文件
-    for name in _SIGNATURE_SOURCES:
+    for name in FRONTEND_BUILD_SIGNATURE_SOURCES:
         fp = frontend_dir / name
         if fp.is_file():
             _hash_file(fp)
@@ -186,7 +149,7 @@ def _compute_frontend_signature(frontend_dir: Path) -> str:
     src_dir = frontend_dir / "src"
     if src_dir.is_dir():
         for fp in sorted(src_dir.rglob("*")):
-            if fp.is_file() and fp.name != _SIGNATURE_FILE:
+            if fp.is_file() and fp.name != FRONTEND_BUILD_SIGNATURE_FILE:
                 _hash_file(fp)
 
     # public/ 目录（可选）
@@ -211,7 +174,7 @@ def _read_build_signature(frontend_dir: Path) -> str | None:
 
     文件不存在或 JSON 格式错误时返回 None。
     """
-    sig_file = frontend_dir / _SIGNATURE_FILE
+    sig_file = frontend_dir / FRONTEND_BUILD_SIGNATURE_FILE
     if not sig_file.is_file():
         return None
     try:
@@ -223,7 +186,7 @@ def _read_build_signature(frontend_dir: Path) -> str | None:
 
 def _write_build_signature(frontend_dir: Path, signature: str) -> None:
     """写入构建签名到隐藏文件。"""
-    sig_file = frontend_dir / _SIGNATURE_FILE
+    sig_file = frontend_dir / FRONTEND_BUILD_SIGNATURE_FILE
     sig_file.write_text(
         json.dumps({"signature": signature}, ensure_ascii=False),
         encoding="utf-8",
@@ -335,7 +298,7 @@ def _build_frontend(force: bool = False) -> bool:
 
 
 def main() -> int:
-    cli: dict = _parse_cli()
+    cli: dict = parse_cli()
     ctx: RuntimeContext = _build_context(cli)
 
     # 创建运行时标志文件, 可供hook判断启动时间等
