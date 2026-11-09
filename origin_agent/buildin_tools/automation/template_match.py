@@ -8,12 +8,14 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
 from typing import * # type: ignore
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from entity.error import SandboxError
 
@@ -55,13 +57,15 @@ def _imread_unicode(path: str, flags: int) -> "MatLike | None":
 
     cv2.imread 在 Windows 上使用 C 标准 API 打开文件，
     不支持 Unicode 路径（如中文文件名）。
-    使用 numpy.fromfile + cv2.imdecode 替代。
+    由 FileSystem 读取字节，再使用 numpy.frombuffer + cv2.imdecode 解码。
     """
     import cv2
     import numpy as np
+    from system.application import Application
 
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        data = np.fromfile(path, dtype=np.uint8)
+        data = np.frombuffer(filesystem.read_bytes(path), dtype=np.uint8)
     except OSError:
         return None
     if data.size == 0:
@@ -165,7 +169,10 @@ def _handle_template_match(args: dict[str, Any]) -> dict:
     except SandboxError as exc:
         return tool_error(str(exc), image=image_path)
 
-    if not img_resolved.real.is_file():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_file(img_resolved.real):
         return tool_error(f"Image not found: {image_path}", image=image_path)
 
     image = _imread_unicode(str(img_resolved.real), cv2.IMREAD_COLOR)
@@ -187,7 +194,7 @@ def _handle_template_match(args: dict[str, Any]) -> dict:
             results[tp] = {"matched": False, "match_count": 0, "matches": [], "best": None, "error": str(exc)}
             continue
 
-        if not tpl_resolved.real.is_file():
+        if not filesystem.is_file(tpl_resolved.real):
             results[tp] = {"matched": False, "match_count": 0, "matches": [], "best": None, "error": f"Template not found: {tp}"}
             continue
 
@@ -368,9 +375,10 @@ Optional `roi` parameter limits the search area to `[x, y, w, h]` within the sou
 # 注册
 # ---------------------------------------------------------------------------
 
-class TemplateMatchTool(BaseTool):
+class TemplateMatchTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="TemplateMatch",
             toolset="automation",
             schema=_TEMPLATE_MATCH_SCHEMA,
@@ -380,8 +388,8 @@ class TemplateMatchTool(BaseTool):
             check_fn=_check_cv2,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_template_match(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_template_match(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(TemplateMatchTool(),))

@@ -1,10 +1,38 @@
 # subagent/ — 子代理与多代理系统
 
-## 子／临时Agent工具时间元信息（2026-11-06）
+## 子／临时Agent工具时间元信息（2026-11-06，适配类型化结果）
 
 SubAgentLoop在工具获批后的原执行前位置只采样一次application_time_ms，再经util.time_format.format_unix_milliseconds生成带毫秒及UTC偏移的本地文本。TaskAgentLoop继承此执行路径。审批此前已完成，原approval_duration_ms为0及执行开始口径保持，不把本次采样宣称为此前父Agent审批申请时刻；调用耗时与偏移仍用原单调时钟。
 
-prepare／History／前端通知继续持有完整数值ToolCallMeta。所有工具消息get_content在模型读取时生成框架_meta副本，可读application_time保留并去掉重复绝对毫秒，时长／偏移仍为数值；媒体尾部普通TextBlock单独复制，不改媒体身份、ModTextBlock、附加正文或反馈展示内容。旧History权威content不回写，未知缺源时刻不猜测。没有存储版本、审批策略、工具权限或反馈协议变化，需配套部署消息和辅助模块；未运行导入、测试、校验、构建或应用，人工验收见任务2026-11-06_3。
+prepare／History／前端通知继续持有完整数值ToolCallMeta，权威数据独立保存在ToolResultMessage.call_meta。所有工具消息get_content从该字段生成模型读取副本，可读application_time保留并去掉重复绝对毫秒，时长／偏移仍为数值；有序正式正文、媒体身份、ModTextBlock、embedded_messages及反馈展示不变，不从媒体尾部普通TextBlock提取或重附_meta。旧History v1/v2先由加载器在内存迁移为v3，再走同一读取入口；既有业务正文不回填，未知缺源时刻不猜测，不恢复旧运行期协议。时间展示本身不改变审批策略、工具权限或存储版本，合并版本的History v3与正式反馈契约见下节；需配套部署消息、辅助模块及全部调用方。未运行导入、测试、校验、构建或应用，人工验收见任务2026-11-06_3。
+
+## 主身份接口退役适配（2026-11-09）
+
+普通/临时子Agent的初始父消息与未显式提供发送者的注入使用构造时已记录的_parent_character_agent，缺少父角色时使用默认角色常量；不再读取Runtime的全局主名称。正式编排器继续在构造和后续父消息时显式提供真实发送者，子Agent自身角色、实例固定Profile、历史与资源归属不随其他会话SOUL改变。此为主身份接口退役的必要调用方适配，无持久化结构/key变化；未运行导入、校验、测试或应用，见任务2026-11-08_5。
+
+## 子Agent保存与目录FileSystem接入（2026-11-08，阶段13）
+
+71及细分项已完成。SubAgentLoop.save_history通过继承的app属性查询IFileSystem，先按原位置创建父目录，再在原try范围内验证新版History并用FS.save(__History_Version__, make_config(path), self._history)直接保存模型。版本key、类型配置、校验/记录/重抛范围及普通子Agent原保存时点保持，不改成另一种外层原子提交，也不在保存前model_dump。
+
+_OrchestratorContext._history_path保持静态业务签名，在内部查询Application的FS创建原agentspace临时目录；SubAgentOrchestrator已有显式FS依赖，上下文不接收或缓存服务。恢复继续调用内部查架构的load_history_file，角色检查继续沿Sandbox及绑定访问，共享模板沿system.templates；本轮核对这些原调用匹配，未新增参数。普通子Agent等待停止/刷新History、临时Agent不持久化及真实任务/资源退出顺序保持，无新模型/key/System或后台资源，未运行保存、恢复、导入、校验、构建或应用。
+
+## 角色档案的Sandbox绑定读取（2026-11-08，阶段6）
+
+CharacterProfileResolver的类型根目录枚举与[profile]附加提示词通过Sandbox.bind_read访问；同一提示词的存在/类型检查及正文读取沿同一绑定目标，不再直接操作ResolvedPath.real。目录排序、正文与元数据错误、重复角色名、附加提示词顺序和Profile查询保持，不给resolver或helper增加FS参数。头像校验同样使用绑定对象的is_file/stat，错误仍归条目；逻辑权限和实际I/O分别由Sandbox与FileSystem负责，角色来源不绕过Sandbox。
+
+## History恢复的FileSystem查询（2026-11-08，P3修正）
+
+SubAgentOrchestrator显式依赖IFileSystem，_OrchestratorContext保持原业务构造签名，不保存或传递FS实例。上下文恢复History调用load_history_file(path)，由加载函数内部延迟导入并通过Application.current().get_system(IFileSystem)取得正式服务。纯版本选择/内存迁移、工具配对清理及恢复失败边界保持，不创建备用FS或在架构查询失败时回退直接I/O。
+
+共享模板读取已改用system.templates运行期入口，不增加FS参数或在模块导入时查询Application；子Agent自身保存和临时目录的I/O现已按71项完成。原启动/取消/真实任务所有权不变，未运行导入、验证、应用或模型请求。
+
+## 类型化工具媒体与持久化（2026-11-07，当前约定）
+
+普通子Agent与临时Agent通过工具工厂创建执行，使用ToolOutput/PreparedToolResult和正式工具消息；Read后续user输入仍在原批次出口交付一次。每次chat前使用实例固定Profile及当前round_id构造ToolContext，只对工具正文/嵌入媒体执行共享能力与转发准备，传入隔离的messages与对应last_user_message，避免动态后缀重复或修改原History。
+
+媒体身份与可信描述只提交当前匹配的子History内存，不调用主会话persist。普通子Agent维持停止时保存，保存前验证并直接写v3；临时Agent不持久化。显式恢复共享v3/v2/v1选择、冻结旧类型解码与内存转换，坏新key不回退，失败拒绝启动。工具失败反馈读取is_error，原success=false语义仅检查StructuredDataBlock，不解析生成后的整段文字。
+
+ParentAgentSink、SubAgentFeedback、实时事件、快照和恢复回放传递正式is_error；前端按角色/调用ID合并并更新错误标志。工具媒体正文与ModTextBlock通过共享展示投影保留，其他用户/助手展示策略不扩大。本节覆盖早期附加文本及History v2描述；未运行校验、模型调用、保存迁移或应用。
 
 ## 完整实例配置与运行期资源（2026-11-05，当前约定）
 

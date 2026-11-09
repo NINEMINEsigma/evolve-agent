@@ -16,9 +16,11 @@ CHARACTER_DESCRIPTION_FALLBACK: str = "未提供简介"
 # profile.md.meta 中用于声明附加系统提示词逻辑路径的键。
 CHARACTER_SYSTEM_PROMPT_PATHS_META_KEY: str = "profile"
 
-# SOUL.md.meta 中用于声明主Agent角色名的键。
+# 模型配置未指定SOUL文件时使用的默认文件名。
+DEFAULT_SOUL_FILE: str = "SOUL.md"
+# 所选SOUL同级元数据中用于声明主Agent角色名的键。
 SOUL_META_CHARACTER_NAME_KEY: str = "character_name"
-# SOUL.md.meta 中用于声明主Agent头像逻辑路径的键。
+# 所选SOUL同级元数据中用于声明主Agent头像逻辑路径的键。
 SOUL_META_AVATAR_KEY: str = "avatar"
 # profile.md.meta 中用于声明子Agent头像逻辑路径的键。
 CHARACTER_AVATAR_META_KEY: str = "avatar"

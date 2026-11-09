@@ -38,11 +38,9 @@ class StreamConsumer:
     def __init__(
         self,
         sink: IAgentSink,
-        character_name: str,
         cancel_event: asyncio.Event,
     ) -> None:
         self._sink = sink
-        self._character_name = character_name
         self._cancel_event = cancel_event
         # 最近一次当前流部分结果；强制取消时由 consume() 在传播前写入。
         self._last_partial: LLMResponse | None = None
@@ -54,6 +52,7 @@ class StreamConsumer:
         tools: list[dict[str, Any]] | None,
         stream_id: str,
         *,
+        character_name: str,
         llm: ManagedLLMClient,
         last_user_message: CharacterConversationMessage | None = None,
         on_first_chunk: Callable[[str], Awaitable[None]] | None = None,
@@ -79,7 +78,7 @@ class StreamConsumer:
 
         self._last_partial = None
         stream = llm.chat_stream(
-            messages, tools=tools, character=self._character_name,
+            messages, tools=tools, character=character_name,
             last_user_message=last_user_message,
             require_tool_call=require_tool_call,
         )
@@ -140,7 +139,7 @@ class StreamConsumer:
                     await self._sink.emit_stream_delta(
                         session_id, stream_id,
                         delta=chunk.content_delta,
-                        character_name=self._character_name,
+                        character_name=character_name,
                     )
 
                 if chunk.reasoning_delta:
@@ -151,14 +150,14 @@ class StreamConsumer:
                     await self._sink.emit_stream_delta(
                         session_id, stream_id,
                         reasoning_delta=chunk.reasoning_delta,
-                        character_name=self._character_name,
+                        character_name=character_name,
                     )
 
                 if chunk.tool_call_delta:
                     await self._sink.emit_stream_delta(
                         session_id, stream_id,
                         tool_call_delta=chunk.tool_call_delta,
-                        character_name=self._character_name,
+                        character_name=character_name,
                     )
 
                 if chunk.tool_call:
@@ -166,7 +165,7 @@ class StreamConsumer:
                     await self._sink.emit_stream_delta(
                         session_id, stream_id,
                         tool_call=chunk.tool_call,
-                        character_name=self._character_name,
+                        character_name=character_name,
                     )
 
                 if chunk.usage:

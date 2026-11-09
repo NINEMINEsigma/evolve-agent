@@ -6,13 +6,13 @@ import logging
 from pathlib import Path
 import threading
 
-from easysave import contains, load, save
 from entity.constant import (
     SESSION_APPROVAL_MODE_ES_FILENAME,
     SESSION_APPROVAL_MODE_ES_KEY,
 )
 from entity.puretype import ApprovalMode, SessionApprovalModeState
 from entity.typeref import make_config
+from interface.filesystem import IFileSystem
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,11 @@ class ApprovalModeStore:
         self._sessions_dir = Path(sessions_dir)
         self._modes: dict[str, ApprovalMode] = {}
         self._lock = threading.RLock()
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     @staticmethod
     def _validate_session_id(session_id: str) -> None:
@@ -42,11 +47,11 @@ class ApprovalModeStore:
 
     def _load_mode_unlocked(self, session_id: str) -> ApprovalMode:
         path = self._mode_path(session_id)
-        if not path.exists():
+        if not self._filesystem.exists(path):
             return ApprovalMode.MANUAL
         try:
             config = make_config(path)
-            if not contains(SESSION_APPROVAL_MODE_ES_KEY, config):
+            if not self._filesystem.contains(SESSION_APPROVAL_MODE_ES_KEY, config):
                 logger.warning(
                     "Approval mode key missing; using manual | session=%s path=%s key=%s",
                     session_id,
@@ -54,7 +59,7 @@ class ApprovalModeStore:
                     SESSION_APPROVAL_MODE_ES_KEY,
                 )
                 return ApprovalMode.MANUAL
-            state = load(
+            state = self._filesystem.load(
                 SESSION_APPROVAL_MODE_ES_KEY,
                 config,
                 SessionApprovalModeState,
@@ -83,7 +88,7 @@ class ApprovalModeStore:
         ) -> None:
         path = self._mode_path(session_id)
         state = SessionApprovalModeState(mode=mode)
-        save(SESSION_APPROVAL_MODE_ES_KEY, make_config(path), state)
+        self._filesystem.save(SESSION_APPROVAL_MODE_ES_KEY, make_config(path), state)
 
     def _persist_best_effort_unlocked(
         self,
@@ -150,15 +155,13 @@ class ApprovalModeStore:
 
     def set_mode_strict(self, session_id: str, mode: ApprovalMode) -> ApprovalMode:
         """Publish the mode only after its required persistent save succeeds."""
-        from util.easysave_io import save_model_atomic
-
         self._validate_session_id(session_id)
         if not isinstance(mode, ApprovalMode):
             raise TypeError("Strict approval mode must be an ApprovalMode")
         with self._lock:
-            save_model_atomic(
+            self._filesystem.save_model_atomic(
                 SESSION_APPROVAL_MODE_ES_KEY,
-                self._mode_path(session_id),
+                make_config(self._mode_path(session_id)),
                 SessionApprovalModeState(mode=mode),
             )
             self._modes[session_id] = mode
@@ -174,10 +177,10 @@ class ApprovalModeStore:
         """显式把所有现存会话的非手动模式重置为手动模式。"""
         with self._lock:
             session_ids = set(self._modes)
-            sessions_root_exists = self._sessions_dir.exists()
+            sessions_root_exists = self._filesystem.exists(self._sessions_dir)
             if sessions_root_exists:
                 try:
-                    children = list(self._sessions_dir.iterdir())
+                    children = list(self._filesystem.iterdir(self._sessions_dir))
                 except Exception:
                     logger.warning(
                         "Failed to enumerate approval mode session directories | root=%s",
@@ -187,7 +190,7 @@ class ApprovalModeStore:
                     children = []
                 for child in children:
                     try:
-                        if not child.is_dir():
+                        if not self._filesystem.is_dir(child):
                             continue
                         self._validate_session_id(child.name)
                         session_ids.add(child.name)

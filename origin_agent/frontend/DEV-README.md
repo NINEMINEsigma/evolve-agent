@@ -1,14 +1,52 @@
 # frontend/ — Web 前端
 
-## 工具日期文本与前端数值协议（2026-11-06）
+## 工具日期文本与前端数值协议（2026-11-06，适配类型化结果）
 
-会话／Shell／端点四个Agent工具的结果正文改为本地日期时间与UTC偏移：ListSessions.last_activity_at为string或null，StartShell／StopShell的嵌套起始／活动时间和ListDynamicEndpoints.created_at为string。ToolCallCard经MessageBody／parseToolResult按通用JSON展示，不把这些正文写入导航栏或资源状态，故不增加前端日期解析器或number|string联合类型。
+会话／Shell／端点四个Agent工具的结果正文改为本地日期时间与UTC偏移：ListSessions.last_activity_at为string或null，StartShell／StopShell的嵌套起始／活动时间和ListDynamicEndpoints.created_at为string。转换在后端包装ToolOutput之前完成，正式StructuredDataBlock在传输边界投影为通用JSON供ToolCallCard经MessageBody／parseToolResult展示，不把这些正文写入导航栏或资源状态，故不增加前端日期解析器或number|string联合类型。
 
 Cron补齐：ScheduleCron、ListCronJobs、RescheduleCronJob及WaitCron的工具next_run／列表last_run及message内嵌时刻也按本地秒级文本展示，null保留。但GET /api/sessions/{id}/cron-tasks继续返回带时区ISO string／null，保留服务时间精度；CronCountdown、tabPreviewSelectors及资源Tab继续按new Date解析该REST值，不能将工具展示字符串当作可跨浏览器解析的日期协议。前端解码只检查string／null不足以证明日期有效，需用户核对网络响应与实际倒计时。原duration、调度／取消／立即触发及提醒正文保持，预览种子无变化。
 
-前端REST协议保持：SessionInfo.created_at／last_activity_at用于useSessionStore的数值排序、会话簇比较与Math.max；资源Tab的Shell和端点时间仍是Unix秒number并乘1000构造Date；useWebSocket对端点created_at仍要求有限number，Shell停止解码及cleanup真实状态保持。独立tool_call_meta中的application_time_ms及耗时／偏移仍为number，application_time仍是string，只增加毫秒文本的明确UTC偏移，可直接显示；权威History／离线导出元信息结构保持。模型读取时才移除重复绝对毫秒的副本，不改变这些机器通道。
+前端业务REST协议保持：会话响应created_at／last_activity_at用于useSessionStore的数值排序、会话簇比较与Math.max；资源Tab的Shell和端点时间仍是Unix秒number并乘1000构造Date；useWebSocket对端点created_at仍要求有限number，Shell停止解码及cleanup真实状态保持。独立tool_call_meta中的application_time_ms及耗时／偏移仍为number，application_time仍是string，增加毫秒文本的明确UTC偏移，可直接显示。它们来自权威ToolResultMessage.call_meta；只有模型读取副本移除重复绝对毫秒，前端与离线导出不改用模型副本。
 
-旧工具正文保留原值，新旧JSON结果可以共存，旧Cron业务正文仍可为ISO；旧元信息可能在模型读取时本地化，原History及前端权威文本不回写。独立预览数值种子保持。仅后端与开发文档调整，无前端源码、依赖、HTTP／WS结构变化，无需因本次单独构建前端。用户应人工核对导航栏、资源Tab、实时／历史卡片、停止、离线导出及Cron倒计时，特别留意日期NaN／Invalid Date；未运行类型检查、测试、校验、构建或应用。部分原工具场景已有用户转述Agent通过记录，新增Cron验收V43—V56仍待执行，见任务2026-11-06_3。
+旧History v1/v2先由后端加载器在内存迁移为v3，再按正式字段展示，既有业务正文时间不回填，旧Cron正文可保留ISO；元信息及嵌入消息通过独立字段传输，不恢复正文JSON／尾块解析协议。独立预览数值种子保持。时间格式本身无前端源码、依赖或HTTP／WS结构变化，但合并版本包含下文类型化结果等前端变更，必须配套部署并由用户构建刷新。用户应人工核对导航栏、资源Tab、实时／历史卡片、停止、离线导出及Cron倒计时，特别留意日期NaN／Invalid Date；未运行类型检查、测试、校验、构建或应用。部分原工具场景已有用户转述Agent通过记录，新增Cron验收V43—V56仍待执行，见任务2026-11-06_3。
+
+## 按会话同步SOUL头像（2026-11-09）
+
+ChatApp从实际ws.sessionId挂载useCharacterAvatarSync，菜单待用Profile不驱动身份。头像store只持有当前会话映射、generation、owner/revision与请求刷新版本；layout effect切换归属，selector再核对chatRuntimeStore会话。HTTP带必需session_id，取消、成功及旧错误均受归属检查，身份变更清空旧映射；同路径头像URL附刷新版本。
+
+SYSTEM.content.main_agent_identity显式校验后作为协议元数据处理，不展示为聊天正文。实际meta路径、父目录移动/删除、ws头像本体和characters变化复用原Agentspace总线与去抖，resync使在途请求失效；无新SSE/轮询。退役角色从选择中删除，显式空受众保留非空的空名称标记，避免退化为全体响应；不自动选中新角色。
+
+独立预览同步DTO与虚拟会话参数；无活跃会话时selector返回null，离线导出不接入在线同步hook。必须配套后端部署，由用户在运行时前端目录构建刷新；开发助手AI未运行类型检查、校验、测试、构建或应用，验收见任务2026-11-08_5。
+
+## Agentspace编辑器多媒体预览（2026-11-08）
+
+文件树和标签栏继续由唯一`useAgentspace`持有。`OpenTab`现在是`TextOpenTab | MediaOpenTab`联合：文本保留正文、SHA-256版本、草稿和冲突；媒体只有类型、失效计数及共同路径/锁信息，固定`isDirty=false/conflict=null`，不伪造文本内容。媒体不进入read/write文本接口或DiffEditor，顶栏保存禁用；状态栏显示类型/只读，不显示UTF-8或旧光标。
+
+扩展名登记在`constants/agentspaceMedia.ts`，纯识别/逐段编码位于`utils/agentspaceMedia.ts`。支持图片png/jpg/jpeg/gif/webp/avif/bmp/ico/svg，音频mp3/wav/ogg/oga/flac/aac/m4a/opus/weba，视频mp4/m4v/webm/ogv/mov；ogg按音频、webm按视频，浏览器决定实际编码是否能解码。其他类型继续原文本读取及415错误，不嗅探、转码或预览Office/PDF/HTML网页。
+
+`services/agentspaceMediaApi.ts`对当前活跃媒体使用可取消、15000毫秒截止的HEAD，再将同源`/files/ws/`原始文件URL交给浏览器；逐段编码路径，附`visual_raw=1`和标签id/失效计数，跳过会话视觉重定向。HEAD不读取正文，不是媒体下载/解码总预算或文件快照；缺失大小为null，非法大小明确失败，403/404/超时保留原HTTP错误。后续GET/解码失败明确显示，用户手动重试，无自动重试、媒体缓存或模型调用。
+
+`components/agentspace/MediaFilePreview.tsx`只挂载活跃文件，图片以img展示，透明底棋盘、适应容器并通过现有Lightbox Portal放大；SVG不作为HTML/iframe执行。audio/video使用原生controls、metadata预加载、禁止自动播放，video保留playsInline。切换、改名、刷新、关闭或离开页面均取消旧HEAD、暂停并清除该effect自身捕获的player，再释放来源租约；迟到租约直接释放，StrictMode重放重新获取来源。未承诺修复原Lightbox既有读屏标签/焦点圈定问题；新增控件中文文案和无障碍标签集中在mediaLabels.json。
+
+SSE继续唯一原连接。媒体变化只增加previewRevision，不读取文本，非活跃标签不预取正文；resync使所有媒体失效，漏删后的HEAD明确失败。顶栏刷新独立刷新目录与媒体，无新轮询。文本异步快照/冲突新增expectedPath守卫，结果和错误提交前核对当前标签kind/id/path及请求epoch/generation，不能让旧路径回执覆盖新路径。
+
+本地rename回执与SSE moved共用applyPathMove，先使旧/新路径及已登记后代请求失效。同类别改名保留标签并重载，跨类别干净标签关闭并提示重开；脏文本保留草稿及文本模式，关闭重开才按新后缀判型。活动标签关闭时先选右侧幸存标签、再选左侧，锁仅按现有权威快照重新投影。现有operationVersionsRef的appliedPathMove按operation_id防重，SSE元信息合并保留该事实；已应用的操作在请求失效前早退，避免误处理旧路径后来新建的文件。无身份watcher事件仍沿原sequence/路径边界，不宣称具备文件对象事务身份。
+
+本次无后端端点、持久化、History、依赖或Application拓扑变化。独立预览通过第6个明确适配点提供当前虚拟SVG的Blob租约，不请求真实文件服务；音视频须在正式应用验收。仅完成源码/文档与只读审阅，未运行类型检查、测试、构建或应用。用户须保护进化修改、配套部署正式前端并在既有运行时前端目录自行构建刷新；普通重启不自动同步origin，force_init不是无损部署。回滚成组恢复前端和预览适配并重新构建，无数据迁移。人工验收见任务2026-11-08_4的V01—V34（V02a/V28a替代旧条目）。
+
+## 同名动态端点资源行（2026-11-07）
+
+ResourcesTab的动态端点key改为当前会话内agent_name与name的JSON数组编码组合，允许不同Agent的同名端点同时稳定展示。显示仍使用服务端已编码的相对url，不增加调用按钮、地址配置或诊断页面；新absolute_url_note字段不要求前端消费，原DynamicEndpoint类型保持。
+
+后端按完整归属注册/调用/注销，202仅入队，失效目标409；浏览器小组件应使用相对url，回环绝对地址只供Gateway同机调用，详见DynamicEndpoints指导。本次TSX只改key，仍需用户在既有运行时前端目录自行构建刷新；开发助手AI未运行pnpm/npm、类型检查、构建或应用。
+
+## 正式工具内容与错误标志（2026-11-07，当前约定）
+
+tool_result协议必须携带is_error:boolean；useWebSocket先校验再传给parseToolResult的显式覆盖参数。原生块数组保持顺序与内容，普通结构化JSON的特殊预览继续复用；不再从正文解析_queued_messages/queued_messages。嵌入用户消息只取独立embedded_messages字段，保留现有来源展示与媒体播放器，不新建顶层用户消息。
+
+历史卡片读取正式错误标志，孤立结果DTO独立携带is_error/embedded_messages并映射到ChatMessage；资源索引和离线导出扫描嵌入内容，复用原资源协议与预算。SubagentMessage传递相同错误标志，实时/快照按角色与调用ID合并字段，重复结果更新已有记录，不因去重丢失错误或媒体。非法协议使用固定诊断，不输出媒体载荷。
+
+本节覆盖早期通过正文推断错误或提取隐藏嵌入内容的描述。前后端和工具扩展须同步部署；开发助手AI未运行类型检查、lint、构建、浏览器或应用。用户在既有运行时前端目录自行构建并刷新，禁止在origin仓库安装或构建。
 
 ## 目标页读取、审计与独立视觉（2026-11-05，当前约定）
 
@@ -322,7 +360,7 @@ MediaInputTab只存selectedMediaId与焦点锚点，详情每次从当前权威�
 | `ChatContextMenu.tsx` | 聊天区右键菜单 |
 | `RichInput.tsx` | 富文本输入（支持多行、快捷键） |
 | `InputMorph.tsx` | ask/审批变形卡片（输入框顶部融合，非模态）；ask 侧为多问题分页向导——题号徽章（`2/3`）与左右切换箭头、按题选中 chips（多选 toggle / 单选替换，选中与文本草稿并存）、已答题圆点标记、非末题按钮"下一题"、末题"跳过"（整表回空）+ "提交"（始终可点，一次性回传按题 answers）；长标题单行 LED 跑马灯自动滚动（溢出检测后双份文本无缝循环，悬停暂停）+ `data-tooltip` 悬停全文；confirm 侧保持原因 + 参数 JSON 视图 + 三按钮。 |
-| `InputBar.tsx` | 输入框、文件上传、发送按钮、功能按钮组（超宽收起菜单）、输入栏右侧审批模式切换按钮；普通单Agent桌面会话在已有消息后使用独立底部玻璃热区控制三态抽屉，空会话保留居中的完整输入栏；非空会话空闲时默认收缩，抵达聊天区底部时自动展开，离开底部后恢复收缩，热区悬停、聚焦及附件、审批、上传、录音、任务进度等交互期间保持展开；ask/审批变形同样遵循三态收起规则（不位于底部或不聚焦输入框时收起），变形待办通过热区呼吸光效与角标提示，聚焦变形按钮会钉住展开；中断按钮支持「正在中断」状态、禁止重复点击、失败后允许重试；审批确认内容先显示原因，再显示工具参数。ask 变形为多问题分页向导：InputBar 维护按题草稿字典（`askDrafts`）与当前页索引，`goToQuestion` 切页时保存/恢复 RichInput 草稿，RichInput 始终是当前题的回答输入框。 |
+| `InputBar.tsx` | 输入框、文件上传、发送按钮、功能按钮组（超宽收起菜单）、输入栏右侧审批模式切换按钮；普通单Agent桌面会话在已有消息后使用独立底部玻璃热区控制三态抽屉，空会话保留居中的完整输入栏；非空会话空闲时默认收缩，抵达聊天区底部时自动展开，离开底部后恢复收缩，热区悬停、聚焦及附件、审批、上传、录音等交互期间保持展开；任务进度面板随输入栏抽屉收起和展开，进度存在或更新不阻止自动收起；ask/审批变形同样遵循三态收起规则（不位于底部或不聚焦输入框时收起），变形待办通过热区呼吸光效与角标提示，聚焦变形按钮会钉住展开；中断按钮支持「正在中断」状态、禁止重复点击、失败后允许重试；审批确认内容先显示原因，再显示工具参数。ask 变形为多问题分页向导：InputBar 维护按题草稿字典（`askDrafts`）与当前页索引，`goToQuestion` 切页时保存/恢复 RichInput 草稿，RichInput 始终是当前题的回答输入框。 |
 | `ContextProgressBadge.tsx` | 顶部栏上下文用量进度徽章；悬浮显示结构化上下文用量 tooltip，包含使用率、进度条、已用上下文／上限、剩余空间与累计消耗。输入栏右侧不再显示环形上下文徽章 |
 | `Lightbox.tsx` | 图片灯箱 |
 | `SafeHtml.tsx` | 安全 HTML 渲染 |

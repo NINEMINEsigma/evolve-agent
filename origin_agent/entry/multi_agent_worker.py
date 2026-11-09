@@ -20,6 +20,8 @@ from typing import Any, Callable, TYPE_CHECKING
 from system.llm_clients import LLMClientScope
 
 from entity.puretype import AgentResponse, WorkerResult
+from entity.puretype.soul import AgentRequestSnapshot
+from entity.error import MainAgentIdentityConflictError
 from interface.session_manager import ISessionManager
 from system.session_goals.prompt import build_goal_state_block
 
@@ -43,6 +45,7 @@ from entity.constant import (
     MULTI_AGENT_ROUTING_TAG_RESPONSE,
     MULTI_AGENT_ROUTING_RESPONSE_NONE,
     MULTI_AGENT_ROUTING_RESPONSE_NULL,
+    DYNAMIC_SANDBOX_MANAGEMENT_TOOL_NAMES,
 )
 from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop, ToolContext
 from entry.stream_consumer import StreamConsumer
@@ -55,6 +58,7 @@ from entry.agent_support.multimodal import prepare_main_multimodal_request
 import asyncio
 
 if TYPE_CHECKING:
+    from entry.tool_post_dispatch import PreparedToolResult
     from interface.agent_sink import IAgentSink
     from entity.puretype import LLMResponse
 
@@ -81,18 +85,18 @@ class MultiAgentWorker:
         self,
         *,
         character_name: str,
-        profile_provider: Callable[[], LLMProfile | None],
-        system_prompts_provider: Callable[[LLMProfile], list[str]],
+        request_provider: Callable[[], AgentRequestSnapshot],
         tools: list[dict[str, Any]],
         sink: IAgentSink,
         loop: IMainSessionLoop,
         round_id: str,
         activity_id: str,
         input_sequences: list[int],
+        required_character_name: str | None = None,
         ) -> None:
         self.character_name: str = character_name
-        self._profile_provider = profile_provider
-        self._system_prompts_provider = system_prompts_provider
+        self._request_provider = request_provider
+        self._required_character_name = required_character_name
         self._tools: list[dict[str, Any]] = tools
         self._sink: IAgentSink = sink
         self._loop: IMainSessionLoop = loop
@@ -102,7 +106,6 @@ class MultiAgentWorker:
         # 流式消费器：每轮 LLM 调用会生成独立 stream_id，避免多轮文本互相覆盖
         self._stream_consumer = StreamConsumer(
             sink=self._sink,
-            character_name=self.character_name,
             cancel_event=self._loop.loop.cancel_event,
         )
         # 工具执行器：复用 ParentAgentLoop 的统一执行逻辑
@@ -230,12 +233,21 @@ class MultiAgentWorker:
             primary_error = error
             raise
         finally:
-            try:
-                scope.close()
-            except BaseException as error:
-                if primary_error is not None and error is not primary_error:
-                    raise BaseExceptionGroup("Multi-Agent reply and cleanup failed", [primary_error, error]) from None
-                raise
+            failures: list[BaseException] = []
+            for cleanup in (
+                scope.close,
+                lambda: self._loop.loop.end_agentspace_round(self.character_name, self._round_id),
+            ):
+                try:
+                    cleanup()
+                except BaseException as error:
+                    failures.append(error)
+            if failures:
+                if primary_error is not None:
+                    failures.insert(0, primary_error)
+                if len(failures) == 1:
+                    raise failures[0]
+                raise BaseExceptionGroup("Multi-Agent reply and cleanup failed", failures)
 
     async def _run(self, scope: LLMClientScope, *, require_tool_call: bool) -> WorkerResult:
         """执行完整的 tool loop + DSL 路由标签输出。
@@ -255,6 +267,27 @@ class MultiAgentWorker:
             if self._loop.loop.is_tool_turn_limit_reached(self._turn_counter.value):
                 break
             self._loop.loop.app.get_system(IRuntimeSystem).require_running()
+            try:
+                request_snapshot = self._request_provider()
+            except MainAgentIdentityConflictError as error:
+                return await self._error_result(str(error), collected_metrics=self._collected_metrics)
+            await self._loop.publish_main_agent_identity()
+            if self._required_character_name is not None and request_snapshot.character_name != self._required_character_name:
+                await self._loop.report_unavailable_dynamic_target(self._required_character_name)
+                return WorkerResult(character_name=self.character_name, parsed_json=AgentResponse(), stop_cascade=True)
+            if request_snapshot.character_name != self.character_name:
+                self._loop.loop.end_agentspace_round(self.character_name, self._round_id)
+                self.character_name = request_snapshot.character_name
+                self._round_id = self._loop.loop.begin_agentspace_round(self.character_name)
+            definitions = self._loop.loop.app.get_system(IToolRegistry).get_definitions_for_loaded_toolsets(
+                self._loop.get_tool_availability_scope(), self._loop.loop.get_loaded_toolsets(),
+            )
+            self._tools = self._loop.loop.filter_tools_for_actor(definitions, self.character_name)
+            if not self._loop.is_primary_agent(self.character_name):
+                self._tools = [
+                    definition for definition in self._tools
+                    if (definition.get("function") or {}).get("name") not in DYNAMIC_SANDBOX_MANAGEMENT_TOOL_NAMES
+                ]
             await self._loop.loop.prepare_mod_context()
             turn = self._turn_counter.value
             # 每轮 LLM 调用使用独立 stream_id，确保前端把本轮文本固化为独立消息
@@ -293,7 +326,7 @@ class MultiAgentWorker:
             # 自动探查能力，不支持时转发借用并替换为描述文本。
             # 预检失败（含无法转发）不穿透级联，转为 worker 错误结果对前端可见。
             try:
-                request_profile = self._profile_provider()
+                request_profile = request_snapshot.llm_profile
                 if request_profile is None:
                     return await self._error_result(
                         "No LLM Profile is selected.", stream_id=stream_id,
@@ -302,9 +335,9 @@ class MultiAgentWorker:
                 client = scope.get_client(request_profile)
                 from system.mods import load_mod_catalog_block
                 mod_catalog = load_mod_catalog_block()
-                prompts = [*self._system_prompts_provider(request_profile), *([mod_catalog] if mod_catalog else [])]
+                prompts = [*request_snapshot.system_prompts, *([mod_catalog] if mod_catalog else [])]
                 from entity.constant.session_goals import GOAL_STATE_TEMPLATE
-                from util.templates import read_template
+                from system.templates import read_template
                 snapshot = self._loop.loop.app.get_system(ISessionManager).goals.prompt_snapshot(
                     self._loop.loop.session_id, self.character_name,
                 )
@@ -357,6 +390,7 @@ class MultiAgentWorker:
                     request.messages,
                     self._tools,
                     stream_id,
+                    character_name=self.character_name,
                     llm=client,
                     on_first_chunk=_mark_streaming,
                     require_tool_call=request_requires_tool,
@@ -517,7 +551,7 @@ class MultiAgentWorker:
                 committed_tool_ids: set[str] = set()
                 stop_current_round = False
                 try:
-                    _executed_tool_msgs: list[ToolResultMessage] = []
+                    _executed_tool_results: list[PreparedToolResult] = []
                     for tc in resp.tool_calls:
                         prepared = await self._tool_executor.execute(
                             tc, self._loop.loop.session_id,
@@ -540,7 +574,7 @@ class MultiAgentWorker:
                             await emit_tool_card_result_link(tool_msg)
 
                         full_messages.append(tool_msg)
-                        _executed_tool_msgs.append(tool_msg)
+                        _executed_tool_results.append(prepared)
                         if effect.stop_current_round or effect.loop_replaced:
                             self._loop.loop.complete_unexecuted_tool_calls(
                                 resp.tool_calls, committed_tool_ids, self.character_name, "postprocess",
@@ -554,12 +588,12 @@ class MultiAgentWorker:
                             break
 
                     # 延迟注入 follow_up 消息
-                    for tm in _executed_tool_msgs:
-                        if tm._follow_up_messages:
-                            for fu_msg in tm._follow_up_messages:
-                                self._loop.loop.history.add_message(fu_msg)
-                                self._loop.loop.save_history(self._loop.loop.session_id)
-                                full_messages.append(fu_msg)
+                    for tool_result in _executed_tool_results:
+                        for fu_msg in tool_result.follow_up_messages:
+                            self._loop.loop.history.add_message(fu_msg)
+                            self._loop.loop.save_history(self._loop.loop.session_id)
+                            full_messages.append(fu_msg)
+                        tool_result.follow_up_messages.clear()
                 except asyncio.CancelledError:
                     # 强制取消仍需补齐共享 History 中未执行的已接受调用。
                     _assistant_ids = {t.id for t in resp.tool_calls}

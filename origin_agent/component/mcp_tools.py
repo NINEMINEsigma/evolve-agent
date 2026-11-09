@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from interface.mcp_system import IMCPSystem
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
 from entity.puretype import ToolAvailability, ToolDangerLevel
+from util.tool_results import output_from_data
 
 _MCP_REFRESH_SCHEMA = {
     "description": """Hot-reload MCP server connections from the config file.
@@ -33,10 +34,11 @@ MCP servers without restarting the agent.""",
 }
 
 
-class MCPRefreshTool(BaseTool):
+class MCPRefreshTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
             name="MCPRefresh",
+            state_type=type(None),
             toolset="mcp",
             schema=_MCP_REFRESH_SCHEMA,
             is_async=True,
@@ -44,8 +46,10 @@ class MCPRefreshTool(BaseTool):
             availability=ToolAvailability.MAIN,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await execution.context.app.get_system(IMCPSystem).refresh())
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await execution.context.app.get_system(IMCPSystem).refresh())
+        )
 
 
 TOOLSET = BaseToolSet(name="mcp", tools=(MCPRefreshTool(),))

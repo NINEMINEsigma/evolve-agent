@@ -12,14 +12,15 @@ from interface.subagent_orchestrator import ISubAgentOrchestrator
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from entity.puretype import ToolAvailability, ToolDangerLevel
+from util.tool_results import output_from_data
 
 
 async def _handle_approval_subagent(args: dict[str, Any]) -> dict:
@@ -69,14 +70,15 @@ async def _handle_approval_subagent(args: dict[str, Any]) -> dict:
         from system.application import Application
         orch = Application.current().get_system(ISubAgentOrchestrator)
         result = await orch.approve(parent_session_id=parent_session_id, session_id=session_id, decisions=decisions)
-        return tool_result(result.model_dump(exclude_none=True))
+        return tool_result(result.model_dump(mode="json", exclude_none=True))
     except Exception as exc:
         return tool_error(f"Failed to approve subagent tools: {exc}")
 
 
-class ApprovalSubAgentTool(BaseTool):
+class ApprovalSubAgentTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=type(None),
         name="ApprovalSubAgent",
         toolset="multiagent",
         schema={
@@ -177,8 +179,8 @@ The optional 'feedback' field is a list of text responses from the sub-agent's o
         availability=ToolAvailability.MAIN,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_approval_subagent(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_approval_subagent(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="multiagent", tools=(ApprovalSubAgentTool(),))

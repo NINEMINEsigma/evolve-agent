@@ -18,8 +18,7 @@ import time
 from typing import Any, Awaitable
 
 from entity.puretype import (
-    Role,
-    ToolCallMeta,
+    JSONObject,
     ToolCallRequest,
     LLMProfile,
     MainSessionActivityPhase,
@@ -29,7 +28,7 @@ from entity.puretype import (
 )
 from entity.gentype import RefWrapper
 from entity.constant import TOOL_TASK_CANCEL_CLEANUP_TIMEOUT, ApplicationState
-from entity.messages import ToolResultMessage
+from entity.puretype_after import ToolOutput
 from entry.base_agent_loop import BaseAgentLoop, ToolContext, IMainSessionLoop
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
 from abstract.tools.tool import ToolExecution
@@ -41,6 +40,7 @@ from system.lifecycle import (
     requires_lifecycle_propagation,
 )
 from entry.tool_pairing import interrupted_tool_result as _interrupted_result
+from util.tool_results import error_output, output_from_data
 from collections.abc import Callable
 from util.time_format import format_unix_milliseconds
 
@@ -226,9 +226,9 @@ class ToolExecutor:
         application_time_ms: int = int(time.time() * 1000)
         application_time: str = format_unix_milliseconds(application_time_ms)
 
-        def prepare_early(result: dict) -> PreparedToolResult:
+        def prepare_early(result: JSONObject) -> PreparedToolResult:
             return prepare_tool_result(
-                result, tool_name=tc.name, application_time=application_time,
+                output_from_data(result), tool_name=tc.name, application_time=application_time,
                 application_time_ms=application_time_ms, approval_duration_ms=0,
                 invocation_start_offset_ms=0, invocation_duration_ms=0, end_time_offset_ms=0,
                 session_id=session_id, tool_call_id=tc.id, character_name=char_name,
@@ -262,18 +262,9 @@ class ToolExecutor:
                 session_id, tc.name, tc.id, args,
                 character_name=char_name,
             )
-            _meta = ToolCallMeta(
-                application_time=application_time,
-                application_time_ms=application_time_ms,
-                approval_duration_ms=0,
-                invocation_start_offset_ms=0,
-                invocation_duration_ms=0,
-                end_time_offset_ms=0,
-            )
-            _disgust_result = {
+            _disgust_result: JSONObject = {
                 "error": "Tool call rejected: the user has expressed strong dissatisfaction (disgust). Stop calling tools and address the user's concerns directly.",
                 "_disgusted": True,
-                "_meta": _meta.model_dump(),
             }
             # 统计
             if tc.name not in self._tool_stats:
@@ -289,15 +280,7 @@ class ToolExecutor:
                 "Tool call '%s' skipped — arguments JSON parse failed. Preview: %s",
                 tc.name, args.get("_raw_preview", "")[:LOG_PREVIEW_CHARS],
             )
-            _meta = ToolCallMeta(
-                application_time=application_time,
-                application_time_ms=application_time_ms,
-                approval_duration_ms=0,
-                invocation_start_offset_ms=0,
-                invocation_duration_ms=0,
-                end_time_offset_ms=0,
-            )
-            _result: dict = {
+            _result: JSONObject = {
                 "error": (
                     "Tool call parameter parsing failed. Your arguments JSON is incomplete or malformed "
                     "(possibly truncated due to content being too long). Please try: "
@@ -306,7 +289,6 @@ class ToolExecutor:
                     "3) Or reduce the amount of data written in a single call."
                 ),
                 "_parse_failed": True,
-                "_meta": _meta.model_dump(),
             }
             complete_activity(ActivityEventStatus.failed)
             return prepare_early(_result)
@@ -336,19 +318,10 @@ class ToolExecutor:
                     "Tool %s blocked (toolset '%s' not loaded)",
                     tc.name, _toolset,
                 )
-                _meta = ToolCallMeta(
-                    application_time=application_time,
-                    application_time_ms=application_time_ms,
-                    approval_duration_ms=0,
-                    invocation_start_offset_ms=0,
-                    invocation_duration_ms=0,
-                    end_time_offset_ms=0,
-                )
-                _not_loaded_result: dict = {
+                _not_loaded_result: JSONObject = {
                     "error": f"Tool '{tc.name}' belongs to toolset '{_toolset}' which is not loaded. Call LoadToolset with the toolset name first.",
                     "_toolset_not_loaded": True,
                     "_toolset": _toolset,
-                    "_meta": _meta.model_dump(),
                 }
                 self._tool_stats[tc.name]["errors"] += 1
                 complete_activity(ActivityEventStatus.failed)
@@ -402,9 +375,9 @@ class ToolExecutor:
         _skip_dispatch = False
         ctx: ToolContext | None = None
         execution: ToolExecution | None = None
-        result: dict = {}
+        result: ToolOutput | None = None
         if outcome.denied:
-            result = outcome.deny_result or {"error": "Tool denied"}
+            result = output_from_data(outcome.deny_result) if outcome.deny_result else error_output("Tool denied")
             _skip_dispatch = True
 
         if not _skip_dispatch:
@@ -423,7 +396,7 @@ class ToolExecutor:
             except KeyError:
                 logger.warning("Tool %s not registered, blocking dispatch", tc.name)
                 self._tool_stats[tc.name]["errors"] += 1
-                result = {"error": f"Unknown tool: {tc.name}"}
+                result = error_output(f"Unknown tool: {tc.name}")
                 invocation_duration_ms = 0
                 end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
             else:
@@ -433,7 +406,7 @@ class ToolExecutor:
                         tc.name, _tool_availability, _scope,
                     )
                     self._tool_stats[tc.name]["errors"] += 1
-                    result = {"error": f"Tool '{tc.name}' is not available in the current mode."}
+                    result = error_output(f"Tool '{tc.name}' is not available in the current mode.")
                     invocation_duration_ms = 0
                     end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
                 else:
@@ -453,8 +426,7 @@ class ToolExecutor:
                                 normalized_args.update({
                                     key: value for key, value in args.items() if key in TOOL_INTERNAL_ARG_KEYS
                                 })
-                                execution = ToolExecution(
-                                    tool=declared_tool,
+                                execution = declared_tool.create_execution(
                                     arguments=normalized_args,
                                     context=ctx,
                                     tool_call_id=tc.id,
@@ -495,9 +467,9 @@ class ToolExecutor:
                             raise
                         logger.exception("Tool %s dispatch error: %s", tc.name, exc)
                         self._tool_stats[tc.name]["errors"] += 1
-                        result = {
-                            "error": f"Tool execution failed: {type(exc).__name__}: {exc}",
-                        }
+                        if execution is not None:
+                            execution.clear_body_result()
+                        result = error_output(f"Tool execution failed: {type(exc).__name__}: {exc}")
                     invocation_duration_ms = int((time.monotonic() - invocation_start) * 1000)
                     end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
         else:
@@ -506,6 +478,8 @@ class ToolExecutor:
             invocation_duration_ms = 0
             end_time_offset_ms = approval_duration_ms
 
+        if result is None:
+            raise LifecycleFailure("Tool execution completed without an output")
         result_msg = prepare_tool_result(
             result,
             tool_name=tc.name,
@@ -518,7 +492,7 @@ class ToolExecutor:
             session_id=session_id,
             tool_call_id=tc.id,
             character_name=char_name,
-            field_injector=self._loop.get_result_field_injector(),
+            input_injector=self._loop.get_tool_input_injector(character_name=char_name),
             execution=execution,
         )
 

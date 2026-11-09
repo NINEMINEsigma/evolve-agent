@@ -11,8 +11,9 @@ import logging
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from interface.filesystem import IFileSystem
 
 if TYPE_CHECKING:
     from playwright.async_api import Browser, Page
@@ -32,8 +33,11 @@ def playwright_available() -> bool:
 
 def edge_executable_path() -> str | None:
     """按顺序探测 Edge 可执行文件路径，均不存在时返回 None。"""
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     for candidate in EDGE_CANDIDATE_PATHS:
-        if Path(candidate).exists():
+        if filesystem.exists(candidate):
             return candidate
     return None
 

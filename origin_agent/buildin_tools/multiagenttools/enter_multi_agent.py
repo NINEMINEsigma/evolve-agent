@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
@@ -21,20 +22,21 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, ToolPostprocessEffect,
-    tool_error, tool_result,
+    TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, ToolPostprocessEffect,
+    tool_result,
 )
-from entity.puretype import Role, ToolAvailability, ToolDangerLevel
+from entity.puretype import CharacterProfile, EnterMultiAgentState, Loop, Role, ToolAvailability, ToolDangerLevel
+from util.tool_results import error_output, output_from_data
 from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.messages import CharacterConversationMessage
 from entry.parent_agent_loop import ParentAgentLoop
-from util.pathutils import get_templates_dir
+from system.paths import get_templates_dir
 from entry.multi_agent_loop import MultiAgentLoop
 
 logger = logging.getLogger(__name__)
 
 
-async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerResult:
+async def _prepare_enter_multi_agent(execution: TypedToolExecution[EnterMultiAgentState]) -> ToolHandlerResult[EnterMultiAgentState]:
     """进入多 Agent 协作模式。
 
     预期参数:
@@ -48,11 +50,16 @@ async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerRes
     # 获取当前 ParentAgentLoop
     _parent_loop = app.get_system(ISessionManager).get_loop(session_id)
     if _parent_loop is None:
-        return ToolHandlerResult(tool_error(f"No active loop found for session {session_id}"))
+        return ToolHandlerResult[EnterMultiAgentState](output=error_output(f"No active loop found for session {session_id}"))
     elif isinstance(_parent_loop.loop, ParentAgentLoop):
         parent_loop = _parent_loop.loop
     else:
-        return ToolHandlerResult(tool_error(f"loop is not {ParentAgentLoop.__name__}"))
+        return ToolHandlerResult[EnterMultiAgentState](output=error_output(f"loop is not {ParentAgentLoop.__name__}"))
+
+    if parent_loop.loop_type is Loop.colloquy:
+        return ToolHandlerResult[EnterMultiAgentState](
+            output=error_output("Colloquy sessions cannot enter multi-agent mode"),
+        )
 
     main_agent_name = parent_loop.current_character_agent
 
@@ -61,7 +68,7 @@ async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerRes
     resolver = CharacterProfileResolver(app.get_system(ISandbox), app.get_system(ILLMProfileStore))
     all_profiles = resolver.discover()
     explicit_agents: list[str] = args.get("agents") or []
-    profiles: dict[str, Any] = {}
+    profiles: dict[str, CharacterProfile] = {}
 
     if explicit_agents:
         agents = list(explicit_agents)
@@ -71,7 +78,7 @@ async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerRes
             try:
                 profiles[name] = resolver.require(name)
             except Exception as exc:
-                return ToolHandlerResult(tool_error(str(exc), name=name))
+                return ToolHandlerResult[EnterMultiAgentState](output=error_output(str(exc), name=name))
     else:
         agents = []
         for profile in all_profiles:
@@ -91,7 +98,7 @@ async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerRes
             profiles[profile.name] = profile
             agents.append(profile.name)
         if not agents:
-            return ToolHandlerResult(tool_error("No available sub-agents found in character directories"))
+            return ToolHandlerResult[EnterMultiAgentState](output=error_output("No available sub-agents found in character directories"))
 
     # 将主Agent自身加入参与者列表。
     if main_agent_name not in agents:
@@ -99,7 +106,7 @@ async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerRes
 
     # 加载多 Agent 系统提示词模板
     template_path = get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt"
-    with open(template_path, "r", encoding="utf-8") as f:
+    with app.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as f:
         system_prompt_template = f.read()
 
     from buildin_tools.multiagenttools.profile_builder import build_agent_profiles
@@ -115,20 +122,21 @@ async def _prepare_enter_multi_agent(execution: ToolExecution) -> ToolHandlerRes
     )
 
     # 只准备模型档案；关闭子Agent、创建目标Loop和替换都在提交后的after执行。
-    return ToolHandlerResult(
-        result=tool_result(
+    return ToolHandlerResult[EnterMultiAgentState](
+        output=output_from_data(tool_result(
             success=True,
             mode="multi_agent",
             agents=agents,
             message=f"Session {session_id} switched to multi-agent mode with agents: {', '.join(agents)}",
-        ),
-        state=(parent_loop, agent_profiles, main_agent_name),
+        )),
+        state=EnterMultiAgentState(agent_profiles=agent_profiles, main_agent_name=main_agent_name),
     )
 
 
-class EnterMultiAgentTool(BaseTool):
+class EnterMultiAgentTool(TypedTool[EnterMultiAgentState]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=EnterMultiAgentState,
         name="EnterMultiAgent",
         toolset="multiagent",
         availability=ToolAvailability.MAIN,
@@ -172,7 +180,8 @@ class EnterMultiAgentTool(BaseTool):
             # - multiagent 工具集被禁用。
             # - 主 Agent 会被无条件加入参与者列表。
             # - 可通过 ExitMultiAgent 退出回普通模式。
-            # - 工具返回成功后，模式切换将在你本轮回复完成后生效。请直接给用户一个简短确认，不要再调用任何工具。
+            # - 工具结果提交后切换，旧执行段收尾后由新模式主Agent自动接续。
+            # - 本工具为批次末项；新模式接续仍可正常调用工具并指定级联响应者。
             #
             # ## 用户侧控制
             # - 用户每次发送消息时可从前端指定 visible_characters（消息对哪些 Agent 可见）
@@ -210,7 +219,8 @@ class EnterMultiAgentTool(BaseTool):
 - The multiagent toolset is disabled.
 - The main agent is always forcibly included in the participant list.
 - Use `ExitMultiAgent` to exit back to normal mode.
-- After this tool returns success, the mode switch takes effect after your current reply completes. Simply give the user a brief confirmation and do NOT call any other tools in your response. The new multi-agent loop will handle all subsequent user messages.
+- The mode switches after the tool result is committed. The old execution segment then finishes cleanup, and the main Agent automatically continues from the committed history in multi-agent mode without another user message.
+- This tool ends the accepted tool batch; later calls in the same batch are discarded. The continued main Agent may use tools normally and nominate other participants through response_characters.
 
 ## User-Side Controls
 - When sending each message, the user can specify `visible_characters` (which agents can see the message) and `response_characters` (which agents should respond) from the frontend.
@@ -229,17 +239,21 @@ class EnterMultiAgentTool(BaseTool):
             },
         },
         is_async=True,
+        accepts_following_calls=False,
     )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[EnterMultiAgentState]) -> ToolHandlerResult[EnterMultiAgentState]:
         return await _prepare_enter_multi_agent(execution)
 
-    async def after_handle(self, execution: ToolExecution) -> ToolPostprocessEffect:
-        if execution.state is None:
+    async def after_handle(self, execution: TypedToolExecution[EnterMultiAgentState]) -> ToolPostprocessEffect:
+        state = execution.state
+        if state is None:
             return ToolPostprocessEffect()
 
-        parent_loop, agent_profiles, main_agent_name = execution.state
         context = execution.context
+        parent_loop = context.loop
+        if not isinstance(parent_loop, ParentAgentLoop):
+            raise TypeError("Entering multi-Agent mode requires the original parent Loop")
         app = context.app
         manager = app.get_system(ISessionManager)
         current = manager.get_loop(context.session_id)
@@ -248,12 +262,13 @@ class EnterMultiAgentTool(BaseTool):
         await app.get_system(ISubAgentOrchestrator).shutdown(context.session_id)
         multi_loop = MultiAgentLoop(
             app=app, session_id=context.session_id, history=parent_loop.history,
-            agents=agent_profiles, sink=parent_loop.get_sink(),
-            main_agent_name=main_agent_name, main_profile=parent_loop.active_llm_profile,
+            agents=state.agent_profiles, sink=parent_loop.get_sink(),
+            main_agent_name=state.main_agent_name, main_profile=parent_loop.active_llm_profile,
+            main_identity=parent_loop.main_agent_identity,
             history_store_dir=parent_loop.history_store_dir,
         )
         multi_loop.load_toolsets(list(parent_loop.get_loaded_toolsets()))
-        await manager.replace_loop(context.session_id, multi_loop)
+        await manager.replace_loop(context.session_id, multi_loop, continue_reply=True)
         return ToolPostprocessEffect(loop_replaced=True, stop_current_round=True)
 
 

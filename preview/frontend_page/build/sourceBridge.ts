@@ -10,12 +10,14 @@ const marker = "?preview-original";
 const sourceModules = {
   storage: "constants/storage.ts",
   "media-api": "features/sessionMedia/api.ts",
+  "agentspace-media-api": "services/agentspaceMediaApi.ts",
   "session-site": "hooks/useSessionSite.ts",
   "audio-recorder": "hooks/useAudioRecorder.ts",
   "session-export": "features/sessionExport/useSessionExport.ts",
 } as const;
 const adapters = {
   storage: "storage.ts", "media-api": "mediaApi.ts", "session-site": "sessionSite.ts",
+  "agentspace-media-api": "agentspaceMediaApi.ts",
   "audio-recorder": "audioRecorder.ts", "session-export": "sessionExport.ts",
 } as const;
 const normalize = (value: string) => value.replace(/\\/g, "/").toLowerCase();

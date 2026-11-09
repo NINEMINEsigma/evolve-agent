@@ -198,7 +198,7 @@ export default function ResourcesTab({ ctx }: { ctx: TabRenderContext }) {
                 <div className="drawer-empty">暂无动态端点</div>
               ) : (
                 ws.dynamicEndpoints.map((ep) => (
-                  <div key={ep.name} className="task-list-item">
+                  <div key={JSON.stringify([ep.agent_name, ep.name])} className="task-list-item">
                     <div className="task-list-header">
                       <span className="task-list-name">{ep.name}</span>
                       <span className="task-list-status">{ep.agent_name}</span>

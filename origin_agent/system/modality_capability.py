@@ -27,12 +27,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from interface.llm_profile_store import ILLMProfileStore
+from interface.filesystem import IFileSystem
 from interface.modality_capability_system import IModalityCapabilitySystem
 from entity.error import ApplicationStoppingError, LifecycleFailure, ModalityDescriptionError
 from system.lifecycle import TaskOwner, requires_lifecycle_propagation
 from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS
 
-from easysave import load as es_load, save as es_save
+from easysave import EasySaveConfig
 
 from system.llm_clients import LLMClientScope
 from util.llm_profile_graph import clone_profile_graph
@@ -94,7 +95,7 @@ def _load_dummy_mp4_b64() -> str:
     经 API 验证可被接受。不能用更小的 MP4——部分 provider 对极短视频
     返回 400 "Invalid request parameters"。
     """
-    from util.templates import read_template
+    from system.templates import read_template
     b64 = read_template("probe/dummy_video_mp4.txt")
     if not b64:
         raise ValueError("The video probe template is empty")
@@ -231,7 +232,7 @@ def resolve_modality_reference_profile(
 
 
 def _media_description_prompt(media_type: ModalityType) -> str:
-    from util.templates import read_template
+    from system.templates import read_template
     return read_template(f"forwarded/forwarded_{media_type}_prompt.txt")
 
 
@@ -287,7 +288,7 @@ async def _forward_modality_to_ref_profile(
     Returns:
         被引用模型返回的描述文本
     """
-    from util.templates import read_template
+    from system.templates import read_template
 
     def _error_text(ref_profile_name: str, error_message: str) -> str:
         """构造转发错误文本（从模板加载并填充占位符）。"""
@@ -443,8 +444,10 @@ def _load_cache(path: Path) -> dict[str, ModalityCapability]:
     easysave 直接重建 ModalityCapability 实例，无需再做 model_validate。
     文件缺失/无 key/损坏时返回空 dict（缓存可丢弃，缺失时重新探测）。
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        raw = es_load(MODALITY_CAPABILITY_ES_KEY, str(path))
+        raw = filesystem.load(MODALITY_CAPABILITY_ES_KEY, EasySaveConfig(path=str(path)))
     except (FileNotFoundError, KeyError):
         return {}
     except Exception:
@@ -463,13 +466,16 @@ def _save_cache(path: Path, data: dict[str, ModalityCapability]) -> None:
     不做 model_dump() 降级。easysave.save 需先读取既有文件，文件损坏时
     删除后重试一次（保持缓存自愈能力）。
     """
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    config = EasySaveConfig(path=str(path))
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        es_save(MODALITY_CAPABILITY_ES_KEY, str(path), data)
+        filesystem.mkdir(path.parent, parents=True, exist_ok=True)
+        filesystem.save(MODALITY_CAPABILITY_ES_KEY, config, data)
     except Exception:
         try:
-            path.unlink(missing_ok=True)
-            es_save(MODALITY_CAPABILITY_ES_KEY, str(path), data)
+            filesystem.unlink(path, missing_ok=True)
+            filesystem.save(MODALITY_CAPABILITY_ES_KEY, config, data)
         except Exception as exc:
             logger.warning("Failed to save modality capability cache: %s", exc)
 
@@ -478,7 +484,7 @@ class ModalityCapabilitySystem(IModalityCapabilitySystem):
     """多模态探测锁、探针媒体、缓存路径与请求的唯一所有者。"""
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ILLMProfileStore,))
+        super().__init__(dependencies=(ILLMProfileStore, IFileSystem))
         self._profiles: ILLMProfileStore | None = None
         self._owner: TaskOwner | None = None
         self._cache_file: Path | None = None
@@ -699,6 +705,9 @@ def _build_tool_probe_messages(blocks: list[MessageBlock]) -> list[BaseMessage]:
             character_name="",
             tool_call_id="probe_tool_1",
             content=blocks,
+            is_error=False,
+            call_meta=None,
+            embedded_messages=[],
         ),
     ]
 
@@ -939,7 +948,7 @@ def _build_modality_prompt_block(
     if not profile.model:
         return ""
 
-    from util.templates import read_template
+    from system.templates import read_template
     template = read_template("modality_capability.txt")
     if not template:
         return ""

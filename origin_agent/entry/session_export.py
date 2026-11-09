@@ -19,10 +19,10 @@ from entity.constant import (
 )
 from entity.messages import (
     AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage,
-    CharacterSystemMessage, ImageBlock, ModTextBlock, SystemStatusMessage, TextBlock,
-    ToolResultMessage, VideoBlock,
+    CharacterSystemMessage, EmbeddedUserMessage, ImageBlock, MediaBlock, ModTextBlock,
+    StructuredDataBlock, SystemStatusMessage, TextBlock, ToolResultMessage, VideoBlock,
 )
-from entity.puretype import MessageMetrics, SessionExportHistorySnapshot
+from entity.puretype import MessageMetrics, SessionExportHistorySnapshot, ToolCallMeta
 from entity.error import (
     SessionExportBusyError,
     SessionExportChangedError,
@@ -65,7 +65,11 @@ def _copy_value(value: Any, budget: _CopyBudget) -> Generator[None, None, Any]:
     """显式迭代栈；容器逐项复制，不展开整个大数组或 dict。"""
     holder: list[Any] = []
     # 每个 frame 持有迭代器、目标容器、深度和源容器身份。
-    stack: list[tuple[Iterator[tuple[Any, Any]], list | dict, int, int | None]] = [
+    stack: list[tuple[
+        Iterator[tuple[Any, Any]],
+        list | dict | StructuredDataBlock | EmbeddedUserMessage,
+        int, int | None,
+    ]] = [
         (iter(((None, value),)), holder, 0, None)
     ]
     active: set[int] = set()
@@ -91,8 +95,31 @@ def _copy_value(value: Any, budget: _CopyBudget) -> Generator[None, None, Any]:
             children = iter(current.items()) if type(current) is dict else enumerate(current)
             active.add(id(current))
             stack.append((children, copied, depth + 1, id(current)))
+        elif type(current) is StructuredDataBlock:
+            if id(current) in active:
+                raise SessionExportError("unsupported_history", "Cyclic History content is not supported")
+            copied = current.model_copy(update={"data": {}})
+            active.add(id(current))
+            stack.append((iter((("data", current.data),)), copied, depth + 1, id(current)))
+            if current.forward_result_content is not None:
+                budget.visit(current.forward_result_content, depth)
+        elif type(current) is EmbeddedUserMessage:
+            if id(current) in active:
+                raise SessionExportError("unsupported_history", "Cyclic History content is not supported")
+            copied = current.model_copy(update={
+                "content": [], "visible_characters": None, "response_characters": None,
+            })
+            active.add(id(current))
+            children = iter((
+                ("content", current.content),
+                ("visible_characters", current.visible_characters),
+                ("response_characters", current.response_characters),
+            ))
+            stack.append((children, copied, depth + 1, id(current)))
+            for text in (current.role.value, current.character_name, current.source, current.timestamp):
+                budget.visit(text, depth)
         elif type(current) in (TextBlock, ModTextBlock, ImageBlock, AudioBlock, VideoBlock):
-            # 当前四个正式块仅含不可变标量字段；浅复制保留全部声明字段。
+            # 这些块的声明字段为不可变标量或 tuple[str, ...]。
             copied = current.model_copy()
             if isinstance(current, TextBlock):
                 budget.visit(current.text, depth)
@@ -109,6 +136,12 @@ def _copy_value(value: Any, budget: _CopyBudget) -> Generator[None, None, Any]:
                     budget.visit(character, depth)
             if current.forward_result_content:
                 budget.visit(current.forward_result_content, depth)
+            if isinstance(current, MediaBlock):
+                for field in (
+                    current.media_id, current.send_multimodal, current.source_path,
+                    current.source_tool_call_id, current.forward_result_verified,
+                ):
+                    budget.visit(field, depth)
         elif current is None or type(current) in (str, int, float, bool):
             if isinstance(current, float) and not math.isfinite(current):
                 raise SessionExportError("unsupported_history", "Non-finite History number")
@@ -117,8 +150,20 @@ def _copy_value(value: Any, budget: _CopyBudget) -> Generator[None, None, Any]:
             raise SessionExportError("unsupported_history", "Unsupported History content type")
         if isinstance(target, list):
             target.append(copied)
-        else:
+        elif isinstance(target, dict):
             target[key] = copied
+        elif isinstance(target, StructuredDataBlock):
+            if key != "data":
+                raise SessionExportError("unsupported_history", "Unsupported structured data field")
+            target.data = copied
+        elif key == "content":
+            target.content = copied
+        elif key == "visible_characters":
+            target.visible_characters = copied
+        elif key == "response_characters":
+            target.response_characters = copied
+        else:
+            raise SessionExportError("unsupported_history", "Unsupported embedded message field")
         yield None
     return holder[0]
 
@@ -138,8 +183,23 @@ def _copy_messages(messages: tuple[BaseMessage, ...]) -> Generator[None, None, t
         mod_fixators = yield from _copy_value(message.mod_fixators, budget)
         copied = message.model_copy(update={"content": content, "mod_fixators": mod_fixators})
         if isinstance(message, ToolResultMessage):
-            text_blocks = yield from _copy_value(message.result_text_blocks, budget)
-            copied = copied.model_copy(update={"result_text_blocks": text_blocks})
+            embedded = yield from _copy_value(message.embedded_messages, budget)
+            meta = message.call_meta
+            if meta is not None:
+                if type(meta) is not ToolCallMeta:
+                    raise SessionExportError("unsupported_history", "Unsupported tool call metadata type")
+                budget.visit(meta, 0)
+                for field in (
+                    meta.application_time, meta.application_time_ms, meta.approval_duration_ms,
+                    meta.invocation_start_offset_ms, meta.invocation_duration_ms, meta.end_time_offset_ms,
+                ):
+                    budget.visit(field, 1)
+                meta = meta.model_copy()
+            budget.visit(message.is_error, 0)
+            budget.visit(message.tool_call_id, 0)
+            copied = copied.model_copy(update={
+                "embedded_messages": embedded, "call_meta": meta, "is_error": message.is_error,
+            })
         if isinstance(message, CharacterConversationMessage):
             visible = yield from _copy_value(message.visible_characters, budget)
             response = yield from _copy_value(message.response_characters, budget)

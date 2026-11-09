@@ -1,18 +1,98 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import BinaryIO, TYPE_CHECKING
 
-from entity.constant import SEARCH_PROCESS_STDERR_MAX_BYTES, Namespace
+from entity.constant import FILESYSTEM_READ_DEFAULT_LINES, SEARCH_PROCESS_STDERR_MAX_BYTES, Namespace
 from entity.puretype import DynamicSandboxSpace, ProcessLineStreamResult
 from .runtime_system import IDPRuntimeSystem
 
 if TYPE_CHECKING:
     from system.context import RuntimeContext
     from system.sandbox import Access, ResolvedPath
+
+
+class ISandboxDirectoryEntry(ABC):
+    """Expose directory metadata without granting access to entry contents."""
+
+    @property
+    @abstractmethod
+    def name(self) -> str: ...
+
+    @property
+    @abstractmethod
+    def logical(self) -> str: ...
+
+    @abstractmethod
+    def is_file(self) -> bool: ...
+
+    @abstractmethod
+    def is_dir(self) -> bool: ...
+
+    @abstractmethod
+    def is_symlink(self) -> bool: ...
+
+    @abstractmethod
+    def stat(self, *, follow_symlinks: bool = True) -> os.stat_result: ...
+
+    @abstractmethod
+    def lstat(self) -> os.stat_result: ...
+
+
+class ISandboxReadAccess(ABC):
+    """Read one authorized physical target without resolving its namespace again."""
+
+    @property
+    @abstractmethod
+    def logical(self) -> str: ...
+
+    @property
+    @abstractmethod
+    def real(self) -> Path: ...
+
+    @property
+    @abstractmethod
+    def namespace(self) -> str: ...
+
+    @abstractmethod
+    def exists(self) -> bool: ...
+
+    @abstractmethod
+    def is_file(self) -> bool: ...
+
+    @abstractmethod
+    def is_dir(self) -> bool: ...
+
+    @abstractmethod
+    def is_symlink(self) -> bool: ...
+
+    @abstractmethod
+    def stat(self, *, follow_symlinks: bool = True) -> os.stat_result: ...
+
+    @abstractmethod
+    def lstat(self) -> os.stat_result: ...
+
+    @abstractmethod
+    def read_bytes(self) -> bytes: ...
+
+    @abstractmethod
+    def read_text(self, *, encoding: str = "utf-8", errors: str = "strict") -> str: ...
+
+    @abstractmethod
+    def read(
+        self, offset: int = 0, limit: int = FILESYSTEM_READ_DEFAULT_LINES, *,
+        strict_utf8: bool = False,
+    ) -> str: ...
+
+    @abstractmethod
+    def open_binary(self) -> BinaryIO: ...
+
+    @abstractmethod
+    def iterdir(self) -> Iterator[ISandboxDirectoryEntry]: ...
 
 
 class ISandbox(IDPRuntimeSystem, ABC):
@@ -103,6 +183,26 @@ class ISandbox(IDPRuntimeSystem, ABC):
     @abstractmethod
     def resolve_write(self, logical: str) -> ResolvedPath:
         """Resolve a logical path for write access."""
+        ...
+
+    @abstractmethod
+    def bind_read(self, logical: str) -> ISandboxReadAccess:
+        """Bind read authorization and its namespace root in one snapshot."""
+        ...
+
+    @abstractmethod
+    def stat(self, logical: str, *, follow_symlinks: bool = True) -> os.stat_result:
+        """Inspect an authorized logical path without hiding filesystem errors."""
+        ...
+
+    @abstractmethod
+    def read_bytes(self, logical: str) -> bytes:
+        """Read bytes from an authorized logical path."""
+        ...
+
+    @abstractmethod
+    def open_read(self, logical: str) -> BinaryIO:
+        """Open an authorized binary stream; its caller owns closing it."""
         ...
 
     @abstractmethod

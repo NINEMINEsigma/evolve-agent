@@ -20,21 +20,25 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
 
 from entity.constant import (
     COMPRESSED_TOOL_CHAIN_CALL_NAME,
     TOOL_CHAIN_COMPRESS_MIN_CHARS,
 )
 from entity.messages import (
+    AudioBlock,
     BaseMessage,
     CharacterConversationMessage,
     FunctionCall,
+    ImageBlock,
     ToolCall,
     ToolResultMessage,
+    VideoBlock,
 )
 from entity.puretype import Role, ToolChainSpan
 from entry.agent_support.history_summary import messages_to_text
+from util.message_content import iter_message_blocks, message_to_plain_text
+from util.tool_results import make_tool_result_message, output_from_data
 
 
 def _is_chain_member(message: BaseMessage) -> bool:
@@ -55,15 +59,17 @@ def _is_chain_start(message: BaseMessage) -> bool:
 
 def _message_size(message: BaseMessage) -> int:
     """估算单条消息的原始文本体积（字符），含 tool_calls 参数。"""
-    content: Any = message.get_content()
-    if content is None:
-        size = 0
-    elif isinstance(content, str):
-        size = len(content)
-    elif isinstance(content, dict):
-        size = len(json.dumps(content, ensure_ascii=False))
-    else:
-        size = sum(len(block.model_dump_json()) for block in content)
+    size = len(message_to_plain_text(message, include_tool_metadata=True))
+    # 媒体仍计入原始体积，但只读取字符串长度，不序列化载荷或嵌入消息。
+    for _, block in iter_message_blocks(message):
+        if isinstance(block, ImageBlock):
+            size += len(block.image_url)
+        elif isinstance(block, AudioBlock):
+            size += len(block.data) + len(block.format)
+        elif isinstance(block, VideoBlock):
+            size += len(block.video_url)
+        if block.forward_result_content is not None:
+            size += len(block.forward_result_content)
     if isinstance(message, CharacterConversationMessage) and message.tool_calls:
         size += sum(len(tc.function.arguments) for tc in message.tool_calls)
     return size
@@ -169,15 +175,15 @@ def build_compressed_chain_messages(
             )
         ],
     )
-    result_message = ToolResultMessage(
-        role=Role.TOOL,
-        character_name=first.character_name,
-        tool_call_id=call_id,
-        content={
+    result_message = make_tool_result_message(
+        output_from_data({
             "compressed_tool_chain": True,
             "tool_calls": call_count,
-            "tools": tool_names,
+            "tools": [name for name in tool_names],
             "summary": summary,
-        },
+        }),
+        character_name=first.character_name,
+        tool_call_id=call_id,
+        call_meta=None,
     )
     return [assistant_message, result_message]

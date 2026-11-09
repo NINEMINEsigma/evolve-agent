@@ -7,8 +7,8 @@ ToolDiscoverySystem 显式发现并注册。声明三个工具：
   - ``UnregisterDynamicEndpoint`` — 解除注册
   - ``ListDynamicEndpoints``      — 列出当前会话的端点
 
-注册表持久化至 ``workspace/dynamic_endpoints.json``，进程重启后
-按会话存在性恢复（已删除/无效会话的端点保留在磁盘但不加载）。
+Registrations are persisted in ``workspace/dynamic_endpoints.v2.json``.
+Only existing sessions expose their registrations; other valid records remain stored.
 
 agent 获得 URL 后，在消息中输出包含 ``<script>`` 标签的 HTML
 （触发 SafeHtml iframe 渲染路径），按钮点击时通过 fetch POST
@@ -24,30 +24,40 @@ POST body 支持两种内容载体：
     ``{type:"video_url", video_url:{url:"data:video/...;base64,..."}}``。
     也可以是纯字符串（等价于 ``message``）。
 
-``content`` 优先于 ``message``；``content`` 为空数组或空白字符串时回退到 ``message``。
-block 数组严格校验，任一 block 不合法返回 400 并指明 block 索引。
+Nonempty ``content`` takes priority over ``message``. Empty arrays, blank strings,
+and text-only blank blocks fall back to ``message``. Empty input and invalid
+blocks receive standard HTTP 422 responses without queue acceptance.
 """
 
 from __future__ import annotations
 
-from interface.dynamic_endpoint_system import IDynamicEndpointSystem
 from interface.runtime_system import IRuntimeSystem
 
 import logging
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from entry.base_agent_loop import ToolContext
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel, DynamicEndpointInfo
+from entity.error import (
+    DynamicEndpointConflictError,
+    DynamicEndpointInputError,
+    DynamicEndpointNotFoundError,
+)
 from system.application import Application
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
+from util.dynamic_endpoint_urls import (
+    build_dynamic_endpoint_address,
+    normalize_dynamic_endpoint_name,
+)
 
 from util.time_format import format_unix_timestamp
 
@@ -62,8 +72,8 @@ def _endpoint_system() -> IDynamicEndpointSystem:
     return Application.current().get_system(IDynamicEndpointSystem)
 
 
-def lookup_endpoint(endpoint_name: str) -> DynamicEndpointInfo | None:
-    return _endpoint_system().lookup_endpoint(endpoint_name)
+def lookup_endpoint(session_id: str, agent_name: str, name: str) -> DynamicEndpointInfo | None:
+    return _endpoint_system().lookup_endpoint(session_id, agent_name, name)
 
 
 def list_session_endpoints(session_id: str, agent_name: str | None = None) -> list[dict[str, Any]]:
@@ -80,6 +90,13 @@ def cleanup_session_endpoints(session_id: str) -> int:
 
 # ── handler ─────────────────────────────────────────────────
 
+
+def _endpoint_identity(args: dict[str, Any], context: ToolContext | None) -> tuple[str, str]:
+    if context is None or not context.session_id or not context.character_name:
+        raise DynamicEndpointInputError("A current session and Agent tool context is required")
+    if args.get("_session_id") != context.session_id:
+        raise DynamicEndpointInputError("Injected session identity does not match the tool context")
+    return context.session_id, context.character_name
 
 
 async def _handle_register_dynamic_endpoint(
@@ -102,63 +119,51 @@ async def _handle_register_dynamic_endpoint(
       ``{type:"video_url", video_url:{url:"data:video/...;base64,..."}}``。
       也可以是纯字符串（等价于 ``message``）。
 
-    ``content`` 优先于 ``message``；为空数组或空白字符串时回退到 ``message``。
-    block 数组严格校验，任一 block 不合法返回 400 并指明 block 索引。
+    Nonempty ``content`` takes priority over ``message``. Empty arrays, blank
+    strings, and text-only blank blocks fall back to ``message``. Empty input
+    and invalid content blocks receive standard HTTP 422 without queue acceptance.
     """
-    session_id: str = str(args.get("_session_id", ""))
-    name: str = str(args.get("name", "")).strip()
-
-    # 从 ToolContext 获取当前 agent 角色名
-    # 从 ToolContext 获取当前 agent 角色名（由 ToolExecutor 注入）
-    agent_name: str = ""
-    if context is not None:
-        try:
-            agent_name = context.character_name
-        except Exception:
-            logger.warning("Failed to get agent name from context", exc_info=True)
-
-    if not session_id:
-        return tool_error("'_session_id' is required (injected by tool executor)")
-    if not agent_name:
-        return tool_error("Could not determine current agent name from context")
-    if not name:
-        return tool_error("'name' is required — it becomes part of the URL path")
-
-    # 校验 name 只含路径安全字符
-    safe_name = name.replace("/", "_").replace(" ", "-")
-    if not safe_name or any(c in safe_name for c in "{}<>\"#?"):
-        return tool_error(f"'name' contains invalid characters for URL path: {name!r}")
-
-    info = _endpoint_system().register_endpoint(session_id, agent_name, safe_name)
-    url: str = f"/dynamic/{session_id}/{agent_name}/{info.name}"
-
-    from system.application import Application
-    ctx = Application.current().get_system(IRuntimeSystem).context
-    absolute_url: str = f"http://{ctx.gateway_host}:{ctx.gateway_port}{url}"
+    try:
+        session_id, agent_name = _endpoint_identity(args, context)
+        safe_name = normalize_dynamic_endpoint_name(str(args.get("name", "")))
+        info = _endpoint_system().register_endpoint(session_id, agent_name, safe_name)
+        ctx = Application.current().get_system(IRuntimeSystem).context
+        address = build_dynamic_endpoint_address(
+            info, gateway_host=ctx.gateway_host, gateway_port=ctx.gateway_port,
+        )
+    except (DynamicEndpointInputError, DynamicEndpointConflictError) as error:
+        return tool_error(str(error))
 
     logger.info(
         "Dynamic endpoint registered | name=%s session=%s agent=%s url=%s",
-        safe_name, session_id, agent_name, url,
+        safe_name, session_id, agent_name, address.url,
     )
 
     return tool_result(
         success=True,
         name=safe_name,
-        url=url,
-        absolute_url=absolute_url,
+        url=address.url,
+        absolute_url=address.absolute_url,
+        absolute_url_note=address.absolute_url_note,
         agent_name=agent_name,
         _note=(
-            f"Dynamic endpoint '{safe_name}' registered. POST to {absolute_url} to deliver a system message to yourself. "
+            f"Dynamic endpoint '{safe_name}' registered for this session and Agent. "
+            "Use the already-encoded relative url in browser widgets; do not encode it again. "
+            f"{address.absolute_url_note} "
+            "HTTP 202 acknowledges queue acceptance, not consumption. The target receives "
+            "input through its tools, before its next queued cascade step, or when idle. "
             "Body accepts either {\"message\": \"text\"} (plain text) or "
             "{\"content\": [{\"type\": \"text\", \"text\": \"...\"}, {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/...;base64,...\"}}, ...]} "
-            "(multimodal blocks, same format as the chat input). 'content' takes priority over 'message'."
+            "(multimodal blocks, same format as the chat input). Nonempty 'content' takes priority over 'message'. "
+            "Empty arrays, blank strings, and text-only blank blocks fall back to 'message'. "
+            "If neither field supplies non-blank text or valid media, HTTP 422 rejects the input without queue acceptance."
         ),
     )
 
 
 async def _handle_unregister_dynamic_endpoint(
     args: dict[str, Any],
-    context: ToolContext | None = None,  # noqa: ARG001 — 签名与 registry dispatch 一致
+    context: ToolContext | None = None,
 ) -> dict:
     """解除注册指定端点，后续 POST 请求将返回 404。"""
     name: str = str(args.get("name", "")).strip()
@@ -167,9 +172,10 @@ async def _handle_unregister_dynamic_endpoint(
         return tool_error("'name' is required")
 
     try:
-        removed = _endpoint_system().unregister_endpoint(name)
-    except LookupError:
-        return tool_error(f"Endpoint not found: {name}")
+        session_id, agent_name = _endpoint_identity(args, context)
+        removed = _endpoint_system().unregister_endpoint(session_id, agent_name, name)
+    except (DynamicEndpointInputError, DynamicEndpointNotFoundError) as error:
+        return tool_error(str(error))
 
     logger.info(
         "Dynamic endpoint unregistered | name=%s session=%s agent=%s",
@@ -189,21 +195,14 @@ async def _handle_list_dynamic_endpoints(
     context: ToolContext | None = None,
 ) -> dict:
     """列出当前会话中属于当前 agent 的动态端点。"""
-    session_id: str = str(args.get("_session_id", ""))
-
-    if not session_id:
-        return tool_error("'_session_id' is required (injected by tool executor)")
-
-    # 从 ToolContext 获取当前 agent 角色名（由 ToolExecutor 注入）
-    character_name: str = ""
-    if context is not None:
-        try:
-            character_name = context.character_name
-        except Exception:
-            logger.warning("Failed to get agent name from context", exc_info=True)
+    try:
+        session_id, character_name = _endpoint_identity(args, context)
+        registered_endpoints = list_session_endpoints(session_id, agent_name=character_name)
+    except DynamicEndpointInputError as error:
+        return tool_error(str(error))
 
     endpoints: list[dict[str, Any]] = []
-    for endpoint in list_session_endpoints(session_id, agent_name=character_name or None):
+    for endpoint in registered_endpoints:
         result = dict(endpoint)
         result["created_at"] = format_unix_timestamp(endpoint["created_at"])
         endpoints.append(result)
@@ -214,11 +213,12 @@ async def _handle_list_dynamic_endpoints(
 # ── 工具对象声明 ─────────────────────────────────────────────
 
 
-class RegisterDynamicEndpointTool(BaseTool):
+class RegisterDynamicEndpointTool(TypedTool[None]):
     """注册动态 HTTP POST 端点，返回 URL 供 agent 在消息中渲染按钮。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="RegisterDynamicEndpoint",
             toolset="dynamic",
             is_async=True,
@@ -228,18 +228,18 @@ class RegisterDynamicEndpointTool(BaseTool):
             # 注册一个动态 HTTP POST 端点，返回 URL 供 agent 在消息中渲染可点击按钮。
             #
             # ## 前置条件
-            # 无特殊前置条件，任意会话中的 agent 均可调用。
+            # 仅主会话Agent及多Agent参与者可调用，须有当前工具上下文。
             # 当前 agent 角色名和 session_id 从 ToolContext 自动获取，无需传入。
             #
             # ## 调用效果
             # 在注册表中创建一条端点记录，路径格式为
-            # /dynamic/{session_id}/{agent_name}/{endpoint_id}。
-            # 注册表持久化至 workspace/dynamic_endpoints.json，
+            # /dynamic/{session_id}/{agent_name}/{name}，每个路径段自动编码。
+            # 注册表持久化至 workspace/dynamic_endpoints.v2.json，
             # 进程重启后按会话存在性恢复，unregister 后端点立即失效。
             #
             # ## 返回
             # ```json
-            # {"success": true, "name": "my-button", "url": "/dynamic/sid/agent/my-button", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/my-button", "agent_name": "...", "message": "..."}
+            # {"success": true, "name": "my-button", "url": "/dynamic/sid/agent/my-button", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/my-button", "absolute_url_note": "Gateway machine only.", "agent_name": "..."}
             # ```
             #
             # ## 何时使用
@@ -258,22 +258,23 @@ class RegisterDynamicEndpointTool(BaseTool):
             #     {type:"input_audio", input_audio:{data:"<base64>", format:"mp3"}}、
             #     {type:"video_url", video_url:{url:"data:video/...;base64,..."}}。
             #     也可以是纯字符串（等价于 message）。
-            # - content 优先于 message；content 为空数组或空白字符串时回退到 message。
-            # - block 数组严格校验，任一 block 不合法返回 400 并指明 block 索引。
-            # - 投递的消息格式为 [dynamic-endpoint] {endpoint_id}\n{message}；
+            # - content 优先于 message；空数组、空白字符串或仅含空白文字块时回退到 message。
+            # - 两者均无非空白文字或合法媒体时返回422，不入队。
+            # - block 数组严格校验，不合法返回标准422及字段位置。
+            # - 投递的消息格式为 [dynamic-endpoint] {name}\n{message}；
             #   使用 content block 数组时，前缀作为独立的首个 text block 注入。
             # - 端点无鉴权，与现有 API 一致（localhost 信任模型）。
             "description": """Register a dynamic HTTP POST endpoint that delivers a self-visible system message when triggered.
 
 ## Prerequisites
-No special prerequisites. Any agent in any session can call this. The current agent name and session_id are automatically obtained from the ToolContext.
+Available to main-session Agents and multi-Agent participants, not separate sub-Agents or temporary Agents. A current session and Agent ToolContext is required; callers do not supply ownership fields.
 
 ## Effect
-Creates an endpoint registration with path format /dynamic/{session_id}/{agent_name}/{name}. The registry is persisted to workspace/dynamic_endpoints.json; endpoints are restored on process restart for still-existing sessions, and unregister_dynamic_endpoint removes them immediately.
+Creates a registration identified by session, Agent, and name. Different owners may use the same name. The path is /dynamic/{session_id}/{agent_name}/{name}, with each logical segment automatically URL-encoded, including Chinese names. Registrations use workspace/dynamic_endpoints.v2.json. UnregisterDynamicEndpoint removes only your own registration.
 
 ## Returns
 ```json
-{"success": true, "name": "my-button", "url": "/dynamic/sid/agent/my-button", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/my-button", "agent_name": "...", "message": "..."}
+{"success": true, "name": "my-button", "url": "/dynamic/sid/agent/my-button", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/my-button", "absolute_url_note": "Gateway machine only.", "agent_name": "..."}
 ```
 
 ## When to Use
@@ -281,17 +282,20 @@ Creates an endpoint registration with path format /dynamic/{session_id}/{agent_n
 - When you need to deliver a custom-content system message to yourself.
 
 ## Side Effects / Notes
-- Registration is persisted to disk (workspace/dynamic_endpoints.json) and restored after restart.
+- Use the returned already-encoded relative `url` directly in browser widgets. Do not encode it again. For external calls, use the correct origin with that path and read `absolute_url_note`.
+- When the Gateway binds to 0.0.0.0, `absolute_url` uses 127.0.0.1 and is only for callers on the Gateway machine. Remote callers need the server's actual IP address or domain. No public origin is inferred.
+- HTTP 202 acknowledges queue acceptance, not a completed response. Only the registered Agent receives input: through its tool chain, before its next existing cascade step, or when idle. Other busy Agents leave it queued.
+- Registrations are restored after restart for existing sessions. Legacy storage is read-only compatibility, not an automatically updated rollback copy.
 - When outputting a button, you MUST include a <script> tag in the HTML to trigger the SafeHtml iframe rendering path. A bare <button onclick="..."> without <script> goes through ReactMarkdown where onclick does not work.
 - POST body accepts two content carriers:
   - `message` (str): plain text message (backward compatible, used by watching service and other existing callers).
   - `content` (str | list[dict]): multimodal ordered mixed content, same format as the chat input — each block is {"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "data:image/...;base64,..."}}, {"type": "input_audio", "input_audio": {"data": "<base64>", "format": "mp3"}}, or {"type": "video_url", "video_url": {"url": "data:video/...;base64,..."}}. Can also be a plain string (equivalent to `message`).
   In an iframe button page, use FileReader.readAsDataURL to construct data URLs from user-selected files.
-- `content` takes priority over `message`; when both are provided, `message` is ignored. An empty array or blank string falls back to `message`.
-- Block arrays are strictly validated; any invalid block returns 400 with the block index in the error.
+- Nonempty `content` takes priority over `message`; an empty array, blank string, or array containing only blank text blocks falls back to `message`. If neither field supplies non-blank text or valid media, HTTP 422 rejects the input without queue acceptance.
+- Invalid requests return standard HTTP 422 with field locations. Missing registrations return structured 404; unavailable targets return structured 409.
 - The delivered message format is: [dynamic-endpoint] {name}\\n{message}; when using `content` blocks, the prefix is injected as a separate leading text block.
 - Endpoints have no authentication, consistent with existing APIs (localhost trust model).
-- Use unregister_dynamic_endpoint to remove the endpoint when no longer needed.""",
+- Use UnregisterDynamicEndpoint when no longer needed. RecallMod with DynamicEndpoints provides full guidance.""",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -302,8 +306,8 @@ Creates an endpoint registration with path format /dynamic/{session_id}/{agent_n
                     },
                     "name": {
                         "type": "string",
-                        # 端点名称，直接作为 URL 路径段。同一 session+agent 下必须唯一。
-                        "description": """Name for the endpoint, used directly as the URL path segment (/dynamic/{session_id}/{agent_name}/{name}). Must be unique per session+agent. Allowed characters: alphanumeric, hyphens, underscores.""",
+                        # 逻辑名称支持中文，在当前会话的当前Agent内唯一；URL自动编码。
+                        "description": """Logical name unique within the current session and Agent. Chinese is supported. Spaces become hyphens and slashes become underscores; empty names, dot segments, control characters, backslashes, and {}<>\"#? are rejected. Use the returned name for unregistering and the returned encoded url for requests.""",
                     },
                 },
                 "required": ["reason", "name"],
@@ -311,18 +315,19 @@ Creates an endpoint registration with path format /dynamic/{session_id}/{agent_n
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """注册动态端点。复用模块级 handler，显式传入调用参数与上下文。"""
-        return ToolHandlerResult(
-            result=await _handle_register_dynamic_endpoint(execution.arguments, execution.context)
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_register_dynamic_endpoint(execution.arguments, execution.context))
         )
 
 
-class UnregisterDynamicEndpointTool(BaseTool):
+class UnregisterDynamicEndpointTool(TypedTool[None]):
     """解除注册指定动态端点。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="UnregisterDynamicEndpoint",
             toolset="dynamic",
             is_async=True,
@@ -332,7 +337,7 @@ class UnregisterDynamicEndpointTool(BaseTool):
             # 解除注册指定端点，后续 POST 请求将返回 404。
             #
             # ## 前置条件
-            # name 必须是由 register_dynamic_endpoint 注册的有效端点名称。
+            # name 为RegisterDynamicEndpoint返回的逻辑名称，只注销当前归属。
             #
             # ## 调用效果
             # 从注册表删除该端点并同步移除持久化记录，
@@ -350,13 +355,13 @@ class UnregisterDynamicEndpointTool(BaseTool):
             # ## 副作用/注意
             # - 同时从持久化文件（workspace 下）删除该记录。
             # - 已经发出的 POST 请求不受影响（在途请求仍会处理）。
-            "description": """Unregister a dynamic endpoint by its name. Subsequent POST requests to it will return 404.
+            "description": """Unregister your own dynamic endpoint by its returned logical name. Later requests to that registration return 404; other owners' same-named endpoints are unaffected.
 
 ## Prerequisites
-name must be a valid endpoint name returned by register_dynamic_endpoint.
+Requires a current main-session or multi-Agent participant ToolContext. Use the logical name returned by RegisterDynamicEndpoint, not an encoded URL segment.
 
 ## Effect
-Removes the endpoint from the registry and its persisted record. Subsequent POST requests will fail with 404 because the endpoint no longer exists.
+Removes the exact current session+Agent+name registration from memory and v2 storage. No other owner is affected.
 
 ## Returns
 ```json
@@ -375,8 +380,8 @@ Removes the endpoint from the registry and its persisted record. Subsequent POST
                 "properties": {
                     "name": {
                         "type": "string",
-                        # register_dynamic_endpoint 注册时使用的端点名称。
-                        "description": """Name of the endpoint to unregister (same name used in register_dynamic_endpoint).""",
+                        # RegisterDynamicEndpoint返回的原始逻辑名称，不是编码路径段。
+                        "description": """Logical name returned by RegisterDynamicEndpoint for your own endpoint.""",
                     },
                 },
                 "required": ["name"],
@@ -384,18 +389,19 @@ Removes the endpoint from the registry and its persisted record. Subsequent POST
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """解除注册动态端点。复用模块级 handler，显式传入调用参数与上下文。"""
-        return ToolHandlerResult(
-            result=await _handle_unregister_dynamic_endpoint(execution.arguments, execution.context)
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_unregister_dynamic_endpoint(execution.arguments, execution.context))
         )
 
 
-class ListDynamicEndpointsTool(BaseTool):
+class ListDynamicEndpointsTool(TypedTool[None]):
     """列出当前 agent 自己注册的动态端点。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ListDynamicEndpoints",
             toolset="dynamic",
             is_async=True,
@@ -413,12 +419,12 @@ class ListDynamicEndpointsTool(BaseTool):
             #
             # ## 返回
             # ```json
-            # {"success": true, "count": 2, "endpoints": [{"name": "...", "url": "/dynamic/sid/agent/eid", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/eid", "agent_name": "...", "created_at": "2026-11-06 14:30:00 +08:00"}]}
+            # {"success": true, "count": 1, "endpoints": [{"name": "callback", "url": "/dynamic/sid/agent/callback", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/callback", "absolute_url_note": "Gateway machine only.", "agent_name": "agent", "created_at": "2026-11-06 14:30:00 +08:00"}]}
             # ```
             #
             # ## 何时使用
             # - 查看自己当前有哪些动态端点。
-            # - 获取 endpoint_id 以便取消注册。
+            # - 获取name以便注销，url已编码，absolute_url_note说明地址作用域。
             #
             # ## 副作用/注意
             # - 纯查询，不会修改端点状态。
@@ -426,19 +432,19 @@ class ListDynamicEndpointsTool(BaseTool):
             "description": """List dynamic endpoints registered by the current agent (not all agents' endpoints).
 
 ## Prerequisites
-None.
+Requires a current main-session or multi-Agent participant ToolContext. Missing ownership is rejected rather than listing other Agents' endpoints.
 
 ## Effect
-Returns metadata for all dynamic endpoints registered by the current agent, including endpoint_id, name, url, agent_name, and created_at. created_at is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:MM:SS +HH:MM). In multi-agent mode, only the current agent's own endpoints are returned; other agents' endpoints are not visible.
+Returns name, already-encoded relative url, absolute_url, absolute_url_note, agent_name, and created_at for your registrations. created_at is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:MM:SS +HH:MM). Chinese logical names are preserved; do not encode the returned url again. Other owners' same-named endpoints are independent.
 
 ## Returns
 ```json
-{"success": true, "count": 2, "endpoints": [{"name": "...", "url": "/dynamic/sid/agent/eid", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/eid", "agent_name": "...", "created_at": "2026-11-06 14:30:00 +08:00"}]}
+{"success": true, "count": 1, "endpoints": [{"name": "callback", "url": "/dynamic/sid/agent/callback", "absolute_url": "http://127.0.0.1:8765/dynamic/sid/agent/callback", "absolute_url_note": "Gateway machine only.", "agent_name": "agent", "created_at": "2026-11-06 14:30:00 +08:00"}]}
 ```
 
 ## When to Use
 - Check what dynamic endpoints you have registered.
-- Obtain endpoint_id values for unregister_dynamic_endpoint.
+- Obtain logical name values for UnregisterDynamicEndpoint.
 
 ## Side Effects / Notes
 - Read-only query; does not modify endpoint state.
@@ -450,10 +456,10 @@ Returns metadata for all dynamic endpoints registered by the current agent, incl
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """列出动态端点。复用模块级 handler，显式传入调用参数与上下文。"""
-        return ToolHandlerResult(
-            result=await _handle_list_dynamic_endpoints(execution.arguments, execution.context)
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_list_dynamic_endpoints(execution.arguments, execution.context))
         )
 
 

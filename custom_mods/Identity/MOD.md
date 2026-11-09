@@ -12,17 +12,17 @@ Ordinary sub-Agents obtain their custom system prompts from their character prof
 
 ## Main Agent character name
 
-The runtime reads the main Agent's character name from `ws:SOUL.md.meta`. This is a structured metadata file with each key on a separate `[key]` line and its value below it.
+Each main session reads its character name from the metadata sibling of its selected SOUL. Append `.meta` to the complete selected filename: `ws:souls/A.md` uses `ws:souls/A.md.meta`. Use this request's system identity facts to locate it. This is a structured metadata file with each key on a separate `[key]` line and its value below it.
 
 To rename the main Agent:
 
-1. Read `ws:SOUL.md.meta` if present and preserve unrelated sections.
+1. Read the selected SOUL metadata if present and preserve unrelated sections.
 2. Set `[character_name]` to the requested name.
-3. Call `RefreshIdentity` to reload the runtime name.
+3. Call `RefreshIdentity` to queue a reload for this main session at its next model request boundary, after the current tool batch finishes.
 
-The default is `main-agent` when the name is missing or invalid. Editing the name alone does not refresh the runtime; it is read at startup and explicitly refreshed afterward.
+The default is `main-agent` when the selected metadata or name is missing or malformed. Editing the name in the same source alone does not reload it. Switching to another SOUL source automatically reads that source's name at request preparation. The tool returns a preview with `applied=false` and `pending=true`; the next request uses the latest committed Profile rather than forcing an older preview.
 
-The SOUL text selected by a Profile and the runtime's main identity metadata are separate concerns. Do not assume choosing a differently named SOUL text file also changes the avatar metadata file or startup name source.
+The SOUL text, name metadata and avatar declaration follow the same selected SOUL source, independently for each main session. A changed name is a new role under existing History visibility: do not rename old messages, inherit old private context, or transfer old role-owned resources. Switching between SOUL files with the same character name preserves the existing same-name role semantics.
 
 ## Related features
 

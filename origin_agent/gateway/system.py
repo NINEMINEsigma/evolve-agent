@@ -19,6 +19,7 @@ from interface.agentspace_service import IAgentspaceService
 from interface.cron_router import ICronRouter
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
 from interface.frontend_sink import IFrontendSink
+from interface.filesystem import IFileSystem
 from interface.gateway_system import IGatewaySystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.sandbox import ISandbox
@@ -80,7 +81,7 @@ class GatewaySystem(IGatewaySystem):
         super().__init__(dependencies=(
             IToolDiscoverySystem, ISessionManager, ISubAgentOrchestrator,
             IDynamicEndpointSystem, IFrontendSink, IAgentspaceService, IApprovalSystem,
-            ILLMProfileStore, ISessionMetadataService, ICronRouter, IShellManager, ISandbox,
+            ILLMProfileStore, ISessionMetadataService, ICronRouter, IShellManager, ISandbox, IFileSystem,
         ))
         self._admission: GatewayAdmission | None = None
         self._ready = GatewayReadyTracker()

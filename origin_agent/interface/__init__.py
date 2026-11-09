@@ -5,6 +5,7 @@ from .approval_system import IApprovalSystem
 from .browser_system import IBrowserSystem
 from .cron_router import ICronRouter
 from .dynamic_endpoint_system import IDynamicEndpointSystem
+from .filesystem import IFileSystem
 from .frontend_sink import IFrontendSink
 from .gateway_system import IGatewaySystem
 from .llm_profile_store import ILLMProfileStore
@@ -31,6 +32,7 @@ __all__ = [
     "ICronRouter",
     "IDPRuntimeSystem",
     "IDynamicEndpointSystem",
+    "IFileSystem",
     "IFrontendSink",
     "IGatewaySystem",
     "ILLMProfileStore",

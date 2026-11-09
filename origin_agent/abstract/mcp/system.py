@@ -19,6 +19,7 @@ from abstract.mcp.client import (
 )
 from abstract.mcp.work import MCPThreadWork
 from interface.mcp_system import IMCPSystem
+from interface.filesystem import IFileSystem
 from interface.tool_registry import IToolRegistry
 from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -137,7 +138,7 @@ def _validate_servers(raw: Any) -> tuple[dict[str, dict[str, Any]], dict[str, st
 
 class MCPSystem(IMCPSystem):
     def __init__(self) -> None:
-        super().__init__(dependencies=(IToolRegistry,))
+        super().__init__(dependencies=(IToolRegistry, IFileSystem))
         self._core: MCPCore | None = None
         self._work: MCPThreadWork | None = None
         self._requests: TaskOwner | None = None
@@ -220,11 +221,12 @@ class MCPSystem(IMCPSystem):
         if not path_string:
             return {}, {}
         path = Path(path_string)
+        filesystem = self.get_system(IFileSystem)
         try:
-            text = path.read_text(encoding="utf-8")
+            text = filesystem.read_text(path, encoding="utf-8")
         except FileNotFoundError:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("x", encoding="utf-8") as stream:
+            filesystem.mkdir(path.parent, parents=True, exist_ok=True)
+            with filesystem.open_text(path, "x", encoding="utf-8") as stream:
                 stream.write("{}")
             text = "{}"
         except OSError as error:

@@ -20,11 +20,14 @@ from entity.error import (
     ModSourceChangedError,
 )
 from entity.puretype import ModCatalog, ModDocument, ModMetadata
+from interface.filesystem import IFileSystem
 from util.file_metadata import parse_meta_content
 
 
 def _require_kind(path: Path, *, directory: bool) -> None:
-    info = path.lstat()
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    info = filesystem.lstat(path)
     reparse = sys.platform == "win32" and bool(
         info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
     )
@@ -36,14 +39,18 @@ def _require_kind(path: Path, *, directory: bool) -> None:
 
 
 def _identity(path: Path) -> tuple[int, int, int, int, int]:
-    info = path.stat()
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    info = filesystem.stat(path)
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _read_bounded(path: Path, maximum: int) -> tuple[str, int]:
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     _require_kind(path, directory=False)
     before = _identity(path)
-    with path.open("rb") as stream:
+    with filesystem.open_binary(path) as stream:
         raw = stream.read(maximum + 1)
     _require_kind(path, directory=False)
     if _identity(path) != before:
@@ -61,20 +68,22 @@ def _lines(value: str, maximum: int, name: str, key: str) -> tuple[str, ...]:
 
 
 def discover_mods(root: Path) -> ModCatalog:
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        root.lstat()
+        filesystem.lstat(root)
     except FileNotFoundError:
         return ModCatalog()
     _require_kind(root, directory=True)
     entries: list[ModMetadata] = []
     identities: set[str] = set()
     total_bytes = 0
-    for directory in sorted(root.iterdir(), key=lambda path: path.name):
-        if directory.name.startswith(".") or not directory.is_dir():
+    for directory in sorted(filesystem.iterdir(root), key=lambda path: path.name):
+        if directory.name.startswith(".") or not filesystem.is_dir(directory):
             continue
         document = directory / MOD_DOCUMENT_FILENAME
         metadata = directory / MOD_METADATA_FILENAME
-        declared = any(path.exists() or path.is_symlink() for path in (document, metadata))
+        declared = any(filesystem.exists(path) or filesystem.is_symlink(path) for path in (document, metadata))
         if not declared:
             continue
         _require_kind(directory, directory=True)

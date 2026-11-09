@@ -117,29 +117,37 @@ def hook_tag_name(**kwargs) -> str:
 
 
 def hook_fixator(session_id: str = "", workspace: str = "", **kwargs) -> str:
+    from interface.filesystem import IFileSystem
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     # 仅示例：把首次启动标记写进持久化历史
     flag_path = Path(workspace) / "flag.json"
-    if flag_path.exists():
-        runtime_flag = json.loads(flag_path.read_text(encoding="utf-8"))
+    if filesystem.exists(flag_path):
+        runtime_flag = json.loads(filesystem.read_text(flag_path, encoding="utf-8"))
         if __file__ not in runtime_flag:
             return "This is the first message after the program started."
     return ""
 
 def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
+    from interface.filesystem import IFileSystem
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     cache_path = Path(workspace) / "session_cache" / session_id / "turn_cache.json"
     now = datetime.now()
 
-    if not cache_path.exists():
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps({"last_turn_time": now.isoformat()}, ensure_ascii=False))
+    if not filesystem.exists(cache_path):
+        filesystem.mkdir(cache_path.parent, parents=True, exist_ok=True)
+        filesystem.write_text(cache_path, json.dumps({"last_turn_time": now.isoformat()}, ensure_ascii=False))
         return "this is the first message of the conversation, or session cache is been cleared"
 
-    cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
+    cache_data = json.loads(filesystem.read_text(cache_path, encoding="utf-8"))
     last_time = datetime.fromisoformat(cache_data["last_turn_time"])
     interval_seconds = int((now - last_time).total_seconds())
 
     cache_data["last_turn_time"] = now.isoformat()
-    cache_path.write_text(json.dumps(cache_data, ensure_ascii=False))
+    filesystem.write_text(cache_path, json.dumps(cache_data, ensure_ascii=False))
 
     if interval_seconds > 3600:
         hours = interval_seconds // 3600
@@ -172,6 +180,8 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
 ```
 
 ### 导入内部模块
+
+运行期物理文件I/O在实际读取/保存函数内部通过`Application.current().get_system(IFileSystem)`获取服务，接口与Application的导入也放在函数体内。纯路径拼接、JSON/文本处理和标签函数不查询架构；不向钩子或内部helper增加FileSystem形参，不另存服务缓存，也不在架构查询失败时回退直接文件操作。普通读写、追加、原子替换按各自业务语义选择，不因统一入口改变状态版本或与History的提交关系。
 
 hook 脚本以 `importlib.util.spec_from_file_location` 动态加载，加载时机不一定在
 `sys.path` 注入 agent 根目录之后。因此 **内部模块的运行时导入必须写在函数体内**，

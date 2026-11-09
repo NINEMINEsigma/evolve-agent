@@ -1,6 +1,6 @@
 """角色头像映射的纯函数组装。
 
-主Agent头像声明在 ``ws:SOUL.md.meta`` 的 ``[avatar]`` 键，子Agent头像
+主Agent头像声明在所选SOUL同级元数据的 ``[avatar]`` 键，子Agent头像
 声明在角色目录 ``profile.md.meta`` 的 ``[avatar]`` 键。本模块每次调用
 实时读取并校验声明，产出「角色名 → /files URL」映射条目；不缓存、
 不持久化、不注册 System。头像属可选展示配置，声明存在但校验失败时
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from urllib.parse import quote
 
 from entity.constant import (
@@ -22,19 +23,17 @@ from entity.constant import (
     CHARACTER_TASK_DIR_NAME,
     SOUL_META_AVATAR_KEY,
     STATIC_FILE_HTTP_PREFIX,
+    Namespace,
 )
 from entity.puretype import CharacterAvatarEntry, CharacterAvatarsResponse
+from entity.puretype.soul import MainAgentIdentity, SoulFileSelection
+from system.soul import read_soul_metadata
 from util.file_metadata import parse_meta_content
 from entity.error import MetaFormatError
-from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 from entity.error import SandboxError
 
 logger = logging.getLogger(__name__)
-
-# 与 RefreshIdentity / 主Agent身份读取一致的固定 SOUL 文件名口径。
-_SOUL_FILE: str = "SOUL.md"
-
 
 def avatar_files_url(logical_path: str) -> str:
     """将沙盒逻辑路径拼为 /files HTTP URL；路径不含命名空间时抛 ValueError。"""
@@ -55,10 +54,10 @@ def _validated_avatar_entry(
     if not path:
         return CharacterAvatarEntry(name=name)
     try:
-        resolved = sandbox.resolve_read(path)
-        if not resolved.real.is_file():
+        access = sandbox.bind_read(path)
+        if not access.is_file():
             raise SandboxError(f"Avatar path is not a file: {path}")
-        if resolved.real.stat().st_size > AVATAR_MAX_BYTES:
+        if access.stat().st_size > AVATAR_MAX_BYTES:
             raise SandboxError(
                 f"Avatar file exceeds {AVATAR_MAX_BYTES} byte limit: {path}"
             )
@@ -75,32 +74,30 @@ def _validated_avatar_entry(
 
 
 def collect_main_agent_avatar(
-    sandbox: ISandbox, runtime: IRuntimeSystem
+    sandbox: ISandbox, identity: MainAgentIdentity,
 ) -> CharacterAvatarEntry:
-    """读 ws:SOUL.md.meta 的 [avatar]；meta 缺失/解析失败按无头像条目返回（带 error）。"""
-    name = runtime.main_agent_character_name
-    meta_logical = f"ws:{_SOUL_FILE}.meta"
-    if not sandbox.exists(meta_logical):
-        # 未创建 meta 文件属正常未配置，无 error。
-        return CharacterAvatarEntry(name=name)
-    try:
-        content = sandbox.read(meta_logical, limit=0)
-        metadata = parse_meta_content(content)
-        declared = metadata.get(SOUL_META_AVATAR_KEY, "")
-        first_line = declared.strip().splitlines()[0].strip() if declared.strip() else ""
-    except (SandboxError, MetaFormatError) as exc:
-        logger.warning("Failed to read %s for avatar: %s", meta_logical, exc)
-        return CharacterAvatarEntry(name=name, error=str(exc))
+    """Read the applied identity's avatar declaration without changing its name."""
+    name = identity.character_name
+    base = Path(sandbox.namespace_bases()[Namespace.WS.value])
+    selection = SoulFileSelection(
+        soul_file=identity.soul_file, soul_path=base / identity.soul_file,
+        meta_path=base / identity.soul_meta_file, meta_logical_path=identity.meta_logical_path,
+    )
+    metadata, error = read_soul_metadata(selection)
+    if error is not None:
+        return CharacterAvatarEntry(name=name, error=error)
+    declared = metadata.get(SOUL_META_AVATAR_KEY, "")
+    first_line = declared.strip().splitlines()[0].strip() if declared.strip() else ""
     if not first_line:
         return CharacterAvatarEntry(name=name)
     return _validated_avatar_entry(name, first_line, sandbox)
 
 
 def collect_character_avatars(
-    sandbox: ISandbox, runtime: IRuntimeSystem
+    sandbox: ISandbox, identity: MainAgentIdentity, *, session_id: str,
 ) -> CharacterAvatarsResponse:
     """轻量扫描 ws:characters/roleplay/ 与 ws:characters/task/，逐目录产出条目。"""
-    main_entry = collect_main_agent_avatar(sandbox, runtime)
+    main_entry = collect_main_agent_avatar(sandbox, identity)
     entries: list[CharacterAvatarEntry] = []
     for type_dir in (CHARACTER_ROLEPLAY_DIR_NAME, CHARACTER_TASK_DIR_NAME):
         root = f"ws:{CHARACTERS_DIR_NAME}/{type_dir}"
@@ -119,7 +116,7 @@ def collect_character_avatars(
             entries.append(
                 _load_character_avatar_entry(directory_name, directory_path, sandbox)
             )
-    return CharacterAvatarsResponse(main=main_entry, characters=entries)
+    return CharacterAvatarsResponse(session_id=session_id, identity=identity, main=main_entry, characters=entries)
 
 
 def _load_character_avatar_entry(

@@ -4,7 +4,7 @@
 
 ## 声明与发现
 
-工具模块通过顶层固定名称 `TOOLSET = BaseToolSet(...)` 声明工具集，其中持有 `BaseTool` 子类实例。模块导入仅创建无连接工具对象，不查询 Application、不修改注册表、不执行请求。
+工具模块通过顶层固定名称 `TOOLSET = BaseToolSet(...)` 声明工具集，其中持有 `TypedTool[S]` 实例（公共基类为BaseTool）。模块导入仅创建无连接工具对象，不查询Application、不修改注册表、不执行请求。
 
 `ToolDiscoverySystem` 递归扫描本目录，按 AST 识别模块顶层的 `TOOLSET` 声明，按路径排序导入，再交给唯一 `ToolRegistry` 注册和预热。文件名以 `_` 开头的模块、`__init__.py` 与 `registry.py` 按发现规则跳过，共享实现模块不需要声明工具集。
 
@@ -14,11 +14,13 @@
 
 - `ensure_arguments()`：接入既有执行入口，负责参数纯校验与规范化。
 - `before_handle(execution)`：审批通过后、工具主体前准备本次调用。
-- `handle(execution)`：执行实际工作，返回 `ToolHandlerResult`。
+- `handle(execution: TypedToolExecution[S]) -> ToolHandlerResult[S]`：执行实际工作，显式提供 `output=ToolOutput(...)`。
 - `after_handle(execution)`：工具正常完成并提交 History 后执行后处理，默认返回空效果。
 - `BaseToolSet.preheat()`：工具集注册期预热，不替代运行期可用性检查，也不启动重量资源。
 
-`ToolExecution` 保存当前调用的参数、上下文、结果和阶段状态。工具实例与工具集由注册表共享持有，不得在共享对象中保存单次调用材料或 History 引用。
+`TypedTool[S]` 声明 `state_type`，工具工厂创建 `TypedToolExecution[S]`；公共ToolExecution只承载共同调用接口，异构Registry不读取具体state。无状态工具用 `TypedTool[None]` / `state_type=type(None)`；有状态工具使用具体BaseModel并将handle与after的泛型一致关联。状态只在本次调用内存在，构造拒绝字典state，发布核对精确类型，错误输出不能携带状态。工具实例与工具集由注册表共享持有，不得保存单次调用材料或History引用。
+
+普通结果用 `util.tool_results.output_from_data(JSONObject)` 显式包装，错误可用 `error_output()`；原样文字和媒体直接使用 `ToolOutput(blocks=(TextBlock(...), ImageBlock(...), ...))`，内容按原顺序展开，无需先编码或反转义。StructuredDataBlock只接受严格JSON对象，不能把BaseModel、tuple或任意对象塞入JSON；需要对外投影模型时可在此边界使用JSON模式，持久化仍直接保存正式模型。旧ToolHandlerResult字典参数、result_text_blocks及_blocks/_user_blocks协议已移除，仓库外扩展须同步更新。user_blocks只承担明确的后续用户投递，不能用来拆分队列嵌入输入。
 
 需要运行时服务时，通过 `execution.context.app.get_system(...)` 取得公开接口；导入期不取得服务。异步执行、同步工作及停止收尾由现有注册表和生命周期机制管理，取消等待不代表底层工作已经结束。
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.sandbox import ISandbox
 from interface.subagent_orchestrator import ISubAgentOrchestrator
@@ -10,13 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from system.application import Application
 from entity.error import CharacterProfileError
@@ -58,7 +60,8 @@ async def _handle_run_subagent(args: dict[str, Any]) -> dict:
             resolved = app.get_system(ISandbox).resolve_read(history_path)
         except Exception as exc:
             return tool_error(f"Invalid history_path: {exc}")
-        if not resolved.real.exists() or not resolved.real.is_file():
+        filesystem = app.get_system(IFileSystem)
+        if not filesystem.exists(resolved.real) or not filesystem.is_file(resolved.real):
             return tool_error(f"history_path not found: {history_path}")
         resolved_history_path = str(resolved.real)
 
@@ -73,14 +76,15 @@ async def _handle_run_subagent(args: dict[str, Any]) -> dict:
             message_type=message_type,
             history_path=resolved_history_path,
         )
-        return tool_result(result.model_dump(exclude_none=True))
+        return tool_result(result.model_dump(mode="json", exclude_none=True))
     except Exception as exc:
         return tool_error(f"Failed to launch subagent: {exc}")
 
 
-class RunSubAgentTool(BaseTool):
+class RunSubAgentTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=type(None),
         name="RunSubAgent",
         toolset="multiagent",
         schema={
@@ -175,8 +179,8 @@ The sub-agent can use the tools available to the SUBAGENT scope. The same charac
             raise ValueError("RunSubAgent no longer accepts temperature; edit the referenced LLM Profile")
         return super().ensure_arguments(arguments)
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_run_subagent(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_run_subagent(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="multiagent", tools=(RunSubAgentTool(),))

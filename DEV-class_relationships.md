@@ -1,14 +1,141 @@
 # Agent Loop 类关系图
 
-## 工具时间展示与模型读取副本（2026-11-06，当前约定）
+## 工具时间展示与模型读取副本（2026-11-06，适配类型化结果）
 
-继承关系、System槽位、Application所有权、protected字段及跨类私有访问均不新增。四个工具模块各自拥有本次返回dict的展示副本：ListSessions在数值排序分页之后转换活动时间，Shell启动／停止共用_shell_info_to_result，端点只投影handler结果、不改公开服务适配函数；Cron由_format_cron_schedule_result／_format_cron_task_info复制成功结果与强类型任务快照，message和结构化next_run共用本地化字段，列表同时转换last_run。SessionQueryItem、ShellInfo、DynamicEndpointInfo的数值字段及CronTaskInfo的ISO字段仍属于原服务／存储；无类型镜像或第二份业务真相。
+时间展示不新增继承关系、System槽位、Application所有权、protected字段或跨类私有访问。四个工具模块各自拥有本次输出的展示副本，均在包装为ToolOutput之前转换：ListSessions在数值排序分页之后转换活动时间，Shell启动／停止共用_shell_info_to_result，端点只投影handler结果、不改公开服务适配函数；Cron由_format_cron_schedule_result／_format_cron_task_info复制成功结果与强类型任务快照，message和结构化next_run共用本地化字段，列表同时转换last_run。SessionQueryItem、ShellInfo、DynamicEndpointInfo的数值字段及CronTaskInfo的ISO字段仍属于原服务／存储；无类型镜像或第二份业务真相。
 
-util.time_format提供秒／毫秒及带时区ISO到本地时间与偏移的无状态函数，ISO入口用UTC timedelta整日／整秒再委托原秒入口，不经浮点timestamp；Cron只依赖该公开函数和既有CronTaskInfo，无服务实现反向依赖。util.tool_result_metadata只依赖标准库及time_format，不反向引入entity或业务实现。正式ToolResultMessage.get_content调用它们生成模型可读正文，顶层dict／原JSON／媒体尾部普通TextBlock发生变化时创建局部副本，再按原序追加result_text_blocks；原content、原块与mod身份保持。模型副本的_meta去掉绝对毫秒重复字段，权威content及ToolResultNotification里的ToolCallMeta仍保持原机器字段，两个实例用途不得混用。
+util.time_format提供秒／毫秒及带时区ISO到本地时间与偏移的无状态函数，ISO入口用UTC timedelta整日／整秒再委托原秒入口，不经浮点timestamp；Cron只依赖该公开函数和既有CronTaskInfo，无服务实现反向依赖。util.tool_result_metadata只依赖标准库及time_format，不反向引入entity或业务实现。正式ToolResultMessage.get_content从call_meta构造模型读取副本，格式化application_time并移除副本中的application_time_ms，再沿正式元信息文本边界交付；有序content、媒体及ModTextBlock身份保持，不解析正文或追加旧result_text_blocks。权威call_meta及ToolResultNotification里的ToolCallMeta仍保持原机器字段，模型副本与权威实例用途不得混用。
 
-ToolExecutor与SubAgentLoop在原采样位置取得唯一绝对毫秒，格式化同一值为application_time；审批与执行耗时仍依原单调时钟和归属，不改时长定义。prepare_tool_result、after替换、Sink和前端meta提取继续读权威值；OpenAI／Anthropic、摘要和工具链体积估算通过get_content读模型副本。体积阈值附近的判断可能因投影长度改变，算法／阈值本身未改。
+ToolExecutor与SubAgentLoop在原采样位置取得唯一绝对毫秒，格式化同一值为application_time；审批与执行耗时仍依原单调时钟和归属，不改时长定义。prepare_tool_result、after正文替换、Sink和前端meta提取继续读权威call_meta；OpenAI／Anthropic经get_content／as_content读取模型副本。辅助摘要由message_to_plain_text读取正式正文及嵌入消息，默认省略调用元信息；工具链大小估算显式包含原始call_meta并另外计入媒体载荷长度，不经get_content。时间投影不改变该元信息计量，业务正文的日期文本仍按实际长度计入，算法／阈值本身未改。
 
-没有新类、字段、持久化类型、type token或easysave key；旧History不回写，不迁移数值或Cron ISO存储。前端原REST／独立WS协议保持：会话等仍用数值，Cron仍用带时区ISO及原精度，工具展示文本不回灌日期计算。无需仅因本次单独前端构建。仅源码与文档实施及只读审阅，未运行导入、测试、校验、构建或应用；完整用户验收／配套部署见任务2026-11-06_3及根开发文档。
+时间展示本身不再新增类、字段、持久化类型、type token或easysave key，正式结果字段与History v3以下文类型化契约为准。旧History v1/v2先经版本化加载在内存迁移为v3，再走同一模型读取入口；既有业务数值或Cron ISO正文不回填，不恢复旧dict／尾部文本结果协议。前端原业务REST保持：会话等仍用数值，Cron仍用带时区ISO及原精度，工具展示文本不回灌日期计算。时间变更无需单独前端构建，合并版本仍按类型化结果的配套部署要求交付。仅源码与文档实施及只读审阅，未运行导入、测试、校验、构建或应用；完整用户验收／配套部署见任务2026-11-06_3及根开发文档。
+
+## 模式切换接续的所有权（2026-11-09）
+
+`LoopContinuationState`是entity/puretype中的非持久化纯模型，只含phase和目标activity_id。来源SessionMessageQueue的`_outgoing_continuation`与目标的`_incoming_continuation`引用同一实例；不保存Loop/Task/Profile/消息，不进入typeref。目标队列唯一consumer调度`IMainSessionLoop.run_loop_continuation`，child归原_round_tasks，关闭协调归原_stop_task；SessionManager的_retirement_tasks只等待交接，不持有新LLM整段回复。
+
+队列公开登记、claim、取消、finish、release_handoff及abort_handoff；finish/abort的bool结果只允许一个调用者领取最终通知。consumer在真实child结束后结算，停止协调者在consumer/child均结束后兜底未启动协程；超时保留真实工作并报告失败。mark_stopped只冻结退休来源，正式关闭才取消接续。
+
+BaseAgentLoop公开get_on_round_done和adopt_token_usage；IMainSessionLoop公开notify_round_done、is_current_session_loop及接续契约。中断在expected task匹配后取消待接续，reply_scope异常使出向接续失败。Parent/Multi共享各自resume主体；自动路径活动由队列按ID结束。Manager通过公开getter/setter交接回调、通过用量getter/adopt交接最终统计，未新增跨类protected访问或System槽位。
+
+Parent成功loop_replaced出口严格提交已执行前缀follow-up；Multi的三个级联外层出口核对当前注册身份，退役者不旋转。MessageRouter握手/输入绑定回调，processing按当前注册Loop投影。无持久化版本变化，未运行测试、校验、导入、构建或应用；完整约定及待用户验收见任务2026-11-09_1。
+
+## 主会话SOUL身份归属（2026-11-09）
+
+IMainSessionLoop共同持有_main_agent_identity、_identity_reload_requested和_identity_notified；Parent及Multi显式初始化，owner复用BaseAgentLoop公开get_session_export_guard()[0]。prepare_main_agent_request捕获完整Profile并同步应用候选，publish沿唯一IFrontendSink发布；Runtime的全局名称字段、读取器及接口移除。system/soul.py只有无缓存函数，实际I/O内部查询IFileSystem，不新增System。
+
+SoulFileSelection/MainAgentIdentity/MainAgentRequestSnapshot/AgentRequestSnapshot与RefreshIdentityState是消息前非持久化纯类型；头像响应新增session_id和identity。StreamConsumer不保存构造期角色，每次consume显式传入；MultiAgentWorker唯一request_provider提供同次名称、Profile与提示词，角色只在请求间变化，round按实际创建者释放。主参与者候选先经SessionManager公开接口严格落名单再发布，不新增他类protected访问。
+
+Multi三个输入入口捕获的MainAgentRequestSnapshot仅在本次_cascade及首个主_run_single_agent调用的局部作用域传递：非主槽位不消费，首次主槽位分发前清空级联待用值，主request_provider首次使用后清空闭包待用值；后续请求重新prepare，未调度主槽位不跨级联缓存。IMainSessionLoop的只读identity_refresh_pending直接公开已有_identity_reload_requested事实，不增加状态字段；SessionManager.replace_loop在同步Profile交接段通过此属性和request_identity_refresh按OR保留刷新意图，不读取他类protected字段、不改变新Loop的owner/revision或提前应用刷新。
+
+不同名称沿History现有可见性隔离，不重写旧角色或资源；同名视为同一角色。线程头像组装接收明确身份和会话ID，不回查Loop/Runtime。前端仅一份当前会话映射，以session/generation/owner/revision控制提交。无持久化类型/key、System数量或第三方变更；本节覆盖下文进程级主角色名及固定头像来源的旧关系。部署与待用户验收见任务2026-11-08_5，未运行校验或应用。
+
+## Agentspace前端媒体资源归属（2026-11-08）
+
+本次只调整前端数据与资源归属，不新增Application/System/后端接口、跨类protected访问、History字段、持久化模型或easysave key。
+
+| 所有者 | 状态/资源 | 边界 |
+| --- | --- | --- |
+| useAgentspace唯一reducer | TextOpenTab/MediaOpenTab联合、活动标签、previewRevision | 媒体固定干净且无冲突，不携带文本正文/版本；文本专属操作须kind和expectedPath守卫 |
+| useAgentspace原请求登记 | epoch/generation及operationVersionsRef.appliedPathMove | 本地rename与SSE共用applyPathMove，失效旧/新路径与后代；按operation_id防重，元信息更新保留已应用事实，不另设操作表 |
+| MediaFilePreview单次effect | AbortController、来源lease、该effect捕获的player和active标记 | HEAD/事件迟到不提交，取消/停播/清除src后释放租约；不把lease或player放入OpenTab或全局Store |
+| MediaFilePreview组件 | 当前展示元信息、加载/失败状态及灯箱选择 | 只挂载活跃文件，路径/id/revision重建；Lightbox沿原Portal显示，离开卸载 |
+| 独立预览来源适配 | 当前虚拟SVG生成的独立Blob URL | 逐次读取唯一模拟Store，租约唯一释放；不回源真实工作空间或新增全局媒体缓存 |
+
+活动标签因跨类别改名关闭时先选右侧幸存者、再选左侧；纯reducer按实际关闭集合生成提示。锁从当前权威locks投影新路径，不改写锁记录。媒体只读操作仍使用现有public文件服务和Sandbox授权，SSE只发布失效，不增加轮询/连接。无身份watcher移动不承诺完整文件对象身份。
+
+仅源码/文档实施与只读审阅，未运行类型检查、测试、构建或应用；用户部署、回滚和V01—V34人工验收边界见[前端开发文档](origin_agent/frontend/DEV-README.md)。
+
+## 失败启动查询与内部文件标记（2026-11-08，P5实施）
+
+Application.start的注册/唤醒错误分支先进入STOPPING；_cleanup_startup_failure向内部_unregister_systems显式传startup_failure=True，后者默认False供普通关闭使用。失败awake准备、真实工具工作屏障和全部System准备正常完成后，失败启动才进入FAILED，再沿原Logger根级联和已持有Runtime清理资源。准备期间current允许架构查询，Runtime仍拒绝新业务；准备失败或取消保留原hold、绑定依赖和硬截止，不提前终态。current对FAILED/CLOSED的拒绝规则保持，终态之后的清理只用原已持有对象，不新增FS字段、任务或资源所有者。
+
+纯常量依赖为entity.constant.agentspace→entity.constant.filesystem：旧AGENTSPACE_ATOMIC_TMP_SUFFIX引用新FILESYSTEM_INTERNAL_ATOMIC_TMP_SUFFIX（.agentspace.tmp），模型保存用该内部标记，普通文本默认FILESYSTEM_ATOMIC_TMP_SUFFIX仍为.tmp。Watcher/Profile/编辑器沿旧名称取得原值，FileSystem不反向导入Agentspace或Runtime。此处修正下文阶段15中失败启动查询无遗漏的旧判断；P5源码已实施，仍待用户确认与重新REVIEW，未运行验收。
+
+## FileSystem依赖与资源归属（2026-11-08，最终实施）
+
+```mermaid
+flowchart LR
+    Tools[filesystem 工具集] --> Sandbox
+    Sandbox --> FileSystem
+    Runtime[RuntimeSystem] --> FileSystem
+    Stores[运行期消费者] --> FileSystem
+    FileSystem --> Logger[LoggerSystem]
+```
+
+Application持有唯一IFileSystem槽位，manifest顺序以Logger、FileSystem、Runtime开始，共22个System。图中箭头表示使用/依赖方向，FileSystem没有返回Runtime的依赖；非System消费者在操作时查询架构，不另存服务。以下阶段记录共同描述最终实现；部署、例外和用户验收见[FileSystem文档](origin_agent/system/filesystem/DEV-README.md)。
+
+新增IFileSystem槽位与`system/filesystem/FileSystem`实现；继承ILoggableSystem，仅声明Logger依赖，不继承IDPRuntimeSystem。Application持有唯一实例，Runtime、LLMProfileStore、ApprovalSystem与ModalityCapabilitySystem显式依赖FileSystem；AgentLoopSettingsStore由Runtime持有，构造只接收业务路径，I/O通过私有只读_filesystem属性查询Application架构。依赖方向为Runtime→FileSystem→Logger，避免FileSystem反向依赖Runtime。
+
+FileSystem无后台/缓存/自有流资源；返回的流、fd、目录上下文归调用者。业务锁、配置备份校验、Profile引用图及内存提交点仍由原Store拥有，实际物理I/O统一委托。Sandbox新增IFileSystem依赖，通过自身get_system查询服务，仍拥有命名空间、动态空间锁及权限解释。bind_read从同次解析取得ResolvedPath和根快照，创建单次调用持有的ISandboxReadAccess；其namespace为str，支持动态名称，不登记到Application或持久化。绑定读取对象及目录项在实际I/O时查询Application架构，不接收或缓存FS实例；ISandboxDirectoryEntry只开放元信息，不扩大内容读取权限，流仍由打开方关闭。
+
+11个filesystem工具已各自独立声明在`buildin_tools/tools/filesystem/`，共享_access/_metadata/_lsp只提供无状态辅助，修改记录仍由父目录FileChangeRecorder处理。读取保存ISandboxReadAccess，目录项使用元信息接口；不向Application/工具共享实例写入单次调用材料，也不直接查询物理IFileSystem。没有新增protected字段跨类读取、持久化模型或key变化；整批计划内迁移已实施，用户验收未执行。未运行导入、校验、测试、构建或应用。
+
+SessionStore、SessionFileChangeStore和SessionGoalStore通过私有只读_filesystem属性在使用时查询Application.current().get_system(IFileSystem)，不新增构造参数或实例缓存。文件修改记录的_cache/_locks仍由原Store持有，目标状态仍由SessionGoalService持有。SubAgentOrchestrator、Gateway及其他消费者System保留FS依赖；_OrchestratorContext、SessionExportService和Store之间不传播FS参数。共享util/history_storage的load_history_file(path)在函数内部延迟导入并查询架构，纯转换仍无需运行期服务。68项已核对三处Profile API的SessionStore原构造及指针链，未改变锁、根对象提交、缓存失效或广播顺序。没有新增模型字段、持久化key或后台资源。
+
+AgentspaceService已将编辑器、路径身份及版本复核的物理操作委托FileSystem，通过自身只读_filesystem属性查询架构。其拥有的AgentspaceTrashStore、AgentspaceWatcher、SessionVariableService及SessionVisualResourceService保持原业务构造参数，通过只读属性或静态I/O函数内部查询Application架构，不另持FS字段。垃圾桶状态、变量预算/继承身份、视觉解析与版本计算仍由原叶对象负责；watchdog及Timer资源仍归Watcher，服务在解绑前完成原恢复任务及监听线程的退出等待。目录扫描返回的IFileSystemEntry只在扫描上下文内使用，流仍由业务调用者关闭。没有新增System、持久化字段或跨类protected访问。
+
+SessionExportService、ApprovalModeStore与ToolAllowlistStore同样在私有只读属性中查询FileSystem；导出线程池、并发票据、取消与真实工作退出仍归原服务，关闭流不需要再次查询架构。local_fonts与能力缓存函数在I/O入口内部查架构；字体MIME等纯转换不查询。角色档案目录、附加提示词与头像校验使用Sandbox绑定访问，检查与正文读取沿同一授权目标。普通审批模式和白名单保留尽力保存，strict模式用FS.save_model_atomic成功后发布；能力缓存使用原默认EasySaveConfig类型配置和原key，不改存储图。各对象未增加FS构造参数、服务缓存或外部protected访问。
+
+新增system.paths/templates/pkgmgr为无状态运行期函数模块，内部查IFileSystem，基于util.pathutils.__file__保留原路径基准；不注册新System。ToolDiscoverySystem显式增加IFileSystem依赖，路径与源码扫描均已接入；插件/客户端发现器及技能/mod文件访问截至阶段9也已委托。prompt和mods的自身磁盘访问通过架构查询，纯渲染不查询。entity.messages的CharacterConversationMessage.as_content仅新增可选template_reader方法参数，角色/身份前缀全局缓存、模型字段和持久化key保持；格式转换器显式传递回调且只交给角色对话分支，不进入普通消息kwargs。两份宿主客户端在普通/流式和resume中传system.templates.read_template，entity与格式转换模块均不导入Application，离线默认读法保留。
+
+截至阶段8，LSPManager与ShellManager显式增加IFileSystem依赖，自身get_system执行文件/目录/可执行探测；pyright、ConPTY及读取/清理线程和任务的拥有关系保持。ShellManager._resolve_shell由私有静态方法改为实例方法，仅现有self调用，用于自身架构查询，没有新增业务参数。SearchEngine函数在I/O入口内部查FS，操作局部流/迭代与ripgrep回调局部服务引用仍归真实工具工作，纯匹配/忽略组装不查询架构；入口检查沿Sandbox绑定目标，子进程与溢出日志仍经Sandbox。StrictDiscovery通过私有只读_filesystem属性查询，ToolDiscovery的源码/遍历/元信息访问也已全部委托；无新FS字段、构造参数、全局服务定位器或System槽位。Gateway原调用时点和无参发现器构造保持，FileSystem就绪独立于Gateway自身awake完成，不形成回环依赖。
+
+阶段9的插件/客户端发现、skills loader/manager及mod loader均为原函数入口内部查询FS，调用者不保存或传播服务实例。技能提示词、CreateSkill/RecallSkill、RecallMod、mod候选及客户端/技能列表保持原业务签名；列表API由所属Gateway查询FS完成自己的存在检查，Gateway原依赖已覆盖。mod有界流仍由原with持有并关闭，身份/类型/预算错误不降级，纯关联/关键词/模板/序列化不查询架构。没有新增数据模型、类型映射、持久化key、共享能力字段或System槽位。
+
+阶段10的MCPSystem增加IFileSystem依赖，在自身查询下完成配置读/独占创建。MCPCore、MCPOAuthManager、McpTokenStorage与remove_oauth_tokens保持原业务签名，实际文件helper或只读属性内部查询架构；原Core Runtime引用、专用loop/thread、MCPThreadWork、OAuth请求/回调等拥有关系不改。stderr仍沿Core共享句柄/锁，开流经FS，关闭只操作已有流；P4文本流buffering可选参数从接口到stdlib透传，MCP传1保持行缓冲。OAuth JSON、0700/0600、O_EXCL、fsync、原子替换和mtime/到期恢复保持，不引入FS字段或数据模型变化。MCPSystem绑定期间等待原Core/Manager/工作线程真实退出，FileSystem仍无Runtime反向依赖。
+
+阶段11的CronRouter和DynamicEndpointSystem显式依赖IFileSystem，在自身get_system查询下处理JSON、目录、日志流及原子发布，业务状态、锁和Timer/进程所有权不变；日志仍经Sandbox授权，流在原with中关闭。chat.SessionManager通过私有只读_filesystem属性查Application，保持原业务构造及普通/严格索引恢复和提交边界，不缓存FS。正式SessionManager已有FS依赖，多Agent模板流由自身查询打开并完整读取，ChatSessionManager及两个Store构造保持原参数。没有新增共享服务字段、protected跨类访问、数据模型/key或System槽位。
+
+阶段12的MessageRouter上传和frontend_assets运行期函数在实际I/O时内部查询Application；server与API组件通过已绑定Gateway查询FS，启动装配不反查尚未awake的Gateway槽位。上传源与结果、页面/静态文件、视觉探测及ZIP材料仍属单次调用，未存入共享组件或System。原文件选择器子进程/执行器、serve/ZIP同步线程池及流with关闭保持；FileResponse、StaticFiles与zipfile内部访问仍归库边界。字体及Profile API调用核对完成，无FS形参/实例缓存、新System、protected跨类访问或持久化结构变化。
+
+阶段13的Base/Multi Loop、SubAgentLoop通过已有app属性查询FS，app本身仍返回Application.current，没有新增服务字段或构造参数。钩子扫描、子Agent临时目录及evolve运行期I/O函数内部查询架构；已有SubAgentOrchestrator、SessionManager和Gateway的依赖与关闭编排覆盖原业务工作。History继续按原key、类型配置和校验时点直接保存模型，模板全局缓存/纯渲染、钩子模块身份及任务/客户端退出所有权保持。进化、前端和多Agent工具沿原Sandbox授权与架构查询，命令/后处理不改；其他共享模板、角色绑定与构造调用只核对原接口。没有新增System、持久化字段/key、protected跨类访问或后台资源。
+
+阶段14的归档/差异、浏览器/自动化及已知宿主记忆钩子均在实际I/O函数内部查询FS，业务签名与原资源拥有关系保持，无服务字段或参数传播。差异工具移除导入期磁盘resolve，在业务调用按同一__file__基准计算fast/origin根，保留原fork路径缓存；没有新增FS缓存。浏览器进程、CDP连接、截图与GDI/Pillow/OpenCV仍归原业务或库，FS只处理自有目录、探测和字节读取。钩子内部导入与查询位于函数体，五区快照、独立JSON版本及标记先于返回的提交关系保持，不查询History或新增后台工作。FileSystem仍只依赖Logger，不持有这些工具、钩子或Runtime。
+
+阶段15只读核对运行期/离线调用与关闭链后，删除无外部调用的util/atomic_io.py和util/easysave_io.py，不保留转发。Application仍先封闭并等待真实工具工作，提交主/子History，在绑定期间完成MCP、Watcher/Timer、Cron和导出线程池准备，再由Logger根级联注销。Runtime在FS之后唤醒并依赖FS；FileSystem不属于Runtime准备类、无自有资源，唤醒/注销均空操作；解绑后Runtime只更新内存，最终cleanup使用已捕获对象引用。MCP stderr关闭仅操作已持有流，不重新查询架构。此结论为源码审阅，未验证真实退出；四个非退役依赖的宿主钩子按FS-D4/FS-D6范围外保留，未新增其架构依赖或改变持久化。
+
+## ReadForward内置工具与调用资源归属（2026-11-07）
+
+`buildin_tools/tools/filesystem/read_forward.py::ReadForwardTool`继承TypedTool[None]，由独立filesystem TOOLSET交给既有ToolDiscoverySystem/ToolRegistry发现、预热与merge注册；宿主旧自定义声明删除。无新增System或发现器入口，工具共享实例不保存本次会话、文件、Profile、客户端、结果或状态。旧read_forward加载记录不迁移，当前工具按filesystem过滤，工具名与History消息结构保持。
+
+| 所有者/边界 | 材料及公开访问 | 生命周期 |
+| --- | --- | --- |
+| ReadForward本次handler | 参数、经Sandbox解析的文件验证表、有序正式块及JSON计量 | 本次调用局部，不保存到共享工具或持久化 |
+| 唯一ILLMProfileStore | locked内get_profile后snapshot_profile，完整保留引用图 | 根对象仍归Store；独立快照只用于本次请求，不在await后重新选择 |
+| 本次LLMClientScope/ManagedLLMClient | 通过IRuntimeSystem取得既有资源预留能力，get_client后一次逻辑chat，finally close | Scope退役，真实请求/SDK关闭由既有Runtime登记器持续持有；取消/双失败/迟到失败不转成功 |
+| ToolContext/AgentspaceService | agentspace_access逐个登记明确文件，recursive=False | 登记上下文不跨await，锁保留到所属回复轮次统一释放；非ws按原服务忽略 |
+| entity.constant/util.media_files | 七项MIME/单文件限制/音频映射，公开推断/分类函数 | 静态共享定义及无目标媒体读取的辅助接口，无业务Owner；标准库MIME初始化保持 |
+
+Read只改变公共依赖来源，原媒体路由、meta及文件锁保持。两工具之间无私有导入，新handler只通过ToolContext和I...接口访问服务，异常从entity.error统一导入；没有新protected字段外部访问、调用状态模型、接口签名、typeref或easysave key变化。结果为ToolOutput的一个StructuredDataBlock，媒体仅发送到指定目标，不加入调用方History或user follow-up。完整依赖、错误和部署边界见buildin_tools文档；未运行导入、校验、测试、构建、应用或模型请求，人工验收仍待用户执行。
+
+## 动态端点归属与三条输入接收路径（2026-11-07，当前约定）
+
+DynamicEndpointSystem继续占用IDynamicEndpointSystem槽位，唯一持有`_records: dict[tuple[str,str,str], DynamicEndpointInfo]`、锁及v2 JSON路径；记录不可变，候选验证/原子写成功后才替换表。三元键依次为session、Agent、name，公开查询返回副本；合法缺失会话记录保留但不开放。旧_endpoints名称键与按名称覆盖/删除机制退役，legacy只读加载、v2优先且坏版本不回退。DynamicEndpointAddress/StoreV2属于puretype，不依赖messages，不进入typeref。
+
+ToolInputReservation新增调用级`_character_name`，通过IMain.get_tool_input_injector的必需角色参数由ToolExecutor实际char_name传入；不能从Multi的代表角色推断。InputDeliveryBuffer的include谓词选择匹配目标，未ready/强制调用工具/目标续行仍为屏障，选完才统一预订。预订材料仍不进入History或共享工具对象。
+
+IMain.run_pending_round改为reservation_id关键字输入与bool结果，Parent/Multi取得reply_scope处理锁后向原SessionMessageQueue选批。队列新增reserve_round_inputs、reserve_character_inputs及release_input_reservation，consumer不提前占用等锁输入。Multi._consume_character_inputs在_cascade弹出已有目标、创建Worker前await正式提交；工具嵌入、级联交替和空闲共用sequence确认，不新增队列/System或全局所有者。
+
+IMain.can_respond_as由Parent比较实际当前角色、Multi核对当前参与者及动态可用档案；HTTP经此拒绝不可用目标，晚期失效由公共report_unavailable_dynamic_target保存SystemStatusMessage并通知，不替换响应角色。Parent构造动态消息保留原目标，避免Loop替换后把正文变为主Agent可见。History v3与Profile存储不变；源码实施不等于V01—V40人工验收通过。
+
+## 类型化工具执行与冻结旧类型（2026-11-07，当前约定）
+
+本节覆盖下文历史记录中的字典结果、`result_text_blocks` 和History v2描述。依赖方向保持 `puretype → messages → puretype_after`，`messages` 不反向导入消息后包；纯类型不持有运行服务。
+
+| 所有者 | 字段及公开边界 | 生命周期 |
+|---|---|---|
+| `TypedTool[S]` | `_state_type`，通过只读 `state_type` 声明具体模型或NoneType；`create_execution` 创建关联执行 | 注册表共享工具声明 |
+| `TypedToolExecution[S]` | `typed_tool`、`state: S \| None`；阶段 `invoke_*`、`clear_body_result`；公共注册表不读取state | 单次调用，不持久化 |
+| `ToolHandlerResult[S]` | `output: ToolOutput`、`state: S \| None`；带构造校验的泛型BaseModel，位于业务模块 | 单次主体返回，不持久化 |
+| `PreparedToolResult` | 正式消息、follow-up、输入预订、通知及执行关联；after只替换正文与错误标志 | 单次提交/通知 |
+| `ToolResultMessage` | 正文、错误标志、调用元信息、嵌入用户消息；不持有state或follow-up | History v3 |
+
+四个具体状态为 `HistoryCompressionState`、`GoalMutationToolState`、`EnterMultiAgentState`、`ExitMultiAgentState`；目标读取工具仍为None。多Agent切换从ToolContext确认当前Loop身份，状态模型不保存Loop引用。Application、System槽位及原生任务所有权不新增。
+
+冻结的 `LegacyHistoryV1/V2`、`LegacyToolResultV1/V2` 仅属于消息后纯类型，由版本化解码namespace引用，不继承新版运行模型，不进入新保存typespace。共享加载器以memo连接旧根/消息与新版对象，复用未变消息/媒体及last_user_message身份；完整图验证不重建对象图。主存储与普通子Agent保存前验证并直接写v3；辅助读取只做内存转换和媒体占位。新工具消息、结构化数据块、嵌入用户消息使用v3稳定名，ToolCallMeta使用v1稳定名。
+
+两层 `MessageBlockLocation` 贯通媒体控制、请求快照、描述提交与资源展示；嵌入媒体使用工具能力，不另建用户轮次。普通子Agent只提交内存描述，停止时保存；临时Agent不保存。Sink、WS、子快照和前端均携带正式错误标志。源码与文档已迁移，未运行导入、类型检查、测试、构建或应用；用户验收仍待完成。
 
 ## 主会话查询与实际类型公开契约（2026-11-06）
 
@@ -1597,11 +1724,11 @@ ParentAgentLoop每轮消费独立request.messages，不覆盖原messages。Multi
 
 **运行时类与四阶段**
 
-- `abstract/tools/tool.py` 新增运行时类，均为带方法/显式构造的非持久化对象，不进入 easysave，也不是 `BaseModel`：
-  - `BaseTool`（ABC）：声明 `name`、`toolset`、`schema`、`is_async`、`description`、`max_result_size_chars`、`dynamic_schema_overrides`、`danger_level`、`no_timeout`、`availability`、`resets_turn_counter`、`accepts_following_calls`、`check_fn`、`requires_env`；阶段方法为 `before_handle(execution)`（工具调用前）、抽象 `handle(execution)`（工具主体，返回 `ToolHandlerResult`）、`after_handle(execution)`（工具调用后处理，默认返回空 `ToolPostprocessEffect`），另有 `ensure_arguments()`。
+- `abstract/tools/tool.py` 的工具与执行对象不进入 easysave；其中 `ToolHandlerResult[S]` 为带校验的BaseModel，其他运行类按职责使用普通类：
+  - `BaseTool`（ABC）：持有共同声明、`ensure_arguments()` 与抽象执行工厂；`TypedTool[S]` 关联具体状态及 before/handle/after 三阶段，handle返回 `ToolHandlerResult[S]`。
   - `BaseToolSet`：工具集对象，持有 `tools: tuple[BaseTool, ...]`、`description`、`usage_guide`、`loaded_by_default`、`check_fn`、`requires_env`；构造时校验每个工具的 `toolset` 与集合名一致；`preheat()` 在注册时对每个声明执行一次可用性检查，不启动浏览器/语言服务器等重量资源。
-  - `ToolExecution`：单次调用材料，字段为 `tool`、`arguments`、`context`、`tool_call_id`、`result`、`state`、`body_executed`、`body_completed_normally`、`history_index`、`result_message`；材料属于单次调用，禁止写入共享工具实例、Application 或持久化存储。
-  - `ToolHandlerResult(result, state)`、`ToolPostprocessEffect`（`suppress_tool_result_event`、`discarded_tool_call_ids`、`replacement_result`、`stop_current_round`、`loop_replaced`、`evolution_requested`、`completion_message`）。
+  - `ToolExecution`：公开共同调用材料与invoke接口；具体state仅由 `TypedToolExecution[S]` 持有，材料不进入共享对象或持久化存储。
+  - `ToolHandlerResult[S](output=ToolOutput(...), state=...)`；`ToolPostprocessEffect.replacement_result` 也使用ToolOutput，其余调度效果保持。
 - `entity/puretype/tool.py::ToolBatchDecision`（消息前纯类型）承载 `accepted`、`discarded`、`cutoff_tool_call_id`；由 `ToolRegistry.plan_tool_batch()` 生成，声明边界在审批与执行前确定。
 - `entity/puretype/tool.py::ToolsetCatalogEntry`（消息前纯类型，frozen）承载系统提示词的一行工具集目录：`name`、`description`（未加载为简述、已加载为 `usage_guide`）、`loaded`、`tools`（当前 scope 下可见成员名）；由 `ToolRegistry.get_toolset_catalog()` 生成并经 `IToolRegistry` 声明为 `list[ToolsetCatalogEntry]`，调用方按属性读取而不再按下标取 dict。
 
@@ -1871,6 +1998,14 @@ Python模块级实例保留正常缓存引用，已有父System时framework拒�
 `Sandbox.move()` 改为源和目标均需写权限；文件工具入口在目标父目录创建前同样核对源写权限，因而不能移出或重命名任何只读源。Copy 保持源可读、目的可写，允许复制而不修改源。函数签名、返回 ResolvedPath、修改记录归属及错误边界不变。
 
 普通 `custom_mods:` 文件读取不产生 ModTextBlock，不渲染模板或递归关联，不参与固着器去重；正式 mod 加载器与权限无变化。没有持久化字段、对象图、typeref 或 easysave key 变更。新增静态表项会沿原规则拒绝已有同名/目录重叠动态配置，部署前由用户处理，不自动迁移。本次仅源码、文档和只读审阅，未运行测试、校验、导入、构建或应用。
+
+### LSP启动控制流与锁归属修复（2026-11-08）
+
+`LSPManager.start(root_logical)` 删除没有归属或创建路径的 `_closing_handle` 读取，不新增同名字段或清理所有者。原 `_operation_lock` 现在覆盖完整准入/根目录/pyright检查、可选旧实例释放、公共创建与初始化、失败收尾及成功返回，与工作线程中的 `_cleanup` 串行。首次启动和替换共用创建流程，旧实例释放False或抛错时不覆盖旧资源、不创建新进程；`previous_root` 仍为旧URI。
+
+原 `_lock` 只承担短时共享状态访问，不跨Event等待、进程等待、跨线程协程等待或thread.join，也不由释放方法重入取得操作锁。reader/stderr、pending、响应等待、原生清理task和进程句柄仍由同一LSPManager持有，`ILSPManager`槽位、继承关系、Runtime/Sandbox/FileSystem依赖和生命周期编排保持。初始化异常与清理双失败仍保留原异常组；清理False而不抛错时仍设置IDLE并重抛原初始化异常、保留未释放引用。未扩大关闭准入与创建/返回之间的原子性保证。
+
+本次无新模型、持久化字段、easysave key或跨类protected访问；仅源码/文档实施与只读审阅，未运行测试、导入、校验、构建或应用。部署与待用户验收场景见任务2026-11-08_3及system开发文档。
 
 
 

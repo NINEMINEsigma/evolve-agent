@@ -8,7 +8,8 @@ from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import httpx
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
+from util.tool_results import output_from_data
 from ._deepseek_constants import (
     DEEPSEEK_API_VERSION_PATH,
     DEEPSEEK_FETCH_ENDPOINT_PATH,
@@ -157,10 +158,11 @@ async def _post_json(
             return _validate_response(operation, response.json())
 
 
-class DeepSeekSearchTool(BaseTool):
+class DeepSeekSearchTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
             name="DeepSeekSearch",
+            state_type=type(None),
             toolset="deepseek",
             schema={
                 "description": (
@@ -283,7 +285,7 @@ class DeepSeekSearchTool(BaseTool):
             normalized["ori_question"] = ori_question
         return normalized
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         arguments = execution.arguments
         payload = {
             "query": arguments["query"],
@@ -296,13 +298,14 @@ class DeepSeekSearchTool(BaseTool):
         result = await _post_json(
             execution.context, arguments["profile_name"], "search", payload,
         )
-        return ToolHandlerResult(result=result)
+        return ToolHandlerResult[None](output=output_from_data(result))
 
 
-class DeepSeekFetchTool(BaseTool):
+class DeepSeekFetchTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
             name="DeepSeekFetch",
+            state_type=type(None),
             toolset="deepseek",
             schema={
                 "description": (
@@ -361,7 +364,7 @@ class DeepSeekFetchTool(BaseTool):
         _validate_http_url(url, "url", allow_query=True, allow_fragment=True)
         return {"profile_name": profile_name, "url": url}
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         arguments = execution.arguments
         result = await _post_json(
             execution.context,
@@ -369,7 +372,7 @@ class DeepSeekFetchTool(BaseTool):
             "fetch",
             {"url": arguments["url"]},
         )
-        return ToolHandlerResult(result=result)
+        return ToolHandlerResult[None](output=output_from_data(result))
 
 
 TOOLSET = BaseToolSet(

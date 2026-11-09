@@ -6,32 +6,44 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import Any
 
-from framework import AsyncSystem
-
-from entity.constant import DYNAMIC_ENDPOINTS_STORE_FILENAME
-from entity.puretype import DynamicEndpointInfo
-from util.atomic_io import write_text_atomic
-from entity.error import ApplicationStoppingError, LifecycleFailure
+from entity.constant import (
+    DYNAMIC_ENDPOINTS_STORE_FILENAME,
+    DYNAMIC_ENDPOINTS_V2_STORE_FILENAME,
+    DYNAMIC_ENDPOINTS_SCHEMA_VERSION,
+)
+from entity.puretype import DynamicEndpointInfo, DynamicEndpointStoreV2
+from util.dynamic_endpoint_urls import (
+    build_dynamic_endpoint_address,
+    build_dynamic_endpoint_path,
+    normalize_dynamic_endpoint_name,
+)
+from entity.error import (
+    ApplicationStoppingError,
+    DynamicEndpointConflictError,
+    DynamicEndpointInputError,
+    DynamicEndpointNotFoundError,
+    LifecycleFailure,
+)
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
+from interface.filesystem import IFileSystem
 from interface.session_manager import ISessionManager
 
 
 class DynamicEndpointSystem(IDynamicEndpointSystem):
-    """持有动态端点注册表、锁和原JSON持久化。"""
+    """Own scoped registrations, their lock, and versioned JSON persistence."""
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ISessionManager,))
+        super().__init__(dependencies=(ISessionManager, IFileSystem))
         self._session_manager: ISessionManager | None = None
         self._store_path: Path | None = None
-        self._endpoints: dict[str, DynamicEndpointInfo] = {}
+        self._records: dict[tuple[str, str, str], DynamicEndpointInfo] = {}
         self._lock = threading.RLock()
         self._frozen = False
 
     async def virtual_awake(self) -> None:
         self._session_manager = self.get_system(ISessionManager)
-        self._store_path = self.runtime.context.workspace / DYNAMIC_ENDPOINTS_STORE_FILENAME
+        self._store_path = self.runtime.context.workspace / DYNAMIC_ENDPOINTS_V2_STORE_FILENAME
         self._load_all_endpoints()
 
     async def virtual_prepare_shutdown(self) -> None:
@@ -57,32 +69,42 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
         if self._frozen:
             raise ApplicationStoppingError("Dynamic endpoint admission has been closed")
 
-    def lookup_endpoint(self, endpoint_name: str) -> DynamicEndpointInfo | None:
+    def lookup_endpoint(
+        self, session_id: str, agent_name: str, name: str,
+    ) -> DynamicEndpointInfo | None:
         with self._lock:
-            return self._endpoints.get(endpoint_name)
+            info = self._records.get((session_id, agent_name, name))
+            if info is None or not self.session_manager.exists(session_id):
+                return None
+            return info.model_copy(deep=True)
 
     def list_session_endpoints(
         self,
         session_id: str,
         agent_name: str | None = None
-        ) -> list[dict[str, Any]]:
+        ) -> list[dict[str, str | float]]:
         ctx = self.runtime.context
         with self._lock:
-            return [
-                {
+            if not self.session_manager.exists(session_id):
+                return []
+            endpoints: list[dict[str, str | float]] = []
+            for info in self._records.values():
+                if info.session_id != session_id or (
+                    agent_name is not None and info.agent_name != agent_name
+                ):
+                    continue
+                address = build_dynamic_endpoint_address(
+                    info, gateway_host=ctx.gateway_host, gateway_port=ctx.gateway_port,
+                )
+                endpoints.append({
                     "name": info.name,
-                    "url": f"/dynamic/{info.session_id}/{info.agent_name}/{info.name}",
-                    "absolute_url": (
-                        f"http://{ctx.gateway_host}:{ctx.gateway_port}"
-                        f"/dynamic/{info.session_id}/{info.agent_name}/{info.name}"
-                    ),
+                    "url": address.url,
+                    "absolute_url": address.absolute_url,
+                    "absolute_url_note": address.absolute_url_note,
                     "agent_name": info.agent_name,
                     "created_at": info.created_at,
-                }
-                for info in self._endpoints.values()
-                if info.session_id == session_id
-                and (agent_name is None or info.agent_name == agent_name)
-            ]
+                })
+            return endpoints
 
     def register_endpoint(
         self,
@@ -92,33 +114,41 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
         ) -> DynamicEndpointInfo:
         with self.runtime.admission(), self._lock:
             self._require_open()
-            for info in self._endpoints.values():
-                if (
-                    info.session_id == session_id
-                    and info.agent_name == agent_name
-                    and info.name == name
-                ):
-                    raise ValueError(
-                        f"Endpoint name '{name}' already registered for this session+agent"
-                    )
+            if normalize_dynamic_endpoint_name(name) != name:
+                raise DynamicEndpointInputError("Endpoint name must already be normalized")
+            build_dynamic_endpoint_path(session_id, agent_name, name)
             info = DynamicEndpointInfo(
                 session_id=session_id,
                 agent_name=agent_name,
                 name=name,
                 created_at=time.time(),
             )
-            self._endpoints[name] = info
-            self._save_all_endpoints_locked()
-            return info
+            self._validate_record(info)
+            identity = (session_id, agent_name, name)
+            if identity in self._records:
+                raise DynamicEndpointConflictError(
+                    f"Endpoint already registered for this session and Agent: {name!r}"
+                )
+            candidate = dict(self._records)
+            candidate[identity] = info
+            self._write_candidate_locked(candidate)
+            return info.model_copy(deep=True)
 
-    def unregister_endpoint(self, name: str) -> DynamicEndpointInfo:
+    def unregister_endpoint(
+        self, session_id: str, agent_name: str, name: str,
+    ) -> DynamicEndpointInfo:
         with self.runtime.admission(), self._lock:
             self._require_open()
-            info = self._endpoints.pop(name, None)
+            identity = (session_id, agent_name, name)
+            info = self._records.get(identity)
             if info is None:
-                raise LookupError(f"Endpoint not found: {name}")
-            self._delete_endpoint_on_disk_locked(name)
-            return info
+                raise DynamicEndpointNotFoundError(
+                    f"Endpoint not found for this session and Agent: {name!r}"
+                )
+            candidate = dict(self._records)
+            del candidate[identity]
+            self._write_candidate_locked(candidate)
+            return info.model_copy(deep=True)
 
     def migrate_session_endpoints(
         self,
@@ -127,83 +157,104 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
         ) -> int:
         with self.runtime.admission(), self._lock:
             self._require_open()
-            count = 0
-            for info in self._endpoints.values():
-                if info.session_id == old_sid:
-                    info.session_id = new_sid
-                    count += 1
-            if count:
-                self._save_all_endpoints_locked()
-            return count
+            if old_sid == new_sid:
+                return 0
+            replacements = [
+                info.model_copy(update={"session_id": new_sid})
+                for info in self._records.values()
+                if info.session_id == old_sid
+            ]
+            if not replacements:
+                return 0
+            for info in replacements:
+                self._validate_record(info)
+            candidate = {
+                identity: info for identity, info in self._records.items()
+                if info.session_id != old_sid
+            }
+            for info in replacements:
+                identity = (info.session_id, info.agent_name, info.name)
+                if identity in candidate:
+                    raise DynamicEndpointConflictError(
+                        f"Endpoint migration conflicts with destination identity: {identity!r}"
+                    )
+                candidate[identity] = info
+            self._write_candidate_locked(candidate)
+            return len(replacements)
 
     def cleanup_session_endpoints(self, session_id: str) -> int:
         with self._lock:
-            in_memory = sum(
-                1 for info in self._endpoints.values()
-                if info.session_id == session_id
-            )
-            for name in tuple(
-                name for name, info in self._endpoints.items()
-                if info.session_id == session_id
-            ):
-                del self._endpoints[name]
-
-            if not self.store_path.exists():
-                return in_memory
-            raw = json.loads(self.store_path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                raise TypeError("Dynamic endpoint store must be an object")
-            kept = {
-                name: data for name, data in raw.items()
-                if not (
-                    isinstance(data, dict)
-                    and data.get("session_id") == session_id
-                )
+            candidate = {
+                identity: info for identity, info in self._records.items()
+                if info.session_id != session_id
             }
-            on_disk = len(raw) - len(kept)
-            if on_disk:
-                self._write_locked(kept)
-            return max(in_memory, on_disk)
+            count = len(self._records) - len(candidate)
+            if count:
+                self._write_candidate_locked(candidate)
+            return count
+
+    def _decode_v2(self, raw: object) -> dict[tuple[str, str, str], DynamicEndpointInfo]:
+        if not isinstance(raw, dict):
+            raise TypeError("Dynamic endpoint v2 store must be an object")
+        version = raw.get("schema_version")
+        if type(version) is not int or version != DYNAMIC_ENDPOINTS_SCHEMA_VERSION:
+            raise ValueError("Dynamic endpoint schema_version must be the integer 2")
+        data = DynamicEndpointStoreV2.model_validate(raw)
+        records: dict[tuple[str, str, str], DynamicEndpointInfo] = {}
+        for info in data.endpoints:
+            self._validate_record(info)
+            identity = (info.session_id, info.agent_name, info.name)
+            if identity in records:
+                raise ValueError(f"Duplicate dynamic endpoint identity in v2 store: {identity!r}")
+            records[identity] = info
+        return records
+
+    def _decode_legacy(self, raw: object) -> dict[tuple[str, str, str], DynamicEndpointInfo]:
+        if not isinstance(raw, dict):
+            raise TypeError("Legacy dynamic endpoint store must be an object")
+        records: dict[tuple[str, str, str], DynamicEndpointInfo] = {}
+        for name, value in raw.items():
+            info = DynamicEndpointInfo.model_validate(value)
+            if name != info.name:
+                raise ValueError(f"Legacy dynamic endpoint key does not match its name: {name!r}")
+            self._validate_record(info)
+            identity = (info.session_id, info.agent_name, info.name)
+            if identity in records:
+                raise ValueError(f"Duplicate legacy dynamic endpoint identity: {identity!r}")
+            records[identity] = info
+        return records
 
     def _load_all_endpoints(self) -> None:
-        if not self.store_path.exists():
-            return
-        raw = json.loads(self.store_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise TypeError("Dynamic endpoint store must be an object")
         with self._lock:
-            for name, data in raw.items():
-                info = DynamicEndpointInfo.model_validate(data)
-                if self.session_manager.exists(info.session_id):
-                    self._endpoints[name] = info
+            filesystem = self.get_system(IFileSystem)
+            if filesystem.exists(self.store_path):
+                raw = json.loads(filesystem.read_text(self.store_path, encoding="utf-8"))
+                self._records = self._decode_v2(raw)
+                return
+            legacy_path = self.runtime.context.workspace / DYNAMIC_ENDPOINTS_STORE_FILENAME
+            if filesystem.exists(legacy_path):
+                raw = json.loads(filesystem.read_text(legacy_path, encoding="utf-8"))
+                self._records = self._decode_legacy(raw)
 
-    def _save_all_endpoints_locked(self) -> None:
-        payload = {
-            name: info.model_dump()
-            for name, info in self._endpoints.items()
-        }
-        if self.store_path.exists():
-            raw = json.loads(self.store_path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                raise TypeError("Dynamic endpoint store must be an object")
-            for name, data in raw.items():
-                if name not in payload:
-                    payload[name] = data
-        self._write_locked(payload)
-
-    def _write_locked(self, payload: dict[str, Any]) -> None:
-        self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(
-            self.store_path,
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            tmp_suffix=".tmp",
+    def _validate_record(self, info: DynamicEndpointInfo) -> None:
+        ctx = self.runtime.context
+        build_dynamic_endpoint_address(
+            info, gateway_host=ctx.gateway_host, gateway_port=ctx.gateway_port,
         )
 
-    def _delete_endpoint_on_disk_locked(self, name: str) -> None:
-        if not self.store_path.exists():
-            return
-        raw = json.loads(self.store_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise TypeError("Dynamic endpoint store must be an object")
-        if raw.pop(name, None) is not None:
-            self._write_locked(raw)
+    def _write_candidate_locked(
+        self, candidate: dict[tuple[str, str, str], DynamicEndpointInfo],
+    ) -> None:
+        data = DynamicEndpointStoreV2(
+            schema_version=DYNAMIC_ENDPOINTS_SCHEMA_VERSION,
+            endpoints=[candidate[identity] for identity in sorted(candidate)],
+        )
+        payload = data.model_dump_json(indent=2)
+        filesystem = self.get_system(IFileSystem)
+        filesystem.mkdir(self.store_path.parent, parents=True, exist_ok=True)
+        filesystem.write_text_atomic(
+            self.store_path,
+            payload,
+            tmp_suffix=".tmp",
+        )
+        self._records = candidate

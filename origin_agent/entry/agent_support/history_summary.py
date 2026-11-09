@@ -10,17 +10,17 @@
 from __future__ import annotations
 
 import logging
-import json
 from typing import Any, TYPE_CHECKING
 
 from entity.puretype import Role
 from entity.messages import BaseMessage
-from util.templates import read_template
+from system.templates import read_template
+from util.message_content import message_to_plain_text
 from entity.constant import SUMMARY_INPUT_MAX_CHARS, INHERIT_LAST_ROUNDS, TOOL_RESULT_PREVIEW_CHARS, META_EXTRACTOR_CHARACTER
 
 if TYPE_CHECKING:
     from abstract.llm.client import BaseLLMClient
-    from entity.messages import BaseMessage, History, MessageBlock
+    from entity.messages import History, MessageBlock
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def messages_to_text(messages: list[BaseMessage]) -> str:
 
         # 工具结果消息：紧凑输出 + 截断
         if isinstance(msg, ToolResultMessage):
-            text = _content_to_text(msg.get_content())
+            text = message_to_plain_text(msg)
             lines.append(f"## {character_str} ({msg.tool_call_id})")
             if len(text) > TOOL_RESULT_PREVIEW_CHARS:
                 lines.append(text[:TOOL_RESULT_PREVIEW_CHARS] + "...")
@@ -56,7 +56,7 @@ def messages_to_text(messages: list[BaseMessage]) -> str:
 
         # 含 tool_calls 的助手消息：先输出文本，再逐条输出工具调用摘要
         if isinstance(msg, CharacterConversationMessage) and msg.tool_calls:
-            content_text = _content_to_text(msg.content)
+            content_text = message_to_plain_text(msg)
             if content_text:
                 lines.append(f"## {character_str}")
                 lines.append(content_text)
@@ -67,7 +67,7 @@ def messages_to_text(messages: list[BaseMessage]) -> str:
             continue
 
         # 普通 user / assistant
-        content_text = _content_to_text(msg.content)
+        content_text = message_to_plain_text(msg)
         if content_text:
             lines.append(f"## {character_str}")
             lines.append(content_text)
@@ -146,60 +146,11 @@ def _character_display(msg: BaseMessage) -> str | None:
         return "?"
 
 
-def _content_to_text(content: str | dict[str, Any] | list | None) -> str:
-    """把 content（str / dict / list[MessageBlock] / None）转为纯文本。
-
-    核心目标：剥离 base64，保留可读媒体引用。
-    """
-    from entity.messages import (
-        TextBlock,
-        ImageBlock,
-        VideoBlock,
-        AudioBlock,
-    )
-
+def _content_to_text(content: str | dict[str, Any] | list[MessageBlock] | None) -> str:
+    """保留会话检索使用的内容入口，复用无媒体载荷的正式投影。"""
     if content is None:
         return ""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, dict):
-        # SP-3: 原生 dict 工具结果——json.dumps 提取文本
-        return json.dumps(content, ensure_ascii=False)
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, TextBlock):
-                parts.append(block.to_text())
-            elif isinstance(block, ImageBlock):
-                parts.append(_safe_media_ref("image", block.image_url))
-            elif isinstance(block, VideoBlock):
-                parts.append(_safe_media_ref("video", block.video_url))
-            elif isinstance(block, AudioBlock):
-                parts.append(f"[audio: {block.format}]")
-            else:
-                parts.append(str(block))
-        return "\n".join(parts)
-    return str(content)
-
-
-def _safe_media_ref(kind: str, url: str) -> str:
-    """生成安全的媒体引用，剥离 base64 数据。"""
-    if not url:
-        return f"[{kind}: (empty)]"
-    if url.startswith("data:"):
-        # 提取 media subtype（如 image/png → png），去除所有 base64 片段
-        mediatype = url[5:].split(";")[0].split(",")[0]
-        if "/" in mediatype:
-            subtype = mediatype.split("/", 1)[1]
-        else:
-            subtype = "(unknown)"
-        return f"[{kind}: {subtype}]"
-    short = url[:80]
-    if len(url) > 80:
-        short += "..."
-    return f"[{kind}: {short}]"
+    return message_to_plain_text(BaseMessage(role=Role.USER, content=content))
 
 
 async def summarize_history(

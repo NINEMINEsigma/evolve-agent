@@ -1,5 +1,41 @@
 # gateway/apis/ — API端点组件
 
+## 接续期间的WebSocket回调（2026-11-09）
+
+websocket/chat在创建MessageRouter后、receive循环前调用bind_round_done_callback，将当前连接的轮次通知安装到当前注册Loop。重连不需要额外用户消息也能接收模式切换接续结束的History同步；沿唯一WebSocket，不新增轮询/路由/事件。旧连接回调不在异步handoff完成时重新覆盖新连接。
+
+history/resume仍是用户手动恢复入口，参数、回复和History同步路径保持；自动接续由队列所有者负责最终通知，不通过REST调用。删除或应用停止后的旧接续只结算，不重建会话或发送过期通知。无前端构建或持久化迁移要求，未运行校验/应用；部署及人工验收见任务2026-11-09_1。
+
+## 头像会话参数与身份握手（2026-11-09）
+
+characters/avatars.handler增加必需session_id查询参数，复用require_session_loop，不拒绝已加载归档会话，不隐式恢复Loop。同步捕获已应用身份后通过to_thread传Sandbox、身份和keyword-only真实session_id，线程不回查Loop/Runtime；响应no-store且包含会话归属。
+
+websocket/chat在现有Loop的History同步前通过IFrontendSink发送当前身份，沿唯一聊天WS；不增加组件、路由或连接。DTO与前端须同步部署，未运行请求、校验、构建或应用，验收见任务2026-11-08_5。
+
+## 上传与静态文件的FileSystem访问（2026-11-08，最终实施）
+
+uploads/file_picker、pages/index/spa、files/serve/download/zip及session_export/viewer通过所属Gateway的get_system(IFileSystem)执行自有物理I/O，不接收FS参数或持有实例字段。选择器保持原有子进程/超时/准入复检、硬链接→copy2、逐文件失败结果和原命名；取消选择仍返回原空结果。frontend_dist保持无参调用，内部通过Application只查询已就绪FS，文件基准与构建hash规则不变。
+
+文件响应继续先用Sandbox解析逻辑路径，随后经FS完成原存在/类型/大小/预打开检查；视觉探测和HEAD/GET的返回/错误边界保持。目录ZIP仍在原同步线程池遍历，保留dirnames原地裁剪、链接与Windows reparse过滤、逐文件授权、累计大小预算及原zipfile编码流程。FileResponse、StaticFiles、zipfile内部文件访问由框架/库负责，不为此新增缓冲或改变响应类型。首页/SPA保留业务前缀拒绝、真实文件优先及原缺失状态码/缓存头；viewer保留资产白名单、大小上限及MIME。
+
+files/local_font沿用阶段6已经内部查FS的helper，无需增加参数；67.4完成核对。68.1—68.3按P3核对sessions/llm_profile、profiles/llm_update及llm_delete原SessionStore构造与指针链，Store内部查FS，API源码无需修改；原Profile锁、根对象/指针提交、失效与广播顺序保持。没有新路由、字段、持久化格式/key或System，未运行请求、导入、校验、构建或应用。
+
+## 客户端与技能列表的FileSystem访问（2026-11-08，阶段9）
+
+profiles/clients.py保持list_llm_clients()原调用，由loader内部查询IFileSystem扫描Sandbox选定的客户端目录；工厂/导入协议和名称排序保持。skills/list.py通过所属Gateway的get_system(IFileSystem)检查技能根，再按原签名调用内部查FS的list_skills。Gateway已声明FS依赖，两路handler无新增输入/服务参数、实例缓存或路由/结果变化；计划内其余API自有I/O也已实施，框架内部读取继续保留。未运行列表请求、导入、校验或应用。
+
+## 本地字体与FileSystem（2026-11-08，阶段6）
+
+files/local_font.py继续按原签名调用util.local_fonts.resolve_local_font(font_path)，物理resolve、存在/类型/大小检查由helper内部查询Application架构并委托IFileSystem。Gateway已声明FS依赖，handler不增加FS实参或缓存，原错误code/status、MIME、跨域及no-cache头保持；FileResponse自身的读取属于框架内部边界。导出调用同一helper时仍显式使用strict_reparse=True，保留较严格的绝对路径及链接/reparse拒绝。完整交付与用户验收见[FileSystem文档](../../system/filesystem/DEV-README.md)，未运行路由、导入、校验或应用。
+
+## 动态回调组件的归属与目标准入（2026-11-07）
+
+DynamicEndpointAPI仍登记同一POST路径，由唯一Gateway持有，不增加组件/路由数量或请求字段。lookup按session+Agent+name，使用框架已解码路径，缺失404附调用身份和使用已编码返回URL的提示；非法内容为标准422。会话须可写、Loop存在，can_respond_as拒绝失效目标为409，合法忙碌目标仍可入队。
+
+2026-11-08空内容修订：在lookup、前缀构造及queue.push之前，要求`content`/`message`至少一项提供非空白文字或合法媒体，否则用raise_request_validation返回body位置的标准422。空数组、空白字符串及仅空白文字块数组回退到message，原内容不裁剪；非法媒体沿既有校验拒绝。无新组件、模型字段或持久化变化，未运行请求、校验或应用。
+
+最后准入复检与queue.push之间无await，202仅证明队列已接受；delivered/queued兼容字段保留，增加agent_name和接受说明。输入、目标及通知不存共享APIComponent字段；晚期目标失效由Loop保存/报告。没有新鉴权、重试、持久化或System。对应人工验收见任务2026-11-07_2，开发助手AI未代跑校验或应用。
+
 ## 会话列表关系协议（2026-11-05，当前约定）
 
 `ListSessionsAPI.handler() -> SessionListResponse` 通过ISessionManager.get_session_views()构造调用局部响应，原GET /api/sessions、name=list_sessions及输入准入保持，显式response_model=SessionListResponse。每个SessionView必含continuations数组；旧continuation不输出、不迁移、不兼容。普通列表隐藏随意聊聊，全部现存延续按创建时间/ID升序，不改变会话列表置顶/活跃度顺序。
@@ -34,7 +70,7 @@
 
 每个具体类文件在类定义后创建一个无参APIComponent实例。当前统一使用变量名`api`作为源码风格，但发现器只依赖对象类型，不检查名称。包入口与职责子包入口不聚合具体端点，不维护中央导入/类型清单，不在导入时调用add_component/display或查询Application。
 
-`GatewaySystem.display_apis(router)`通过`abstract.discovery.StrictDiscovery`严格遍历本包，再复用framework的类型收集及对象身份去重；同一对象别名或合法重导出只收集一次，不同对象的重复路由另行检查。模块构造只建立framework内存字段，无运行时连接、请求状态或业务初始化。
+`GatewaySystem.display_apis(router)`通过`abstract.discovery.StrictDiscovery`严格遍历本包，再复用framework的类型收集及对象身份去重；同一对象别名或合法重导出只收集一次，不同对象的重复路由另行检查。StrictDiscovery保持无参构造，在实际遍历时内部查询IFileSystem并委托自有文件/目录检查；Gateway已声明FS依赖，不为此传FS参数或从Application反查尚未awake的Gateway。模块构造只建立framework内存字段，无运行时连接、请求状态或业务初始化。
 
 扫描只支持常规Python源包。每层按名称排序，忽略非.py文件、__pycache__和隐藏目录；合法下划线辅助模块也会导入。其他目录必须是合法非关键字名称的代码包并包含普通__init__.py，不支持namespace/资源目录或目录链接。当前层全部候选结构与完整导入名通过检查后才导入该层子项；foo.py与foo/__init__.py同名直接失败并报告双路径，不能借助对象去重隐藏漏载。读取/stat/导入/回调异常原样传播。这是逐层预检，不是全树导入事务，不回滚先前模块副作用。
 

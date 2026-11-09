@@ -40,6 +40,7 @@ class GatewayErrorCode(str, Enum):
     SHELL_NOT_FOUND = "shell_not_found"
     CRON_TASK_NOT_FOUND = "cron_task_not_found"
     DYNAMIC_ENDPOINT_NOT_FOUND = "dynamic_endpoint_not_found"
+    DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE = "dynamic_endpoint_target_unavailable"
     PROFILE_NOT_FOUND = "profile_not_found"
     PROFILE_CONFLICT = "profile_conflict"
     METADATA_PROFILE_UNAVAILABLE = "metadata_profile_unavailable"

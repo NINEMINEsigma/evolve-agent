@@ -1,5 +1,33 @@
 # Evolve Agent — 项目术语表
 
+## 模式切换接续（2026-11-09）
+
+| 规范称谓 | 定义 | 英文锚点 |
+| --- | --- | --- |
+| 模式切换接续 | EnterMultiAgent/ExitMultiAgent成功后，旧Loop完整收尾并交接输入，由新Loop从已提交History自动继续的一次性响应动作。进入时先由主Agent响应，再沿原级联路由；不新增用户消息、不重放工具、不跨进程持久化。不同于会话旋转或手动恢复 | mode-switch continuation |
+
+## 主Agent身份快照（2026-11-09）
+
+| 规范称谓 | 定义 | 英文锚点 |
+| --- | --- | --- |
+| 主Agent身份快照 | 各主会话已应用的角色名与所选SOUL来源，包含Loop实例owner和该实例内递增revision。所选SOUL的完整文件名追加.meta确定同级元数据；身份在请求准备边界应用，当前请求、重试和整批工具沿用同一快照。不是进程全局名称，不持久化 | main Agent identity snapshot |
+| 主Agent改名隔离 | 不同名称按不同角色沿用既有History可见性；不改写旧消息，不建立旧名别名或自动继承私有上下文。不同SOUL声明相同名称时继续按同一角色处理；头像映射按主会话隔离 | main Agent rename isolation |
+
+本节覆盖下文关于固定SOUL.md.meta与进程级主角色名的旧约定；源码已接入，人工验收尚未执行。实施进度见任务2026-11-08_5。
+
+## 指定 Profile 多媒体转发（2026-11-07）
+
+| 规范称谓 | 定义 | 英文锚点 |
+| --- | --- | --- |
+| 指定 Profile 多媒体转发 | filesystem 内置工具 ReadForward 按 paths 顺序把多份图片、音频、视频及唯一末尾 prompt 发给 profile_name 指定的完整配置快照，仅返回模型文字；沿一次 Role.USER 消息与一次逻辑 chat 执行，不探测调用方能力、不选择活动或全局引用回退，不向调用方 History 写入原始媒体。一次逻辑调用仍受既有客户端重试策略影响 | explicit-profile media forwarding |
+
+## 动态端点（2026-11-07）
+
+| 规范称谓 | 定义 | 英文锚点 |
+| --- | --- | --- |
+| 动态端点 | 当前主会话Agent或多Agent参与者注册的HTTP POST回调，归属由会话、执行Agent和逻辑名称共同确定；其他归属可同名，只能按自身归属注销。输入在目标工具链、目标既有级联步骤开始前或空闲轮次接收，202只表示入队 | dynamic endpoint |
+| 动态端点调用地址 | 注册/列表返回的逐段编码URL；逻辑名称保留中文，调用方直接使用编码结果。相对url用于浏览器；绝对地址说明调用范围，0.0.0.0监听时生成的127.0.0.1地址仅供同机，远端按真实部署入口使用 | dynamic endpoint callback URL |
+
 > **三位一体**：本表统一开发者/用户、开发助手AI、Evolve Agent 三方沟通口径。新增术语必须先登记后使用。
 
 **防漂移规则**：
@@ -22,7 +50,10 @@
 | 结构化HTTP业务错误 | 英文锚点：HTTP business error detail。明确业务拒绝使用非 2xx 状态和 `detail: {code, message, ...}`，保留专属附加信息；请求校验仍为标准422列表，未知异常直接传播。只有明确执行前准入拒绝标记 `request_accepted=false`，不能据任意503推断操作未提交。 |
 | 术语双锁定 | 中文规范称谓 + 英文锚点；prompt 模板使用规范英文形态 |
 | 异常定义包 | 英文锚点：exception definitions package。`origin_agent/entity/error/` 是 origin仓库所有自定义异常（含内部控制信号）的唯一定义位置，按职责子模块组织；公共异常由 `__init__.py` 显式导出，调用方使用 `from entity.error import X`。私有 `_SourceUnavailable` 仅从 `entity.error.session_export` 显式导入，不纳入公共导出。标准库与第三方异常继续从原来源导入；保留原 Exception 家族、抛出/捕获策略及快速失败语义，不作为 BaseModel 或持久化类型。 |
-| 前置辅助模块 | 英文锚点：pre-runtime utility module。`origin_agent/util/` 中无需 Application 装配即可导入和复用的辅助函数模块；项目内依赖限于已核实无反向业务依赖的 `entity/`、`interface/` 子模块及其他前置辅助模块。不依赖具体 System、Agent Loop 或业务实现，不拥有业务生命周期；不等于无 I/O 纯函数，也不要求早于全部 entity 模块统一导入。 |
+| 前置辅助模块 | 英文锚点：pre-runtime utility module。`origin_agent/util/` 中无需 Application 装配即可导入的辅助函数模块；纯转换、启动前和离线函数的项目内依赖限于已核实无反向业务依赖的 `entity/`、`interface/` 子模块及其他前置辅助模块。明确属于运行期的文件 I/O 入口在函数内部延迟导入并通过 `Application.current().get_system(IFileSystem)` 获取文件服务，不传递或缓存服务实例；这类函数调用要求 Application 可用。模块导入和纯转换不查询架构，不拥有业务生命周期；不等于无 I/O 纯函数，也不要求早于全部 entity 模块统一导入。 |
+| 结构化数据块 | 英文锚点：structured data block。`StructuredDataBlock` 保存普通 JSON 对象，仅在模型或传输边界编码为文字；不从其中猜测媒体，也不重复保存 JSON 文本。 |
+| 嵌入用户消息 | 英文锚点：embedded user message。`EmbeddedUserMessage` 保存工具链期间到达的用户正文、正式媒体块及来源信息，由承载工具结果展开，不产生新的顶层用户轮次。不同于 Read 显式选择的后续用户消息。 |
+| 类型化工具执行 | 英文锚点：typed tool execution。`TypedToolExecution[S]` 将单次调用的工具、结果和具体状态类型关联；异构注册表经公共执行接口调度，状态不落入共享工具实例或 History。 |
 
 ---
 
@@ -177,7 +208,7 @@
 | 流式事件 | 前端实时输出的 `StreamDeltaEvent` / `StreamDoneEvent`；按 `type` 区分的纯数据模型，进程内保留工具载荷与计时模型，WebSocket发送边界才序列化；不同于 Provider 产生的 `StreamChunk`（英文锚点：stream event） |
 | 空响应（empty LLM response） | LLM正常返回但正文长度为零且没有工具调用的异常结果；思考内容不构成有效完成。正式客户端加载入口对这类结果最多尝试3次（初次加2次重试，等待1秒、2秒），耗尽明确失败，不写空assistant消息。纯工具调用合法，非零长度空白正文保持原语义；已有工具参数增量但没有完整工具调用且无正文时明确失败、不重试。流式重试保留同一流标识与连续思考展示，不把失败尝试加入重试输入；其usage和结束原因不作为成功终态。辅助模型调用同样适用，能力探针持续空时失败而不缓存支持/不支持。 |
 | 思考内容 | reasoning_content / reasoning_delta，模型响应中的思考正文或流式思考增量 |
-| 工具结果嵌入消息 | 工具调用期间排队、随后被下一个工具结果携带展示的用户消息；内部以 `_queued_messages` 保存，通过 `embedded_messages` 独立传输，在工具调用卡片结果区特殊渲染，不作为普通 JSON 正文显示。工具媒体结果的独立字段从原始内容末尾元数据 TextBlock 只读提取，正文过滤后仍可在历史交接与刷新时展示（2026-11-02） | embedded tool message |
+| 嵌入用户消息 | 规范定义见§1；正式存储为 `EmbeddedUserMessage`，通过 `embedded_messages` 独立展示，媒体进入承载工具的多模态路径。旧称“工具结果嵌入消息”及 `_queued_messages` 仅用于旧History兼容说明 | embedded user message |
 
 ---
 
@@ -409,7 +440,7 @@
 | 主内容区 | `.main-content` | 位于常驻顶部栏和左侧导航栏主体之后的主界面区域；内部为 `.tab-body`（主界面区域 `TabStage` + 右侧 Tab 栏 `TabRail`） |
 | 任务进度面板 | `TaskProgressPanel` | 输入栏抽屉面内（聊天 Tab），仅非空会话显示 |
 | 聊天区 | `ChatArea` | 消息流；归属聊天 Tab（`ChatTab` 包裹） |
-| 输入栏 | `InputBar` | 底部输入区；归属聊天 Tab；普通单Agent桌面会话在已有消息后使用独立底部玻璃热区控制 hidden/peek/open 三态抽屉，空会话保留居中的完整输入栏；非空会话空闲时默认收缩，抵达聊天区底部时自动展开，离开底部后恢复收缩，热区悬停、聚焦及附件、上传、录音、任务进度等交互期间保持展开；ask/审批变形同样遵循三态收起规则（不位于底部或不聚焦输入框时收起），变形待办通过热区呼吸光效与角标提示，聚焦变形按钮会钉住展开；触摸设备保持完整形态 |
+| 输入栏 | `InputBar` | 底部输入区；归属聊天 Tab；普通单Agent桌面会话在已有消息后使用独立底部玻璃热区控制 hidden/peek/open 三态抽屉，空会话保留居中的完整输入栏；非空会话空闲时默认收缩，抵达聊天区底部时自动展开，离开底部后恢复收缩，热区悬停、聚焦及附件、上传、录音等交互期间保持展开；任务进度面板随输入栏抽屉收起和展开，进度存在或更新不阻止自动收起；ask/审批变形同样遵循三态收起规则（不位于底部或不聚焦输入框时收起），变形待办通过热区呼吸光效与角标提示，聚焦变形按钮会钉住展开；触摸设备保持完整形态 |
 | 图片灯箱 | `Lightbox` | 图片放大查看 |
 | 确认对话框 | `ConfirmDialog` | 工具调用审批弹窗 |
 | 询问对话框 | `AskDialog` | Agent 提问弹窗 |
@@ -512,8 +543,11 @@
 | 规范称谓 | 定义 | 英文锚点 |
 |---|---|---|
 | 运行时系统 | Application 内的唯一配置与进程生命周期系统；持有运行状态、输入接收同步边界、关闭信号及失败记录，不代替各业务 System 的资源所有权 | RuntimeSystem |
+| 物理文件系统 | Application 注册的通用物理文件 I/O 系统；接口为 `IFileSystem`，实现为 `FileSystem`，只依赖Logger，提供元信息、流、普通读写、原子操作与 easysave 存取，不依赖 Runtime，不解释逻辑命名空间或工具业务；消费者在实际I/O入口通过架构get_system获取，不传递或缓存服务实例。能力与资源边界见[FileSystem文档](origin_agent/system/filesystem/DEV-README.md) | FileSystem / IFileSystem |
+| 沙盒文件接口 | Sandbox 提供的逻辑路径与权限边界；实际物理 I/O 委托 FileSystem，返回逻辑结果，保留命名空间及会话业务约束 | Sandbox file API |
+| filesystem 工具集 | 面向 Agent 的文件工具集合；文件访问使用 Sandbox 逻辑路径，每个工具在独立模块声明，不等同于物理 FileSystem 服务 | filesystem toolset |
 | Runtime 依赖公共基类 | `IDPRuntimeSystem`：继承 `ILoggableSystem`，自动声明 `IRuntimeSystem` 依赖，并在架构绑定期间通过只读 `runtime` 属性查询唯一运行时系统；自身不是注册槽位或运行时服务实现。具体 System 不缓存 Runtime 或覆写该属性；公共基类持有关闭准备和失败启动清理的任务，真正解绑后的钩子只核对准备结果 | IDPRuntimeSystem |
-| 关闭准备 | 在 framework 解除架构绑定前，由各 System 完成依赖查询、业务工作退出及必要资源释放或纯资源交接的阶段；Application 先处理失败唤醒清理和真实工具工作屏障，再逆依赖等待准备。准备成功不等于所有允许 pending 的纯资源已经物理释放 | shutdown preparation |
+| 关闭准备 | 在 framework 解除架构绑定前，由各 System 完成依赖查询、业务工作退出及必要资源释放或纯资源交接的阶段；Application 先处理失败唤醒清理和真实工具工作屏障，再逆依赖等待准备。失败启动在此期间保持STOPPING、允许架构查询，业务准入仍由Runtime关闭门禁拒绝；全部准备成功后才进入FAILED并继续根级联。准备成功不等于所有允许 pending 的纯资源已经物理释放 | shutdown preparation |
 | 输入投递记录 | 关闭前已接受输入的非持久化提交记录，包含进程内序号、原始消息、准备状态和 History 提交状态；不同于 client_message_id，也不是可在重启后自动执行的持久队列 | InputDelivery |
 | 只落历史关闭 | 停止新工作与模型生成，把已接受但未提交的输入加入所属会话 History 并按原约定保存；重启不自动补跑，临时Agent不新增持久化 | history-only shutdown |
 | 资源清理待完成 | 外部资源清理已超过前台观察期限，但进程、线程、连接或 SDK 上下文尚未证明释放。应用停用该旧实例并保留引用继续收尾，不因该明确清理超时请求全应用失败；持久化失败、内部逻辑错误、必要业务交接失败和 60 秒最终退出保护不降级。自动收尾只记录日志；显式停止操作返回真实未完成状态，不宣称释放成功 | resource cleanup pending |

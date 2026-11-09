@@ -20,15 +20,16 @@ from interface.cron_router import ICronRouter
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from component.cron_tasks import next_cron_time
 from entity.puretype import CronTaskInfo, ToolDangerLevel
+from util.tool_results import output_from_data
 from entity.constant import CRON_MIN_INTERVAL_SECONDS
 from util.time_format import format_iso_timestamp
 
@@ -51,7 +52,7 @@ def _format_cron_schedule_result(result: dict[str, Any]) -> dict[str, Any]:
 
 def _format_cron_task_info(task: CronTaskInfo) -> dict[str, Any]:
     """Copy a task snapshot without changing the shared ISO time fields."""
-    result = task.model_dump()
+    result = task.model_dump(mode="json")
     result["next_run"] = format_iso_timestamp(task.next_run)
     result["last_run"] = format_iso_timestamp(task.last_run)
     return result
@@ -205,11 +206,12 @@ async def _handle_wait_cron(args: dict[str, Any]) -> dict:
 # ── 工具对象声明 ─────────────────────────────────────────────
 
 
-class ScheduleCronTool(BaseTool):
+class ScheduleCronTool(TypedTool[None]):
     """创建一次性后台定时任务。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ScheduleCron",
             toolset="cron",
             is_async=True,
@@ -272,16 +274,17 @@ next_run is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """创建定时任务。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=await _handle_schedule_cron(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(await _handle_schedule_cron(execution.arguments)))
 
 
-class ListCronJobsTool(BaseTool):
+class ListCronJobsTool(TypedTool[None]):
     """列出当前会话的所有定时任务。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ListCronJobs",
             toolset="cron",
             is_async=True,
@@ -315,16 +318,17 @@ next_run and last_run are host-local time strings with explicit UTC offsets (YYY
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """列出定时任务。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=await _handle_list_cron_jobs(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(await _handle_list_cron_jobs(execution.arguments)))
 
 
-class CancelCronJobTool(BaseTool):
+class CancelCronJobTool(TypedTool[None]):
     """取消并移除指定定时任务。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="CancelCronJob",
             toolset="cron",
             is_async=True,
@@ -363,16 +367,17 @@ Stops future scheduling for the task, removes its record, and suppresses notific
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """取消定时任务。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=await _handle_cancel_cron_job(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(await _handle_cancel_cron_job(execution.arguments)))
 
 
-class RunCronJobNowTool(BaseTool):
+class RunCronJobNowTool(TypedTool[None]):
     """立即触发指定任务执行一次，不影响正常调度。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="RunCronJobNow",
             toolset="cron",
             is_async=True,
@@ -411,16 +416,17 @@ Runs the task once immediately in a new thread. The regular schedule is not affe
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """立即触发任务。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=await _handle_run_cron_job_now(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(await _handle_run_cron_job_now(execution.arguments)))
 
 
-class RescheduleCronJobTool(BaseTool):
+class RescheduleCronJobTool(TypedTool[None]):
     """复制已有任务配置并重新创建调度一个新任务。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="RescheduleCronJob",
             toolset="cron",
             is_async=True,
@@ -461,16 +467,17 @@ next_run is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """重新调度任务。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=await _handle_reschedule_cron_job(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(await _handle_reschedule_cron_job(execution.arguments)))
 
 
-class WaitCronTool(BaseTool):
+class WaitCronTool(TypedTool[None]):
     """创建一个只等待、不执行脚本的精简定时提醒任务。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="WaitCron",
             toolset="cron",
             is_async=True,
@@ -517,9 +524,9 @@ next_run is a host-local time string with an explicit UTC offset (YYYY-MM-DD HH:
         },
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """创建等待提醒。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=await _handle_wait_cron(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(await _handle_wait_cron(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

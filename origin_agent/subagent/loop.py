@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from interface.cron_router import ICronRouter
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 from interface.tool_registry import IToolRegistry
@@ -36,12 +37,14 @@ from entity.puretype import (
     SubAgentFeedbackDelivery,
     InputDelivery,
     ShutdownInputReport,
+    JSONObject,
 )
-from entity.constant import USER_CHARACTER_NAME, History_Version as __History_Version__, InputDeliveryState
+from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME, History_Version as __History_Version__, InputDeliveryState
 from entity.messages import (
     History,
     CharacterConversationMessage,
     FunctionCall,
+    StructuredDataBlock,
     ToolResultMessage,
     ToolCall as HistoryToolCall,
 )
@@ -50,7 +53,11 @@ from entity.puretype import SubRuntimeContext
 from interface.agent_sink import IAgentSink
 from entry.agent_sink import ParentAgentSink
 from entry.base_agent_loop import BasePrivateChatAgentLoop, UserMessage, ToolContext
-from entry.agent_support.multimodal import content_to_text, tool_result_to_content
+from entry.agent_support.multimodal import prepare_tool_media_request
+from entry.history_media import ensure_history_media_identity, find_history_media
+from entity.error import HistoryMediaNotFoundError
+from util.message_content import message_to_plain_text
+from util.tool_results import error_output, make_tool_result_message, output_from_data
 from abstract.tools.tool import ToolExecution
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
 from entry.tool_executor import _interrupted_result, cancel_tool_wait
@@ -75,7 +82,7 @@ def format_user_message(
     co_recipients: list[str] | None = None
     ) -> str:
     """包装进入子 Agent 的用户消息，明确标识真实发送者身份。"""
-    from util.templates import read_template
+    from system.templates import read_template
 
     template_map = {
         "direct": "subagent/user_message_direct.txt",
@@ -372,8 +379,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         try:
             client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也必须先登记为 Inbox 输入，避免启动 task 前丢失。
-            _main_name = Application.current().get_system(IRuntimeSystem).main_agent_character_name
-            initial_character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or _main_name)
+            initial_character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
             self._inbox.put(UserMessage(
                 content=format_user_message(user_name, message_type, initial_prompt),
                 character_name=initial_character_name,
@@ -397,11 +403,19 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 # 调用 LLM（基类 _build_history_messages 统一处理 system prompt + hooks）
                 await self.prepare_mod_context()
                 messages = self._build_history_messages(profile=self._ctx.llm_profile)
+                prepared_request = await prepare_tool_media_request(
+                    messages,
+                    ToolContext(
+                        loop=self, session_id=self.session_id, round_id=active_round_id,
+                        character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
+                    ),
+                    last_user_message=self._history.last_user_message,
+                )
                 # 工具定义按已加载工具集动态计算（loaded ∩ SUBAGENT ∩ check_fn），
                 # LoadToolset 后下一轮 LLM 调用即见新工具，与执行期口径一致。
                 resp: LLMResponse = await client.chat(
-                    messages, self._get_tool_definitions(), character=self.current_character_agent,
-                    last_user_message=self._history.last_user_message,
+                    prepared_request.messages, self._get_tool_definitions(), character=self.current_character_agent,
+                    last_user_message=prepared_request.last_user_message,
                 )
 
                 if self._cancel_event.is_set():
@@ -468,7 +482,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 # 处理工具调用 — safe 直接执行；其它工具入审批队列阻塞等待
                 committed_tool_ids: set[str] = set()
                 try:
-                    _executed_tool_msgs: list[ToolResultMessage] = []
+                    _executed_tool_results: list[PreparedToolResult] = []
                     for i, tc in enumerate(resp.tool_calls):
                         # 中断：为当前及剩余未执行 tool_calls 补中断结果后停止响应
                         if self._cancel_event.is_set():
@@ -511,17 +525,16 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                             return
 
                         # 检测工具失败并放入 outbox，让父 Agent 知道（防止默认成功假设）
-                        raw_content = content_to_text(tool_msg.content)
-                        self._maybe_record_tool_failure(tc.name, raw_content)
+                        self._maybe_record_tool_failure(tc.name, tool_msg)
 
                         messages.append(tool_msg)
-                        _executed_tool_msgs.append(tool_msg)
+                        _executed_tool_results.append(prepared)
 
                     # 延迟注入 follow_up 消息
-                    for tm in _executed_tool_msgs:
-                        if tm._follow_up_messages:
-                            for fu_msg in tm._follow_up_messages:
-                                self._history.add_message(fu_msg)
+                    for tool_result in _executed_tool_results:
+                        for fu_msg in tool_result.follow_up_messages:
+                            self._history.add_message(fu_msg)
+                        tool_result.follow_up_messages.clear()
                 except BaseException as exc:
                     must_propagate = postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception)
                     if isinstance(exc, asyncio.CancelledError):
@@ -613,8 +626,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         self._last_message_from_parent = (message_type != "user_direct")
         content = format_user_message(user_name, message_type, text, co_recipients)
         if character_name is None:
-            from system.application import Application
-            character_name = USER_CHARACTER_NAME if message_type == "user_direct" else Application.current().get_system(IRuntimeSystem).main_agent_character_name
+            character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
         return self.enqueue_inbox_message(
             UserMessage(content=content, character_name=character_name),
             from_parent=message_type != "user_direct",
@@ -689,14 +701,40 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         """加载外部历史到子 Agent 循环中。"""
         self._history = history
 
+    def ensure_media_identity(self) -> None:
+        """Normalize child media only in memory; the original save timing owns I/O."""
+        ensure_history_media_identity(self.history)
+
+    def commit_media_description(
+        self, expected_session_id: str, expected_history: History,
+        media_id: str, description: str,
+    ) -> bool:
+        """Commit a verified description only to the still-current child instance."""
+        if not description.strip():
+            raise ValueError("A verified media description must not be empty")
+        if self.session_id != expected_session_id or self.history is not expected_history:
+            return False
+        self.ensure_media_identity()
+        try:
+            block = find_history_media(self.history, media_id).block
+        except HistoryMediaNotFoundError:
+            return False
+        if block.forward_result_verified and block.forward_result_content and block.forward_result_content.strip():
+            return False
+        block.forward_result_content = description
+        block.forward_result_verified = True
+        return True
+
     def save_history(self, session_id: str | Path) -> None:
         """将 History 实例以 easysave 多态序列化写入磁盘。"""
-        from easysave import save
         from entity.typeref import make_config
+        from util.history_storage import validate_current_history
         path = Path(session_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        filesystem = self.app.get_system(IFileSystem)
+        filesystem.mkdir(path.parent, parents=True, exist_ok=True)
         try:
-            save(__History_Version__, make_config(path), self._history)
+            validate_current_history(self._history)
+            filesystem.save(__History_Version__, make_config(path), self._history)
         except Exception as exc:
             logger.exception("Failed to save subagent history to %s: %s", path, exc)
             raise
@@ -915,7 +953,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
             )
 
     async def _execute_approved_tool(self, tc: ToolCallRequest) -> PreparedToolResult:
-        """执行已获批准的工具调用，补齐 _meta 注入和 UI 事件推送。"""
+        """Execute an approved typed tool and prepare its independent metadata."""
         # 沙箱隔离：拒绝授权清单之外的工具
         if tc.name not in self._allowed_tool_names:
             return self._make_tool_msg(
@@ -977,8 +1015,8 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
             if tool is None:
                 raise RuntimeError(f"Tool {tc.name!r} disappeared before dispatch")
             normalized_args = tool.ensure_arguments(args)
-            execution = ToolExecution(
-                tool=tool, arguments=normalized_args, context=tool_ctx, tool_call_id=tc.id,
+            execution = tool.create_execution(
+                arguments=normalized_args, context=tool_ctx, tool_call_id=tc.id,
             )
             coro = tool_registry.async_dispatch(execution)
 
@@ -1011,13 +1049,10 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
             done = _done
             if dispatch_task in done and not dispatch_task.cancelled():
                 dispatched = dispatch_task.result()
-                if execution is not None:
-                    if not isinstance(dispatched, ToolExecution) or dispatched.result is None:
-                        raise RuntimeError("Object tool dispatch did not return an execution result")
-                    execution = dispatched
-                    result = execution.result
-                else:
-                    result = dispatched
+                if not isinstance(dispatched, ToolExecution) or dispatched.result is None:
+                    raise RuntimeError("Object tool dispatch did not return an execution result")
+                execution = dispatched
+                result = execution.result
             elif timeout_task is not None and timeout_task in done:
                 # 超时：取消 dispatch，走既有 TimeoutError 分支
                 await self._cancel_tool_wait(dispatch_task)
@@ -1047,14 +1082,14 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 session_id=self.session_id,
                 tool_call_id=tc.id,
                 character_name=self.current_character_agent,
-                field_injector=None,
+                input_injector=None,
                 execution=execution,
             )
         except asyncio.TimeoutError:
             invocation_duration_ms = int((_time_module.monotonic() - invocation_start) * 1000)
             end_time_offset_ms = int((_time_module.monotonic() - start_mono) * 1000)
             return prepare_tool_result(
-                {"success": False, "error": f"Tool execution timed out ({timeout}s)"},
+                error_output(f"Tool execution timed out ({timeout}s)", success=False),
                 tool_name=tc.name,
                 application_time=application_time,
                 application_time_ms=application_time_ms,
@@ -1065,17 +1100,19 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 session_id=self.session_id,
                 tool_call_id=tc.id,
                 character_name=self.current_character_agent,
-                field_injector=None,
+                input_injector=None,
             )
         except BaseException as exc:
             if requires_lifecycle_propagation(exc):
                 raise
             if not isinstance(exc, Exception):
                 raise
+            if execution is not None:
+                execution.clear_body_result()
             invocation_duration_ms = int((_time_module.monotonic() - invocation_start) * 1000)
             end_time_offset_ms = int((_time_module.monotonic() - start_mono) * 1000)
             return prepare_tool_result(
-                {"success": False, "error": f"Tool execution failed: {exc}"},
+                error_output(f"Tool execution failed: {exc}", success=False),
                 tool_name=tc.name,
                 application_time=application_time,
                 application_time_ms=application_time_ms,
@@ -1086,7 +1123,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 session_id=self.session_id,
                 tool_call_id=tc.id,
                 character_name=self.current_character_agent,
-                field_injector=None,
+                input_injector=None,
             )
         finally:
             current_subagent_loop.set(None)
@@ -1109,43 +1146,24 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
     def _maybe_record_tool_failure(
         self,
         tool_name: str,
-        content: str
+        message: ToolResultMessage
         ) -> None:
-        """检测工具失败并写入 outbox，让父 Agent 在下一次 [subagent-result] 中收到。
-
-        工具结果约定为 JSON ``{"success": bool, ...}``；当 ``success`` 为 false
-        或包含明显错误标记时记录为失败。普通文本/异常字符串也按失败处理。
-        """
-        snippet = content.strip()
-        if not snippet:
-            return
-        is_failure: bool = False
-        summary: str = snippet
-        try:
-            parsed = json.loads(snippet)
-            if isinstance(parsed, dict):
-                if parsed.get("success") is False:
-                    is_failure = True
-                    summary = str(
-                        parsed.get("error")
-                        or parsed.get("message")
-                        or parsed
-                    )
-                elif "error" in parsed and parsed.get("success") is None:
-                    is_failure = True
-                    summary = str(parsed.get("error"))
-        except json.JSONDecodeError:
-            lowered = snippet.lower()
-            if (
-                lowered.startswith("tool execution failed")
-                or lowered.startswith("tool call rejected")
-                or "traceback" in lowered
-            ):
+        """Report explicit errors and the existing structured success=false contract."""
+        is_failure = message.is_error
+        summary: str | None = None
+        if not isinstance(message.content, list):
+            raise TypeError("Tool feedback requires a formal block list")
+        for block in message.content:
+            if not isinstance(block, StructuredDataBlock):
+                continue
+            if block.data.get("success") is False:
                 is_failure = True
-                summary = snippet
-
+            candidate = block.data.get("error") or block.data.get("message")
+            if summary is None and isinstance(candidate, str) and candidate.strip():
+                summary = candidate
         if not is_failure:
             return
+        summary = summary or message_to_plain_text(message).strip() or "Tool returned an error"
         max_len = 30000
         if len(summary) > max_len:
             summary = summary[:max_len] + "...(truncated)"
@@ -1154,11 +1172,12 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
     def _make_tool_msg(
         self,
         tool_call_id: str,
-        content: Any
+        content: JSONObject
         ) -> PreparedToolResult:
-        return PreparedToolResult(message=ToolResultMessage.from_result(
+        return PreparedToolResult(message=make_tool_result_message(
+            output_from_data(content),
             tool_call_id=tool_call_id,
             character_name=self.current_character_agent,
-            result=content,
+            call_meta=None,
         ))
 

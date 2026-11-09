@@ -17,8 +17,9 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result,
+    TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result,
 )
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 logger = logging.getLogger(__name__)
@@ -202,17 +203,17 @@ The agent thread blocks until the user responds. Do not call this inside backgro
 
 # ── 注册 ─────────────────────────────────────────────────────
 
-class AskTool(BaseTool):
+class AskTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="Ask", toolset="core", schema=_ASK_SCHEMA,
+            state_type=type(None), name="Ask", toolset="core", schema=_ASK_SCHEMA,
             is_async=True, danger_level=ToolDangerLevel.safe, no_timeout=True,
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
             resets_turn_counter=True,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_ask_question(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_ask_question(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="core", tools=(AskTool(),))

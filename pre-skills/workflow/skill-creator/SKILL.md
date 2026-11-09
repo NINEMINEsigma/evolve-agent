@@ -263,7 +263,7 @@ Execute this task:
    ```html
    <iframe src="/uploads/evals/<skill-name>-workspace/iteration-N/review.html" style="width:100%;height:600px;border:none"></iframe>
    ```
-   注意：静态模式下「Submit All Reviews」会把反馈导出为 `feedback.json` 下载（宿主 gateway 无 `/api/feedback` 接口）——请用户下载后把内容粘贴回聊天，或直接在聊天里反馈意见，也可改用 `register_dynamic_endpoint` 收集选项点击。
+   注意：静态模式下「Submit All Reviews」会把反馈导出为 `feedback.json` 下载（宿主 gateway 无 `/api/feedback` 接口）——请用户下载后把内容粘贴回聊天，或直接在聊天里反馈意见，也可改用 `RegisterDynamicEndpoint` 收集选项点击。浏览器直接使用返回的已编码相对 `url`；地址作用域、202排队含义及接收时机见 DynamicEndpoints mod。
 
 5. **告诉用户**类似：「结果已经打开。有两个标签——'Outputs' 可以逐个测试用例查看并留下反馈，'Benchmark' 显示定量对比。看完告诉我。」
 

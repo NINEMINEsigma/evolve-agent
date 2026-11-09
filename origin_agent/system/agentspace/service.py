@@ -37,14 +37,9 @@ from entity.puretype import (
     AgentspaceTrashEntry,
 )
 from framework import AsyncSystem
-from util.atomic_io import (
-    create_text_exclusive,
-    move_file_no_replace,
-    move_tree_no_replace,
-    replace_atomic,
-)
 from entity.error import LifecycleFailure, SandboxError
 from interface.agentspace_service import IAgentspaceService
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 from system.session_visual_resources import SessionVisualResourceService
 from system.session_variables import SessionVariableService
@@ -79,7 +74,7 @@ class AgentspaceService(IAgentspaceService):
     """
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ISandbox,))
+        super().__init__(dependencies=(ISandbox, IFileSystem))
         self._sandbox: ISandbox | None = None
         self._root: Path | None = None
         self._event_hub: AgentspaceEventHub | None = None
@@ -101,7 +96,7 @@ class AgentspaceService(IAgentspaceService):
         sandbox = self.get_system(ISandbox)
         ctx = runtime.context
         self._sandbox = sandbox
-        self._root = ctx.agentspace.resolve()
+        self._root = self._filesystem.resolve(ctx.agentspace)
         recovery: asyncio.Task[None] | None = None
         try:
             self._event_hub = AgentspaceEventHub(AGENTSPACE_EVENT_QUEUE_SIZE)
@@ -181,6 +176,10 @@ class AgentspaceService(IAgentspaceService):
         self._watcher_available = False
         if failures:
             raise BaseExceptionGroup("Agentspace failed startup cleanup failed", failures)
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        return self.get_system(IFileSystem)
 
     @property
     def sandbox(self) -> ISandbox:
@@ -298,7 +297,7 @@ class AgentspaceService(IAgentspaceService):
         except SandboxError as exc:
             raise AgentspaceInvalidPathError("路径未通过工作空间沙盒校验。", path=path) from exc
         try:
-            resolved.real.resolve(strict=False).relative_to(self.root)
+            self._filesystem.resolve(resolved.real, strict=False).relative_to(self.root)
         except ValueError as exc:
             raise AgentspaceInvalidPathError("路径越出工作空间。", path=path) from exc
         return normalized, resolved.real
@@ -312,7 +311,7 @@ class AgentspaceService(IAgentspaceService):
             allow_root=True,
             allow_internal_trash=True,
         )
-        canonical = unicodedata.normalize("NFC", str(real.resolve(strict=False)))
+        canonical = unicodedata.normalize("NFC", str(self._filesystem.resolve(real, strict=False)))
         if os.name == "nt":
             canonical = os.path.normcase(canonical)
         return AgentspacePathIdentity(
@@ -351,12 +350,12 @@ class AgentspaceService(IAgentspaceService):
         relative_path: str,
         real: Path
         ) -> AgentspaceFileSnapshot:
-        if not real.exists():
+        if not self._filesystem.exists(real):
             raise AgentspaceNotFoundError("文件不存在。", path=relative_path)
-        if not real.is_file():
+        if not self._filesystem.is_file(real):
             raise AgentspaceInvalidPathError("目标不是文件。", path=relative_path)
         try:
-            raw = real.read_bytes()
+            raw = self._filesystem.read_bytes(real)
         except OSError as exc:
             raise AgentspaceNotFoundError("无法读取文件。", path=relative_path) from exc
         if b"\x00" in raw[:FILE_SNIFF_BYTES]:
@@ -367,7 +366,7 @@ class AgentspaceService(IAgentspaceService):
             raise AgentspaceNotTextError("该文件不是 UTF-8 文本，不能直接编辑。", path=relative_path) from exc
         # Monaco 统一使用 LF；版本仍基于原始 bytes，保存时会尽量保留当前文件换行风格。
         content = content.replace("\r\n", "\n").replace("\r", "\n")
-        stat = real.stat()
+        stat = self._filesystem.stat(real)
         return AgentspaceFileSnapshot(
             path=relative_path,
             content=content,
@@ -408,13 +407,13 @@ class AgentspaceService(IAgentspaceService):
             allow_root=True,
             allow_internal_trash=False,
         )
-        if not real.exists():
+        if not self._filesystem.exists(real):
             raise AgentspaceNotFoundError("目录不存在。", path=normalized)
-        if not real.is_dir():
+        if not self._filesystem.is_dir(real):
             raise AgentspaceInvalidPathError("目标不是目录。", path=normalized)
         entries: list[AgentspaceEntry] = []
         try:
-            children = list(real.iterdir())
+            children = list(self._filesystem.iterdir(real))
         except OSError as exc:
             raise AgentspaceNotFoundError("无法列出目录。", path=normalized) from exc
         for child in children:
@@ -427,7 +426,7 @@ class AgentspaceService(IAgentspaceService):
                     path=child_path,
                     kind=(
                         AgentspaceEntryKind.DIR
-                        if child.is_dir()
+                        if self._filesystem.is_dir(child)
                         else AgentspaceEntryKind.FILE
                     ),
                 )
@@ -447,11 +446,12 @@ class AgentspaceService(IAgentspaceService):
         ) -> AgentspaceFileSnapshot:
         normalized, target = self._resolve_user_path(relative_path)
         operation_id = operation_id or uuid.uuid4().hex
+        filesystem = self._filesystem
         with self.operation_gate.user_operation([normalized]):
-            if target.exists():
-                if not target.is_file():
+            if filesystem.exists(target):
+                if not filesystem.is_file(target):
                     raise AgentspaceAlreadyExistsError("目标已存在且不是文件。", path=normalized)
-                initial_raw = target.read_bytes()
+                initial_raw = filesystem.read_bytes(target)
                 initial_version = self._file_version(initial_raw)
                 if expected_version is None or initial_version != expected_version:
                     raise AgentspaceVersionConflictError(
@@ -459,7 +459,7 @@ class AgentspaceService(IAgentspaceService):
                         path=normalized,
                         current_version=initial_version,
                     )
-                initial_stat = target.stat()
+                initial_stat = filesystem.stat(target)
                 initial_identity = (
                     initial_stat.st_dev,
                     initial_stat.st_ino,
@@ -473,12 +473,12 @@ class AgentspaceService(IAgentspaceService):
                 line_ending = "\r\n" if b"\r\n" in initial_raw else "\n"
                 disk_content = content.replace("\n", line_ending)
                 try:
-                    with temp.open("x", encoding="utf-8", newline="") as stream:
+                    with filesystem.open_text(temp, "x", encoding="utf-8", newline="") as stream:
                         stream.write(disk_content)
                         stream.flush()
-                        os.fsync(stream.fileno())
-                    current_raw = target.read_bytes()
-                    current_stat = target.stat()
+                        filesystem.fsync(stream.fileno())
+                    current_raw = filesystem.read_bytes(target)
+                    current_stat = filesystem.stat(target)
                     current_identity = (
                         current_stat.st_dev,
                         current_stat.st_ino,
@@ -494,9 +494,9 @@ class AgentspaceService(IAgentspaceService):
                             path=normalized,
                             current_version=self._file_version(current_raw),
                         )
-                    replace_atomic(temp, target)
+                    filesystem.replace_atomic(temp, target)
                 finally:
-                    temp.unlink(missing_ok=True)
+                    filesystem.unlink(temp, missing_ok=True)
                 change = "edit"
                 event_kind = AgentspaceEventKind.MODIFIED
             else:
@@ -506,10 +506,10 @@ class AgentspaceService(IAgentspaceService):
                         path=normalized,
                         current_version=None,
                     )
-                if not target.parent.is_dir():
+                if not filesystem.is_dir(target.parent):
                     raise AgentspaceNotFoundError("父目录不存在。", path=normalized)
                 try:
-                    create_text_exclusive(target, content)
+                    filesystem.create_text_exclusive(target, content)
                 except FileExistsError as exc:
                     raise AgentspaceAlreadyExistsError("目标文件已存在。", path=normalized) from exc
                 change = "create"
@@ -533,12 +533,12 @@ class AgentspaceService(IAgentspaceService):
         normalized, target = self._resolve_user_path(relative_path)
         operation_id = operation_id or uuid.uuid4().hex
         with self.operation_gate.user_operation([normalized]):
-            if target.exists():
+            if self._filesystem.exists(target):
                 raise AgentspaceAlreadyExistsError("目标路径已存在。", path=normalized)
-            if not target.parent.is_dir():
+            if not self._filesystem.is_dir(target.parent):
                 raise AgentspaceNotFoundError("父目录不存在。", path=normalized)
             try:
-                target.mkdir(exist_ok=False)
+                self._filesystem.mkdir(target, exist_ok=False)
             except FileExistsError as exc:
                 raise AgentspaceAlreadyExistsError("目标路径已存在。", path=normalized) from exc
             self.record_user_change("create", normalized)
@@ -573,27 +573,27 @@ class AgentspaceService(IAgentspaceService):
         parent_relative = normalized.rpartition("/")[0]
         new_relative = f"{parent_relative}/{new_name}" if parent_relative else new_name
         new_normalized, target = self._resolve_user_path(new_relative)
-        if not source.exists():
+        if not self._filesystem.exists(source):
             raise AgentspaceNotFoundError("要重命名的路径不存在。", path=normalized)
-        is_directory = source.is_dir()
+        is_directory = self._filesystem.is_dir(source)
         operation_id = operation_id or uuid.uuid4().hex
         with self.operation_gate.user_operation(
             [normalized, new_normalized],
             include_descendants=is_directory,
         ):
-            if target.exists():
+            if self._filesystem.exists(target):
                 raise AgentspaceAlreadyExistsError("同名目标已经存在。", path=new_normalized)
             try:
                 if is_directory:
-                    move_tree_no_replace(source, target)
+                    self._filesystem.move_tree_no_replace(source, target)
                 else:
-                    move_file_no_replace(source, target)
+                    self._filesystem.move_file_no_replace(source, target)
             except FileExistsError as exc:
                 raise AgentspaceAlreadyExistsError("同名目标已经存在。", path=new_normalized) from exc
             self.record_user_change("rename", new_normalized, old_path=normalized)
         version = None
-        if not is_directory and target.exists():
-            version = self._file_version(target.read_bytes())
+        if not is_directory and self._filesystem.exists(target):
+            version = self._file_version(self._filesystem.read_bytes(target))
         self._publish(
             AgentspaceEventKind.MOVED,
             path=normalized,
@@ -610,9 +610,9 @@ class AgentspaceService(IAgentspaceService):
         operation_id: str = ""
         ) -> AgentspaceTrashEntry:
         normalized, source = self._resolve_user_path(relative_path)
-        if not source.exists():
+        if not self._filesystem.exists(source):
             raise AgentspaceNotFoundError("要删除的路径不存在。", path=normalized)
-        is_directory = source.is_dir()
+        is_directory = self._filesystem.is_dir(source)
         operation_id = operation_id or uuid.uuid4().hex
         with self.operation_gate.user_operation(
             [normalized, AGENTSPACE_TRASH_DIR_NAME],

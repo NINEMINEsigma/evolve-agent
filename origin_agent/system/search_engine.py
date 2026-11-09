@@ -32,7 +32,8 @@ from entity.constant import (
     SEARCH_RIPGREP_WINDOWS_X64_RELATIVE_PATH,
     SEARCH_TEXT_EXTENSIONS,
 )
-from util.pathutils import get_agent_dir
+from system.paths import get_agent_dir
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 from entity.error import RipgrepFatalError, RipgrepRecoverableError, RipgrepUnavailable, SandboxError
 from system.subprocess_utils import safe_decode
@@ -97,8 +98,10 @@ def logical_parent_and_target(logical_path: str) -> tuple[str, str]:
 
 
 def _sha256_file(path: Path) -> str:
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     digest = hashlib.sha256()
-    with path.open("rb") as f:
+    with filesystem.open_binary(path) as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -110,8 +113,10 @@ def resolve_bundled_ripgrep() -> Path:
     if sys.platform != "win32" or platform.machine().lower() not in {"amd64", "x86_64"}:
         raise RipgrepUnavailable("bundled ripgrep is only provided for Windows x64")
 
-    rg_path = (get_agent_dir() / SEARCH_RIPGREP_WINDOWS_X64_RELATIVE_PATH).resolve()
-    if not rg_path.is_file():
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    rg_path = filesystem.resolve(get_agent_dir() / SEARCH_RIPGREP_WINDOWS_X64_RELATIVE_PATH)
+    if not filesystem.is_file(rg_path):
         raise RipgrepUnavailable(f"bundled ripgrep not found: {rg_path}")
     if not SEARCH_RIPGREP_EXE_SHA256:
         raise RipgrepUnavailable("bundled ripgrep SHA-256 is not configured")
@@ -131,8 +136,10 @@ def _logical_result_path(
     root: Path,
     file_path: Path
     ) -> str:
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     namespace_root = _s().namespace_bases().get(namespace, root)
-    rel = file_path.resolve().relative_to(namespace_root.resolve()).as_posix()
+    rel = filesystem.resolve(file_path).relative_to(filesystem.resolve(namespace_root)).as_posix()
     return f"{namespace}:{rel}" if rel else f"{namespace}:"
 
 
@@ -147,8 +154,10 @@ def _is_hidden_relative_path(path: Path, root: Path) -> bool:
 def _is_text_file(path: Path) -> bool:
     if path.suffix.lower() in SEARCH_TEXT_EXTENSIONS:
         return True
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        with path.open("rb") as f:
+        with filesystem.open_binary(path) as f:
             sample = f.read(FILE_SNIFF_BYTES)
     except OSError:
         logger.debug("Failed to sniff file type: %s", path, exc_info=True)
@@ -172,8 +181,10 @@ def _prefixed_ignore_patterns(ignore_file: Path, root: Path) -> list[str]:
     base_rel = "" if base_rel == "." else base_rel
 
     patterns: list[str] = []
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        lines = ignore_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = filesystem.read_text(ignore_file, encoding="utf-8", errors="replace").splitlines()
     except OSError:
         logger.debug("Failed to read ignore file: %s", ignore_file, exc_info=True)
         return patterns
@@ -206,6 +217,8 @@ def _build_ignore_matcher(patterns: list[str]):
 
 
 def _iter_python_files(root: Path, *, full_scan: bool) -> Iterator[Path]:
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     stack: list[tuple[Path, list[str]]] = [(root, [])]
     while stack:
         directory, inherited_patterns = stack.pop()
@@ -213,18 +226,18 @@ def _iter_python_files(root: Path, *, full_scan: bool) -> Iterator[Path]:
         if not full_scan:
             for ignore_name in SEARCH_IGNORE_FILENAMES:
                 ignore_file = directory / ignore_name
-                if ignore_file.is_file():
+                if filesystem.is_file(ignore_file):
                     patterns.extend(_prefixed_ignore_patterns(ignore_file, root))
         spec = _build_ignore_matcher(patterns) if not full_scan else None
         try:
-            entries = sorted(directory.iterdir(), key=lambda p: p.name.casefold())
+            entries = sorted(filesystem.iterdir(directory), key=lambda p: p.name.casefold())
         except OSError:
             logger.debug("Failed to list directory during search: %s", directory, exc_info=True)
             continue
         for entry in reversed(entries):
             try:
-                is_dir = entry.is_dir()
-                is_file = entry.is_file()
+                is_dir = filesystem.is_dir(entry)
+                is_file = filesystem.is_file(entry)
             except OSError:
                 logger.debug("Failed to stat path during search: %s", entry, exc_info=True)
                 continue
@@ -237,7 +250,7 @@ def _iter_python_files(root: Path, *, full_scan: bool) -> Iterator[Path]:
                 if spec.match_file(rel):
                     continue
             if is_dir:
-                if not entry.is_symlink():
+                if not filesystem.is_symlink(entry):
                     stack.append((entry, patterns))
             elif is_file:
                 yield entry
@@ -357,6 +370,8 @@ async def _run_ripgrep_files(
     exhaustive: bool,
     session_id: str
     ) -> tuple[list[str], int, bool]:
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     args = [
         str(rg),
         "--files",
@@ -375,7 +390,7 @@ async def _run_ripgrep_files(
         rel = safe_decode(raw_line).strip("\r\n")
         if not rel:
             return True
-        file_path = (root / rel).resolve()
+        file_path = filesystem.resolve(root / rel)
         matches.append(_logical_result_path(namespace, root, file_path))
         return exhaustive or len(matches) <= limit
 
@@ -413,13 +428,15 @@ def _attach_contexts(matches: list[dict[str, Any]], context_lines: int) -> None:
     if context_lines <= 0:
         return
 
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     for file_path, file_matches in by_file.items():
         wanted = {int(match["line"]): match for match in file_matches}
         max_line = max(wanted) + context_lines
         before_buffer: deque[str] = deque(maxlen=context_lines)
         pending_after: list[tuple[dict[str, Any], int]] = []
         try:
-            with file_path.open("r", encoding="utf-8", errors="replace", newline="\n") as f:
+            with filesystem.open_text(file_path, encoding="utf-8", errors="replace", newline="\n") as f:
                 for line_number, raw_line in enumerate(f, start=1):
                     line = strip_lf_line_ending(raw_line)
                     if pending_after:
@@ -457,6 +474,8 @@ async def _run_ripgrep_grep(
     session_id: str,
     single_target: str | None
     ) -> tuple[list[dict[str, Any]], int, bool]:
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     args = [
         str(rg),
         "--json",
@@ -499,7 +518,7 @@ async def _run_ripgrep_grep(
         line_number = data.get("line_number")
         if not isinstance(rel, str) or not isinstance(line_text, str) or not isinstance(line_number, int):
             raise RipgrepRecoverableError("ripgrep JSON match event contains unsupported encoded fields")
-        file_path = (root / rel).resolve()
+        file_path = filesystem.resolve(root / rel)
         matches.append({
             "file": _logical_result_path(namespace, root, file_path),
             "line": line_number,
@@ -575,13 +594,15 @@ def _python_grep(
     single_file: bool
     ) -> tuple[list[dict[str, Any]], int, bool]:
     regex = None if literal else re.compile(pattern)
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
     files = [root] if single_file else _iter_python_files(root, full_scan=full_scan)
     matches: list[dict[str, Any]] = []
     truncated = False
 
     for file_path in files:
         try:
-            if file_path.stat().st_size > max_file_size:
+            if filesystem.stat(file_path).st_size > max_file_size:
                 continue
         except OSError:
             logger.debug("Failed to stat file during grep: %s", file_path, exc_info=True)
@@ -592,7 +613,7 @@ def _python_grep(
         before_buffer: deque[str] = deque(maxlen=context_lines)
         pending_after: list[tuple[dict[str, Any], int]] = []
         try:
-            with file_path.open("r", encoding="utf-8", errors="replace", newline="\n") as f:
+            with filesystem.open_text(file_path, encoding="utf-8", errors="replace", newline="\n") as f:
                 for line_number, raw_line in enumerate(f, start=1):
                     line = strip_lf_line_ending(raw_line)
                     if pending_after:
@@ -667,10 +688,10 @@ async def search_files(args: dict[str, Any], context: ToolContext | None = None)
         return tool_error("pattern is required")
 
     try:
-        resolved = _s().resolve_read(path)
+        resolved = _s().bind_read(path)
     except SandboxError as exc:
         return tool_error(str(exc), path=path)
-    if not resolved.real.is_dir():
+    if not resolved.is_dir():
         return tool_error(f"Not a directory: {path}")
 
     try:
@@ -745,15 +766,15 @@ async def grep(args: dict[str, Any], context: ToolContext | None = None) -> dict
         return tool_error("pattern is required")
 
     try:
-        resolved = _s().resolve_read(path)
+        resolved = _s().bind_read(path)
     except SandboxError as exc:
         return tool_error(str(exc), path=path)
 
-    single_file = resolved.real.is_file()
+    single_file = resolved.is_file()
     if single_file:
         rg_logical_path, single_target = logical_parent_and_target(path)
         rg_root = resolved.real.parent
-    elif resolved.real.is_dir():
+    elif resolved.is_dir():
         rg_logical_path = path
         single_target = None
         rg_root = resolved.real

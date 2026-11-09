@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from enum import Enum
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from entity.constant import LLM_DEFAULT_REASONING_EFFORT
+from entity.constant import DEFAULT_SOUL_FILE, LLM_DEFAULT_REASONING_EFFORT
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -158,7 +158,7 @@ class LLMProfile(BaseModel):
     vision_image_profile: LLMProfile | None = None
     audio_profile: LLMProfile | None = None
     vision_video_profile: LLMProfile | None = None
-    soul_file: str = "SOUL.md"
+    soul_file: str = DEFAULT_SOUL_FILE
 
 
 LLMProfile.model_rebuild()
@@ -195,7 +195,7 @@ class LLMProfilePayload(BaseModel):
     vision_image_profile: str | None
     audio_profile: str | None
     vision_video_profile: str | None
-    soul_file: str = "SOUL.md"
+    soul_file: str = DEFAULT_SOUL_FILE
 
 
 class SessionLlmProfileState(BaseModel):

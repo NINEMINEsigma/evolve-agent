@@ -15,6 +15,7 @@ from entity.messages import (
     CharacterConversationMessage,
     CharacterMessage,
     ImageBlock,
+    StructuredDataBlock,
     TextBlock,
     SystemStatusMessage,
     ToolResultMessage,
@@ -39,6 +40,7 @@ from entry.agent_support.multimodal import (
     extract_tool_call_meta,
     extract_tool_embedded_messages,
 )
+from util.message_content import iter_message_blocks
 
 logger = logging.getLogger(__name__)
 _MARKDOWN_IMAGE_RE = re.compile(r"!\[(.*?)\]\(([^)]+)\)")
@@ -250,7 +252,9 @@ def _message_content_row(
         dynamic_message_suffix=dynamic_message_suffix,
         reasoning_content=reasoning_content,
         requires_response=True if message.role == Role.USER else None,
-        tool_call_meta=extract_tool_call_meta(message.content) if isinstance(message, ToolResultMessage) else None,
+        tool_call_meta=extract_tool_call_meta(message) if isinstance(message, ToolResultMessage) else None,
+        embedded_messages=extract_tool_embedded_messages(message) if isinstance(message, ToolResultMessage) else None,
+        is_error=message.is_error if isinstance(message, ToolResultMessage) else None,
         metrics=metrics,
     )
 
@@ -277,10 +281,9 @@ def _tool_card_content_row(
     if result is not None:
         result_content = project_message_display_content(result.message)
         result_history_index = result.history_index
-        tool_call_meta = extract_tool_call_meta(result.message.content)
-        embedded_messages = extract_tool_embedded_messages(result.message.content)
-        raw = result.message.content
-        is_error = isinstance(raw, dict) and bool(raw.get("error"))
+        tool_call_meta = extract_tool_call_meta(result.message)
+        embedded_messages = extract_tool_embedded_messages(result.message)
+        is_error = result.message.is_error
         status = SessionHistoryToolCardStatus.failed if is_error else SessionHistoryToolCardStatus.succeeded
     card = SessionHistoryToolCard(
         tool_call_id=request.tool_call.id,
@@ -385,35 +388,46 @@ def project_history_resources(messages: list[BaseMessage], session_id: str) -> S
         content = message.content
         if isinstance(content, str):
             _scan_markdown_images(content, images, image_seen, history_index)
-        elif isinstance(content, list):
-            for block in content:
+        if isinstance(content, list) or isinstance(message, ToolResultMessage):
+            for _, block in iter_message_blocks(message):
                 if isinstance(block, ImageBlock):
                     _append_image(images, image_seen, block.image_url, "", history_index)
                 elif isinstance(block, TextBlock):
                     _scan_markdown_images(block.text, images, image_seen, history_index)
-                elif isinstance(block, dict):
-                    if block.get("type") == "image_url":
-                        image_url = block.get("image_url")
-                        url = str(image_url.get("url", "")) if isinstance(image_url, dict) else str(image_url or "")
-                        _append_image(images, image_seen, url, "", history_index)
-                    elif block.get("type") == "text":
-                        _scan_markdown_images(str(block.get("text", "")), images, image_seen, history_index)
+                elif isinstance(block, StructuredDataBlock):
+                    _scan_structured_resources(
+                        block.data, images, image_seen, downloads, download_seen, history_index,
+                    )
                 elif isinstance(block, (AudioBlock, VideoBlock)):
                     continue
         elif isinstance(content, dict):
-            markdown = content.get("markdown")
-            if isinstance(markdown, str):
-                _scan_markdown_images(markdown, images, image_seen, history_index)
-            download_url = content.get("download_url")
-            if isinstance(download_url, str) and download_url not in download_seen:
-                download_seen.add(download_url)
-                size = content.get("size")
-                downloads.append(SessionHistoryDownloadResource(
-                    resource_id=f"history:{history_index}:download:{len(downloads)}",
-                    url=download_url,
-                    filename=str(content.get("filename") or "download"),
-                    size=size if isinstance(size, int) else None,
-                ))
+            _scan_structured_resources(
+                content, images, image_seen, downloads, download_seen, history_index,
+            )
     return SessionHistoryResourcesResponse(
         session_id=session_id, history_count=len(messages), images=images, downloads=downloads,
     )
+
+
+def _scan_structured_resources(
+    content: dict[str, Any],
+    images: list[SessionHistoryImageResource],
+    image_seen: set[str],
+    downloads: list[SessionHistoryDownloadResource],
+    download_seen: set[str],
+    history_index: int,
+) -> None:
+    """只读取既定资源字段，不递归业务 JSON 或重新登记内联媒体。"""
+    markdown = content.get("markdown")
+    if isinstance(markdown, str):
+        _scan_markdown_images(markdown, images, image_seen, history_index)
+    download_url = content.get("download_url")
+    if isinstance(download_url, str) and download_url not in download_seen:
+        download_seen.add(download_url)
+        size = content.get("size")
+        downloads.append(SessionHistoryDownloadResource(
+            resource_id=f"history:{history_index}:download:{len(downloads)}",
+            url=download_url,
+            filename=str(content.get("filename") or "download"),
+            size=size if isinstance(size, int) else None,
+        ))

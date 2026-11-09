@@ -14,6 +14,8 @@ import type {
 } from "../types";
 import * as api from "../services/agentspaceApi";
 import { AgentspaceApiError } from "../services/agentspaceApi";
+import { getAgentspaceMediaType } from "../utils/agentspaceMedia";
+import mediaLabels from "../components/agentspace/mediaLabels.json";
 import {
   baseName,
   isPathWithin,
@@ -62,6 +64,22 @@ function lockForPath(locks: FileLock[], path: string): FileLock[] {
   );
 }
 
+function rewriteOpenTabForPath(tab: OpenTab, nextPath: string, locks: FileLock[]): OpenTab | null {
+  const mediaType = getAgentspaceMediaType(nextPath);
+  if (tab.kind === "media" ? mediaType !== tab.mediaType : mediaType !== null && !tab.isDirty) {
+    return null;
+  }
+  const matches = lockForPath(locks, nextPath);
+  const next = {
+    ...tab,
+    path: nextPath,
+    name: baseName(nextPath),
+    isLocked: matches.length > 0,
+    lockOwners: matches.flatMap((lock) => lock.owners),
+  };
+  return next.kind === "media" ? { ...next, previewRevision: next.previewRevision + 1 } : next;
+}
+
 interface AgentspaceState {
   directories: DirectoryStateMap;
   expandedPaths: Set<string>;
@@ -85,8 +103,9 @@ type Action =
   | { type: "SET_ACTIVE"; id: string }
   | { type: "CLOSE_TAB"; id: string }
   | { type: "UPDATE_CONTENT"; id: string; content: string }
-  | { type: "APPLY_SNAPSHOT"; id: string; snapshot: FileSnapshot }
-  | { type: "SET_CONFLICT"; id: string; conflict: ExternalConflict }
+  | { type: "APPLY_SNAPSHOT"; id: string; expectedPath: string; snapshot: FileSnapshot }
+  | { type: "SET_CONFLICT"; id: string; expectedPath: string; conflict: ExternalConflict }
+  | { type: "REFRESH_MEDIA"; id?: string }
   | { type: "REWRITE_PATH"; oldPath: string; newPath: string }
   | { type: "REMOVE_PATH"; path: string }
   | { type: "SET_LOCKS"; locks: FileLock[] }
@@ -181,7 +200,7 @@ function reducer(state: AgentspaceState, action: Action): AgentspaceState {
       return {
         ...state,
         openTabs: state.openTabs.map((tab) =>
-          tab.id === action.id
+          tab.id === action.id && tab.kind === "text"
             ? {
                 ...tab,
                 content: action.content,
@@ -194,7 +213,8 @@ function reducer(state: AgentspaceState, action: Action): AgentspaceState {
       return {
         ...state,
         openTabs: state.openTabs.map((tab) =>
-          tab.id === action.id
+          tab.id === action.id && tab.kind === "text"
+            && tab.path === action.expectedPath && action.snapshot.path === action.expectedPath
             ? {
                 ...tab,
                 path: action.snapshot.path,
@@ -213,7 +233,16 @@ function reducer(state: AgentspaceState, action: Action): AgentspaceState {
       return {
         ...state,
         openTabs: state.openTabs.map((tab) =>
-          tab.id === action.id ? { ...tab, conflict: action.conflict } : tab,
+          tab.id === action.id && tab.kind === "text" && tab.path === action.expectedPath
+            ? { ...tab, conflict: action.conflict } : tab,
+        ),
+      };
+    case "REFRESH_MEDIA":
+      return {
+        ...state,
+        openTabs: state.openTabs.map((tab) =>
+          tab.kind === "media" && (action.id === undefined || tab.id === action.id)
+            ? { ...tab, previewRevision: tab.previewRevision + 1 } : tab,
         ),
       };
     case "REWRITE_PATH": {
@@ -241,12 +270,32 @@ function reducer(state: AgentspaceState, action: Action): AgentspaceState {
       const selection = state.selection && isPathWithin(state.selection.path, action.oldPath)
         ? { ...state.selection, path: rewritePathPrefix(state.selection.path, action.oldPath, action.newPath) }
         : state.selection;
-      const openTabs = state.openTabs.map((tab) => {
-        if (!isPathWithin(tab.path, action.oldPath)) return tab;
+      const openTabs: OpenTab[] = [];
+      const closedPaths: string[] = [];
+      for (const tab of state.openTabs) {
+        if (!isPathWithin(tab.path, action.oldPath)) {
+          openTabs.push(tab);
+          continue;
+        }
         const path = rewritePathPrefix(tab.path, action.oldPath, action.newPath);
-        return { ...tab, path, name: baseName(path) };
-      });
-      return { ...state, directories, expandedPaths, selection, openTabs };
+        const next = rewriteOpenTabForPath(tab, path, state.locks);
+        if (next) openTabs.push(next);
+        else closedPaths.push(path);
+      }
+      const survivingIds = new Set(openTabs.map((tab) => tab.id));
+      let activeTabId = state.activeTabId;
+      if (activeTabId === null || !survivingIds.has(activeTabId)) {
+        const index = state.openTabs.findIndex((tab) => tab.id === state.activeTabId);
+        activeTabId = state.openTabs.slice(index + 1).find((tab) => survivingIds.has(tab.id))?.id
+          ?? state.openTabs.slice(0, Math.max(index, 0)).reverse().find((tab) => survivingIds.has(tab.id))?.id
+          ?? openTabs[0]?.id ?? null;
+      }
+      return {
+        ...state, directories, expandedPaths, selection, openTabs, activeTabId,
+        error: closedPaths.length > 0
+          ? { message: `${mediaLabels.typeChanged} ${closedPaths.join(" / ")}`, retry: null }
+          : state.error,
+      };
     }
     case "REMOVE_PATH": {
       const removedIds = new Set(
@@ -288,16 +337,17 @@ function reducer(state: AgentspaceState, action: Action): AgentspaceState {
       return { ...state, error: action.error };
     case "USE_DISK": {
       const tab = state.openTabs.find((item) => item.id === action.id);
-      if (!tab?.conflict || tab.conflict.kind !== "modified") return state;
+      if (!tab || tab.kind !== "text" || tab.conflict?.kind !== "modified") return state;
+      const conflict = tab.conflict;
       return {
         ...state,
         openTabs: state.openTabs.map((item) =>
-          item.id === action.id
+          item.id === action.id && item.kind === "text"
             ? {
                 ...item,
-                content: tab.conflict!.diskContent || "",
-                originalContent: tab.conflict!.diskContent || "",
-                version: tab.conflict!.diskVersion || "",
+                content: conflict.diskContent || "",
+                originalContent: conflict.diskContent || "",
+                version: conflict.diskVersion || "",
                 isDirty: false,
                 conflict: null,
               }
@@ -326,6 +376,8 @@ export interface UseAgentspaceResult {
   hasDirtyTabs: boolean;
   loadDirectory(path: string, force?: boolean): Promise<void>;
   refreshExpandedDirectories(): Promise<void>;
+  refreshWorkspace(): Promise<void>;
+  refreshMediaPreview(id: string): void;
   toggleDirectory(path: string): Promise<void>;
   selectEntry(entry: FileEntry): void;
   openFile(path: string): Promise<void>;
@@ -360,7 +412,12 @@ export function useAgentspace(): UseAgentspaceResult {
   const generationRef = useRef<Record<string, number>>({});
   const globalGenerationRef = useRef(0);
   const lastSequenceRef = useRef(0);
-  const operationVersionsRef = useRef(new Map<string, { path: string; version: string | null; sequence: number }>());
+  const operationVersionsRef = useRef(new Map<string, {
+    path: string;
+    version: string | null;
+    sequence: number;
+    appliedPathMove: { oldPath: string; newPath: string } | null;
+  }>());
   const pathVersionsRef = useRef(new Map<string, string | null>());
   const pendingOperationsRef = useRef(new Set<string>());
   const pendingWriteVersionsRef = useRef(new Map<string, string>());
@@ -388,6 +445,50 @@ export function useAgentspace(): UseAgentspaceResult {
   const setError = useCallback((message: string, retry: (() => Promise<void>) | null = null) => {
     dispatch({ type: "SET_ERROR", error: { message, retry } });
   }, []);
+
+  const applyPathMove = useCallback((oldPath: string, newPath: string, operationId: string | null): void => {
+    if (oldPath === newPath) return;
+    const operation = operationId ? operationVersionsRef.current.get(operationId) : undefined;
+    if (operation?.appliedPathMove) {
+      if (operation.appliedPathMove.oldPath !== oldPath || operation.appliedPathMove.newPath !== newPath) {
+        setError(mediaLabels.moveIdentityConflict);
+      }
+      return;
+    }
+    const affected = (path: string) => isPathWithin(path, oldPath) || isPathWithin(path, newPath);
+    const paths = new Set([oldPath, newPath]);
+    for (const path of Object.keys(generationRef.current)) {
+      if (affected(path)) paths.add(path);
+    }
+    for (const key of Object.keys(requestEpochRef.current)) {
+      const separator = key.indexOf(":");
+      const kind = key.slice(0, separator);
+      if (separator < 0 || (kind !== "file" && kind !== "save" && kind !== "dir")) continue;
+      const path = key.slice(separator + 1);
+      if (affected(path)) {
+        nextEpoch(key);
+        paths.add(path);
+      }
+    }
+    for (const path of [
+      ...stateRef.current.openTabs.map((tab) => tab.path),
+      ...Object.keys(stateRef.current.directories),
+    ]) {
+      if (!affected(path)) continue;
+      paths.add(path);
+      if (isPathWithin(path, oldPath)) paths.add(rewritePathPrefix(path, oldPath, newPath));
+    }
+    for (const path of paths) bumpGeneration(path);
+    dispatch({ type: "REWRITE_PATH", oldPath, newPath });
+    if (operationId) {
+      operationVersionsRef.current.set(operationId, {
+        path: operation?.path ?? newPath,
+        version: operation?.version ?? null,
+        sequence: operation?.sequence ?? 0,
+        appliedPathMove: { oldPath, newPath },
+      });
+    }
+  }, [bumpGeneration, nextEpoch, setError]);
 
   const loadDirectory: UseAgentspaceResult["loadDirectory"] = useCallback(async (path: string, force = false) => {
     const key = `dir:${path}`;
@@ -438,6 +539,15 @@ export function useAgentspace(): UseAgentspaceResult {
     await Promise.all([...new Set(paths)].map((path) => loadDirectory(path, true)));
   }, [loadDirectory]);
 
+  const refreshMediaPreview = useCallback((id: string) => {
+    dispatch({ type: "REFRESH_MEDIA", id });
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    dispatch({ type: "REFRESH_MEDIA" });
+    await refreshExpandedDirectories();
+  }, [refreshExpandedDirectories]);
+
   const toggleDirectory = useCallback(async (path: string) => {
     const expanded = stateRef.current.expandedPaths.has(path);
     dispatch({ type: "SET_EXPANDED", path, expanded: !expanded });
@@ -459,6 +569,20 @@ export function useAgentspace(): UseAgentspaceResult {
     const generationAtStart = generation(path);
     const sequenceAtStart = lastSequenceRef.current;
     try {
+      const mediaType = getAgentspaceMediaType(path);
+      if (mediaType) {
+        const matchingLocks = lockForPath(stateRef.current.locks, path);
+        dispatch({
+          type: "OPEN_TAB",
+          tab: {
+            kind: "media", id: genId(), path, name: baseName(path), mediaType,
+            previewRevision: 0, isDirty: false, conflict: null,
+            isLocked: matchingLocks.length > 0,
+            lockOwners: matchingLocks.flatMap((lock) => lock.owners),
+          },
+        });
+        return;
+      }
       const snapshot = await api.readFile(path);
       if (
         requestEpochRef.current[key] !== epoch
@@ -469,6 +593,7 @@ export function useAgentspace(): UseAgentspaceResult {
       dispatch({
         type: "OPEN_TAB",
         tab: {
+          kind: "text",
           id: genId(),
           path,
           name: baseName(path),
@@ -484,6 +609,11 @@ export function useAgentspace(): UseAgentspaceResult {
         },
       });
     } catch (error) {
+      if (
+        requestEpochRef.current[key] !== epoch
+        || generation(path) !== generationAtStart
+        || lastSequenceRef.current > sequenceAtStart
+      ) return;
       setError(error instanceof Error ? error.message : "文件打开失败", () => openFile(path));
     }
   }, [generation, nextEpoch, setError]);
@@ -493,7 +623,9 @@ export function useAgentspace(): UseAgentspaceResult {
     expectedVersionOverride?: string | null,
   ): Promise<boolean> => {
     const tab = stateRef.current.openTabs.find((item) => item.id === id);
-    if (!tab || (!tab.isDirty && expectedVersionOverride === undefined)) return true;
+    if (!tab) return true;
+    if (tab.kind !== "text") return false;
+    if (!tab.isDirty && expectedVersionOverride === undefined) return true;
     if (tab.isLocked) {
       setError(
         "该文件正在被 Agent 使用，请等待当前回复结束。",
@@ -510,9 +642,15 @@ export function useAgentspace(): UseAgentspaceResult {
     const generationAtStart = generation(tab.path);
     const sequenceAtStart = lastSequenceRef.current;
     const mutationId = api.createOperationId();
+    const requestIsCurrent = () => {
+      const current = stateRef.current.openTabs.find((item) => item.id === id);
+      return requestEpochRef.current[key] === epoch
+        && current?.kind === "text" && current.path === tab.path;
+    };
     let normalizedWriteVersion: string | undefined;
     try {
       normalizedWriteVersion = await api.getTextVersion(tab.content);
+      if (!requestIsCurrent() || generation(tab.path) !== generationAtStart) return false;
       pendingOperationsRef.current.add(mutationId);
       pendingWriteVersionsRef.current.set(tab.path, normalizedWriteVersion);
       const snapshot = await api.writeFile(
@@ -521,7 +659,7 @@ export function useAgentspace(): UseAgentspaceResult {
         expectedVersionOverride === undefined ? tab.version : expectedVersionOverride,
         mutationId,
       );
-      if (requestEpochRef.current[key] !== epoch) return false;
+      if (!requestIsCurrent()) return false;
       if (
         generation(tab.path) !== generationAtStart
         && pathVersionsRef.current.get(tab.path) !== snapshot.version
@@ -539,22 +677,25 @@ export function useAgentspace(): UseAgentspaceResult {
       if (operation && (operation.path !== snapshot.path || operation.version !== snapshot.version)) {
         return false;
       }
-      dispatch({ type: "APPLY_SNAPSHOT", id, snapshot });
+      dispatch({ type: "APPLY_SNAPSHOT", id, expectedPath: tab.path, snapshot });
       return true;
     } catch (error) {
+      if (!requestIsCurrent() || generation(tab.path) !== generationAtStart) return false;
       if (error instanceof AgentspaceApiError && error.status === 409 && error.httpError.kind === "business"
         && error.detail.path === tab.path
         && (error.detail.current_version === null || typeof error.detail.current_version === "string")) {
         try {
           const disk = await api.readFile(tab.path);
           const localVersion = await api.getTextVersion(tab.content);
+          if (!requestIsCurrent() || generation(tab.path) !== generationAtStart) return false;
           if (disk.version === localVersion) {
-            dispatch({ type: "APPLY_SNAPSHOT", id, snapshot: disk });
+            dispatch({ type: "APPLY_SNAPSHOT", id, expectedPath: tab.path, snapshot: disk });
             return true;
           }
           dispatch({
             type: "SET_CONFLICT",
             id,
+            expectedPath: tab.path,
             conflict: {
               kind: "modified",
               diskContent: disk.content,
@@ -563,10 +704,12 @@ export function useAgentspace(): UseAgentspaceResult {
             },
           });
         } catch (readError) {
+          if (!requestIsCurrent() || generation(tab.path) !== generationAtStart) return false;
           if (readError instanceof AgentspaceApiError && readError.status === 404) {
             dispatch({
               type: "SET_CONFLICT",
               id,
+              expectedPath: tab.path,
               conflict: {
                 kind: "deleted",
                 diskContent: null,
@@ -598,7 +741,7 @@ export function useAgentspace(): UseAgentspaceResult {
         pendingWriteVersionsRef.current.delete(tab.path);
       }
     }
-  }, [nextEpoch, setError]);
+  }, [generation, nextEpoch, setError]);
 
   const closeCleanTab = useCallback((id: string) => {
     const tab = stateRef.current.openTabs.find((item) => item.id === id);
@@ -638,12 +781,12 @@ export function useAgentspace(): UseAgentspaceResult {
   const renamePath: UseAgentspaceResult["renamePath"] = useCallback(async (path: string, newName: string) => {
     try {
       const result = await api.renamePath(path, newName);
-      dispatch({ type: "REWRITE_PATH", oldPath: result.old_path, newPath: result.new_path });
+      applyPathMove(result.old_path, result.new_path, result.operation_id);
       await loadDirectory(parentPath(result.new_path), true);
     } catch (error) {
       setError(error instanceof Error ? error.message : "重命名失败", () => renamePath(path, newName));
     }
-  }, [loadDirectory, setError]);
+  }, [applyPathMove, loadDirectory, setError]);
 
   const movePathToTrash: UseAgentspaceResult["movePathToTrash"] = useCallback(async (path: string) => {
     const dirty = stateRef.current.openTabs.some((tab) => isPathWithin(tab.path, path) && tab.isDirty);
@@ -699,13 +842,13 @@ export function useAgentspace(): UseAgentspaceResult {
 
   const resolveConflictWithLocal = useCallback(async (tabId: string): Promise<boolean> => {
     const tab = stateRef.current.openTabs.find((item) => item.id === tabId);
-    if (!tab?.conflict || tab.conflict.kind !== "modified") return false;
+    if (!tab || tab.kind !== "text" || tab.conflict?.kind !== "modified") return false;
     return saveFile(tabId, tab.conflict.diskVersion);
   }, [saveFile]);
 
   const recreateDeletedConflict = useCallback(async (tabId: string): Promise<boolean> => {
     const tab = stateRef.current.openTabs.find((item) => item.id === tabId);
-    if (!tab?.conflict || tab.conflict.kind !== "deleted") return false;
+    if (!tab || tab.kind !== "text" || tab.conflict?.kind !== "deleted") return false;
     return saveFile(tabId, null);
   }, [saveFile]);
 
@@ -717,15 +860,22 @@ export function useAgentspace(): UseAgentspaceResult {
     const handleEvent = (event: AgentspaceEvent) => {
       if (event.sequence > 0) {
         if (event.sequence <= lastSequenceRef.current) return;
-        lastSequenceRef.current = event.sequence;
       }
       if (event.operation_id) {
+        const previous = operationVersionsRef.current.get(event.operation_id);
         operationVersionsRef.current.set(event.operation_id, {
           path: event.new_path || event.path || "",
           version: event.version,
           sequence: event.sequence,
+          appliedPathMove: previous?.appliedPathMove ?? null,
         });
+        if (event.kind === "moved" && event.path && event.new_path && previous?.appliedPathMove) {
+          // 已由回执应用的移动只合并元信息，不使后来复用旧路径的请求失效。
+          applyPathMove(event.path, event.new_path, event.operation_id);
+          return;
+        }
       }
+      if (event.sequence > 0) lastSequenceRef.current = event.sequence;
       if (event.path && event.kind !== "locks" && event.kind !== "resync") {
         pathVersionsRef.current.set(
           event.new_path || event.path,
@@ -767,6 +917,10 @@ export function useAgentspace(): UseAgentspaceResult {
         void loadLocks();
         void loadTrashEntries();
         for (const tab of stateRef.current.openTabs) {
+          if (tab.kind === "media") {
+            dispatch({ type: "REFRESH_MEDIA", id: tab.id });
+            continue;
+          }
           const key = `file:${tab.path}`;
           const epoch = nextEpoch(key);
           const generationAtStart = generation(tab.path);
@@ -778,11 +932,13 @@ export function useAgentspace(): UseAgentspaceResult {
               || lastSequenceRef.current > sequenceAtStart
             ) return;
             const current = stateRef.current.openTabs.find((item) => item.id === tab.id);
-            if (!current || snapshot.version === current.version) return;
+            if (!current || current.kind !== "text" || current.path !== tab.path
+              || snapshot.version === current.version) return;
             if (current.isDirty) {
               dispatch({
                 type: "SET_CONFLICT",
                 id: current.id,
+                expectedPath: tab.path,
                 conflict: {
                   kind: "modified",
                   diskContent: snapshot.content,
@@ -791,7 +947,7 @@ export function useAgentspace(): UseAgentspaceResult {
                 },
               });
             } else {
-              dispatch({ type: "APPLY_SNAPSHOT", id: current.id, snapshot });
+              dispatch({ type: "APPLY_SNAPSHOT", id: current.id, expectedPath: tab.path, snapshot });
             }
           }).catch((error) => {
             if (
@@ -799,11 +955,14 @@ export function useAgentspace(): UseAgentspaceResult {
               || generation(tab.path) !== generationAtStart
               || lastSequenceRef.current > sequenceAtStart
             ) return;
+            const current = stateRef.current.openTabs.find((item) => item.id === tab.id);
+            if (!current || current.kind !== "text" || current.path !== tab.path) return;
             if (error instanceof AgentspaceApiError && error.status === 404) {
-              if (tab.isDirty) {
+              if (current.isDirty) {
                 dispatch({
                   type: "SET_CONFLICT",
                   id: tab.id,
+                  expectedPath: tab.path,
                   conflict: {
                     kind: "deleted",
                     diskContent: null,
@@ -820,14 +979,14 @@ export function useAgentspace(): UseAgentspaceResult {
         return;
       }
 
-      bumpGeneration(event.path);
-      bumpGeneration(event.new_path);
       if (event.kind === "moved" && event.path && event.new_path) {
-        dispatch({ type: "REWRITE_PATH", oldPath: event.path, newPath: event.new_path });
+        applyPathMove(event.path, event.new_path, event.operation_id);
         void loadDirectory(parentPath(event.path), true);
         void loadDirectory(parentPath(event.new_path), true);
         return;
       }
+      bumpGeneration(event.path);
+      bumpGeneration(event.new_path);
       if (!event.path) return;
       void loadDirectory(parentPath(event.path), true);
       const affected = stateRef.current.openTabs.filter((tab) =>
@@ -836,10 +995,11 @@ export function useAgentspace(): UseAgentspaceResult {
       if (event.kind === "deleted") {
         let closedCleanTab = false;
         for (const tab of affected) {
-          if (tab.isDirty) {
+          if (tab.kind === "text" && tab.isDirty) {
             dispatch({
               type: "SET_CONFLICT",
               id: tab.id,
+              expectedPath: tab.path,
               conflict: {
                 kind: "deleted",
                 diskContent: null,
@@ -859,6 +1019,10 @@ export function useAgentspace(): UseAgentspaceResult {
       }
       if (event.is_directory) return;
       for (const tab of affected) {
+        if (tab.kind === "media") {
+          dispatch({ type: "REFRESH_MEDIA", id: tab.id });
+          continue;
+        }
         const key = `file:${tab.path}`;
         const epoch = nextEpoch(key);
         const generationAtStart = generation(tab.path);
@@ -870,11 +1034,13 @@ export function useAgentspace(): UseAgentspaceResult {
             || lastSequenceRef.current > sequenceAtStart
           ) return;
           const current = stateRef.current.openTabs.find((item) => item.id === tab.id);
-          if (!current || snapshot.version === current.version) return;
+          if (!current || current.kind !== "text" || current.path !== tab.path
+            || snapshot.version === current.version) return;
           if (current.isDirty) {
             dispatch({
               type: "SET_CONFLICT",
               id: current.id,
+              expectedPath: tab.path,
               conflict: {
                 kind: "modified",
                 diskContent: snapshot.content,
@@ -883,7 +1049,7 @@ export function useAgentspace(): UseAgentspaceResult {
               },
             });
           } else {
-            dispatch({ type: "APPLY_SNAPSHOT", id: current.id, snapshot });
+            dispatch({ type: "APPLY_SNAPSHOT", id: current.id, expectedPath: tab.path, snapshot });
           }
         }).catch(() => undefined);
       }
@@ -893,7 +1059,7 @@ export function useAgentspace(): UseAgentspaceResult {
       handleEvent,
       (syncState) => dispatch({ type: "SET_SYNC", state: syncState }),
     );
-  }, [bumpGeneration, generation, loadDirectory, loadLocks, loadTrashEntries, nextEpoch, refreshExpandedDirectories, setError]);
+  }, [applyPathMove, bumpGeneration, generation, loadDirectory, loadLocks, loadTrashEntries, nextEpoch, refreshExpandedDirectories, setError]);
 
   useEffect(() => {
     return () => {
@@ -920,6 +1086,8 @@ export function useAgentspace(): UseAgentspaceResult {
     hasDirtyTabs,
     loadDirectory,
     refreshExpandedDirectories,
+    refreshWorkspace,
+    refreshMediaPreview,
     toggleDirectory,
     selectEntry,
     openFile,

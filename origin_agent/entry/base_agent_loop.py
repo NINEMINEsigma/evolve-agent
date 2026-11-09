@@ -9,6 +9,7 @@ LLM 调用、工具执行和 hooks 能力。
 from __future__ import annotations
 
 from interface.agentspace_service import IAgentspaceService
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
@@ -17,7 +18,6 @@ from interface.tool_registry import IToolRegistry
 
 import asyncio
 import logging
-import shutil
 import uuid
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
@@ -30,6 +30,7 @@ from pydantic import BaseModel, PrivateAttr
 from entity.puretype import (
     Role,
     Loop,
+    LoopContinuationState,
     GoalMutationGuard, GoalStatus,
     ToolAvailability,
     ToolCallRequest,
@@ -42,6 +43,8 @@ from entity.puretype import (
     TokenUsageRecord,
     MessageContent,
     LLMProfile,
+    MainAgentIdentity,
+    MainAgentRequestSnapshot,
     MessageMetrics,
     InputDelivery,
     ShutdownInputReport,
@@ -79,6 +82,7 @@ from entity.constant import (
     SYSTEM_QUIESCE_TIMEOUT_SECONDS,
     MAIN_SESSION_INTERRUPT_TIMEOUT,
     MAIN_SESSION_INTERRUPT_FORCE_CANCEL_TIMEOUT,
+    DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS,
 )
 from entry.agent_support.messages import (
     build_full_history_messages,
@@ -91,6 +95,7 @@ from entry.agent_support.multimodal import (
     content_to_serializable,
     project_message_display_content,
     extract_tool_call_meta,
+    extract_tool_embedded_messages,
 )
 from entity.error import (
     HistoryMediaConflictError,
@@ -114,7 +119,7 @@ if TYPE_CHECKING:
     from system.application import Application
     from interface.agent_sink import IAgentSink
     from interface.session_manager import ISessionManager
-    from entry.tool_post_dispatch import PreparedToolResult, ResultFieldInjector
+    from entry.tool_post_dispatch import PreparedToolResult, ToolInputInjector
     from entry.session_message_queue import SessionMessageQueue
 
 logger = logging.getLogger(__name__)
@@ -306,7 +311,6 @@ def _serialize_message_entry(
     统一 BaseAgentLoop / MultiAgentLoop 两处 get_session_messages 的序列化逻辑，
     修复 MultiAgentLoop 中 str(raw_content) 的 bug（应使用 content_to_text）。
     """
-    raw_content = msg.content
     content = project_message_display_content(msg)
 
     # character_name: CharacterMessage 有角色名，否则回退到 fallback
@@ -349,10 +353,10 @@ def _serialize_message_entry(
     from entity.messages import SystemStatusMessage
     is_system_status = isinstance(msg, SystemStatusMessage)
 
-    # ToolResultMessage._meta 提取
+    # 工具元信息与业务正文分离。
     tool_call_meta: dict[str, Any] | None = None
     if isinstance(msg, ToolResultMessage):
-        tool_call_meta = extract_tool_call_meta(raw_content)
+        tool_call_meta = extract_tool_call_meta(msg)
 
     return SessionMessageEntry(
         role=msg.role.value,
@@ -367,6 +371,9 @@ def _serialize_message_entry(
         requires_response=requires_response,
         tool_calls=tool_calls,
         tool_call_meta=tool_call_meta,
+        tool_call_id=msg.tool_call_id if isinstance(msg, ToolResultMessage) else None,
+        embedded_messages=extract_tool_embedded_messages(msg) if isinstance(msg, ToolResultMessage) else None,
+        is_error=msg.is_error if isinstance(msg, ToolResultMessage) else None,
         metrics=metrics,
         is_system_status=is_system_status,
     )
@@ -474,6 +481,9 @@ class BaseAgentLoop(ABC):
         由 MessageRouter.handle_user_message 在每次 WS 消息入队前调用。
         """
         self._on_round_done = cb
+
+    def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
+        return self._on_round_done
 
     @property
     def history_store_dir(self) -> Path | None:
@@ -607,6 +617,8 @@ class BaseAgentLoop(ABC):
     def interrupt(self) -> None:
         """请求停止当前循环。"""
         logger.info("Interrupt requested | session=%s", self.session_id)
+        if self._message_queue is not None:
+            self._message_queue.cancel_loop_continuations()
         self._cancel_event.set()
 
     @property
@@ -763,6 +775,12 @@ class BaseAgentLoop(ABC):
     def reset_context_tokens(self) -> None:
         """Invalidate the previous prompt token count after History compression."""
         self._token_record.prompt_tokens = 0
+
+    def adopt_token_usage(self, *, token_usage: int, context_tokens: int) -> None:
+        """Adopt settled same-session usage without sharing mutable state or saving early."""
+        self._token_record = TokenUsageRecord(
+            token_usage=token_usage, prompt_tokens=context_tokens,
+        )
 
     def handoff_token_usage(self, old_sid: str, new_sid: str) -> None:
         """把当前用量原样封存到来源会话，再为延续会话换上独立的空记录。
@@ -1127,8 +1145,9 @@ class BaseAgentLoop(ABC):
         if self._session_store is None:
             return
         session_path = self._session_store.session_dir(self.session_id)
-        if session_path.exists():
-            shutil.rmtree(str(session_path), ignore_errors=True)
+        filesystem = self.app.get_system(IFileSystem)
+        if filesystem.exists(session_path):
+            filesystem.rmtree(str(session_path), ignore_errors=True)
             logger.info("Cleared persisted data for session %s", self.session_id)
 
     def freeze_inputs(self) -> None:
@@ -1663,7 +1682,10 @@ class BaseAgentLoop(ABC):
 
     def is_active(self) -> bool:
         """返回用户可见的主会话活跃状态，包含尚未取得处理锁的排队窗口。"""
-        return self._main_session_activity is not None or self._processing
+        return (
+            self._main_session_activity is not None or self._processing
+            or (self._message_queue is not None and self._message_queue.has_loop_continuation())
+        )
 
     # -- IMainSessionLoop 默认实现 ----------------------------------------
 
@@ -1699,7 +1721,7 @@ class BaseAgentLoop(ABC):
             extract_last_rounds,
         )
         from entity.error import SessionMetadataError
-        from util.templates import read_template
+        from system.templates import read_template
 
         summaries: list[tuple[str, str]] = []
         for source_id in sources:
@@ -1922,12 +1944,76 @@ class BaseAgentLoop(ABC):
 # ---------------------------------------------------------------------------
 
 class IMainSessionLoop(ABC):
-    """主会话 loop 接口（C#-style interface）。
+    """Shared main-session capabilities without inheriting the Agent Loop."""
 
-    只声明主会话（ParentAgentLoop / MultiAgentLoop）特有的能力，
-    不继承 BaseAgentLoop，以避免与 BasePrivateChatAgentLoop 形成菱形继承。
-    子 Agent 的 loop 不应继承此类。
-    """
+    def _init_main_agent_identity(
+        self, profile: LLMProfile | None, *, identity: MainAgentIdentity | None = None,
+    ) -> None:
+        from system.soul import read_main_agent_identity
+
+        owner_id = self.loop.get_session_export_guard()[0]
+        self._main_agent_identity = (
+            identity.model_copy(update={"owner_id": owner_id, "revision": 1})
+            if identity is not None else read_main_agent_identity(
+                self.loop.app.get_system(IRuntimeSystem).context.agentspace,
+                profile, owner_id=owner_id, revision=1,
+            )
+        )
+        self._identity_reload_requested = False
+        self._identity_notified: tuple[str, int] | None = None
+
+    @property
+    def main_agent_identity(self) -> MainAgentIdentity:
+        return self._main_agent_identity
+
+    @property
+    def identity_refresh_pending(self) -> bool:
+        return self._identity_reload_requested
+
+    def prepare_main_agent_request(self) -> MainAgentRequestSnapshot:
+        from system.soul import read_main_agent_identity, resolve_soul_files
+
+        profile = self.capture_active_llm_profile()
+        agentspace = self.loop.app.get_system(IRuntimeSystem).context.agentspace
+        selection = resolve_soul_files(agentspace, profile)
+        previous = self.main_agent_identity
+        if self._identity_reload_requested or previous.soul_file != selection.soul_file:
+            candidate = read_main_agent_identity(
+                agentspace, profile, owner_id=previous.owner_id, revision=previous.revision + 1,
+            )
+            self._on_main_agent_identity_changing(previous, candidate)
+            self._main_agent_identity = candidate
+            self._identity_reload_requested = False
+        return MainAgentRequestSnapshot(llm_profile=profile, identity=self.main_agent_identity)
+
+    def request_identity_refresh(self) -> None:
+        self._identity_reload_requested = True
+
+    def _on_main_agent_identity_changing(
+        self, previous: MainAgentIdentity, candidate: MainAgentIdentity,
+    ) -> None:
+        pass
+
+    def _get_main_identity_agents(self) -> list[str] | None:
+        return None
+
+    def is_primary_agent(self, character_name: str) -> bool:
+        return character_name == self.primary_agent_name
+
+    async def publish_main_agent_identity(self) -> None:
+        from interface.frontend_sink import IFrontendSink
+
+        identity = self.main_agent_identity
+        token = (self.loop.session_id, identity.revision)
+        if token == self._identity_notified:
+            return
+        sink = self.loop.app.get_system(IFrontendSink)
+        if sink.get_ws(self.loop.session_id) is None:
+            return
+        await sink.emit_main_agent_identity(
+            self.loop.session_id, identity, agents=self._get_main_identity_agents(),
+        )
+        self._identity_notified = token
 
     @property
     @abstractmethod
@@ -1965,11 +2051,15 @@ class IMainSessionLoop(ABC):
                     queue.require_reply_admission()
                 entered = True
                 yield
-        except Exception as original:
-            try:
-                self.loop.fail_active_goal(f"Session reply failed: {original}")
-            except BaseException as closure:
-                raise BaseExceptionGroup("Session reply and goal closure failed", [original, closure]) from None
+        except BaseException as original:
+            queue = self.loop.message_queue
+            if queue is not None:
+                queue.fail_outgoing_continuation()
+            if isinstance(original, Exception):
+                try:
+                    self.loop.fail_active_goal(f"Session reply failed: {original}")
+                except BaseException as closure:
+                    raise BaseExceptionGroup("Session reply and goal closure failed", [original, closure]) from None
             raise
         finally:
             queue = self.loop.message_queue
@@ -2085,9 +2175,12 @@ class IMainSessionLoop(ABC):
             task = self._active_round_task
             if match_expected_round and task is not expected_round_task:
                 return MainSessionInterruptResult(accepted=True, status="idle", session_id=sid, reason=reason)
+            queue = self.loop.message_queue
+            cancelled_continuation = queue is not None and queue.cancel_loop_continuations()
             if task is None or task.done():
                 return MainSessionInterruptResult(
-                    accepted=True, status="idle", session_id=sid, reason=reason,
+                    accepted=True, status="cancelled" if cancelled_continuation else "idle",
+                    session_id=sid, reason=reason,
                 )
 
             self.loop._cancel_event.set()
@@ -2275,16 +2368,20 @@ class IMainSessionLoop(ABC):
         dispatch 层用 (entry.availability & scope) == 0 拦截不在当前 scope 内的工具。
         """
 
-    def get_result_field_injector(self) -> "ResultFieldInjector | None":
-        """返回工具结果字段注入器。默认返回 None（无注入）。
-
-        ToolExecutor.execute 在每次工具调用时查询此方法，
-        将返回的注入器传给 prepare_tool_result 的 field_injector 参数。
-        SP-4 的 SessionMessageQueue 将通过重写此方法返回队列的 drain 回调，
-        使队列在工具链中消费时能向工具结果 dict 注入内部 _queued_messages 字段，
-        由工具结果事件和 History 投影单独传给前端渲染。
-        """
+    def get_tool_input_injector(self, *, character_name: str) -> "ToolInputInjector | None":
+        """Return per-call input reservation material independently of the tool body."""
         return None
+
+    @abstractmethod
+    def can_respond_as(self, character_name: str) -> bool:
+        """Return whether this main-session Loop can respond as the named Agent."""
+        ...
+
+    async def report_unavailable_dynamic_target(self, character_name: str) -> None:
+        """Persist and display an accepted input's unavailable response target."""
+        text = DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS.format(character_name=character_name)
+        self.loop.append_system_status(text, session_id=self.loop.session_id)
+        await self.loop.get_sink().emit_system_message(self.loop.session_id, text)
 
     def set_on_round_done(self, cb: Callable[[Any], Awaitable[None]] | None) -> None:
         """注册轮次后回调（SP-5 D2）。默认空实现；BaseAgentLoop 提供真实存储。
@@ -2294,13 +2391,30 @@ class IMainSessionLoop(ABC):
         """
         pass
 
-    @abstractmethod
-    async def run_pending_round(self, items: list[InputDelivery[QueuedMessage]]) -> str | None:
-        """以队列 drained 消息列表为输入驱动一轮会话（SP-4 D3）。
+    def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
+        return self.loop.get_on_round_done()
 
-        实现必须：持 _process_lock → 置 _processing → （parent 系）超限检查（旋转随动）
-        → sid 变更检测 → cancel 检测 → 注入落历史（无回显、保序、原生块）
-        → （非旋转非中断时）跑轮 → finally 复位。
+    async def notify_round_done(self) -> None:
+        callback = self.get_on_round_done()
+        if callback is not None:
+            await callback(self)
+
+    def is_current_session_loop(self) -> bool:
+        from interface.session_manager import ISessionManager
+
+        return self.loop.app.get_system(ISessionManager).get_loop(self.loop.session_id) is self
+
+    @abstractmethod
+    async def run_loop_continuation(self, state: LoopContinuationState) -> None:
+        """Continue committed History once, under the replacement queue's ownership."""
+        ...
+
+    @abstractmethod
+    async def run_pending_round(self, *, reservation_id: str) -> bool:
+        """Reserve inputs after taking the reply lock; return whether any were taken.
+
+        An empty batch must not create activity or start a model request. A taken
+        batch returns True even when its response is skipped after saving inputs.
         """
 
     @abstractmethod

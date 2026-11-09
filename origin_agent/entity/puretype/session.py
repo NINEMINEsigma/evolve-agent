@@ -258,6 +258,8 @@ class SessionHistoryContentRow(SessionHistorySkeletonRow):
     tool_args: dict[str, Any] | None = None
     tool_args_raw: str | None = None
     tool_call_meta: dict[str, Any] | None = None
+    embedded_messages: list[dict[str, Any]] | None = None
+    is_error: bool | None = None
     metrics: MessageMetrics | None = None
 
 
@@ -311,6 +313,9 @@ class SessionMessageEntry(BaseModel):
     requires_response: bool | None = None
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_meta: dict[str, Any] | None = None
+    tool_call_id: str | None = None
+    embedded_messages: list[dict[str, Any]] | None = None
+    is_error: bool | None = None
     metrics: MessageMetrics | None = None
     is_system_status: bool = False
     """标记该消息为系统状态消息（对 LLM 不可见，仅前端展示用）。"""

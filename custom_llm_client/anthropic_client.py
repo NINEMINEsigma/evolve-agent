@@ -32,6 +32,7 @@ import json
 from abstract.llm.client import BaseLLMClient
 from entity.error import LLMAPIStatusError
 from abstract.llm.formats import messages_to_anthropic_list
+from system.templates import read_template
 from entity.messages import BaseMessage, CharacterConversationMessage
 from entity.puretype import LLMProfile, LLMResponse, StreamChunk, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
 from entity.constant import (
@@ -198,6 +199,7 @@ class AnthropicLLMClient(BaseLLMClient):
         anthropic_messages, system = messages_to_anthropic_list(
             messages, current_character_agent=character,
             last_user_message=last_user_message,
+            template_reader=read_template,
         )
         anthropic_tools = _openai_tools_to_anthropic(tools) if tools else None
         kwargs = self._build_kwargs(
@@ -258,6 +260,7 @@ class AnthropicLLMClient(BaseLLMClient):
         anthropic_messages, system = messages_to_anthropic_list(
             messages, current_character_agent=character,
             last_user_message=last_user_message,
+            template_reader=read_template,
         )
         original_messages: list[dict[str, Any]] = list(anthropic_messages)
         anthropic_tools = _openai_tools_to_anthropic(tools) if tools else None
@@ -551,7 +554,6 @@ def _build_resume_messages(
 
     messages.append({"role": "assistant", "content": assistant_content})
 
-    from util.templates import read_template
     messages.append({
         "role": "user",
         "content": [{"type": "text", "text": read_template("llm/stream_resume.txt")}],

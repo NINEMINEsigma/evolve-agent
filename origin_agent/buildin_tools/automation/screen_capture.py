@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import ctypes
@@ -17,7 +18,8 @@ import logging
 import time
 from typing import * # type: ignore
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.automation._win32 import get_client_rect, user32 as window_user32
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from entity.error import SandboxError
@@ -188,9 +190,12 @@ def _handle_screen_capture(args: dict[str, Any]) -> dict:
         save_path = f"ws:uploads/screenshot_{timestamp}.png"
 
     # 通过沙箱解析路径并保存
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     try:
         resolved = _s().resolve_write(save_path)
-        resolved.real.parent.mkdir(parents=True, exist_ok=True)
+        filesystem.mkdir(resolved.real.parent, parents=True, exist_ok=True)
         img.save(str(resolved.real), format="PNG")
     except SandboxError as exc:
         return tool_error(str(exc), hwnd=hwnd, save_path=save_path)
@@ -270,9 +275,10 @@ The `path` is a sandbox logical path (ws: namespace). Use it with `TemplateMatch
 # 注册
 # ---------------------------------------------------------------------------
 
-class ScreenCaptureTool(BaseTool):
+class ScreenCaptureTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ScreenCapture",
             toolset="automation",
             schema=_SCREEN_CAPTURE_SCHEMA,
@@ -281,8 +287,8 @@ class ScreenCaptureTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_screen_capture(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_screen_capture(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(ScreenCaptureTool(),))

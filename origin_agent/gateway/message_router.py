@@ -24,6 +24,7 @@ USER_MESSAGE 在 route 内同步完成目标校验与输入登记（S21/RV5/RV9�
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.frontend_sink import IFrontendSink
 from interface.gateway_system import IGatewaySystem
 from interface.llm_profile_store import ILLMProfileStore
@@ -36,8 +37,6 @@ import asyncio
 import base64
 import json
 import logging
-import os
-import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -391,7 +390,7 @@ class MessageRouter:
 
         # 主会话：注册轮次后回调；输入记录已在接收阶段登记。
         if "main" in accepted.target_sessions:
-            loop.set_on_round_done(self._make_on_round_done())
+            self.bind_round_done_callback()
 
         # 等待子会话转发完成
         if subagent_tasks:
@@ -454,15 +453,16 @@ class MessageRouter:
             Application.current().get_system(IRuntimeSystem).context.agentspace
         )
         upload_dir: Path = agentspace_path / UPLOADS_DIR_NAME
-        upload_dir.mkdir(parents=True, exist_ok=True)
+        filesystem = Application.current().get_system(IFileSystem)
+        filesystem.mkdir(upload_dir, parents=True, exist_ok=True)
         dest: Path = upload_dir / unique_name
 
         # -- 硬链接优先 ----------------------------------------------------
         if local_path:
             src: Path = Path(local_path)
-            if src.is_file():
+            if filesystem.is_file(src):
                 try:
-                    os.link(str(src), str(dest))
+                    filesystem.link(str(src), str(dest))
                     logger.info("File hard-linked | session=%s src=%s dest=%s", self.sid, src, dest)
                     await self.ws.send_text(
                         json.dumps(
@@ -473,7 +473,7 @@ class MessageRouter:
                                     "uploaded": True,
                                     "path": f"{UPLOADS_WS_PREFIX}{unique_name}",
                                     "filename": safe_name,
-                                    "size": src.stat().st_size,
+                                    "size": filesystem.stat(src).st_size,
                                     "method": "hardlink",
                                 }),
                             ).model_dump(exclude_none=True),
@@ -484,7 +484,7 @@ class MessageRouter:
                 except OSError as exc:
                     logger.info("Hard link failed, fallback to copy | session=%s err=%s", self.sid, exc)
                     try:
-                        shutil.copy2(str(src), str(dest))
+                        filesystem.copy_file(str(src), str(dest))
                         logger.info("File copied (hardlink fallback) | session=%s src=%s dest=%s", self.sid, src, dest)
                         await self.ws.send_text(
                             json.dumps(
@@ -495,7 +495,7 @@ class MessageRouter:
                                         "uploaded": True,
                                         "path": f"{UPLOADS_WS_PREFIX}{unique_name}",
                                         "filename": safe_name,
-                                        "size": src.stat().st_size,
+                                        "size": filesystem.stat(src).st_size,
                                         "method": "copy",
                                     }),
                                 ).model_dump(exclude_none=True),
@@ -533,7 +533,7 @@ class MessageRouter:
 
         try:
             raw_bytes: bytes = base64.b64decode(file_data)
-            dest.write_bytes(raw_bytes)
+            filesystem.write_bytes(dest, raw_bytes)
         except Exception as exc:
             logger.exception("File upload failed for session=%s", self.sid)
             await self.ws.send_text(
@@ -716,6 +716,11 @@ class MessageRouter:
 
     # -- SP-5 D2：轮次后编排回调 ------------------------------------------
 
+    def bind_round_done_callback(self) -> None:
+        loop = _get_loop(self.sid)
+        if loop is not None:
+            loop.set_on_round_done(self._make_on_round_done())
+
     async def _on_round_done_cb(self, loop: IMainSessionLoop) -> None:
         """轮次后编排：WS 重映射 + token 推送 + 正典历史同步。
 
@@ -755,6 +760,9 @@ class MessageRouter:
         sink = Application.current().get_system(IFrontendSink)
         sink.unregister_ws(_old)
         sink.register_ws(_rotated, self.ws, self.conn_token)
+        rotated_loop = self._get_sm().get_loop(_rotated)
+        if rotated_loop is not None:
+            await rotated_loop.publish_main_agent_identity()
         self.sid = _rotated
 
         try:
@@ -808,7 +816,7 @@ class MessageRouter:
                         type=MessageType.HISTORY_SYNC,
                         session_id=self.sid,
                         history_count=loop.loop.history.count,
-                        processing=loop.loop.is_active(),
+                        processing=current_loop.is_active() if current_loop is not None else False,
                         token_usage=loop.get_token_usage(),
                         context_tokens=loop.get_context_tokens(),
                         agents=agents_info,

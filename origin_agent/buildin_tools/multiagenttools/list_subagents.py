@@ -8,12 +8,13 @@ import logging
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_result,
 )
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from system.application import Application
 from subagent.profile import CharacterProfileResolver
@@ -71,9 +72,10 @@ async def _handle_list_subagents(args: dict[str, Any]) -> dict:
     )
 
 
-class ListSubAgentsTool(BaseTool):
+class ListSubAgentsTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=type(None),
         name="ListSubAgents",
         toolset="multiagent",
         schema={
@@ -143,8 +145,8 @@ The `agents` result is an array so duplicate names and their individual errors r
         availability=ToolAvailability.MAIN,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_list_subagents(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_list_subagents(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="multiagent", tools=(ListSubAgentsTool(),))

@@ -1,12 +1,80 @@
 # entry/ — Agent 主循环
 
-## 工具元信息的单次采样与读取副本（2026-11-06）
+## 工具元信息的单次采样与读取副本（2026-11-06，适配类型化结果）
 
 ToolExecutor在原审批前位置只捕获一次绝对整数毫秒application_time_ms，经util.time_format.format_unix_milliseconds派生带三位毫秒与UTC偏移的本地application_time。审批等待、调用耗时及相对偏移继续由原单调时钟计量；safe／拒绝／早退等已有分支仍按原管线准备元信息，不改变审批决定或补造计时。
 
-prepare_tool_result、PreparedToolResult.update_result_payload及emit保持完整机器ToolCallMeta：权威ToolResultMessage.content、after重附_meta、通知及前端tool_call_meta仍含数值绝对毫秒。正式消息get_content为模型读取生成副本，以可读application_time代替重复绝对毫秒；仅在顶层dict／完整JSON／媒体最后一个普通TextBlock转换，原content、媒体、mod、附加块与预订材料不改。
+prepare_tool_result、PreparedToolResult.update_result_payload及emit保持完整机器ToolCallMeta：权威ToolResultMessage.call_meta、通知及前端tool_call_meta仍含数值绝对毫秒；after只替换正文/is_error，保留call_meta与embedded_messages，不再向正文重附_meta。正式消息get_content从call_meta生成模型副本，以可读application_time代替重复绝对毫秒；有序正式content、媒体、ModTextBlock、嵌入消息与预订材料不改，不从正文dict／完整JSON／媒体尾部TextBlock猜测框架字段。
 
-正式Provider及辅助摘要经get_content／as_content读取，工具链体积估算也随投影后文本长度改变，因此阈值附近的链选择可能不同，但阈值、配对及压缩算法保持。旧History只在模型读取时投影，未知缺源时刻不猜测；无持久化字段／key变更，无前端协议变更。用户须配套部署两个util模块、messages及全部调用方并重启；未运行导入、测试、校验、构建或应用，人工验收见任务2026-11-06_3的V29—V42。
+正式Provider经get_content／as_content读取模型副本。辅助摘要沿message_to_plain_text读取正式正文及嵌入消息，默认不包含调用元信息；工具链体积估算显式计入原始call_meta及媒体载荷长度，不经get_content，保留类型化结果改造后的计量策略。时间投影不改变该元信息计量，业务正文的日期文本仍按实际长度计入，阈值、配对及压缩算法保持。旧History v1/v2先经加载器在内存迁移为v3，再通过call_meta投影；既有业务正文不回填，未知缺源时刻不猜测。时间展示不额外改变存储版本及前端协议，合并版本的正式结果字段、History v3及独立传输契约以下节为准。用户须配套部署两个util模块、messages及全部调用方，并按类型化结果要求完整部署后重启；未运行导入、测试、校验、构建或应用，人工验收见任务2026-11-06_3的V29—V42。
+
+## 模式切换接续与取消收尾（2026-11-09）
+
+SessionMessageQueue增加共享LoopContinuationState的入向/出向槽位，目标activity_id沿现有resume来源登记。transfer_after_round只交接原sequence输入，Manager完成用量交接后显式release_handoff。consumer优先处理ready或cancelled接续，再处理真实输入；cancelled走零业务返回，绝不伪造用户消息。正式中断取消state但不删除输入，旧Loop退休的mark_stopped只冻结来源。
+
+接续child复用_round_tasks；consumer等待真实child结束后finish、结束匹配活动、notify_round_done。finish/abort返回bool领取一次通知；只有当前注册Loop且Runtime运行时通知。关闭复用唯一_stop_task，覆盖consumer尚未启动/未进while的残留；consumer二次取消时真实child继续归集合与停止协调者。超时不得假装清理完成；应用停止/删除仅结算，不恢复业务或发送过期会话通知。
+
+Parent/Multi的resume委托各自_resume_from_history，手动行为保持。自动run_loop_continuation先核对队列门禁、当前注册实例及会话状态，再登记task/claim，使用最新已提交Profile和既有身份快照。Multi自动仅先运行主Agent，手动仍全体；不重复强制工具调用，沿原全局工具上限和目标模式规则。当前接续再次切换时，旧state结算不能清除新state/活动。
+
+Parent成功loop_replaced出口在返回前严格保存已执行前缀follow_up_messages，保留Read强制user媒体；保存失败传播，不启动新Loop模型。普通错误或其他stop不因此扩大提交范围。Multi process_message、run_pending_round、resume级联返回后只允许当前注册Loop执行超限旋转或历史回复汇总，退役者仍完成原资源和通知收尾。
+
+BaseAgentLoop提供回调getter和同会话adopt_token_usage；IMainSessionLoop提供notify_round_done、is_current_session_loop。is_active包含尚未结算接续，request_interrupt保留expected task防误伤，异常不使待接续复活。新状态不持久化，无History/key变更。仅源码实施与只读审阅，未运行校验或应用，验收见任务2026-11-09_1的V01—V32。
+
+## 主身份请求边界（2026-11-09）
+
+IMainSessionLoop共同持有主身份快照、待刷新标记和通知revision。Parent恢复Profile后初始化，Multi显式主槽位同步维护；Runtime名称接口已移除。输入启动前先选Profile并准备身份，再落新消息；已识别选择失败仍保存输入并报告，不假装存在跨文件事务。忙碌补充不应用新身份，原输入提交协议保持。
+
+Multi的process_message、run_pending_round和resume保存prepare_main_agent_request返回的MainAgentRequestSnapshot，通过_cascade和_run_single_agent的keyword-only initial_main_request局部传递。级联在首个主槽位分发前清空待用值，非主参与者不消费；主request_provider只在首次调用消费传入快照，之后重新准备最新选择。即使输入提交或非主参与者先执行期间配置改变，首次主请求仍使用入口的同一Profile与身份；快照中Profile为None不等于未提供快照，不重新捕获回退。未调度主槽位不留下跨级联状态，不修改统一Worker协议、稳定主槽位事实或轮次额度。
+
+IMainSessionLoop.identity_refresh_pending是只读属性，直接返回已有待刷新标记；登记继续使用request_identity_refresh。SessionManager.replace_loop在队列handoff及发布前按OR交接意图，模式切换本身不应用刷新，新Loop下一请求按最新已提交Profile读取；不清旧Loop标记、不覆盖新owner/revision、不携带工具旧预览。
+
+Parent与Worker每个逻辑请求固定名称/完整Profile，流式consume显式传角色。角色变化在前一请求及整批工具收尾后结束旧round，再开始新round；finally按实际owner释放。Worker统一request_provider，主槽位事实不由变化后的名称重新推断；Multi先严格写候选名单再发布，冲突拒绝。级联按实际完成角色处理，不把退役目标当作成功回调或转交新角色。
+
+不同名称沿History原有可见性隔离，同名保持原语义；无历史改写或新存储。身份沿唯一IFrontendSink的SYSTEM结构化content发布，握手/替换/旋转同步归属。旧全局名称及构造期StreamConsumer名称描述由本节覆盖。普通消息显式旧角色目标缺少不可用提示的RV3按用户要求暂缓，动态回调原有防误投递保持。未运行校验、测试、构建或应用，验收见任务2026-11-08_5，首快照与模式刷新补充场景为V35—V43。
+
+## Loop剩余文件操作与FileSystem（2026-11-08，阶段13）
+
+69—70及细分项已完成实际I/O迁移或原调用核对。BaseAgentLoop.clear_session通过原app属性查询IFileSystem，保留无Store直接返回、存在检查和ignore_errors=True删除政策。MultiAgentLoop最终轮模板用同一架构查询打开UTF-8文本流，保留完整正文、纯render_multi_agent_prompt、原全局缓存及渲染时点；未改为会strip/缺失返回空串的共享reader。
+
+load_message_hooks保持原hooks_dir/logger签名，在函数内部查询Application架构，用FS检查目录并按原排序glob。根仍由Sandbox选择，原custom_hooks父包/sys.modules身份、下划线过滤、动态接口发现、逐模块导入异常处理和回调保存保持；importlib内部源码加载归标准库。实际I/O需要运行期架构，模块导入与纯消息/文字构造不查询服务，不向Loop、消息或钩子参数传播FS。
+
+ParentAgentLoop、MultiAgentWorker、会话辅助、摘要及媒体占位模板在阶段7已改用system.templates，本轮核对全部相关调用仍匹配；History继续经SessionStore委托，业务版本、输入提交、保存时点和资源退出顺序保持。没有新增System、服务缓存、模型字段或持久化key，未运行钩子、模型、History保存、导入、校验、构建或应用。
+
+## 技能目录与mod加载（2026-11-08，阶段9）
+
+collect_skill_prompts保持原skills_dir参数和默认Sandbox技能根选择，调用内部查FS的list_skills，既有错误与名称简介清单保持，不给主Loop/Profile构造传播服务参数。mod_context与BaseAgentLoop继续按原参数调用discover_mods/read_mod_documents，文件操作由loader内部查FS；只有实际读文档需要运行期架构，文字提取、可见性/去重与候选构造仍按原职责执行。模块说明不再把包含文件读取的准备流程称为纯函数，History提交、预算、消息身份与失败边界保持。入口层剩余自有文件操作现已按69—70处理，未运行技能、mod、导入、校验或应用。
+
+## 共享模板运行期入口（2026-11-08，阶段7）
+
+主/多Agent Loop、MultiAgentWorker、会话组装、agent_support的摘要与媒体等共享模板读取改用system.templates.read_template；需要模板目录的路径函数改用system.paths。这些入口内部查询IFileSystem，模块导入不查架构、不向Loop或消息传FS。纯render_multi_agent_prompt继续使用util.templates。此前直接open读取多Agent最终轮模板已在69.3改由架构查询FS.open_text，保持完整正文、读取失败和纯渲染口径；其他共享模板入口本轮核对保持。未运行导入、构建、校验或应用。
+
+## SessionStore文件能力查询（2026-11-08，P3修正）
+
+ParentAgentLoop与MultiAgentLoop在既有history_store_dir分支按原业务签名构造SessionStore，不传递IFileSystem。Store在实际I/O时通过私有只读属性查询Application.current().get_system(IFileSystem)。Loop公开构造参数、Profile选择、History/辅助JSON的业务流程及保存失败边界不变；SessionStore不再自行执行物理Path/easysave/旧原子辅助调用。
+
+当前已完成存储委托、P3架构查询修正、共享模板入口及69—70的目录清理、直接模板打开与钩子扫描迁移；全量迁移与后续遗漏审阅仍以任务清单为准。未运行导入、校验、测试、构建或应用。
+
+## 动态回调目标与级联交替接收（2026-11-07，当前约定）
+
+`input_routing.py`集中动态来源的单目标匹配及既有强制调用工具/目标续行屏障。InputDeliveryBuffer.reserve_pending增加include；未ready停止，硬屏障连同RESERVED记录先检查，匹配者选完后才统一预订。不匹配的就绪动态回调原样保留，允许当前角色继续寻找自己的回调，保持同目标sequence顺序。
+
+ToolInputReservation捕获实际character_name，IMain/Parent/Multi的get_tool_input_injector要求该关键字，ToolExecutor传本次实际角色；其他Agent工具不会承接定向回调。ToolInputInjector协议与EmbeddedUserMessage/ToolResultMessage正式结构不变。
+
+run_pending_round改为`(*, reservation_id: str) -> bool`，Parent/Multi在reply_scope取得处理锁后通过reserve_round_inputs选批，动态回调单条隔离。空批False不建立activity/模型；True仅表示取得过输入，保存后因失效等跳过模型也返回True。consumer先清唤醒事件再检查记录；False后不重新clear，等待原push/mark_ready事件，关闭/交接沿原任务所有权收尾。resume期间普通WS补充可能更早进入当前工具结果，这是统一推迟预订的可观察差异，普通来源路由和保存协议保持。
+
+Multi._consume_character_inputs为async方法；_cascade轮到原队列里的角色时，先await其定向回调正式提交，再创建Worker并合并活动sequence。提交/回显await后复检中断、Runtime和目标能力；不调整级联顺序、不添加重复角色或额外步骤。未在当前队列中的目标仍等待原队列空闲机会，工具链已消费的输入不会在边界重放。三条路径均沿APPENDED→严格保存→PERSISTED确认，失败不重放APPENDED记录。
+
+can_respond_as核对实际角色，入队后目标失效时原消息保留，公共report_unavailable_dynamic_target写正式SystemStatusMessage并通知，不改投。Parent动态消息保留原visible/response，模式替换后也不把其他目标正文交给主Agent。顶层USER继续按原请求准备处理mod；工具嵌入不触发关键词。无History/Profile/easysave版本或System变化，未运行校验、导入、测试或应用；人工验收见任务2026-11-07_2。
+
+## 正式工具结果、嵌入媒体与History v3（2026-11-07，当前约定）
+
+本节覆盖早期 `_meta`/`_queued_messages` 尾部解析、`result_text_blocks` 和媒体字典约定。ToolInputReservation无参返回ReservedToolInputs，将排队wire内容严格转为EmbeddedUserMessage；正文仍嵌入当前工具结果，不另开顶层user。PreparedToolResult持有正式消息、调用元信息、输入预订、通知及Read follow-up，after替换只更新正文/is_error，保持来源和提交绑定，禁止after新增follow-up。APPENDED之后不退回重放，必要保存先于通知，消费回执仍恰好一次。
+
+`util.message_content` 提供两层块位置、隔离复制/替换和无载荷纯文本投影。主会话请求同步捕获媒体身份与last_user_message，再按固定Profile处理正文及嵌入内容；嵌入媒体使用Role.TOOL能力，不能拆成user规避不支持。子入口只处理正式工具媒体，普通子/临时Agent均使用对应请求副本的末用户引用，描述只在当前匹配History中提交内存。原转发失败、取消及生命周期异常边界保持。
+
+展示直接读取正式call_meta/embedded_messages/is_error，明确TextBlock原样呈现，仅StructuredDataBlock沿既有内部字段隐藏政策投影；嵌入输入不在卡片正文重复。历史卡片、孤立结果、旧get_session_messages序列化、资源索引和离线导出均保留独立嵌入/错误字段与工具调用ID；导出显式隔离可变JSON/受众/正文并计预算，digest包含新字段。摘要和元数据输入只使用媒体引用；工具链体积仍计原载荷长度，不把Base64交给摘要模型。mod去重从tool.content读取ModTextBlock，嵌入输入不触发顶层mod准备。
+
+主存储和子会话共享版本化加载器：只在内存将冻结v1/v2转换为v3，正常保存前验证并直接保存模型。Read的user_blocks仍是单独后续用户投递，在原批次出口追加，不与队列嵌入混用。未运行导入、校验、构建、应用或用户场景验收。
 
 ## 主会话实际Loop类型（2026-11-06）
 
@@ -440,10 +508,10 @@ Gateway 的会话状态 REST 返回当前活动快照。前端在用户发送、
 ### `multimodal.py`
 
 - `wrap_forwarded_description()`：用特殊标签包裹转发描述文本。
-- `tool_result_to_content()`：将工具结果转换为 LLM content blocks。
+- 工具结果由 `util.tool_results.make_tool_result_message()` 直接构造正式消息，不再二次解释传输字典。
 - `content_to_text()`：将 content blocks 提取为纯文本摘要（用于日志或前端展示）。
-- `extract_tool_call_meta()`：从原生 dict 工具结果只读提取 `_meta` 副本，供旧消息序列化与 History 内容页投影共用。
-- `extract_tool_embedded_messages()`：从 `_queued_messages` 提取工具执行期间排队到的用户消息；同时兼容旧版 `queued_messages`，供实时事件和 History 投影的独立嵌入消息区域使用。
+- `extract_tool_call_meta(message)`：直接投影ToolResultMessage.call_meta。
+- `extract_tool_embedded_messages(message)`：直接投影正式embedded_messages，保留媒体与来源；旧字段识别只在History迁移器中执行。
 - `summarize_message_for_log()`：独立的日志安全视图，支持内存态/序列化态块及单个 dict 块；图片、音频、视频替换为占位符，未知块不输出载荷。默认预览上限为 300 字符；原本不限长的日志入口可传 `max_text_len=None`。不修改 `content_to_text()` 的前端展示行为。
 
 ---

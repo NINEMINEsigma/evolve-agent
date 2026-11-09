@@ -17,7 +17,8 @@ from typing import Any, Dict, List
 
 from abstract.skills.manager import create_skill, update_skill, write_skill_file
 from abstract.skills.loader import list_skills, load_skill
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 
 
 logger = logging.getLogger(__name__)
@@ -344,32 +345,34 @@ Load branch:
 # ── 工具类与工具集 ───────────────────────────────────────────
 
 
-class CreateSkillTool(BaseTool):
+class CreateSkillTool(TypedTool[None]):
     """创建新 skill 或大幅更新已有 skill。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="CreateSkill",
             toolset="core",
             schema=_CREATE_SKILL_SCHEMA,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=_handle_learn_skill(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_learn_skill(execution.arguments)))
 
 
-class RecallSkillTool(BaseTool):
+class RecallSkillTool(TypedTool[None]):
     """加载 skill 完整内容，或无参数时列举全部 skill。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="RecallSkill",
             toolset="core",
             schema=_RECALL_SKILL_SCHEMA,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=_handle_recall_skill(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_recall_skill(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

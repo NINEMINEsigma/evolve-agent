@@ -59,8 +59,12 @@ def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _is_initialized(path: Path) -> bool:
     """Only a missing marker means that the session has not loaded memory."""
+    from interface.filesystem import IFileSystem
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     try:
-        content = path.read_text(encoding="utf-8")
+        content = filesystem.read_text(path, encoding="utf-8")
     except FileNotFoundError:
         return False
 
@@ -76,12 +80,16 @@ def _is_initialized(path: Path) -> bool:
 
 def _read_memory_snapshot(agentspace: Path) -> str:
     """Read all five fixed files without trimming, truncating, or reading details."""
+    from interface.filesystem import IFileSystem
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     root = agentspace / _MEMORY_ROOT_NAME
     parts = [_SNAPSHOT_INTRO]
     for region in _MEMORY_REGIONS:
         path = root / region / _MEMORY_FILE_NAME
         try:
-            payload = path.read_bytes()
+            payload = filesystem.read_bytes(path)
         except FileNotFoundError:
             text = _MISSING_MEMORY_TEXT
         else:
@@ -97,10 +105,11 @@ def _read_memory_snapshot(agentspace: Path) -> str:
 def _mark_initialized(path: Path) -> None:
     """Commit the prepared-snapshot marker independently of History storage."""
     # 内部模块仅在调用时导入，复用现有同目录临时文件及原子替换机制。
-    from util.atomic_io import write_text_atomic
+    from interface.filesystem import IFileSystem
+    from system.application import Application
 
     content = json.dumps({"version": _STATE_VERSION, "initialized": True})
-    write_text_atomic(path, content, encoding="utf-8")
+    Application.current().get_system(IFileSystem).write_text_atomic(path, content, encoding="utf-8")
 
 
 def hook_tag_name(**kwargs: object) -> str:

@@ -3,7 +3,7 @@
 工具对象协议：模块导出顶层 ``TOOLSET``（``BaseToolSet``），其中持有
 ``AddSandboxSpaceTool`` 与 ``RemoveSandboxSpaceTool`` 实例；``handle`` 复用无状态
 ``_handle_add_sandbox_space`` / ``_handle_remove_sandbox_space`` 函数，并显式传入
-``ToolExecution.context``。
+``TypedToolExecution[None].context``。
 两个工具仅在 fast 模式可见，均为 critical；普通模式主Agent与多Agent模式
 主Agent可调用。随意聊聊会话不加载 ``sandbox`` 工具集。
 """
@@ -15,7 +15,8 @@ from interface.sandbox import ISandbox
 
 from typing import Any, TYPE_CHECKING
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import DynamicSandboxSpace, ToolAvailability, ToolDangerLevel
 from system.application import Application
 
@@ -35,7 +36,9 @@ def _require_main_agent(context: ToolContext | None) -> str | None:
     if context.runtime_context.mode != "fast":
         return "Dynamic sandbox spaces can only be modified in fast mode"
     character_name = context.character_name or context.loop.current_character_agent
-    if character_name != Application.current().get_system(IRuntimeSystem).main_agent_character_name:
+    from entry.base_agent_loop import IMainSessionLoop
+
+    if not isinstance(context.loop, IMainSessionLoop) or not context.loop.is_primary_agent(character_name):
         return "Only the main Agent can modify global dynamic sandbox spaces"
     return None
 
@@ -200,11 +203,12 @@ This critical operation revokes future logical-path resolution for the named spa
 # ── 工具类与工具集 ───────────────────────────────────────────
 
 
-class AddSandboxSpaceTool(BaseTool):
+class AddSandboxSpaceTool(TypedTool[None]):
     """新增全局动态沙盒空间。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="AddSandboxSpace",
             toolset="sandbox",
             schema=_ADD_SANDBOX_SPACE_SCHEMA,
@@ -213,17 +217,18 @@ class AddSandboxSpaceTool(BaseTool):
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(
-            result=_handle_add_sandbox_space(execution.arguments, execution.context)
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(_handle_add_sandbox_space(execution.arguments, execution.context))
         )
 
 
-class RemoveSandboxSpaceTool(BaseTool):
+class RemoveSandboxSpaceTool(TypedTool[None]):
     """删除全局动态沙盒空间。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="RemoveSandboxSpace",
             toolset="sandbox",
             schema=_REMOVE_SANDBOX_SPACE_SCHEMA,
@@ -232,9 +237,9 @@ class RemoveSandboxSpaceTool(BaseTool):
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(
-            result=_handle_remove_sandbox_space(execution.arguments, execution.context)
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(_handle_remove_sandbox_space(execution.arguments, execution.context))
         )
 
 

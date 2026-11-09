@@ -1,5 +1,57 @@
 # system/ — 基础设施与异步生命周期
 
+## SOUL路径与会话身份（2026-11-09）
+
+新增soul.py无缓存函数：resolve_soul_files沿原agentspace/Profile.soul_file选择正文并在完整路径后追加.meta；read_soul_metadata复用IFileSystem及parse_meta_content，仅在可选元数据边界处理缺失、OSError、解码及格式错误。缺失不读取其他SOUL的meta，错误日志保留诊断，返回条目错误不暴露新增物理路径。逻辑映射为词法归一化，不改链接/既有非默认路径语义。
+
+Runtime不再持有或初始化全局角色名，主会话身份由IMainSessionLoop持有。character_avatars接收已应用MainAgentIdentity及必需keyword-only session_id，沿Sandbox的ws根物化已固定来源；线程不回查Loop/Runtime，头像文件仍经Sandbox绑定检查及原5MiB限制。prompt与元数据共用路径选择器并核对请求来源，主system提示词展示真实正文/meta路径与名称。
+
+无新增System或持久化key；部署全部后端、前端、模板和mod并完整重启，用户自行构建运行时前端。仅源码/文档与只读审阅，未运行校验、测试、导入、构建或应用；人工验收及回滚边界见根文档与任务2026-11-08_5。
+
+## P5失败启动与内部后缀修正（2026-11-08，已实施）
+
+Application.start捕获注册/唤醒失败时先置STOPPING；_cleanup_startup_failure调用_unregister_systems(..., startup_failure=True)。内部参数为keyword-only bool，默认False，不存字段；普通_shutdown_impl不传该参数，保留原STOPPING→CLOSED/FAILED路径。_unregister_systems只在失败awake准备、真实工具工作屏障和全部System准备正常完成后，将失败启动置FAILED，再执行一次Logger根级联及原Runtime局部引用的cleanup.drain。准备失败/取消不在finally终态化，仍沿原_hold_failed_shutdown保留依赖和硬截止；无Runtime时原异常传播，未证明完成不伪报终态。根级联/最终清理失败保留原主异常与清理异常组合，端口占用及混合错误的退出码分类保持。
+
+该时序保留准备期间非System I/O通过Application.current查询已绑定FS的能力，不开放Runtime新业务准入，也不放宽current对FAILED/CLOSED的拒绝。Watcher/Timer/MCP等仍由原所有者等待真实退出，没有FS缓存或新增后台工作。常量包另分离普通.tmp与内部.agentspace.tmp，模型候选恢复后者，Agentspace旧常量窄模块引用同一值，Watcher原过滤保持。R1两处源码修正已实施，待用户确认及重新REVIEW；未运行导入、测试、校验、构建或应用。详见[FileSystem文档](filesystem/DEV-README.md)。
+
+## FileSystem接入与存储迁移（2026-11-08，最终实施）
+
+Application manifest新增IFileSystem/FileSystem，当前22个槽位，声明首部为Logger、FileSystem、Runtime。FileSystem仅依赖Logger，不依赖Runtime；全部方法同步，无线程池/后台工作或自有流资源。返回资源仍由调用方关闭；Runtime对FileSystem的依赖使FileSystem晚于其注销。
+
+SessionStore、SessionFileChangeStore与SessionGoalStore已统一实际I/O，构造保持原业务参数，私有只读_filesystem属性在使用时查询Application.current().get_system(IFileSystem)。History版本选择/验证及配对清理仍归共享业务加载器/SessionStore，辅助JSON维持原格式和原子文本写入；文件修改记录维持per-session锁、正式备份检查、直接easysave保存及成功后缓存提交；目标存储维持链接/reparse/类型检查及原子模型保存。SessionMetadataService、Gateway/SessionManager、SubAgentOrchestrator和AgentspaceService保留FS依赖，不向叶对象传服务参数。SessionExportService按原签名创建SessionStore，其自身有界读取、stat/lstat/fstat和流打开也已委托FS，保持路径/句柄分开复核、取消预算、容量票据和真实线程池退出。
+
+35—39项已完成AgentspaceService、AgentspaceTrashStore、AgentspaceWatcher、SessionVariableService和SessionVisualResourceService的自有物理I/O迁移。System通过自身get_system查询，叶对象通过私有只读属性或静态I/O函数内部查询Application.current().get_system(IFileSystem)，不加FS参数或缓存。编辑保存保持操作锁、内容/身份双复核、临时文件flush/fsync后替换及finally清理；新建保持独占创建。垃圾桶保持metadata/payload/committed/staging顺序、无覆盖转移、恢复命名和损坏投影；Watcher保持第三方Observer/Timer及退出等待，观察性版本读取沿用原共享删除读取和错误策略。变量扫描保留逐组件拒绝链接/reparse、fd/path身份复核、预算和仅回收自己目标的继承清理；视觉资源保持独立授权、原入口分块哈希、目录软预算和链接过滤。目录项来自FileSystem.scandir，在上下文中使用，业务流由调用方关闭。
+
+40—44项已完成本地字体检查、SessionExportService、CharacterProfileResolver/头像、审批存储及能力缓存的直接I/O委托。local_fonts在运行期函数内部查询架构，在线与导出保留不同的reparse/绝对路径政策；角色目录与附加提示词、头像校验沿Sandbox绑定访问，不另查询FS。ApprovalSystem和ModalityCapabilitySystem显式依赖IFileSystem；审批普通模式/白名单保持尽力保存，strict模式通过FS.save_model_atomic直接保存BaseModel后发布。能力缓存继续使用原默认EasySaveConfig和原key，缺失/损坏恢复及保存失败删除重试一次的范围不变。handsfree的正文和模板根查找均已委托，保留读取失败传播，没有改成缺失返回空串。
+
+Runtime身份meta读取、AgentLoopSettingsStore和LLMProfileStore已迁移实际I/O。Runtime meta函数在内部查询架构，AgentLoopSettingsStore使用私有只读查询属性，LLMProfileStore使用自身get_system；不传播或缓存FS实例。Profile保留原JSON seed和finally清理，全局配置保留正式/临时备份检查及失败清理。物理封装不导入typeref，各业务仍传make_config并直接保存模型。下文历史“Runtime仅依赖Logger”由本节更新。
+
+Sandbox已声明FileSystem依赖，通过自身get_system查询服务，实际解析/探测/读写/复制移动/删除/计行及动态空间存储均委托它，子进程仍归SubprocessRunner。私有_resolve_with_base同时返回授权路径与根快照，bind_read创建system/sandbox_read_access中的只读包装；包装在I/O时查询Application架构，不接收FS参数。保留动态锁内可用性探测，锁不扩大到后续正文读取；目录项只开放元信息，保留含链接目录的原列表行为。
+
+动态空间缺文件仍初始化，存在但无支持key明确ValueError；保存继续用空JSON seed、原finally清理及原业务回滚，不改为保留其他key的通用模型保存。11个filesystem工具已拆到独立子目录并使用Sandbox文件接口。45—48项新增system.paths/templates/pkgmgr无状态运行期入口，内部查FS，不加服务形参；util的启动前/离线读法和纯渲染保留。paths基于util.pathutils.__file__解析，模板缺失/读取OSError仍为空串/日志，包管理器共用纯候选列表。prompt读取GENE/SOUL、mods构造路径上下文及共享模板/消息reader回调已接入；直接模板流、Cron/端点/网关等其余消费者也已在后续编号迁移，旧util/atomic_io与easysave_io在79项删除。详细能力、参数与资源边界见[filesystem/DEV-README.md](filesystem/DEV-README.md)。本阶段仅源码与文档修改，未运行测试、导入、校验、构建或应用。
+
+49—52项已迁移LSPManager/ShellManager、SearchEngine、StrictDiscovery与工具发现器。两个System显式增加FS依赖，自身get_system完成目录/可执行文件探测及LSP初始化文档扫描/读取，原pyright/ConPTY/线程/清理登记保持。SearchEngine的物理解析、ripgrep文件哈希、忽略规则/文本探测、扫描和LF上下文读取在函数内部查FS，入口用Sandbox绑定访问，ripgrep进程及溢出日志仍经Sandbox；原回退、限额、排序和结果协议保持。StrictDiscovery与工具发现不增加FS参数，目录/源码I/O委托，原发现/导入/注册顺序、预检和错误传播不变；Gateway继续无参构造发现器，未awake时只查询已就绪的FS。
+
+53—57项的插件/客户端发现、技能与mod文件访问也已在函数内部查FS，不新增参数。system.mods及主Loop/工具仍按原业务输入调用loader，角色目录/客户端/技能根继续由原Sandbox或运行期路径入口选择；各加载器的解析、顺序、错误和预算/身份复核留在业务层。collect_skill_prompts与Profile构造不传播FS；Gateway客户端列表保持原调用，技能列表自己的exists用所属System查询FS。未新增System、后台资源、模型/key或命令执行。
+
+58—60项已迁移MCP配置、Core辅助文件/可执行探测及OAuth。MCPSystem显式声明FS依赖，配置缺失仍x模式创建空JSON；Core、Manager、Storage及remove入口不加FS参数，在实际文件访问时内部查架构。stderr共享句柄仍由Core持有/关闭，FS.open_text按P4增加buffering并透传，MCP显式1保留行缓冲。OAuth保留JSON形状、到期/mtime恢复、目录0700与O_EXCL/0600文件、flush/fsync、原子替换及失败清理顺序；关闭保留凭据，原loop/thread/回调/任务的退出等待不改，流关闭不查架构。
+
+61—64项完成Cron、动态端点与会话索引及管理器剩余模板读取。Cron和DynamicEndpointSystem新增显式FS依赖，用自身get_system处理物理访问；日志仍先经Sandbox授权，append内容、锁、恢复与候选发布顺序不变。chat.SessionManager保持原业务构造，通过私有只读属性查架构，保留普通索引备份/重建、严格启动原证据读取及创建失败清理策略。SessionManager已具FS依赖，模板用open_text完整读取；Store与叶对象构造不传FS，FileSystem仍无Runtime反向依赖。
+
+65—68项完成Gateway上传与静态文件的自有I/O迁移及Profile API调用核对。MessageRouter和frontend_assets函数在入口内部查架构；server及API组件使用已绑定Gateway查询就绪FS，装配时不反查未awake的Gateway。上传保留硬链接/copy2与原Base64条件；公共文件仍先Sandbox授权，ZIP保留逐文件授权、原扫描/预算和第三方编码，FileResponse/StaticFiles内部读取归框架。字体和三处Profile API原调用已匹配，按P3不传播FS，未改Profile锁和提交顺序，没有新增System或文件服务依赖方向。
+
+69—73项完成Loop目录清理/直接模板流、钩子扫描、子Agent History保存和临时目录、evolve源文件/目录访问及前端/多Agent工具自有I/O。Loop使用已有app属性查询，独立I/O函数内部查询Application；SubAgentOrchestrator已有FS依赖，未新增槽位或服务缓存。原History校验/直接模型保存/key、模板缓存、钩子导入、恢复和资源退出保持；validator/frontend仅改源码中的访问，未执行验证器、编译或构建。其他共享模板、History/角色绑定和Profile构造均按P3核对原签名。
+
+74—76项完成归档/差异、浏览器/自动化工具及已知宿主记忆钩子的自有I/O迁移。函数内部查架构，Sandbox原授权、codec/截图内部读写和原资源所有权保持；差异fast/origin根改为业务调用时按原__file__基准解析，模板匹配原始字节经FS后交OpenCV解码。宿主钩子内部导入/读取/原子保存均在函数体，原JSON版本、五区顺序及提交关系保持。BrowserSystem未新增自有文件访问或服务字段，不改槽位/进程/关闭编排；后续77—80的入口、例外、关闭链及旧辅助退役核对也已完成。
+
+77—80项已通过源码、限定rg和git diff完成运行期入口/直接调用分类、旧辅助退役和关闭链审阅。启动前/离线util及库内部I/O保留，四个非退役依赖宿主钩子按FS-D4/FS-D6范围外登记；没有把这些例外称为已迁移。实际文件能力只在正式FS实现或调用架构/绑定对象的入口执行。Application绑定期间先等真实工作、History、Watcher/Timer、MCP、Cron和导出收尾，再根级联注销；FileSystem无自有资源，Runtime解绑后不再读写文件，MCP关闭已有日志流不查架构。没有修改关闭编排或新增后台工作；这只是源码结论，未运行退出或失败启动场景。81—83最终文档与交付核对已完成，完整退役清单、部署/回滚和用户验收见[FileSystem文档](filesystem/DEV-README.md#整批部署与回滚)。
+
+## History v3与正式工具媒体（2026-11-07，当前约定）
+
+SessionStore.read_history先共享版本化只读加载/内存迁移，再执行原未配对工具调用清理。write_history在原HistoryPersistenceError包装范围内验证完整新版图，再直接保存History模型到v3，不提前model_dump；保留v1/v2冻结key，不自动恢复备份、不在加载时迁移磁盘。普通子Agent停止保存同样使用新版验证；目标、Profile、审批和其他存储版本不变。
+
+ModalityCapabilitySystem六路探针仅补齐正式ToolResultMessage字段，能力事实、缓存和调用资源所有权不变。新工具及嵌入媒体进入共享请求准备和描述提交，实例发送控制仍由既有History媒体管理负责；不新增System、全局缓存或后台迁移任务。未运行探针、导入、校验、应用或持久化验收。
+
 ## 会话 TODO 与目标服务（2026-11-04，当前约定）
 
 `SessionManager` 持有 `SessionGoalService`，通过 `ISessionManager.goals` 访问，不增加System槽位。服务在主循环维护目标状态、持久化、自动继续、取消/终结及自动延续，详细契约见[session_goals文档](session_goals/DEV-README.md)。目标根与独立转移记录均使用新v1、直接BaseModel原子保存，不修改History/审批既有key。
@@ -30,7 +82,7 @@ llm_clients提供LLMClientScope、ManagedLLMClient、ManagedLLMStream。Scope内
 
 `LLMProfileStore._save_unlocked`的外层同目录随机临时文件复用`AGENTSPACE_ATOMIC_TMP_SUFFIX`（`.agentspace.tmp`）。easysave内层备份、备份临时文件和写临时文件继承该标记，由原`AgentspaceWatcher._classification`在读取和安排去抖前按文件名包含关系忽略；不增加针对全部`.tmp`/`.bak`/`.es`的过滤。ignored→normal仍发布CREATED，normal→ignored仍发布DELETED，正式配置及普通用户文件事件保持。
 
-`AgentspaceWatcher._version`统一调用`util.atomic_io.read_bytes_shared_delete`：Windows只请求只读数据访问，允许其他句柄读、写、删除或原子替换；非Windows沿原字节读取。UTF-8的CRLF与裸CR归一为LF、非UTF-8原bytes和SHA-256保持。读取中的旧句柄可能对应已被替换的旧对象，不承诺最新路径快照，也不能解除其他进程独占。普通OSError继续返回None；纯OSError异常组记录完整ERROR后返回None；含非I/O原因的异常组原样传播。辅助函数的释放失败另记录阶段与路径，不输出配置正文；观察性None不适用于保存或候选提交。
+`AgentspaceWatcher._version`统一调用`IFileSystem.read_bytes_shared_delete`（2026-11-08迁移，替代原util.atomic_io入口）：Windows只请求只读数据访问，允许其他句柄读、写、删除或原子替换；非Windows沿原字节读取。UTF-8的CRLF与裸CR归一为LF、非UTF-8原bytes和SHA-256保持。读取中的旧句柄可能对应已被替换的旧对象，不承诺最新路径快照，也不能解除其他进程独占。普通OSError继续返回None；纯OSError异常组记录完整ERROR后返回None；含非I/O原因的异常组原样传播。底层释放失败另记录阶段与路径，不输出配置正文；观察性None不适用于保存或候选提交。
 
 外层临时路径清理使用`unlink(missing_ok=True)`；主保存失败且清理成功时原异常传播，双失败通过标准BaseExceptionGroup同时保留。仍只清理本次外层路径，不扫描、删除或恢复相邻备份，不重放保存。mkstemp返回后的初始fd关闭保持原边界，不纳入新增异常聚合保证。共享RLock、外层隔离及先保存后提交原实例、直接BaseModel和v2.1/冻结v2均不变，HTTP未知错误仍失败。
 
@@ -97,19 +149,21 @@ origin仓库所有自定义异常（含内部控制信号）只在 `entity/error
 | 类型 | 职责 | 依赖（下列业务节点均另经 ILoggableSystem 自动依赖 LoggerSystem） |
 |---|---|---|
 | Application | 唯一AsyncArchitecture实例及完整依赖图检查；最终装配另阶段接通 | 注册表由framework持有 |
-| RuntimeSystem | 唯一RuntimeContext、主事件循环、输入接收锁、序号、关闭信号和失败记录 | LoggerSystem |
+| FileSystem | 同步物理路径、元信息、流/fd、普通/原子读写和easysave存取；无Runtime依赖 | LoggerSystem |
+| RuntimeSystem | 唯一RuntimeContext、主事件循环、输入接收锁、序号、关闭信号和失败记录 | LoggerSystem、FileSystem |
 | SubprocessRunner | 同步/异步内部子进程、正在创建的进程及实际操作完成记录 | RuntimeSystem |
-| Sandbox | 固定命名空间、全局动态空间、文件I/O及子进程委托 | RuntimeSystem、SubprocessRunner |
-| ShellManager | Shell会话、原生PTY、reader线程和业务/原生/关闭任务 | RuntimeSystem、Sandbox |
-| AgentspaceService | 文件操作、文件锁、垃圾桶恢复、事件总线、watcher及视觉资源叶服务 | RuntimeSystem、Sandbox |
-| LLMProfileStore | 唯一LLMProfileData根对象、所有Profile CRUD与共享RLock | RuntimeSystem |
-| SessionMetadataService | 会话标题/标签/摘要生成及其在途元数据任务 | RuntimeSystem、LLMProfileStore |
-| ApprovalSystem | 审批模式、白名单、后端与模型审批请求 | RuntimeSystem、LLMProfileStore |
+| Sandbox | 固定命名空间、全局动态空间、逻辑文件权限及物理/子进程委托 | RuntimeSystem、FileSystem、SubprocessRunner |
+| ShellManager | Shell会话、原生PTY、reader线程和业务/原生/关闭任务 | RuntimeSystem、Sandbox、FileSystem |
+| AgentspaceService | 文件操作、文件锁、垃圾桶恢复、事件总线、watcher及视觉资源叶服务 | RuntimeSystem、Sandbox、FileSystem |
+| LLMProfileStore | 唯一LLMProfileData根对象、所有Profile CRUD与共享RLock | RuntimeSystem、FileSystem |
+| SessionMetadataService | 会话标题/标签/摘要生成及其在途元数据任务 | RuntimeSystem、LLMProfileStore、FileSystem |
+| ApprovalSystem | 审批模式、白名单、后端与模型审批请求 | RuntimeSystem、LLMProfileStore、FileSystem |
 | FrontendSink | 前端连接、交互及真实发送任务 | RuntimeSystem |
 | ToolRegistry | 工具表、检查缓存、异步请求与真实同步Future | RuntimeSystem |
-| LSPManager | pyright进程、读取线程、响应等待及清理任务 | RuntimeSystem、Sandbox |
+| MCPSystem | MCP配置、MCPCore及原生工作/请求生命周期 | RuntimeSystem、ToolRegistry、FileSystem |
+| LSPManager | pyright进程、读取线程、响应等待及清理任务 | RuntimeSystem、Sandbox、FileSystem |
 | BrowserSystem | CDP/Playwright、自有无头进程及清理任务 | RuntimeSystem |
-| ModalityCapabilitySystem | 探测锁、媒体、缓存路径、探测与转发请求 | RuntimeSystem、LLMProfileStore |
+| ModalityCapabilitySystem | 探测锁、媒体、缓存路径、探测与转发请求 | RuntimeSystem、LLMProfileStore、FileSystem |
 
 RuntimeContext继续是不可变BaseModel；system.context不再提供模块级配置单例。业务通过已持有的app获取`get_system(IRuntimeSystem).context`，不创建备用上下文。Application.current()/get()只取得同一个已创建实例，不调用framework的默认惰性工厂。
 
@@ -231,6 +285,14 @@ LSPManager继承AsyncSystem并依赖RuntimeSystem、Sandbox；virtual_awake只�
 
 关闭使用独立释放动作聚合：原生清理失败或超时仍检查响应等待线程，所有错误最终一起传播；不会因首个清理异常跳过其他已持有工作。文件写入完成后仅将明确的ApplicationStoppingError转换为跳过可选诊断，其他异常继续传播，保留真实写入结果。原生响应线程的异步包装使用shield隔离正常请求取消，直接取消原生包装仍属生命周期失败，不借TaskOwner取消包装冒充原生线程结束。
 
+### LSP首次启动与替换控制流修复（2026-11-08）
+
+`start(root_logical)` 已移除没有定义、赋值或登记路径的 `_closing_handle` 检查；从准入与路径/pyright检查、旧实例释放，到新进程创建、线程启动、握手、可用性检查、失败收尾和成功返回，完整流程均在同一 `_operation_lock` 内。首次启动直接进入公共创建流程；替换只在旧实例成功释放后进入。状态锁 `_lock` 只保护既有短时共享状态访问，不覆盖Event等待、进程等待、跨线程协程等待或thread.join；最终清理继续在工作线程内使用同一操作锁。
+
+输入拒绝或缺pyright仍先于旧实例清理。替换时释放False仍返回原cleanup_pending拒绝，释放抛错不创建新进程；Popen失败保留原错误返回。初始化失败仍先清理：清理未抛错时设置IDLE并重抛原异常，包括清理False时保留未释放引用；清理另抛错时保留原异常组。不新增清理句柄、资源所有者或持久化字段，原Runtime/Sandbox/FileSystem依赖及接口不变，成功结果和previous_root的旧URI语义保持。关闭准入及最终复核沿用原边界，不增加与Popen或成功返回的原子事务。
+
+本次仅源码与文档实施及只读审阅，未运行测试、导入、校验、构建或应用。用户须保护本地进化修改后停机，配套部署到可能运行、提升或执行修复的fast/slow/fallback仓库并完整重启；普通重启不自动同步已有fast，force_init不是无损部署方案。无需前端构建或数据迁移；开发助手AI不操作运行时副本。用户验收及回滚见任务 `.tasks/2026-11-08_3_lsp-start-lifecycle-fix.md` 的P4/P5、V01—V10及V06a，运行验收仍待用户执行。
+
 ## BrowserSystem接入
 
 buildin_tools/browser/system.py 的 BrowserSystem 为依赖RuntimeSystem的AsyncSystem。CDP/Playwright/端点与所有应用自有无头进程仅由该System持有，唤醒不启动可选浏览器；_connection保留纯函数。请求使用TaskOwner，独立断连/原生进程回收任务保留至真实结束，取消异步等待不代表原生结束。只停止已登记无头进程，普通CDP连接仅断开，不停止用户浏览器。多进程句柄不互相覆盖，释放错误汇总传播。Application 关闭先停止在途工具调用，再逆拓扑注销并释放浏览器资源。
@@ -245,7 +307,7 @@ run_modality_probe/ensure_modality_capability与多模态转发使用TaskOwner.r
 
 ## CronRouter接入
 
-CronRouter依赖RuntimeSystem/Sandbox/SubprocessRunner，唯一持有任务、路由、全部Timer、运行中命令记录和原生停止任务。唤醒严格加载并验证原JSON，不启动Timer；activate仅在RUNNING开放。工具/API/会话生命周期统一get_system(ICronRouter)，工具层不再读写任务内部状态。_CronTask与时间解析位于component/cron_tasks.py，JSON字段不变。
+CronRouter依赖RuntimeSystem/Sandbox/SubprocessRunner/FileSystem，唯一持有任务、路由、全部Timer、运行中命令记录和原生停止任务。唤醒严格加载并验证原JSON，不启动Timer；activate仅在RUNNING开放。工具/API/会话生命周期统一get_system(ICronRouter)，工具层不再读写任务内部状态。_CronTask与时间解析位于component/cron_tasks.py，JSON字段不变。
 
 接收与Timer登记锁序固定Runtime→Cron，磁盘快照及同路径原子写只在Cron事务锁内串行执行，不在Runtime接收锁内I/O。freeze取消Timer但保留should_schedule和真实线程引用；实际回调完成后也须join确认才移除。运行命令按独立cron前缀登记SubprocessRunner，停止先kill再join，工作线程中完成原生等待；关闭任务自身强引用并免受调用方取消传播，失败汇总，超时保留活资源。
 
@@ -325,7 +387,7 @@ capture使用Loop公开分段隔离输入，线程读取严格metrics并计算�
 
 持久化位于 `RuntimeContext.workspace/agent_loop_settings.es`，初始key为 `v1`，稳定类型名为 `v1::AgentLoopSettingsData`；根字段 `max_tool_turns: int | None`，null使用 `MAX_TOOL_TURNS`（当前90）。持久化Data不冻结以兼容easysave逐字段还原，只有Store私有持有；HTTP请求与独立状态快照仍冻结。范围为1至JavaScript安全整数上界，不提供无限制；加载后显式验证，排除布尔/字符串/小数。GET只查缓存且缺文件不创建；已有文件缺key、类型/值损坏或正式 `.bak` 都失败，不静默用默认覆盖。该文件由支持此功能的fast/fallback共用，坏文件可能同时阻断两者启动，只允许用户停机后人工处理，不自动恢复或删备份。
 
-写入在Store唯一RLock内准备候选：复制正式文件原字节到同目录独占临时文件，把BaseModel直接交给easysave保存临时路径，内部提交/清理全部成功后用既有 `util.atomic_io.replace_atomic` 替换正式文件，随后无await、无后置磁盘清理地发布缓存。失败仅清理本次临时资源，原错误与清理错误并组，不改正式目标或旧缓存；相同值短路前也拒绝正式备份冲突。HTTP保存为同步短事务，不持Runtime接收锁跨磁盘I/O，不承诺零阻塞或跨进程事务。必要配置保存失败交回HTTP边界，不据此主动关闭应用。
+写入在Store唯一RLock内准备候选：复制正式文件原字节到同目录独占临时文件，把BaseModel直接交给easysave保存临时路径，内部提交/清理全部成功后用IFileSystem.replace_atomic替换正式文件，随后无await、无后置磁盘清理地发布缓存。失败仅清理本次临时资源，原错误与清理错误并组，不改正式目标或旧缓存；相同值短路前也拒绝正式备份冲突。HTTP保存为同步短事务，不持Runtime接收锁跨磁盘I/O，不承诺零阻塞或跨进程事务。必要配置保存失败交回HTTP边界，不据此主动关闭应用。
 
 所有Loop每次循环检查读取内存有效值，不反复读盘。文件不放进会话、LLM Profile或派生源码副本；重启/正常进化保留，不改变既有计数周期。仅完成源码与只读审阅，未运行校验、构建、应用或导入验证，需用户人工验收。
 

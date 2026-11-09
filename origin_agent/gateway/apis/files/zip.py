@@ -14,6 +14,7 @@ from entity.error import SandboxError
 from entity.puretype import SessionVisualKind
 from interface.api_component import APIComponent
 from interface.agentspace_service import IAgentspaceService
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 
@@ -40,16 +41,17 @@ class DownloadDirectoryZipAPI(APIComponent):
                             return RedirectResponse(url=location, status_code=307, headers={"Cache-Control": "no-store"})
         except SandboxError:
             return HTMLResponse("Sandbox access denied", status_code=403)
-        if not resolved.real.exists() or not resolved.real.is_dir():
+        filesystem = self.get_system(IFileSystem)
+        if not filesystem.exists(resolved.real) or not filesystem.is_dir(resolved.real):
             return HTMLResponse("Directory not found", status_code=404)
         files: list[tuple[Path, str]] = []
         total_size = 0
         root = resolved.real
-        for dirpath, dirnames, filenames in os.walk(str(root), followlinks=False):
+        for dirpath, dirnames, filenames in filesystem.walk(str(root), followlinks=False):
             # 不递归Windows junction，每个文件独立检查沙盒权限。
             dirnames[:] = [name for name in dirnames
-                if not (Path(dirpath) / name).is_symlink()
-                and not (os.name == "nt" and (Path(dirpath) / name).lstat().st_file_attributes & stat_module.FILE_ATTRIBUTE_REPARSE_POINT)]
+                if not filesystem.is_symlink(Path(dirpath) / name)
+                and not (os.name == "nt" and filesystem.lstat(Path(dirpath) / name).st_file_attributes & stat_module.FILE_ATTRIBUTE_REPARSE_POINT)]
             for fname in filenames:
                 fpath = Path(dirpath) / fname
                 relative = fpath.relative_to(root).as_posix()
@@ -57,11 +59,11 @@ class DownloadDirectoryZipAPI(APIComponent):
                     sandbox.resolve_read(logical.rstrip("/") + "/" + relative)
                 except SandboxError:
                     return HTMLResponse("Archive contains an inaccessible file", status_code=403)
-                if not fpath.is_file():
+                if not filesystem.is_file(fpath):
                     continue
                 arcname = str(fpath.relative_to(root.parent))
                 files.append((fpath, arcname))
-                total_size += fpath.stat().st_size
+                total_size += filesystem.stat(fpath).st_size
         if not files:
             return HTMLResponse("Directory is empty", status_code=404)
         if total_size > DIR_ZIP_MAX_TOTAL_BYTES:

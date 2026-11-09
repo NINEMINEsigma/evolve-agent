@@ -7,8 +7,17 @@ MultiAgentLoop — 多 Agent 广播协作循环。
 
 from __future__ import annotations
 
+from entity.puretype.soul import (
+    AgentRequestSnapshot,
+    MainAgentIdentity,
+    MainAgentRequestSnapshot,
+)
+from entity.error import MainAgentIdentityConflictError
+
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
+from interface.session_manager import ISessionManager
 from interface.sandbox import ISandbox
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
@@ -16,6 +25,7 @@ from interface.shell_manager import IShellManager
 import asyncio
 import json
 import logging
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -25,7 +35,7 @@ from entity.messages import (
     CharacterConversationMessage,
 )
 from entity.puretype import (
-    InputDelivery,
+    InputDelivery, LoopContinuationState, SessionStatus,
     Role, ToolAvailability, AgentProfile, LoopMeta, Loop, TokenUsageRecord,
     MessageContent, LLMProfile, QueuedMessage, SessionTerminationResult,
     MainSessionActivitySource, MainSessionActivityPhase,
@@ -38,7 +48,7 @@ from entity.constant import (
     ALL_AGENTS_CHARACTER_REF_NAME,
     DYNAMIC_SANDBOX_MANAGEMENT_TOOL_NAMES,
 )
-from util.pathutils import get_templates_dir
+from system.paths import get_templates_dir
 from util.templates import render_multi_agent_prompt
 from system.session_store import SessionStore
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -48,6 +58,7 @@ from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
 from entry.multi_agent_worker import MultiAgentWorker
 from entity.puretype import WorkerResult
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
+from entry.input_routing import dynamic_endpoint_target
 from entry.stream_history_link import emit_stream_history_link
 from entry.agent_support.multimodal import content_to_text, summarize_message_for_log, blocks_from_dicts
 
@@ -55,13 +66,9 @@ if TYPE_CHECKING:
     from system.application import Application
     from interface.agent_sink import IAgentSink
     from entity.messages import ToolResultMessage
-    from entry.tool_post_dispatch import ResultFieldInjector
+    from entry.tool_post_dispatch import ToolInputInjector
 
 logger = logging.getLogger(__name__)
-
-# 运行时加载的模板缓存
-_Final_Round_Prompt: str | None = None
-
 
 class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
     """多 Agent 广播协作循环。
@@ -81,7 +88,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         sink: IAgentSink,
         main_agent_name: str,
         main_profile: LLMProfile | None,
-        history_store_dir: Path | None = None
+        history_store_dir: Path | None = None,
+        main_identity: MainAgentIdentity | None = None,
         ) -> None:
         super().__init__(app, session_id)
         self._history: History = history
@@ -90,6 +98,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         self._agent_names: list[str] = list(agents.keys())
         self._main_agent_name: str = main_agent_name
         self._active_llm_profile = main_profile
+        self._init_main_agent_identity(main_profile, identity=main_identity)
+        if self.main_agent_identity.character_name != main_agent_name:
+            raise MainAgentIdentityConflictError("The main participant does not match the selected SOUL")
         self._session_store: SessionStore | None = (
             SessionStore(history_store_dir) if history_store_dir else None
         )
@@ -132,6 +143,38 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
     def get_agents(self) -> dict[str, AgentProfile]:
         """返回当前多 Agent loop 中的 agent 配置档案副本。"""
         return dict(self._agents)
+
+    def _get_main_identity_agents(self) -> list[str] | None:
+        return list(self._agent_names)
+
+    def _on_main_agent_identity_changing(
+        self, previous: MainAgentIdentity, candidate: MainAgentIdentity,
+    ) -> None:
+        name = candidate.character_name
+        if name == previous.character_name:
+            return
+        if name in self._agents:
+            raise MainAgentIdentityConflictError(f"Another participant already uses {name!r}")
+        with self.app.get_system(IFileSystem).open_text(
+            get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt", "r", encoding="utf-8",
+        ) as source:
+            common = render_multi_agent_prompt(source.read(), name)
+        primary = self._agents[self._main_agent_name].model_copy(update={
+            "character_name": name, "system_prompts": [common],
+        })
+        agents = {
+            name if key == self._main_agent_name else key:
+            primary if key == self._main_agent_name else value
+            for key, value in self._agents.items()
+        }
+        from interface.session_manager import ISessionManager
+
+        self.app.get_system(ISessionManager).update_multi_agent_participants(
+            self.session_id, expected_loop=self, agents=list(agents),
+        )
+        self._agents = agents
+        self._agent_names = list(agents)
+        self._main_agent_name = name
 
     def get_mod_context_characters(self) -> tuple[str, ...]:
         return tuple(self._agents)
@@ -418,6 +461,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         )
                         return ""
 
+                    initial_main_request = self.prepare_main_agent_request()
+                    await self.publish_main_agent_identity()
                     _visible = visible_characters if visible_characters else self._agent_names
                     if _visible == [ALL_AGENTS_CHARACTER_REF_NAME]:
                         _visible = self._agent_names
@@ -445,8 +490,11 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         _response, activity_id=active_id,
                         input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
+                        initial_main_request=initial_main_request,
                     )
 
+                    if not self.is_current_session_loop():
+                        return ""
                     if self._token_record.prompt_tokens > 0 and self._is_context_over_limit():
                         logger.warning(
                             "Context limit reached after cascade, rotating | session=%s",
@@ -477,9 +525,16 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     # -- SP-4 会话消息队列接入 ------------------------------------------------
 
-    def get_result_field_injector(self) -> "ResultFieldInjector | None":
-        """SP-4：返回队列的链中注入回调。"""
-        return self._message_queue.new_tool_reservation()
+    def can_respond_as(self, character_name: str) -> bool:
+        if character_name not in self._agents:
+            return False
+        return character_name == self._main_agent_name or bool(
+            self._get_available_subagents([character_name])
+        )
+
+    def get_tool_input_injector(self, *, character_name: str) -> "ToolInputInjector | None":
+        """Bind tool input delivery to the actual executing participant."""
+        return self._message_queue.new_tool_reservation(character_name=character_name)
 
     def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
         content = blocks_from_dicts(item.content) if isinstance(item.content, list) else item.content
@@ -496,20 +551,24 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             message_suffix=fixator or None, dynamic_message_suffix=hooks or None,
         )
 
-    async def run_pending_round(self, items: list[InputDelivery[QueuedMessage]]) -> str | None:
-        """由会话消息队列驱动一轮多Agent回复，并覆盖完整轮次后收尾。"""
-        if not items:
-            return None
-        require_tool_call = any(item.payload.require_tool_call for item in items)
-        if require_tool_call and len(items) != 1:
-            raise LifecycleFailure("A required-tool input must occupy a single-message batch")
-
-        activity_id = self.ensure_main_session_activity(activity_source_for_items([item.payload for item in items]))
-        input_sequences = [item.sequence for item in items]
+    async def run_pending_round(self, *, reservation_id: str) -> bool:
+        """Reserve a batch only after acquiring this session's reply lock."""
+        activity_id: str | None = None
         current_task = asyncio.current_task()
         registered = False
         try:
             async with self.reply_scope():
+                items = self._message_queue.reserve_round_inputs(reservation_id=reservation_id)
+                if not items:
+                    return False
+                require_tool_call = any(item.payload.require_tool_call for item in items)
+                if require_tool_call and len(items) != 1:
+                    raise LifecycleFailure("A required-tool input must occupy a single-message batch")
+                target = dynamic_endpoint_target(items[0].payload)
+                activity_id = self.ensure_main_session_activity(
+                    activity_source_for_items([item.payload for item in items]),
+                )
+                input_sequences = [item.sequence for item in items]
                 self.register_round_task(current_task)
                 registered = True
                 self._processing = True
@@ -520,7 +579,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 )
                 try:
                     if self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING:
-                        return None
+                        return True
                     sid = self.session_id
                     queue = self._message_queue
                     rotated: bool = queue.last_known_sid != sid
@@ -530,7 +589,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     self._history.remove_unpaired_tool_calls()
                     self.save_history(self.session_id)
                     goal_input_valid = self.prepare_goal_inputs(items)
-                    await self._commit_input_deliveries(items)
                     should_run = (
                         goal_input_valid and not rotated
                         and not interrupted
@@ -541,13 +599,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                          if m.payload.llm_profile_name is not None),
                         None,
                     )
+                    selection_error: str | None = None
                     if should_run and selected_name is not None:
                         try:
                             selected = self.app.get_system(ILLMProfileStore).resolve_profile_name(
                                 selected_name,
                             )
                             self.set_profile(selected)
-                        except (LookupError, ValueError, RuntimeError) as exc:
+                        except (LookupError, ValueError) as exc:
                             logger.warning(
                                 "Queued multi-agent Profile selection failed | "
                                 "session=%s name=%r error=%s",
@@ -555,21 +614,33 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                                 selected_name,
                                 exc,
                             )
-                            self.fail_active_goal(f"LLM Profile selection failed: {exc}")
-                            await self._sink.emit_system_message(
-                                sid, f"LLM Profile 切换失败：{exc}",
-                            )
+                            selection_error = f"LLM Profile selection failed: {exc}"
                             should_run = False
-
+                    initial_main_request: MainAgentRequestSnapshot | None = None
                     if should_run:
+                        try:
+                            initial_main_request = self.prepare_main_agent_request()
+                        except MainAgentIdentityConflictError as error:
+                            selection_error = str(error)
+                            should_run = False
+                    await self._commit_input_deliveries(items)
+                    if selection_error is not None:
+                        self.fail_active_goal(selection_error)
+                        self.append_system_status(selection_error, session_id=sid)
+                        await self._sink.emit_system_message(sid, selection_error)
+                    if target is not None and not self.can_respond_as(target):
+                        await self.report_unavailable_dynamic_target(target)
+                        should_run = False
+                    if should_run:
+                        await self.publish_main_agent_identity()
                         selected_response = next(
                             (m.payload.response_characters for m in reversed(items)
                              if m.payload.response_characters is not None),
                             None,
                         )
                         cascade_chars = (
-                            selected_response
-                            if selected_response
+                            [target] if target is not None
+                            else selected_response if selected_response
                             else list(self._agent_names)
                         )
                         if cascade_chars == [ALL_AGENTS_CHARACTER_REF_NAME]:
@@ -578,13 +649,16 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             cascade_chars, activity_id=activity_id,
                             input_sequences=input_sequences,
                             require_tool_call=require_tool_call,
+                            required_initial_character=target,
+                            initial_main_request=initial_main_request,
                         )
                         if (
-                            self._token_record.prompt_tokens > 0
+                            self.is_current_session_loop()
+                            and self._token_record.prompt_tokens > 0
                             and self._is_context_over_limit()
                         ):
                             if not await self._try_rotate_session_for_context_limit():
-                                return ""
+                                return True
                     queue.last_known_sid = self.session_id
                 finally:
                     self._processing = False
@@ -592,9 +666,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
             if self._on_round_done is not None:
                 await self._on_round_done(self)
-            return None
+            return True
         finally:
-            self.finish_main_session_activity(activity_id)
+            if activity_id is not None:
+                self.finish_main_session_activity(activity_id)
             if registered:
                 self.unregister_round_task(current_task)
 
@@ -606,28 +681,73 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         不追加任何 user 消息。
         返回空串（多 Agent 回复已通过 sink 独立推送前端）。
         """
-        self._cancel_event.clear()
-        self._disgust_event.clear()
-        activity_id = self.ensure_main_session_activity(MainSessionActivitySource.resume)
+        return await self._resume_from_history()
+
+    async def run_loop_continuation(self, state: LoopContinuationState) -> None:
+        await self._resume_from_history(continuation=state)
+
+    async def _resume_from_history(
+        self, *, continuation: LoopContinuationState | None = None,
+    ) -> str:
+        if continuation is not None and continuation.phase == "cancelled":
+            return ""
+        if continuation is None:
+            self._cancel_event.clear()
+            self._disgust_event.clear()
+        activity_id = (
+            continuation.activity_id if continuation is not None
+            else self.ensure_main_session_activity(MainSessionActivitySource.resume)
+        )
         try:
             async with self.reply_scope():
+                if continuation is not None:
+                    manager = self.app.get_system(ISessionManager)
+                    info = manager.get(self.session_id)
+                    if (continuation.phase == "cancelled" or not self.is_current_session_loop()
+                            or info is None or info.status is SessionStatus.archived
+                            or manager.is_session_deleting(self.session_id)):
+                        return ""
                 current_task = asyncio.current_task()
                 self.register_round_task(current_task)
-                self._processing = True
-                self.set_main_session_activity_phase(
-                    activity_id,
-                    MainSessionActivityPhase.preparing,
-                    stream_id=None,
-                )
                 try:
+                    if continuation is not None:
+                        if not self._message_queue.claim_loop_continuation(continuation):
+                            return ""
+                        self._cancel_event.clear()
+                        self._disgust_event.clear()
+                    self._processing = True
+                    self.set_main_session_activity_phase(
+                        activity_id,
+                        MainSessionActivityPhase.preparing,
+                        stream_id=None,
+                    )
+                    if continuation is not None and self.active_llm_profile is None:
+                        error_text = "No LLM Profile is selected."
+                        self.fail_active_goal(error_text)
+                        self.append_system_status(error_text, session_id=self.session_id)
+                        await self._sink.emit_system_message(self.session_id, error_text)
+                        return ""
                     self._history.remove_unpaired_tool_calls()
                     self.save_history(self.session_id)
-                    # 以全体 agent 为初始响应者重新启动级联
+                    try:
+                        initial_main_request = self.prepare_main_agent_request()
+                    except MainAgentIdentityConflictError as error:
+                        if continuation is None:
+                            raise
+                        error_text = str(error)
+                        self.fail_active_goal(error_text)
+                        self.append_system_status(error_text, session_id=self.session_id)
+                        await self._sink.emit_system_message(self.session_id, error_text)
+                        return ""
+                    await self.publish_main_agent_identity()
                     await self._cascade(
-                        list(self._agent_names),
+                        [self.primary_agent_name] if continuation is not None else list(self._agent_names),
                         activity_id=activity_id,
                         input_sequences=[],
+                        initial_main_request=initial_main_request,
                     )
+                    if not self.is_current_session_loop():
+                        return ""
                     if self._token_record.prompt_tokens > 0 and self._is_context_over_limit():
                         if not await self._try_rotate_session_for_context_limit():
                             return ""
@@ -637,9 +757,23 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     self._cancel_event.clear()
                     self.unregister_round_task(current_task)
         finally:
-            self.finish_main_session_activity(activity_id)
+            if continuation is None:
+                self.finish_main_session_activity(activity_id)
 
     # -- 级联调度 ----------------------------------------------------------
+
+    async def _consume_character_inputs(self, character_name: str) -> list[int]:
+        """Commit a queued participant's callbacks before constructing its Worker."""
+        reservation_id = uuid.uuid4().hex
+        queue = self._message_queue
+        items = queue.reserve_character_inputs(character_name, reservation_id=reservation_id)
+        try:
+            if not items:
+                return []
+            await self._commit_input_deliveries(items)
+            return [item.sequence for item in items]
+        finally:
+            queue.release_input_reservation(reservation_id)
 
     def _get_available_subagents(self, characters: list[str]) -> list[str]:
         """从动态角色档案过滤出当前仍可用的 Agent。
@@ -676,7 +810,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         *,
         activity_id: str,
         input_sequences: list[int],
-        require_tool_call: bool = False
+        require_tool_call: bool = False,
+        required_initial_character: str | None = None,
+        initial_main_request: MainAgentRequestSnapshot | None = None,
         ) -> None:
         """串行动态队列级联调度。
 
@@ -710,6 +846,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 "Ignoring unknown response_characters: %s", invalid_chars
             )
 
+        if required_initial_character is not None and required_initial_character not in valid_chars:
+            await self.report_unavailable_dynamic_target(required_initial_character)
+            return
         if not valid_chars:
             return
 
@@ -754,14 +893,30 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
             # ── 执行单个 Agent ──
             try:
+                received_sequences = await self._consume_character_inputs(char)
+                if self.is_interrupted() or (
+                    self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING
+                ):
+                    return
+                if (received_sequences or char == required_initial_character) and not self.can_respond_as(char):
+                    await self.report_unavailable_dynamic_target(char)
+                    return
+                step_input_sequences = list(dict.fromkeys([*input_sequences, *received_sequences]))
                 agent_requires_tool = char in pending_required_characters
                 pending_required_characters.discard(char)
+                # 非主参与者不消费入口快照，首次主槽位分发前清空级联局部值。
+                initial_request: MainAgentRequestSnapshot | None = None
+                if char == self._main_agent_name:
+                    initial_request = initial_main_request
+                    initial_main_request = None
                 result = await self._run_single_agent(
                     char,
                     activity_id=activity_id,
-                    input_sequences=input_sequences,
+                    input_sequences=step_input_sequences,
                     is_final_round=is_final,
                     require_tool_call=agent_requires_tool,
+                    required_character_name=char if received_sequences or char == required_initial_character else None,
+                    initial_main_request=initial_request,
                 )
             except asyncio.CancelledError:
                 # 强制中断：不启动后续参与Agent，不追加路由结果，直接退出级联
@@ -781,6 +936,16 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 )
                 raise
 
+            queue = deque(name for name in queue if name in self._agents)
+            pending_required_characters.intersection_update(self._agents)
+            for initiator, pending in list(pending_map.items()):
+                retired = pending - self._agents.keys()
+                if initiator not in self._agents or retired:
+                    del pending_map[initiator]
+                    callback_count.pop(initiator, None)
+                    for retired_name in retired:
+                        await self.report_unavailable_dynamic_target(retired_name)
+            char = result.character_name
             if result.stop_cascade:
                 return
 
@@ -916,39 +1081,47 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         activity_id: str,
         input_sequences: list[int],
         is_final_round: bool = False,
-        require_tool_call: bool = False
+        require_tool_call: bool = False,
+        required_character_name: str | None = None,
+        initial_main_request: MainAgentRequestSnapshot | None = None,
         ) -> WorkerResult:
         """启动单个 Agent 的 tool loop + JSON 输出。
 
         委托给 MultiAgentWorker 执行完整的 LLM → tool_calls → tool_result → 循环。
         """
         profile = self._agents[character_name]
+        is_primary_participant = character_name == self._main_agent_name
 
-        def profile_provider() -> LLMProfile | None:
-            if character_name == self._main_agent_name:
-                return self.capture_active_llm_profile()
-            return profile.llm_profile
-
-        def system_prompts_provider(request_profile: LLMProfile) -> list[str]:
-            if character_name == self._main_agent_name:
+        def request_provider() -> AgentRequestSnapshot:
+            nonlocal initial_main_request
+            if is_primary_participant:
+                if initial_main_request is not None:
+                    snapshot = initial_main_request
+                    initial_main_request = None
+                else:
+                    snapshot = self.prepare_main_agent_request()
+                request_profile = snapshot.llm_profile
+                request_name = snapshot.identity.character_name
                 from buildin_tools.multiagenttools.profile_builder import resolve_main_agent_prompts
-                prompts = resolve_main_agent_prompts(
+                prompts = (resolve_main_agent_prompts(
                     self.app.get_system(IRuntimeSystem).context, request_profile,
+                    main_identity=snapshot.identity,
                     session_id=self.session_id, loaded_toolsets=self._loaded_toolsets,
-                ) + list(profile.system_prompts)
+                ) if request_profile is not None else []) + list(self._agents[self._main_agent_name].system_prompts)
             else:
+                request_profile = profile.llm_profile
+                request_name = profile.character_name
                 prompts = list(profile.system_prompts)
             dynamic_spaces = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
             if dynamic_spaces:
                 prompts.append(dynamic_spaces)
             if is_final_round:
-                global _Final_Round_Prompt
-                if _Final_Round_Prompt is None:
-                    template_path = get_templates_dir() / "multiagent" / "multi_agent_final_round_prompt.txt"
-                    with open(template_path, "r", encoding="utf-8") as source:
-                        _Final_Round_Prompt = render_multi_agent_prompt(source.read(), character_name)
-                prompts.append(_Final_Round_Prompt)
-            return prompts
+                template_path = get_templates_dir() / "multiagent" / "multi_agent_final_round_prompt.txt"
+                with self.app.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as source:
+                    prompts.append(render_multi_agent_prompt(source.read(), request_name))
+            return AgentRequestSnapshot(
+                character_name=request_name, llm_profile=request_profile, system_prompts=prompts,
+            )
 
         effective_tools = self.filter_tools_for_actor(self._get_effective_tool_definitions(), character_name)
         if character_name != self._main_agent_name:
@@ -963,14 +1136,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         try:
             worker = MultiAgentWorker(
                 character_name=character_name,
-                profile_provider=profile_provider,
-                system_prompts_provider=system_prompts_provider,
+                request_provider=request_provider,
                 tools=effective_tools,
                 sink=self._sink,
                 loop=self,
                 round_id=round_id,
                 activity_id=activity_id,
                 input_sequences=input_sequences,
+                required_character_name=required_character_name,
             )
 
             try:

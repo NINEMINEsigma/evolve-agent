@@ -17,9 +17,10 @@ if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
 
 from abstract.tools.tool import (
-    BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, ToolPostprocessEffect,
+    TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, ToolPostprocessEffect,
     tool_error, tool_result,
 )
+from util.tool_results import output_from_data
 from entity.constant import SUBPROCESS_TIMEOUT_DEFAULT, ShutdownReason
 from entity.error import SandboxError
 from system.sandbox import Access
@@ -203,29 +204,29 @@ On success, the current agent process exits. The success response is never seen 
 # 注册
 # ---------------------------------------------------------------------------
 
-class ValidateCodeTool(BaseTool):
+class ValidateCodeTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="ValidateCode", toolset="code", schema=_VALIDATE_CODE_SCHEMA)
+        super().__init__(state_type=type(None), name="ValidateCode", toolset="code", schema=_VALIDATE_CODE_SCHEMA)
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_validate_code(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_validate_code(execution.arguments)))
 
 
-class EvolveCodeTool(BaseTool):
+class EvolveCodeTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(name="EvolveCode", toolset="code", schema=_EVOLVE_CODE_SCHEMA)
+        super().__init__(state_type=type(None), name="EvolveCode", toolset="code", schema=_EVOLVE_CODE_SCHEMA)
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         from evolve.code import finalize_evolution
 
         arguments = execution.arguments
-        return ToolHandlerResult(finalize_evolution(
+        return ToolHandlerResult[None](output=output_from_data(finalize_evolution(
             _s(), execution.context,
             deep=bool(arguments.get("deep", True)),
             compile_timeout=int(arguments.get("compile_timeout", SUBPROCESS_TIMEOUT_DEFAULT)),
-        ))
+        )))
 
-    def after_handle(self, execution: ToolExecution) -> ToolPostprocessEffect:
+    def after_handle(self, execution: TypedToolExecution[None]) -> ToolPostprocessEffect:
         if not execution.context.consume_evolution_request():
             return ToolPostprocessEffect()
         execution.context.app.get_system(IRuntimeSystem).request_shutdown(ShutdownReason.EVOLUTION)

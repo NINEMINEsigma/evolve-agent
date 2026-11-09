@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 from interface.tool_registry import IToolRegistry
 
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import * # type: ignore
 
 from system.prompt import build_system_prompt
-from entity.puretype import Role, ToolAvailability, LLMProfile
+from entity.puretype import Role, ToolAvailability, LLMProfile, MainAgentIdentity
 from entity.messages import History, BaseMessage, CharacterSystemMessage
 
 if TYPE_CHECKING:
@@ -27,9 +28,12 @@ def load_message_hooks(hooks_dir: Path, logger: logging.Logger) -> list[dict]:
 
     hooks_dir 由调用方从 Sandbox.get_base(Namespace.CUSTOM_HOOKS) 获取。
     """
+    from system.application import Application
+
     hooks: list[dict] = []
     logger.info("Loading message hooks from %s", hooks_dir)
-    if not hooks_dir.is_dir():
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(hooks_dir):
         logger.info("Hooks directory does not exist: %s", hooks_dir)
         return hooks
 
@@ -41,7 +45,7 @@ def load_message_hooks(hooks_dir: Path, logger: logging.Logger) -> list[dict]:
         parent_pkg.__path__ = [str(hooks_dir)]
         sys.modules["custom_hooks"] = parent_pkg
 
-    for fpath in sorted(hooks_dir.glob("*.py")):
+    for fpath in sorted(filesystem.glob(hooks_dir, "*.py")):
         if fpath.name.startswith("_"):
             continue
         try:
@@ -149,7 +153,8 @@ def build_agent_system_prompt(
     tool_availability_scope: ToolAvailability = ToolAvailability.MAIN,
     profile: LLMProfile | None = None,
     session_id: str = "",
-    loaded_toolsets: set[str] | None = None
+    loaded_toolsets: set[str] | None = None,
+    *, main_identity: "MainAgentIdentity | None" = None,
     ) -> list[str]:
     """构建 Agent 使用的 system prompt 段落列表。"""
     return build_system_prompt(
@@ -165,6 +170,7 @@ def build_agent_system_prompt(
         profile=profile,
         session_id=session_id,
         loaded_toolsets=loaded_toolsets,
+        main_identity=main_identity,
     )
 
 

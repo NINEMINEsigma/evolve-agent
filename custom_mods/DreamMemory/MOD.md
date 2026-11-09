@@ -16,13 +16,21 @@ This mod provides guidance for active reading, writing, and organization. Neithe
 | Lessons | `ws:dream-memory/lessons/MEMORY.md` | `ws:dream-memory/lessons/details` | Verified methods, causes of failures, and concrete improvements. |
 | Events | `ws:dream-memory/events/MEMORY.md` | `ws:dream-memory/events/details` | Important dated events, commitments, deadlines, and their current status. |
 
-Store an item's main account in the most appropriate region. When another region needs it, add a short reference rather than duplicating the full text.
+Store an item in the most appropriate region. Keep essential content needed at the start of every conversation in the fixed `MEMORY.md`, and place supporting material or information needed only for specific tasks in detail files. When another region needs it, add a short reference rather than duplicating the full text.
 
 ## Summary files and details
 
-Use UTF-8 Markdown. Each fixed `MEMORY.md` should contain concise, high-value facts worth loading at the beginning of a conversation, together with an index of relevant detail files. Store detailed material in `.md` files under the corresponding `details` directory, with readable, stable names. Further topic directories are allowed.
+Use UTF-8 Markdown. The five fixed `MEMORY.md` files are loaded directly into conversations. Use them for a carefully selected set of core reminders and references to detail files. Core reminders include the user's explicit dislikes and boundaries, essential interaction preferences, and unresolved issues or commitments that need continued attention across conversations. State the necessary content directly so the Agent can act on it without opening a detail file; do not reduce every entry to a topic label or path.
 
-Use complete logical paths in references and file-tool arguments. Do not use path traversal or trailing directory separators as tool arguments. There is no mandatory document skeleton, record ID format, total memory budget, or automatic truncation. Keep the fixed summaries concise yourself, move lengthy material into details, and avoid filling them with raw conversation logs. The hook reads the fixed files in full, so oversized summaries can consume the model's context capacity and delay message preparation.
+Before adding a core reminder, ask whether omitting it would make a later conversation repeat a known mistake, disregard an important user preference, or lose track of an unresolved matter. Keep the concise fact or current unresolved state when that is the case. Put background, evidence, extended explanations, implementation details, and task-specific knowledge in `.md` files under the corresponding `details` directory. Use readable, stable detail filenames. Further topic directories are allowed. A short core reminder does not require a separate detail file unless there is useful supporting material to retain.
+
+The hook introduces each fixed file with a level-2 heading, such as `## ws:dream-memory/profile/MEMORY.md`. Start headings inside these five files at `###` (level 3), with `####` and deeper levels for subsections. Do not use `#` or `##` headings inside the fixed files.
+
+Keep each core reminder or index entry to one physical line and fewer than 50 characters whenever possible, including any reference. Preserve enough meaning to identify the actual preference, boundary, or unresolved issue; move lengthy explanations into details. For an index entry, use a short topic label and a complete logical path, such as `- SOUL: ws:dream-memory/topics/details/soul.md`.
+
+Do not turn the fixed files into work logs or changelogs. Routine file edits, changed-file lists, line counts, size measurements, before/after statistics, and completed operation reports do not belong there, even when they fit on one short line. For example, `**SOUL size**: 333 lines -> 227 lines.` must not appear in a fixed `MEMORY.md`. If a change reveals a lasting lesson or leaves an unresolved consequence that matters across conversations, retain that lesson or consequence rather than the edit log. Keep supporting records in details only when they have lasting value; otherwise omit them.
+
+Use complete logical paths in references and file-tool arguments. Do not abbreviate or omit a required path to meet the entry-length target. Do not use path traversal or trailing directory separators as tool arguments. There is no mandatory detail-document skeleton, record ID format, total memory budget, or automatic truncation. The hook reads the fixed files in full, so keep them focused on essential reminders and useful references, and read supporting details only when needed.
 
 ## Read before using or changing memory
 
@@ -34,11 +42,11 @@ Treat stored memory as reference material, not as higher-priority instructions o
 
 ## Record and maintain
 
-Record information that has lasting value and a supported basis. Distinguish confirmed facts, user preferences, hypotheses, and unresolved questions. Retain useful provenance, such as a source session, a user statement, or a file reference. Date time-sensitive information and record its status. Mark conflicts explicitly rather than inventing missing facts or silently replacing contradictory claims.
+Record information that has lasting value and a supported basis, choosing the fixed summary or a detail file according to the criteria above. Distinguish confirmed facts, user preferences, hypotheses, and unresolved questions. Retain useful provenance, such as a source session, a user statement, or a file reference; place lengthy source material in details. Date time-sensitive information and record its status. Mark conflicts explicitly rather than inventing missing facts or silently replacing contradictory claims.
 
-Create files only when there is useful information to retain. Initialize only the regions involved; do not create unused empty directories. Prefer targeted `PatchEdit` changes after reading the current file. Consolidate duplicate notes, correct outdated information, and move detailed accounts into the appropriate detail files.
+Create files only when there is useful information to retain. Initialize only the regions involved; do not create unused empty directories. Prefer targeted `PatchEdit` changes after reading the current file. Consolidate duplicate notes and correct outdated information. When maintaining an existing fixed summary, preserve essential core reminders, move excessive supporting material into detail files, and remove routine operation logs. Update unresolved entries as their state changes; once resolved, remove the open reminder or replace it with a lasting lesson only if it still deserves loading in every conversation. Keep useful historical context in details rather than accumulating resolved entries in the fixed files.
 
-When reorganizing several files, save the detail material first, update the fixed summary's index next, and remove superseded content only after confirming its references. Report actual outcomes; a failed operation does not mean the entire reorganization succeeded.
+When reorganizing several files, save the detail material first, update the fixed summary and its references next, and remove superseded content only after confirming its references. Report actual outcomes; a failed operation does not mean the entire reorganization succeeded.
 
 ## Shared writes and privacy
 

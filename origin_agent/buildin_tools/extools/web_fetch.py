@@ -15,14 +15,15 @@ from html.parser import HTMLParser
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from entity.constant import DEFAULT_USER_AGENT, TOOL_RESULT_PREVIEW_CHARS, WEB_FETCH_MAX_CHARS
+from util.tool_results import output_from_data
 
 logger = logging.getLogger(__name__)
 _FETCH_TIMEOUT: int = 15
@@ -221,19 +222,20 @@ Oversized:
 }
 
 
-class WebFetchTool(BaseTool):
+class WebFetchTool(TypedTool[None]):
     """获取 URL 内容并以纯文本返回；HTML 页面自动去除 script/style。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="WebFetch",
             toolset="extools",
             schema=_WEB_FETCH_SCHEMA,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """获取 URL 内容。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=_handle_web_fetch(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(_handle_web_fetch(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

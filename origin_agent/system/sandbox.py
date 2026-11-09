@@ -23,21 +23,20 @@ import logging
 import os
 import re
 import subprocess  # nosec
-import tempfile
 import threading
 from enum import Enum
 from pathlib import Path
-from typing import Callable
+from typing import BinaryIO, Callable
 
 from framework import AsyncSystem
 
-from easysave import contains, load, save
 from entity.typeref import make_config
 from entity.constant import (
     DYNAMIC_SANDBOX_SPACE_DESCRIPTION_MAX_CHARS,
     DYNAMIC_SANDBOX_SPACE_NAME_PATTERN,
     DYNAMIC_SANDBOX_SPACES_ES_FILENAME,
     DYNAMIC_SANDBOX_SPACES_ES_KEY,
+    FILESYSTEM_ATOMIC_TMP_SUFFIX,
     NAMESPACE_PREFIXES,
     Namespace,
     SEARCH_PROCESS_STDERR_MAX_BYTES,
@@ -47,7 +46,6 @@ from entity.puretype import (
     DynamicSandboxSpaceData,
     ProcessLineStreamResult,
 )
-from util.atomic_io import replace_atomic
 from system.context import RuntimeContext
 from entity.error import (
     DynamicSandboxConflictError,
@@ -55,10 +53,11 @@ from entity.error import (
     DynamicSandboxNotFoundError,
     SandboxError,
 )
-from util.pathutils import find_repo_root
-from interface.sandbox import ISandbox
+from system.paths import find_repo_root
+from interface.filesystem import IFileSystem
+from interface.sandbox import ISandbox, ISandboxReadAccess
 from interface.subprocess_runner import ISubprocessRunner
-from util.text_codec import decode_text, split_lf_lines
+from system.sandbox_read_access import _SandboxReadAccess
 
 from pydantic import BaseModel, ConfigDict
 
@@ -123,13 +122,13 @@ class ResolvedPath(BaseModel):
 class Sandbox(ISandbox):
     """Application 持有的路径安全边界与动态空间管理单例。
 
-    注册为 framework AsyncSystem，依赖 RuntimeSystem 与 SubprocessRunner；
+    注册为 framework AsyncSystem，依赖 RuntimeSystem、FileSystem 与 SubprocessRunner；
     由 Application 在 P22 装配后经 ``app.get_system(ISandbox)`` 取得。
     virtual_awake 取得 RuntimeContext 与 SubprocessRunner，并加载动态空间。
     """
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ISubprocessRunner,))
+        super().__init__(dependencies=(ISubprocessRunner, IFileSystem))
         self._ctx: RuntimeContext
         self._runner: ISubprocessRunner
         self._dynamic_spaces_path: Path
@@ -162,6 +161,10 @@ class Sandbox(ISandbox):
     @property
     def context(self) -> RuntimeContext:
         return self._ctx
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        return self.get_system(IFileSystem)
 
     async def virtual_prepare_shutdown(self) -> None:
         """关闭：Sandbox 无外部线程/进程/句柄资源，子进程归 SubprocessRunner。
@@ -278,9 +281,14 @@ class Sandbox(ISandbox):
     def _load_dynamic_spaces_unlocked(self) -> DynamicSandboxSpaceData:
         """严格加载并校验 fast 模式动态空间根对象。"""
         config = make_config(self._dynamic_spaces_path)
-        if not self._dynamic_spaces_path.exists():
+        if not self._filesystem.exists(self._dynamic_spaces_path):
             return DynamicSandboxSpaceData()
-        data = load(
+        if not self._filesystem.contains(DYNAMIC_SANDBOX_SPACES_ES_KEY, config):
+            raise ValueError(
+                f"Dynamic sandbox storage {self._dynamic_spaces_path} has no supported "
+                f"{DYNAMIC_SANDBOX_SPACES_ES_KEY!r} key; manual migration is required"
+            )
+        data = self._filesystem.load(
             DYNAMIC_SANDBOX_SPACES_ES_KEY,
             config,
             DynamicSandboxSpaceData,
@@ -297,26 +305,25 @@ class Sandbox(ISandbox):
 
     def _save_dynamic_spaces_unlocked(self) -> None:
         """将动态空间根对象写入同目录临时文件后原子替换。"""
-        self._ctx.workspace.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(
+        self._filesystem.mkdir(self._ctx.workspace, parents=True, exist_ok=True)
+        fd, temp_path = self._filesystem.mkstemp(
             prefix=f"{self._dynamic_spaces_path.name}.",
-            suffix=".tmp",
-            dir=str(self._ctx.workspace),
+            suffix=FILESYSTEM_ATOMIC_TMP_SUFFIX,
+            directory=self._ctx.workspace,
             text=True,
         )
-        os.close(fd)
-        temp_path = Path(temp_name)
+        self._filesystem.close_fd(fd)
         try:
-            temp_path.write_text("{}", encoding="utf-8")
-            save(
+            self._filesystem.write_text(temp_path, "{}", encoding="utf-8")
+            self._filesystem.save(
                 DYNAMIC_SANDBOX_SPACES_ES_KEY,
                 make_config(temp_path),
                 self._dynamic_spaces_data,
             )
-            replace_atomic(temp_path, self._dynamic_spaces_path)
+            self._filesystem.replace_atomic(temp_path, self._dynamic_spaces_path)
         finally:
-            if temp_path.exists():
-                temp_path.unlink()
+            if self._filesystem.exists(temp_path):
+                self._filesystem.unlink(temp_path)
 
     def _dynamic_space_by_name_unlocked(self, name: str) -> DynamicSandboxSpace | None:
         for space in self._dynamic_spaces_data.spaces:
@@ -329,7 +336,7 @@ class Sandbox(ISandbox):
         return [Access.READ] if space.is_readonly else [Access.READ, Access.WRITE]
 
     def _is_dynamic_space_available_unlocked(self, space: DynamicSandboxSpace) -> bool:
-        available = Path(space.path).is_dir()
+        available = self._filesystem.is_dir(space.path)
         previous = self._dynamic_space_availability.get(space.name)
         self._dynamic_space_availability[space.name] = available
         if previous is not None and previous != available:
@@ -537,6 +544,15 @@ class Sandbox(ISandbox):
         access: Access
         ) -> ResolvedPath:
         """解析固定或 fast 动态逻辑路径，检查权限并返回真实路径。"""
+        resolved, _ = self._resolve_with_base(logical, access)
+        return resolved
+
+    def _resolve_with_base(
+        self,
+        logical: str,
+        access: Access,
+    ) -> tuple[ResolvedPath, Path]:
+        """Resolve authorization and its namespace root from the same snapshot."""
         if not logical:
             raise SandboxError("logical path must be a non-empty string")
 
@@ -582,7 +598,7 @@ class Sandbox(ISandbox):
         if ".." in rest.split("\\") or rest.startswith("\\") or (len(rest) > 1 and rest[1] == ":"):
             raise SandboxError(f"Path traversal rejected: {logical!r}")
 
-        real = (base / rest).resolve()
+        real = self._filesystem.resolve(base / rest)
         try:
             real.relative_to(base)
         except ValueError:
@@ -596,7 +612,7 @@ class Sandbox(ISandbox):
                 f"in mode '{self._ctx.mode}'. Allowed: "
                 f"{[item.value for item in allowed]}"
             )
-        return ResolvedPath(logical=logical, real=real, namespace=ns)
+        return ResolvedPath(logical=logical, real=real, namespace=ns), base
 
     @property
     def agentspace(self) -> Path:
@@ -608,6 +624,19 @@ class Sandbox(ISandbox):
 
     def resolve_write(self, logical: str) -> ResolvedPath:
         return self.resolve(logical, Access.WRITE)
+
+    def bind_read(self, logical: str) -> ISandboxReadAccess:
+        resolved, namespace_base = self._resolve_with_base(logical, Access.READ)
+        return _SandboxReadAccess(resolved, namespace_base)
+
+    def stat(self, logical: str, *, follow_symlinks: bool = True) -> os.stat_result:
+        return self.bind_read(logical).stat(follow_symlinks=follow_symlinks)
+
+    def read_bytes(self, logical: str) -> bytes:
+        return self.bind_read(logical).read_bytes()
+
+    def open_read(self, logical: str) -> BinaryIO:
+        return self.bind_read(logical).open_binary()
 
     def namespace_bases(self) -> dict[str, Path]:
         """返回当前可用命名空间 base；不存在的动态目录有意排除。"""
@@ -661,7 +690,7 @@ class Sandbox(ISandbox):
 
         # -- 验证 cwd --
         cwd_r: ResolvedPath = self.resolve(cwd_ns, Access.READ)
-        if not cwd_r.real.is_dir():
+        if not self._filesystem.is_dir(cwd_r.real):
             raise SandboxError(f"cwd does not exist or is not a directory: {cwd_ns}")
 
         # -- 验证任何看起来像逻辑路径的参数 --
@@ -700,7 +729,7 @@ class Sandbox(ISandbox):
 
         # -- 验证 cwd --
         cwd_r: ResolvedPath = self.resolve(cwd_ns, Access.READ)
-        if not cwd_r.real.is_dir():
+        if not self._filesystem.is_dir(cwd_r.real):
             raise SandboxError(f"cwd does not exist or is not a directory: {cwd_ns}")
 
         # -- 验证任何看起来像逻辑路径的参数 --
@@ -740,7 +769,7 @@ class Sandbox(ISandbox):
             raise SandboxError("subprocess args must not be empty")
 
         cwd_r: ResolvedPath = self.resolve(cwd_ns, Access.READ)
-        if not cwd_r.real.is_dir():
+        if not self._filesystem.is_dir(cwd_r.real):
             raise SandboxError(f"cwd does not exist or is not a directory: {cwd_ns}")
 
         for arg in args:
@@ -781,33 +810,7 @@ class Sandbox(ISandbox):
         字节导致整个 Read 失败。编辑路径应传入 ``strict_utf8=True``，
         防止非 UTF-8 文件被读取后又以 UTF-8 写回。
         """
-        r: ResolvedPath = self.resolve_read(logical)
-        try:
-            raw = r.real.read_bytes()
-            content, encoding, fallback_used = decode_text(
-                raw, strict_utf8=strict_utf8,
-            )
-            if fallback_used:
-                logger.warning(
-                    "Sandbox.read decoded non-UTF-8 text | path=%s | encoding=%s",
-                    logical,
-                    encoding,
-                )
-            # 只按 LF 定位分页边界；返回原文切片，不改动 CRLF、孤立 CR 或末尾 LF。
-            if limit <= 0:
-                return content
-            lines = split_lf_lines(content)
-            if offset <= 0 and limit >= len(lines):
-                return content
-            start = sum(len(line) + 1 for line in lines[:offset])
-            end = start + sum(len(line) + 1 for line in lines[offset:offset + limit])
-            return content[start:end]
-        except FileNotFoundError:
-            raise SandboxError(f"File not found: {logical}")
-        except UnicodeDecodeError as exc:
-            raise SandboxError(
-                f"File is not valid UTF-8 and cannot be edited: {logical}"
-            ) from exc
+        return self.bind_read(logical).read(offset, limit, strict_utf8=strict_utf8)
 
     def ensure_parent_directories(self, logical: str) -> list[str]:
         """Create missing parent directories and return their logical paths."""
@@ -816,11 +819,11 @@ class Sandbox(ISandbox):
         parent_segments = [segment for segment in relative.split("/")[:-1] if segment]
         parent = resolved.real.parent
         missing: list[Path] = []
-        while not parent.exists():
+        while not self._filesystem.exists(parent):
             missing.append(parent)
             parent = parent.parent
         if missing:
-            resolved.real.parent.mkdir(parents=True, exist_ok=True)
+            self._filesystem.mkdir(resolved.real.parent, parents=True, exist_ok=True)
         missing_count = len(missing)
         first_missing = len(parent_segments) - missing_count
         return [
@@ -835,9 +838,8 @@ class Sandbox(ISandbox):
         ) -> None:
         """通过沙盒写入文件内容，保留传入文本的原始换行序列。"""
         r: ResolvedPath = self.resolve_write(logical)
-        r.real.parent.mkdir(parents=True, exist_ok=True)
-        with r.real.open("w", encoding="utf-8", newline="") as f:
-            f.write(content)
+        self._filesystem.mkdir(r.real.parent, parents=True, exist_ok=True)
+        self._filesystem.write_text(r.real, content, encoding="utf-8", newline="")
 
     def append(
         self,
@@ -846,29 +848,22 @@ class Sandbox(ISandbox):
         ) -> None:
         """通过沙盒追加文件内容，保留传入文本的原始换行序列。"""
         r: ResolvedPath = self.resolve_write(logical)
-        if not r.real.exists():
+        if not self._filesystem.exists(r.real):
             raise SandboxError(f"File not found: {logical}")
-        if not r.real.is_file():
+        if not self._filesystem.is_file(r.real):
             raise SandboxError(f"Not a file: {logical}")
-        with r.real.open("a", encoding="utf-8", newline="") as f:
-            f.write(content)
+        self._filesystem.append_text(r.real, content, encoding="utf-8", newline="")
 
     def exists(self, logical: str) -> bool:
         """检查逻辑路径是否存在（只读检查）。"""
         try:
-            r: ResolvedPath = self.resolve_read(logical)
-            return r.real.exists()
+            return self.bind_read(logical).exists()
         except SandboxError:
             return False
 
     def list_dir(self, logical: str) -> list[str]:
         """列出目录条目（只读检查）。"""
-        r: ResolvedPath = self.resolve_read(logical)
-        if not r.real.is_dir():
-            raise SandboxError(f"Not a directory: {logical}")
-        return sorted(
-            p.name for p in r.real.iterdir()
-        )
+        return sorted(entry.name for entry in self.bind_read(logical).iterdir())
 
     @staticmethod
     def _transfer_destination(destination: ResolvedPath, actual_path: str | Path) -> ResolvedPath:
@@ -887,11 +882,10 @@ class Sandbox(ISandbox):
         """复制文件（源只读、目标写入）。"""
         src: ResolvedPath = self.resolve_read(logical_src)
         dst: ResolvedPath = self.resolve_write(logical_dst)
-        if not src.real.is_file():
+        if not self._filesystem.is_file(src.real):
             raise SandboxError(f"Source is not a file: {logical_src}")
-        dst.real.parent.mkdir(parents=True, exist_ok=True)
-        import shutil
-        actual = shutil.copy2(src.real, dst.real)
+        self._filesystem.mkdir(dst.real.parent, parents=True, exist_ok=True)
+        actual = self._filesystem.copy_file(src.real, dst.real)
         return self._transfer_destination(dst, actual)
 
     def copy_folder(
@@ -902,13 +896,12 @@ class Sandbox(ISandbox):
         """递归复制目录（源只读、目标写入）。"""
         src: ResolvedPath = self.resolve_read(logical_src)
         dst: ResolvedPath = self.resolve_write(logical_dst)
-        if not src.real.is_dir():
+        if not self._filesystem.is_dir(src.real):
             raise SandboxError(f"Source is not a directory: {logical_src}")
-        if dst.real.exists():
+        if self._filesystem.exists(dst.real):
             raise SandboxError(f"Destination already exists: {logical_dst}")
-        dst.real.parent.mkdir(parents=True, exist_ok=True)
-        import shutil
-        shutil.copytree(src.real, dst.real)
+        self._filesystem.mkdir(dst.real.parent, parents=True, exist_ok=True)
+        self._filesystem.copy_tree(src.real, dst.real)
         return dst
 
     def move(
@@ -919,20 +912,19 @@ class Sandbox(ISandbox):
         """移动或重命名文件/目录（源和目标均需写入权限）。"""
         src: ResolvedPath = self.resolve_write(logical_src)
         dst: ResolvedPath = self.resolve_write(logical_dst)
-        if not src.real.exists():
+        if not self._filesystem.exists(src.real):
             raise SandboxError(f"Source does not exist: {logical_src}")
-        dst.real.parent.mkdir(parents=True, exist_ok=True)
-        import shutil
-        actual = shutil.move(str(src.real), str(dst.real))
+        self._filesystem.mkdir(dst.real.parent, parents=True, exist_ok=True)
+        actual = self._filesystem.move(src.real, dst.real)
         return self._transfer_destination(dst, actual)
 
     def delete(self, logical: str) -> None:
         """删除文件或空目录（写入检查）。"""
         r: ResolvedPath = self.resolve_write(logical)
-        if r.real.is_dir():
-            r.real.rmdir()
+        if self._filesystem.is_dir(r.real):
+            self._filesystem.rmdir(r.real)
         else:
-            r.real.unlink(missing_ok=True)
+            self._filesystem.unlink(r.real, missing_ok=True)
 
     def resolve_abs(self, logical: str) -> str:
         """将逻辑路径解析为绝对路径字符串（只读检查）。"""
@@ -946,46 +938,33 @@ class Sandbox(ISandbox):
         ) -> None:
         """创建目录（写入检查）。"""
         r: ResolvedPath = self.resolve_write(logical)
-        r.real.mkdir(parents=parents, exist_ok=True)
+        self._filesystem.mkdir(r.real, parents=parents, exist_ok=True)
 
     def delete_folder(self, logical: str) -> None:
         """递归删除目录及其所有内容（写入检查）。"""
-        import shutil
         r: ResolvedPath = self.resolve_write(logical)
-        if not r.real.exists():
+        if not self._filesystem.exists(r.real):
             raise SandboxError(f"Path does not exist: {logical}")
-        if not r.real.is_dir():
+        if not self._filesystem.is_dir(r.real):
             raise SandboxError(f"Not a directory: {logical}")
-        shutil.rmtree(str(r.real))
+        self._filesystem.rmtree(r.real)
 
     def is_file(self, logical: str) -> bool:
         """检查逻辑路径是否为一个文件（只读检查）。"""
-        r: ResolvedPath = self.resolve_read(logical)
-        return r.real.is_file()
+        return self.bind_read(logical).is_file()
 
     def is_dir(self, logical: str) -> bool:
         """检查逻辑路径是否为一个目录（只读检查）。"""
-        r: ResolvedPath = self.resolve_read(logical)
-        return r.real.is_dir()
+        return self.bind_read(logical).is_dir()
 
     def count_lines(self, logical: str) -> int:
         """计算文件的总行数（只读检查）。如果文件不存在或不是文件则报错。"""
-        r: ResolvedPath = self.resolve_read(logical)
-        if not r.real.exists():
+        access = self.bind_read(logical)
+        if not access.exists():
             raise SandboxError(f"File not found: {logical}")
-        if not r.real.is_file():
+        if not access.is_file():
             raise SandboxError(f"Not a file: {logical}")
         try:
-            raw = r.real.read_bytes()
-            content, encoding, fallback_used = decode_text(raw)
-            if fallback_used:
-                logger.warning(
-                    "Sandbox.count_lines decoded non-UTF-8 text | path=%s | encoding=%s",
-                    logical,
-                    encoding,
-                )
+            return self._filesystem.count_lines(access.real)
         except FileNotFoundError:
             raise SandboxError(f"File not found: {logical}")
-        if content:
-            return content.count("\n") + (1 if not content.endswith("\n") else 0)
-        return 0

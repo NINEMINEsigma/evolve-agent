@@ -24,6 +24,7 @@ from entity.puretype import (
 from util.file_metadata import parse_meta_content
 from entity.error import MetaFormatError, SessionVisualResourceError, SessionVisualVersionUnavailable, SandboxError
 from system.sandbox import ResolvedPath
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 
@@ -32,6 +33,11 @@ class SessionVisualResourceService:
 
     def __init__(self, sandbox: ISandbox) -> None:
         self._sandbox = sandbox
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     @staticmethod
     def _valid_session_id(session_id: str) -> bool:
@@ -105,7 +111,7 @@ class SessionVisualResourceService:
         try:
             resolved = self._sandbox.resolve_read(logical)
             try:
-                info = resolved.real.stat()
+                info = self._filesystem.stat(resolved.real)
             except FileNotFoundError:
                 return None, None
             if not stat.S_ISREG(info.st_mode):
@@ -122,13 +128,13 @@ class SessionVisualResourceService:
         entry: str
         ) -> ResolvedPath:
         root = self._sandbox.resolve_read(directory)
-        if not root.real.is_dir():
+        if not self._filesystem.is_dir(root.real):
             raise SessionVisualResourceError("目标目录不存在或不是目录")
         resolved = self._sandbox.resolve_read(self._join(directory, entry))
-        if not resolved.real.is_file():
+        if not self._filesystem.is_file(resolved.real):
             raise SessionVisualResourceError("目标入口不存在或不是文件")
         # 实际打开确认读权限，不把仅 stat 成功视为资源 ready。
-        with resolved.real.open("rb"):
+        with self._filesystem.open_binary(resolved.real):
             pass
         return resolved
 
@@ -232,7 +238,7 @@ class SessionVisualResourceService:
             entry = self._check_entry(state.effective_path, state.entry_name)
             digest = hashlib.sha256(self.build_entry_logical_path(state).encode("utf-8"))
             digest.update(str(entry.real).encode("utf-8"))
-            with entry.real.open("rb") as stream:
+            with self._filesystem.open_binary(entry.real) as stream:
                 for block in iter(lambda: stream.read(65536), b""):
                     digest.update(block)
             return digest.hexdigest()
@@ -255,7 +261,7 @@ class SessionVisualResourceService:
             pending = [root]
             while pending:
                 directory = pending.pop()
-                with os.scandir(directory) as entries:
+                with self._filesystem.scandir(directory) as entries:
                     for item in entries:
                         count += 1
                         if count > VISUAL_SCAN_MAX_ENTRIES or time.monotonic() - started > VISUAL_SCAN_BUDGET_SECONDS:

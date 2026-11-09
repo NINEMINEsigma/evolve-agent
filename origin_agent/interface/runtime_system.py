@@ -21,8 +21,9 @@ if TYPE_CHECKING:
 class IRuntimeSystem(ILoggableSystem, ABC):
     """Declare the process-wide runtime contract for state, admission and shutdown.
 
-    Every other System reads lifecycle state through this slot; the concrete
-    implementation owns the single process-level state machine and the failure set.
+    Runtime-dependent Systems read lifecycle state through this slot; physical
+    infrastructure can remain independent. The concrete implementation owns the
+    single process-level state machine and the failure set.
     """
 
     @property
@@ -57,12 +58,6 @@ class IRuntimeSystem(ILoggableSystem, ABC):
     @abstractmethod
     def set_max_tool_turns(self, value: int | None) -> AgentLoopSettingsState:
         """Persist a global limit, or null to use the default; require running."""
-        ...
-
-    @property
-    @abstractmethod
-    def main_agent_character_name(self) -> str:
-        """Return the main Agent character name currently in effect."""
         ...
 
     @property
@@ -106,11 +101,6 @@ class IRuntimeSystem(ILoggableSystem, ABC):
     @abstractmethod
     def exit_code(self) -> int:
         """Return the process exit code derived from failures and shutdown reason."""
-        ...
-
-    @abstractmethod
-    def refresh_main_agent_character_name(self, soul_file: str = "SOUL.md") -> str:
-        """Reload the main Agent character name from the soul meta file and return it."""
         ...
 
     @abstractmethod

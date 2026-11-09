@@ -26,7 +26,19 @@
 
 ## 真实界面来源
 
-正式 `src/main.tsx → App.tsx` 保持原样；Header、Sidebar、Layout、TabRail、TabStage、聊天虚拟列表、消息/工具/Markdown、输入栏、弹窗、初始引导和文件编辑器均引用 origin前端。适配仅发生在 storage、媒体API URL、会话网页ZIP、录音hook和会话导出hook五个明确模块。
+正式 `src/main.tsx → App.tsx` 保持原样；Header、Sidebar、Layout、TabRail、TabStage、聊天虚拟列表、消息/工具/Markdown、输入栏、弹窗、初始引导和文件编辑器均引用 origin前端。适配仅发生在 storage、媒体API URL、Agentspace媒体来源、会话网页ZIP、录音hook和会话导出hook六个明确模块。
+
+### Agentspace图片预览覆盖（2026-11-08）
+
+| 内容 | 来源/操作 | 状态 |
+| --- | --- | --- |
+| 只读SVG与灯箱 | `/agentspace/`中的`assets/cover.svg`，模拟read取得当前正文并生成独立Blob URL | 待执行 |
+| 修改后预览 | 改为cover.txt、文本编辑保存、改回cover.svg并重新打开；媒体面板不提供编辑 | 待执行 |
+| 同类/目录改名、删除、恢复 | 原虚拟Store/SSE及正式标签状态机；来源不按旧固定路径缓存 | 待执行 |
+| 取消/快速切换/重试/关闭 | 每次来源租约释放自身Blob URL，无真实/files/ws或外部请求 | 待执行 |
+| 音视频解码/进度及正式文件流 | 本工程无音视频种子，未知演示媒体明确失败；必须在正式应用单独验收 | 正式应用待验收 |
+
+第6个适配点为services/agentspaceMediaApi.ts；sourceBridge与tsconfig登记精确别名。无宿主文件读取、转码、设备请求、真实模型或新增后端。源码适配及只读审阅不表示构建/运行通过，详见任务2026-11-08_4的V28a/V29及正式V01—V34。
 
 ## 展示与操作矩阵
 

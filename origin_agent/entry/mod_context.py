@@ -1,4 +1,4 @@
-"""Pure, invocation-local preparation of keyword-triggered mod fixators."""
+"""Invocation-local preparation of keyword-triggered mod fixators."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def collect_visible_mod_names(
             continue
         blocks = list(message.mod_fixators)
         if isinstance(message, ToolResultMessage):
-            blocks.extend(block for block in message.result_text_blocks if isinstance(block, ModTextBlock))
+            blocks.extend(block for block in message.content if isinstance(block, ModTextBlock))
         names.update(block.mod_name for block in blocks
                      if block.resource_session_id == resource_session_id
                      and block.is_visible_to(character_name))

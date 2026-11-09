@@ -9,7 +9,7 @@
   - ``LSPRefresh``    : 主动刷新 LSP 索引
 
 工具对象协议：模块导出顶层 ``TOOLSET``（``BaseToolSet``），其中持有六个
-``BaseTool`` 子类实例；``handle`` 复用无状态 ``_handle_lsp_*`` 函数。
+``TypedTool[None]`` 子类实例；``handle`` 复用无状态 ``_handle_lsp_*`` 函数。
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from interface.lsp_manager import ILSPManager
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from system.application import Application
 from interface.lsp_manager import ILSPManager
@@ -65,7 +66,7 @@ async def _handle_lsp_references(args: dict[str, Any]) -> dict:
 
     refs = await _lsp().references(path, line, column)
     return tool_result(
-        references=[r.model_dump() for r in refs],
+        references=[r.model_dump(mode="json") for r in refs],
         count=len(refs),
     )
 
@@ -84,7 +85,7 @@ async def _handle_lsp_definition(args: dict[str, Any]) -> dict:
     definition = await _lsp().definition(path, line, column)
     if definition is None:
         return tool_result(definition=None, message="No definition found.")
-    return tool_result(definition=definition.model_dump())
+    return tool_result(definition=definition.model_dump(mode="json"))
 
 
 async def _handle_lsp_diagnostics(args: dict[str, Any]) -> dict:
@@ -98,7 +99,7 @@ async def _handle_lsp_diagnostics(args: dict[str, Any]) -> dict:
 
     diags = await _lsp().diagnostics(path)
     return tool_result(
-        diagnostics=[d.model_dump() for d in diags],
+        diagnostics=[d.model_dump(mode="json") for d in diags],
         count=len(diags),
     )
 
@@ -114,7 +115,7 @@ async def _handle_lsp_symbols(args: dict[str, Any]) -> dict:
 
     symbols = await _lsp().symbols(path)
     return tool_result(
-        symbols=[s.model_dump() for s in symbols],
+        symbols=[s.model_dump(mode="json") for s in symbols],
         count=len(symbols),
     )
 
@@ -446,11 +447,12 @@ Workspace refresh:
 # ---------------------------------------------------------------------------
 
 
-class LSPStartTool(BaseTool):
+class LSPStartTool(TypedTool[None]):
     """启动或替换 pyright LSP server。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="LSPStart",
             toolset="lsp",
             schema=_LSP_START_SCHEMA,
@@ -458,15 +460,16 @@ class LSPStartTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=_handle_lsp_start(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_lsp_start(execution.arguments)))
 
 
-class LSPReferencesTool(BaseTool):
+class LSPReferencesTool(TypedTool[None]):
     """查找符号的所有引用。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="LSPReferences",
             toolset="lsp",
             schema=_LSP_REFERENCES_SCHEMA,
@@ -474,15 +477,16 @@ class LSPReferencesTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_lsp_references(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_lsp_references(execution.arguments)))
 
 
-class LSPDefinitionTool(BaseTool):
+class LSPDefinitionTool(TypedTool[None]):
     """跳转到符号定义。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="LSPDefinition",
             toolset="lsp",
             schema=_LSP_DEFINITION_SCHEMA,
@@ -490,15 +494,16 @@ class LSPDefinitionTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_lsp_definition(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_lsp_definition(execution.arguments)))
 
 
-class LSPDiagnosticsTool(BaseTool):
+class LSPDiagnosticsTool(TypedTool[None]):
     """获取文件的语义诊断。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="LSPDiagnostics",
             toolset="lsp",
             schema=_LSP_DIAGNOSTICS_SCHEMA,
@@ -506,15 +511,16 @@ class LSPDiagnosticsTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_lsp_diagnostics(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_lsp_diagnostics(execution.arguments)))
 
 
-class LSPSymbolsTool(BaseTool):
+class LSPSymbolsTool(TypedTool[None]):
     """获取文件的符号列表。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="LSPSymbols",
             toolset="lsp",
             schema=_LSP_SYMBOLS_SCHEMA,
@@ -522,15 +528,16 @@ class LSPSymbolsTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_lsp_symbols(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_lsp_symbols(execution.arguments)))
 
 
-class LSPRefreshTool(BaseTool):
+class LSPRefreshTool(TypedTool[None]):
     """主动刷新 LSP 索引。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="LSPRefresh",
             toolset="lsp",
             schema=_LSP_REFRESH_SCHEMA,
@@ -538,8 +545,8 @@ class LSPRefreshTool(BaseTool):
             availability=ToolAvailability.EVERY,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_lsp_refresh(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_lsp_refresh(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

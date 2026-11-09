@@ -108,6 +108,7 @@ class ChatWebSocketAPI(APIComponent):
                 from entry.multi_agent_loop import MultiAgentLoop
                 if isinstance(loop, MultiAgentLoop):
                     agents_info = list(loop.get_agents().keys())
+                await sink.emit_main_agent_identity(sid, loop.main_agent_identity, agents=agents_info)
                 await ws.send_text(json.dumps(Message(
                     type=MessageType.HISTORY_SYNC, session_id=sid,
                     history_count=loop.loop.history.count, processing=loop.loop.is_active(),
@@ -164,6 +165,7 @@ class ChatWebSocketAPI(APIComponent):
             agentspace_event_task.add_done_callback(_close_on_agentspace_failure)
             gateway.task_owner.track(agentspace_event_task)
             message_router = MessageRouter(ws, sid, conn_token=conn_token or "")
+            message_router.bind_round_done_callback()
             while True:
                 raw = await ws.receive_text()
                 try:

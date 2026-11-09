@@ -1,5 +1,59 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## 模式切换接续交接（2026-11-09）
+
+SessionManager.replace_loop新增keyword-only continue_reply=False；两个切换工具传True。True要求现有活跃来源回复、共享History和空闲目标，随意聊聊拒绝。同步交接现有Profile、身份刷新意图及轮次回调，登记目标queued活动和唯一state后发布新Loop；不在after等待新回复。
+
+退休协调task等待旧回复和队列consumer完整收尾，核对来源task取消/失败，转移原输入并以最终用量更新新Loop内存后release。正常取消仍交接真实输入；真实失败/关闭abort目标门禁，冻结输入、唤醒waiter使其明确拒绝，并由bool结算结果领取通知。来源出向引用按身份解绑；不覆盖发布后重连安装的新回调。退休task不等待新LLM整段回复。
+
+MessageRouter公开bind_round_done_callback，用户输入和WebSocket握手复用；新Loop在发布前继承来源当前回调。轮次History同步的processing与agents均按当前注册Loop判定，避免退役Loop的空闲状态覆盖接续状态；轮次统计保留原来源。没有新端点、前端事件、System或持久化版本。成组部署后端并重启，未运行测试、校验、构建或应用；V01—V32由用户验收。
+
+## 会话身份与头像归属（2026-11-09）
+
+头像GET仍为/api/characters/avatars，必需query session_id，未知会话404、未加载409，归档已加载可读；不创建Loop。主loop同步捕获已应用身份，线程组装显式接收该会话ID。响应包含session_id、identity、main和characters，保留no-store。本文旧“不依赖会话”的头像约定由本节取代。
+
+唯一WS在握手History同步前及实际身份变化后发布SYSTEM.content.main_agent_identity（owner/revision/角色及SOUL来源）；Multi可附agents。Loop替换和旋转重映射同步通知。SessionManager严格参与者更新先写候选索引再提交内存，恢复先按已选Profile确定主SOUL并确保主角色存在，独立角色冲突明确拒绝。原agents仍为名称列表，字段和存储版本保持。
+
+replace_loop核对共享History后，在交接当前Profile的同步段通过旧Loop的公开identity_refresh_pending读取刷新意图；旧值为真时调用新Loop的request_identity_refresh，旧值为假不清新Loop已有真值。交接在队列hold_for_handoff和发布前完成，统一覆盖进入/退出多Agent；不消费旧标记、不在当前工具批次应用刷新，也不携带旧预览或覆盖新owner/revision。新Loop下一请求仍捕获最新已提交Profile再读取实际meta。Multi入口已捕获的首请求快照独立用于本次首个主请求，不回写或回滚交接的Profile；后续请求重新准备。
+
+配套后端、前端、模板及mod部署，完整重启并由用户构建运行时前端；未运行请求、校验、测试、构建或应用，人工场景见任务2026-11-08_5。
+
+## 会话存储与导出FileSystem装配（2026-11-08，最终实施）
+
+GatewaySystem与SessionManager显式声明IFileSystem依赖；SessionManager按原业务签名构造目标存储及两处SessionStore，Store在I/O时内部查询Application架构。Gateway构造SessionExportService及其内部创建SessionStore时均不传递FS参数；导出自身的有界读取、物理元信息与文件描述符身份复核已委托FS，服务在I/O时通过只读属性查询架构，原容量/真实线程池退出边界保持。本地字体helper也在内部查询FS，在线路由调用签名与错误status保持，FileResponse内部访问归框架；未给API增加服务参数。
+
+计划内网关文件访问迁移已实施；68.1—68.3按P3完成三处Profile API与SessionStore签名和指针访问的核对，无需改动API源码或传播FS。须按[FileSystem交付要求](../system/filesystem/DEV-README.md)成组部署接口、服务和调用方并处理旧入口；开发助手AI未部署或运行导入、测试、校验、构建、应用，用户验收仍待执行。
+
+chat.SessionManager保持原store_path/strict_startup构造，通过私有只读_filesystem属性查询Application架构，目录、索引/标签JSON、copy2语义的备份与恢复、目录重建及删除均委托FS。严格启动只读原主索引，不触发备份恢复或重建；严格创建仍独占建目录，索引失败用rmdir清理并保留异常组，成功后才发布内存。普通路径的恢复与提交顺序、备份失败警告继续、正式写入失败传播及.json.tmp后缀保持，没有新格式/key或服务缓存。
+
+SessionManager的多Agent模板目录函数使用system.paths，模板流通过自身get_system(IFileSystem).open_text打开；保留原路径基准、完整正文及读取失败传播。ChatSessionManager、SessionStore和SessionGoalStore保持原业务构造，未传播FS参数。
+
+MessageRouter的上传函数在内部查询Application架构；文件选择器通过所属Gateway查询FS。目录、源文件类型、硬链接、copy2复制、大小和Base64字节保存统一委托，保留文件名生成、WS与HTTP各自错误协议、硬链接失败后复制及原Base64分支条件；复制失败仍立即报错，不新增回退或清理。选择器子进程、执行器和提交前准入复检不改，宿主上传保留原物理路径来源和逻辑结果前缀。
+
+frontend_dist和compute_build_hash保持无参业务签名，在内部查询FS，仍以frontend_assets.__file__定位原dist并计算同一MD5摘要。build_router_app在Gateway自身awake期间通过已绑定gateway查询就绪FS，不反查Gateway槽位；首页和SPA读取、真实静态文件探测及离线viewer的类型/大小检查均已委托。原路由/挂载顺序、保留业务前缀、404/500/503/413、MIME与缓存头不变，MIME推断保持纯函数。
+
+files/serve、download和zip仍先经Sandbox授权后查询FS进行自有探测、预打开或遍历。视觉入口/完整版本探测、raw核对、307与HEAD头保持；ZIP保留同步线程池、每文件独立授权、链接/junction过滤、累计预算及原归档名。FileResponse、StaticFiles和zipfile内部的读取归库边界，不重复实现。字体helper在阶段6已内部查FS，本轮67.4仅核对原调用，在线/导出的不同严格程度保持。所有流在原with中关闭，没有新增服务字段或后台资源。
+
+StrictDiscovery的实际扫描/元信息访问已委托FileSystem，发现器保持无参构造与原调用时点，在实际遍历时通过私有只读属性查架构。Gateway已有IFileSystem依赖，display_apis在自身awake完成前只需查询已唤醒的FS，不查询Gateway自身槽位；组件导入、预检、绑定/排序及路由校验顺序不改，importlib内部加载仍归标准库。
+
+客户端与技能列表也已接入：客户端loader内部查询FS扫描Sandbox选定目录，技能列表组件通过所属Gateway查询FS检查目录并调用原签名的list_skills。原路由、数据与错误结构保持，无FS参数传播或新共享字段；原框架内部文件读取和明确启动前/离线边界继续保留。
+
+## 动态端点三元查询与接收回执（2026-11-07）
+
+POST `/dynamic/{session_id}/{agent_name}/{endpoint_name}`使用已解码的路径参数精确查询完整归属，不手工二次解码。注册/列表返回地址已编码；缺失为结构化404，附当前请求身份与避免重复编码的提示，不暴露其他归属记录。媒体校验沿标准422。
+
+2026-11-08补充：先校验原始`content`/`message`，至少一项提供非空白文字或合法媒体；均缺省、空字符串、纯空白、空数组或仅空白文字块且无有效`message`时返回标准422（位置为body），不查询注册或入队。空`content`回退到`message`，有效`content`优先，原文字不裁剪，媒体顺序及校验保持。端点前缀不计作请求内容；未运行请求、校验或应用。
+
+入队前检查会话可写/Loop及can_respond_as，目标不可用为409 dynamic_endpoint_target_unavailable，忙碌不是拒绝条件。最后同步复检业务准入并push；成功保持202和delivered/queued兼容字段，增加agent_name及仅表示队列接收的说明，不能视为消费/回复完成。入队后失效由Loop保存原消息并显示未启动响应，不改投其他角色；不新增完成ACK、幂等键或重试机制。
+
+动态资源列表包含跨Agent同名记录，前端key按Agent+名称组合。路径/成功基础字段、其他HTTP/WS、System与History版本保持；返回地址作用域及v2存储详见component文档。用户完整部署接口调用方和前端、重启并自行构建刷新；未运行校验或应用。
+
+## 工具结果独立字段与嵌入媒体（2026-11-07，当前约定）
+
+通用Message增加可选StrictBool错误字段，所有tool_result生产入口必须提供真实is_error；其他事件可缺省。工具正文仍为MessageContent，调用元信息、嵌入用户消息和队列消费回执分别传输，不从正文尾部提取。历史卡片/孤立结果提供相同正式错误及嵌入内容，子Agent快照/回放保持错误标志。
+
+正文与嵌入媒体在History中均为正式块，媒体控制API的block_index继续为正文后接嵌入正文的连续序号，嵌入媒体显示发送者而Role/调用ID属于承载工具。离线导出复用原只读捕获、身份guard、digest与资源限制，包含隔离复制的新字段，不增加抓取任意资源的能力。History正常保存升级v3，加载转换由共享util完成，Gateway不启动批量迁移。未运行HTTP/WS、导出、构建或应用验收。
+
 ## 主会话概况与已加载Loop查询（2026-11-06）
 
 现有SessionManager实现`query_sessions(request: SessionQueryRequest) -> SessionQueryPage`，在require_running后核对当前事件循环身份，以同步无await段捕获元数据、当前Loop映射与删除标记。复用`get_session_views(include_colloquy=True)`取得独立主索引投影，排除正在永久删除的会话，再按status及loaded_only筛选；孤立或退役Loop、普通子Agent和临时Agent不作为主会话返回。已归档但仍登记Loop的会话如实表达两种状态。

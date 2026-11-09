@@ -13,7 +13,9 @@ node tools/probe.mjs --test-endpoint   # 验证投递链路
 ```
 
 动态端点 URL 形如 `http://127.0.0.1:8765/dynamic/<session_id>/<agent>/wps-inbox`,
-由 Agent 侧的 `RegisterDynamicEndpoint` 生成。端点换了不用重启:
+由 Agent 侧的 `RegisterDynamicEndpoint` 生成。直接使用返回的已编码地址，中文路径无需再次编码，并阅读 `absolute_url_note`。`0.0.0.0`是监听地址；此时返回的`127.0.0.1`绝对地址仅供Gateway同机relay使用，异机relay应改用服务器实际IP或域名与返回的编码路径组合。浏览器组件使用相对`url`。
+
+HTTP 202只说明目标输入已入队，不证明已经消费/回复。目标可在自己的工具链、现有级联步骤开始前或空闲轮次接收，其他Agent不会代收。不要因目标繁忙重复补投已202的消息；422表示内容校验失败，404表示注册不存在，409表示目标不可用。端点换了不用重启:
 
 ```bash
 node tools/set-endpoint.mjs <新 URL>

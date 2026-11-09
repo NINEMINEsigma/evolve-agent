@@ -42,7 +42,8 @@ The original puretype.py module is split by responsibility:
     resource_cleanup : CleanupWarning, CleanupReport
     browser     : HeadlessCleanupResult
     sandbox     : DynamicSandboxSpace, DynamicSandboxSpaceData
-    extools     : CronTaskInfo, DynamicEndpointInfo, DynamicEndpointRequest
+    extools     : CronTaskInfo, DynamicEndpointInfo, DynamicEndpointAddress,
+                  DynamicEndpointStoreV2, DynamicEndpointRequest
     agentspace  : AgentspaceEntry/Event/FileSnapshot/Lock/Trash 与 REST 请求模型
 
 Retained public pre-message types are explicitly re-exported here, preserving
@@ -50,6 +51,16 @@ Retained public pre-message types are explicitly re-exported here, preserving
 not re-exported here; import them from entity.puretype_after.
 """
 
+from .json_value import JSONObject, JSONValue
+from .loop_continuation import LoopContinuationState
+from .soul import (
+    SoulFileSelection, MainAgentIdentity, MainAgentRequestSnapshot,
+    AgentRequestSnapshot,
+)
+from .tool_state import (
+    EnterMultiAgentState, ExitMultiAgentState, GoalMutationToolState,
+    HistoryCompressionState, RefreshIdentityState,
+)
 from .multi_agent import AgentResponse, WorkerResult
 from .mods import ModMetadata, ModCatalog, ModDocument, ModRenderContext, ModReadRequest
 from .http import HTTPErrorDetail
@@ -294,6 +305,8 @@ from .sandbox_spaces import (
 from .extools import (
     CronTaskInfo,
     DynamicEndpointInfo,
+    DynamicEndpointAddress,
+    DynamicEndpointStoreV2,
     DynamicEndpointRequest,
 )
 from .agentspace import (
@@ -315,6 +328,12 @@ from .agentspace import (
 )
 
 __all__ = [
+    "LoopContinuationState",
+    "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
+    "AgentRequestSnapshot",
+    "JSONObject", "JSONValue",
+    "EnterMultiAgentState", "ExitMultiAgentState", "GoalMutationToolState",
+    "HistoryCompressionState", "RefreshIdentityState",
     "AgentResponse", "WorkerResult",
     "GoalExecutionTicket", "TodoStatus", "GoalStatus", "GoalJournalKind", "GoalTransferState",
     "SessionTodoItem", "GoalTodoSnapshot", "SessionGoalRecord", "GoalJournalEntry",
@@ -526,6 +545,8 @@ __all__ = [
     # extools
     "CronTaskInfo",
     "DynamicEndpointInfo",
+    "DynamicEndpointAddress",
+    "DynamicEndpointStoreV2",
     "DynamicEndpointRequest",
     # agentspace
     "AgentspaceEntryKind",

@@ -1,0 +1,11 @@
+[description]
+Register, call, list, and remove Agent-owned HTTP callbacks with encoded URLs and correct delivery timing.
+
+[keywords]
+动态端点
+回调端点
+RegisterDynamicEndpoint
+ListDynamicEndpoints
+UnregisterDynamicEndpoint
+webhook
+Webhook

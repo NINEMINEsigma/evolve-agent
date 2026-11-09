@@ -2,31 +2,20 @@
 
 from __future__ import annotations
 
-from interface.runtime_system import IRuntimeSystem
-
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, ToolPostprocessEffect, tool_result
+from util.tool_results import output_from_data
 from entity.constant import SOUL_META_CHARACTER_NAME_KEY
-from entity.puretype import ToolAvailability, ToolDangerLevel
-from system.application import Application
-
-_DEFAULT_SOUL_FILE: str = "SOUL.md"
+from entity.puretype import RefreshIdentityState, ToolAvailability, ToolDangerLevel
+from entry.base_agent_loop import IMainSessionLoop
+from interface.session_manager import ISessionManager
+from system.soul import read_main_agent_identity
 
 _REFRESH_IDENTITY_SCHEMA = {
-    "description": """Refresh the running main Agent's character name from its SOUL metadata file.
+    "description": """Queue an identity reload for this main session from the metadata sibling of its selected SOUL file (souls/A.md uses souls/A.md.meta).
 
-## Effect
-- Reads ``ws:SOUL.md.meta`` and applies the ``[character_name]`` value as the main Agent's character name.
-- If the file or the key is absent, or the file is malformed, the name falls back to the default ``main-agent``.
-- The refreshed name is process-wide: it governs how the main Agent is addressed in History, the frontend, and multi-Agent routing.
-
-## When to Use
-- After you have edited ``[character_name]`` in ``ws:SOUL.md.meta`` and want the new name to take effect immediately.
-- Changes apply only after this tool runs; editing the file alone does not reload the name.
-
-## Returns
-```json
-{ "success": true, "main_agent_character_name": "<name>", "soul_meta_file": "ws:SOUL.md.meta", "meta_key": "character_name" }
-```""",
+The result previews the current request's identity. After the result is saved, the next model request applies a reload using the latest committed Profile. The current tool batch retains its original role; applied=false and pending=true describe a queued reload.
+Missing or malformed metadata falls back to main-agent. A changed name is a new role under existing History visibility. Old private messages and role-owned resources are not renamed or transferred, and other sessions are unaffected.
+Use after editing [character_name] in the selected SOUL metadata. Avatar-only edits do not require this tool.""",
     "parameters": {
         "type": "object",
         "properties": {},
@@ -34,28 +23,49 @@ _REFRESH_IDENTITY_SCHEMA = {
 }
 
 
-class RefreshIdentityTool(BaseTool):
+class RefreshIdentityTool(TypedTool[RefreshIdentityState]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=RefreshIdentityState,
             name="RefreshIdentity",
             toolset="core",
             schema=_REFRESH_IDENTITY_SCHEMA,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN,
+            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
+            main_agent_only=True,
+            is_async=True,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        del execution
-        runtime = Application.current().get_system(IRuntimeSystem)
-        new_name = runtime.refresh_main_agent_character_name(_DEFAULT_SOUL_FILE)
-        return ToolHandlerResult(
-            result=tool_result(
-                success=True,
-                main_agent_character_name=new_name,
-                soul_meta_file=f"ws:{_DEFAULT_SOUL_FILE}.meta",
-                meta_key=SOUL_META_CHARACTER_NAME_KEY,
-            )
+    async def handle(self, execution: TypedToolExecution[RefreshIdentityState]) -> ToolHandlerResult[RefreshIdentityState]:
+        context = execution.context
+        loop = context.loop
+        if not isinstance(loop, IMainSessionLoop):
+            raise TypeError("Identity refresh requires a main-session Loop")
+        current = loop.main_agent_identity
+        identity = read_main_agent_identity(
+            context.runtime_context.agentspace, context.llm_profile,
+            owner_id=current.owner_id, revision=current.revision + 1,
         )
+        return ToolHandlerResult[RefreshIdentityState](
+            output=output_from_data(tool_result(
+                success=True,
+                applied=False, pending=True,
+                main_agent_character_name=identity.character_name,
+                soul_meta_file=identity.meta_logical_path or identity.soul_meta_file,
+                meta_key=SOUL_META_CHARACTER_NAME_KEY,
+            )),
+            state=RefreshIdentityState(preview_identity=identity),
+        )
+
+    async def after_handle(self, execution: TypedToolExecution[RefreshIdentityState]) -> ToolPostprocessEffect:
+        if execution.state is None:
+            return ToolPostprocessEffect()
+        context = execution.context
+        loop = context.app.get_system(ISessionManager).get_loop(context.session_id)
+        if loop is None or loop.loop is not context.loop:
+            raise RuntimeError("Session Loop changed before identity reload was queued")
+        loop.request_identity_refresh()
+        return ToolPostprocessEffect()
 
 
 TOOLSET = BaseToolSet(

@@ -164,15 +164,15 @@ Agent 扮演酒馆系统（叙述者和管理者），负责：
 
 #### 动态端点通知
 
-当需要实现「点击选项 → Agent自动推进剧情」的实时交互时，可结合 register_dynamic_endpoint 工具使用。
+当需要实现「点击选项 → Agent自动推进剧情」的实时交互时，可结合 `RegisterDynamicEndpoint` 工具使用；完整协议见 DynamicEndpoints mod。
 
 **工作流程：**
 
-1. Agent 渲染剧情前先调用 `register_dynamic_endpoint` 注册一个端点，拿到唯一 URL
+1. Agent 渲染剧情前先调用 `RegisterDynamicEndpoint` 注册端点，在浏览器模板中直接使用返回的相对 `url`；中文路径已编码，不要再次编码或手工拼接角色名
 2. 选项按钮的 onclick 中调用 chooseOpt 函数
 3. chooseOpt 直接向端点 URL 发送 POST 请求，附带用户选择的描述文本
 4. Agent 收到系统消息后，根据选项内容自动推进剧情
-5. 剧情结束后调用 `unregister_dynamic_endpoint` 清理端点
+5. 剧情结束后用返回的逻辑 `name` 调用 `UnregisterDynamicEndpoint`，只清理自身归属的端点
 
 **chooseOpt 函数说明：**
 
@@ -182,7 +182,7 @@ Agent 扮演酒馆系统（叙述者和管理者），负责：
 函数逻辑：
 1. 查找页面中 id 为 opt-fb 的元素，显示「发送中...」
 2. 发起 fetch POST 请求到端点 URL，请求体为 JSON 格式 {message: msg}
-3. 请求成功则显示「已发送，剧情推进中...」，失败则显示「发送失败」
+3. HTTP 202表示已排队，可显示「已发送，等待Agent处理」；失败时检查状态及结构化错误detail，422为内容非法、404为端点不存在、409为目标不可用
 4. 2.5 秒后自动清空状态文字
 
 **选项的 onclick 写法：**
@@ -203,7 +203,9 @@ Agent 扮演酒馆系统（叙述者和管理者），负责：
 
 **注意事项：**
 - 端点可跨回合复用，无需每轮重新注册
-- 一次注册持续使用，直到剧情线结束或场景切换时调用 `unregister_dynamic_endpoint` 清理
+- 一次注册持续使用，直到剧情线结束或场景切换时调用 `UnregisterDynamicEndpoint` 清理
+- 目标在自身工具链、轮到现有级联步骤前或空闲时接收输入；其他Agent忙碌时继续保留，不保证点击后立即回复
+- `absolute_url_note`说明绝对地址的作用域；`0.0.0.0`监听下的`127.0.0.1`仅供同机调用，浏览器使用相对`url`，异机程序按实际IP/域名调用
 - 端点方案强制执行，不再支持传统复制到剪贴板
 
 ### 四、正文角色 tooltip（通用版）
@@ -578,12 +580,12 @@ window.__TT_DATA__ = {
 11. **地图含相邻地点**：地图面板必须列出相邻区域及其可达状态（🟢可进入/🔴已锁/🟡有人/🔵需绕行）
 12. **进度条防溢出**：百分比使用 `grid-template-columns: 1fr auto` 布局
 13. **记忆区只记真实**：短期记忆只存放已真实发生过的事件
-14. **选项可点击推进**：每个选项使用 `onclick="chooseOpt('描述')"` 实现点击直接通知Agent（需配合 register_dynamic_endpoint）
+14. **选项可点击推进**：每个选项使用 `onclick="chooseOpt('描述')"` 实现点击投递目标Agent输入（需配合 `RegisterDynamicEndpoint`）
 15. **角色图鉴实时更新**：身体状态、心理状态和好感度应随剧情推进动态变化
 16. **手机UI时间同步**：手机界面的状态栏时间、消息时间必须与剧情时间严格一致，禁止写死
 17. **手机消息沉浸渲染**：当剧情涉及收发手机消息时，**必须主动使用手机聊天界面组件**（`templates/phone-chat.html`）来渲染对话内容，而非用纯文字叙述。消息内容在手机界面中展示，收/发消息前后的心理活动、环境描写可用正常叙事，但对话本身要用手机UI呈现
 18. **纯HTML输出不混Markdown**：酒馆剧情卡牌必须是纯HTML，不得混入任何Markdown格式（`**粗体**`、`` `行内代码` ``、`- 列表`、`> 引用`等）。如需额外说明，分两条消息发送：先发纯HTML卡牌，再单独发文字消息
-19. **动态端点生命周期管理**：使用动态端点增强时，渲染前先 `register_dynamic_endpoint`，渲染后将 URL 填入模板 `{endpoint_url}` 占位符，结束后及时 `unregister_dynamic_endpoint` 清理，不留残留
+19. **动态端点生命周期管理**：渲染前先调用 `RegisterDynamicEndpoint`，将返回的已编码相对 `url` 填入 `{endpoint_url}`，结束后及时调用 `UnregisterDynamicEndpoint`；会话旋转后通过 `ListDynamicEndpoints` 更新URL
 20. **对话块铁律**：所有人物对话必须放进独立对话块（`.dpc`/`.dnpc`/`.dnc`），绝不混入叙事段落——这是玩家的硬性要求，违反必被纠正
 21. **tooltip 指代清楚**：正文中多个角色同段出现时，用名字/身份词区分，少用模糊代词；代词只在上下文唯一明确时使用
 22. **tooltip 实现防冲突**：数据用 JS 内嵌对象（`window.__TT_DATA__`）而非 JSON 元素；用 `document.currentScript.parentElement` 按消息容器隔离绑定，tooltip 浮层全局唯一（`#tt-tip`）

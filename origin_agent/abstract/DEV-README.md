@@ -1,10 +1,51 @@
 # abstract/ — 抽象层
 
-## 工具时间元信息的正式模型接口（2026-11-06）
+## 工具时间元信息的正式模型接口（2026-11-06，适配类型化结果）
 
-OpenAI／Anthropic转换器沿既有get_content／as_content读取正式ToolResultMessage，不直接将权威content当作最终Provider文本。工具消息在该读取边界为框架_meta生成局部副本，application_time为带三位毫秒和UTC偏移的本地文本，不重复发送application_time_ms；数值耗时／偏移及其他键保留。辅助to_summary_dict也通过工具get_content取得同一规则的正文，不在各Provider重复实现格式化。
+OpenAI／Anthropic转换器沿既有get_content／as_content读取正式ToolResultMessage，不直接将权威content当作最终Provider文本。工具消息在该读取边界从独立call_meta生成局部模型副本，application_time为带三位毫秒和UTC偏移的本地文本，不重复发送application_time_ms；数值耗时／偏移及其他键保留。辅助to_summary_dict沿message_to_plain_text读取正式正文及嵌入消息，默认不包含调用元信息，不经过get_content；各Provider不重复实现时间格式化。
 
-权威机器meta及持久content仍保留数值绝对毫秒，前端通知／历史提取从权威值读取。外部客户端插件应遵守正式消息接口，直接发送content绕过投影不属于本次已核实路径。没有工具注册、schema参数、Provider转换源码或第三方依赖变化；消息对dict、旧JSON及媒体尾部普通TextBlock的投影契约见util与entry文档。未运行实际导入、模型、测试、校验、构建或应用，用户人工验收见任务2026-11-06_3。
+权威call_meta仍保留数值绝对毫秒，前端通知／历史提取从该正式字段读取；有序正式正文和embedded_messages保持独立。旧History v1/v2先在加载边界迁移为v3，不在运行期解析正文dict、旧JSON或媒体尾部TextBlock恢复元信息。外部客户端插件应遵守正式消息接口，直接发送content会绕过元信息及嵌入消息投影。时间格式不额外改变工具注册、schema参数、Provider转换源码或第三方依赖；本次合并后的类型化结果和History v3契约见下节及util与entry文档。未运行实际导入、模型、测试、校验、构建或应用，用户人工验收见任务2026-11-06_3。
+
+## FileSystem访问与最终交付（2026-11-08）
+
+发现、客户端/插件、技能/mod及MCP/OAuth的计划内自有文件操作已委托IFileSystem。System使用自身get_system并声明依赖，运行期helper或叶对象在实际I/O时查询架构，业务参数保持，不传播或缓存FS。纯格式转换仍只接受可选template_reader业务回调，模块导入/纯解析不查询架构；importlib、SDK transport及已持有流的内部操作维持原边界。旧util.atomic_io/easysave_io已退役，接口与服务不得混用新旧版本。整批部署、例外和待用户执行的验收见[FileSystem文档](../system/filesystem/DEV-README.md#整批部署与回滚)，未运行导入、校验、测试、构建或应用。
+
+## MCP与OAuth的FileSystem委托（2026-11-08，阶段10）
+
+MCPSystem显式依赖IFileSystem，在自身get_system下读取配置，缺文件仍按原mkdir和x模式创建空JSON，文档级/单server错误与SDK前提保持。MCPCore和OAuth各对象保持原业务构造参数，不传FS实例；stderr目录/文本流打开及stdio命令的which/文件/可执行探测在实际I/O函数内部查架构。stderr仍为Core持有的共享append流，encoding/errors及buffering=1行缓冲、写头flush和原关闭路径保持；关闭只操作已持有的流，不在解绑后查询服务。原注释中的devnull降级与实际实现不符，现明确打开失败进入原连接错误边界，没有添加降级逻辑。
+
+OAuth JSON helper、McpTokenStorage元信息/存在/删除及Manager的mtime探测也已委托FS，原目录参数、锁和token模型保持。POSIX目录0700、临时文件O_EXCL/0600、原JSON编码、flush/fsync、replace_atomic及失败清理/异常组顺序保持，JSON文件与到期时间/mtime兼容规则未改；SDK模型的model_dump仍用于原JSON协议，不涉及easysave降级。remove_oauth_tokens继续只在明确重新授权入口删除，不在关闭中删凭据。回调HTTP/浏览器、认证、401去重、MCP loop/thread与原真实退出流程不改，未运行连接、OAuth、导入、校验或应用。
+
+## 插件、客户端、技能与mod的文件访问（2026-11-08，阶段9）
+
+plugins/discover.py的scan_plugins/is_plugin_dir/detect_plugin_type/read_plugin_metadata及llm/loader.py的list_llm_clients保持原签名，在实际I/O入口内部查询Application.current().get_system(IFileSystem)。插件目录遍历/元信息/正文读取与resolve、客户端目录探测/glob统一委托；目录优先级、同名首个获胜、类型模式顺序、YAML简单标量解析、客户端名称排序及下划线过滤保持。create_llm_client和importlib自身加载/工厂协议不改；网关调用不加FS实参。
+
+skills/loader.py的load/list、路径/索引/链接文件helper和命令存在检查，以及manager.py的create/update/write_skill_file，同样内部查FS，签名和所有调用保持。文件探测、扫描、读取、目录/占位文件创建与普通覆盖委托FS；分类/排序、禁用项、frontmatter、模板替换、默认进程环境值和原错误策略保持。命令检查仍为原PATH下cmd/cmd.exe存在性规则，不扩大为其他which策略；inline_shell默认和执行策略保持，未执行命令。工具和提示词调用继续由Sandbox选择skills根，网关列表自身的exists通过所属Gateway查询FS。
+
+mods/loader.py的目录/文件类型、身份和有界读取helper已委托FS；公开discover/read函数保持原参数，由实际I/O helper内部查询。缺根、链接/reparse拒绝、编码/预算/变化失败与关联/关键词纯算法保持，system、工具与entry调用不传播FS参数。模块导入和frontmatter/模板/关联/关键词等纯转换不查询Application；运行期文件入口要求架构已就绪，无全局服务缓存。未运行发现、技能、mod、导入、校验或应用。
+
+## 消息模板reader与运行期路径（2026-11-08，阶段7）
+
+llm/formats.py的to_openai_message、messages_to_openai_list及messages_to_anthropic_list增加可选keyword-only template_reader: Callable[[str], str] | None，沿转换链传至CharacterConversationMessage.as_content。OpenAI私有转换器显式接收该回调，只有角色对话分支交给消息方法；普通BaseMessage/系统消息/工具结果不把回调混入格式化kwargs，避免写入JSON或替换文字。默认None使用消息层原离线读法，转换器不查询Application；to_summary_dict仍为无模板的纯摘要投影。两份宿主LLM客户端在chat、chat_stream及resume中显式使用运行期reader，角色/身份前缀缓存和正式模型/key不变。
+
+ToolDiscoverySystem的路径函数改用system.paths并显式依赖IFileSystem；截至阶段8，AST源码读取、目录递归/元信息、公开discover_builtin_tools路径解析及可选custom_tools检查也已委托FS。I/O函数内部查询架构，System直接用自身get_system，不传FS参数或保存能力字段；模块导入不查询架构，原递归顺序、下划线过滤、TOOLSET注册及严格失败规则不改。未运行导入、发现、转换测试、校验或模型请求。
+
+StrictDiscovery同样保持原无参构造，通过私有只读_filesystem属性在实际遍历时查询Application架构，根源文件stat、目录枚举、普通文件/链接/reparse检查全部委托FS。逐层完整预检、名称/歧义拒绝、确定性importlib加载、回调和framework类型收集/身份去重保持；importlib自身内部文件访问不重写。Gateway已显式依赖FS，其display_apis发生在自身awake完成前也只查询已就绪的文件服务，不从Application反查Gateway。插件与LLM客户端发现器的自有I/O现已在阶段9接入，具体边界见本页开头。
+## filesystem的指定 Profile 多媒体转发（2026-11-07）
+
+`buildin_tools/tools/filesystem/read_forward.py`以独立TOOLSET把ReadForward加入filesystem，与同目录其他十个工具复用既有递归AST发现与register_toolset(merge=True)，共享唯一Registry。包入口为空，共享下划线模块不声明TOOLSET；工具查询沿Registry显式名称排序。导入只创建无连接TypedTool[None]对象，safe/EVERY、async/no_timeout、接受同批后续调用；不新增发现分支、注册表、包入口聚合导入或System依赖。
+
+原宿主自定义入口已删除，read_forward工具集与别名均不保留。filesystem仍非默认加载；旧会话加载记录原样恢复，仅有旧标记不自动加载新工具集，LoadToolset filesystem后沿原scope/危险等级/运行准入可见。旧扩展若在部署中残留会因同名ReadForward注册直接失败，不能依赖模块缓存绕过。
+
+工具通过公开ToolContext取得Sandbox、ProfileStore与Runtime，完整快照和LLMClientScope保持原资源所有权；结果为正式ToolOutput结构化文字/error，无state或follow-up。共用媒体定义从entity.constant/util.media_files提供，工具之间不导入私有实现。无History/easysave/System/前端协议变化；未运行导入、校验、测试、构建或应用，完整契约和用户验收边界见内置工具文档及任务2026-11-05_2。
+
+## 类型化工具结果与MCP内容（2026-11-07，当前约定）
+
+`BaseTool.create_execution()` 是异构工具的共同工厂，`TypedTool[S]` 将具体状态声明与 `TypedToolExecution[S]` 的before/handle/after关联。`ToolHandlerResult[S]` 是位于tools/tool.py的泛型BaseModel，构造前拒绝字典/非模型state，执行发布时核对精确状态类型；错误结果必须无state。无状态声明用 `TypedTool[None]` / `state_type=type(None)`。Registry只调用公共invoke接口，普通错误转换前清空正文/state，保留真实同步Future、TaskOwner及取消所有权。
+
+`ToolOutput` 位于消息后纯类型包，提供有序正式blocks、is_error和Read专用user_blocks；`ToolPostprocessEffect.replacement_result` 同样为ToolOutput。普通数据使用util/tool_results.output_from_data，原样文字/媒体直接构造正式块，不用字典传输暗约定。`ModTextBlock` 已进入正文；本节替代下文早期附加文本字段描述。
+
+MCPTool为无状态类型化工具，五个操作工厂和认证/会话重试统一返回ToolOutput。content.py按原顺序映射文字、图片、音频、资源链接和嵌入资源，之后附加structuredContent及独立顶层_meta；外部annotations/_meta只作为JSON数据，不影响权限。Base64非空严格校验；图片支持png/jpeg/webp/gif/bmp/tiff/svg+xml，音频wav或mpeg/mp3，资源blob另支持mp4；MIME精确匹配，不转码、不抓取URI、不把未知binary降为文本。isError独立保留，失败不返回部分成功。转换模块仅在启用相应操作时加载，缺必需SDK类型明确失败；sampling范围、超时、重连和一次重试政策保持。未运行SDK、类型检查或服务验收。
 
 ## 主Agent专用工具元数据（2026-11-04）
 
@@ -30,7 +71,7 @@ StreamConsumer改为每次consume显式接收ManagedLLMClient，不再持有共�
 
 新增`mods/`纯本地加载包，严格解析同级meta、可环关联先序遍历、区分大小写关键词与受控模板；完整契约见[mods/DEV-README.md](mods/DEV-README.md)。不复用技能中的宽松路径、脚本展开或未知变量置空行为，技能既有机制不变。
 
-ToolHandlerResult和ToolExecution新增默认空的`result_text_blocks: tuple[TextBlock, ...]`，同步/异步invoke仅在完整正常返回后发布。ToolResultMessage保存原结果字典和独立类型化文本列表，失败不交付残留块。接口不认识具体mod工具，不新增注册器或System；默认空块的既有工具语义保持。
+mod正文使用ToolOutput.blocks中的ModTextBlock，与结构化数据同序保存到ToolResultMessage.content；旧附加文本字段仅留在冻结旧模型和迁移器。接口不认识具体mod工具，不新增注册器或System。
 
 功能目录不等于工具定义/权限，主动读取走现有core工具与同步执行器。目录发现或自动准备失败沿现有Loop/队列传播，可能导致主队列FAILURE关闭；没有新恢复器。仅源码实施与只读审阅，未运行校验、构建、导入或应用。
 
@@ -191,7 +232,7 @@ ToolRegistry 的 `_tools` 直接保存 `BaseTool` 对象，工具集元数据直
 
 - `registry.register_tool(tool: BaseTool, *, replace=False)`：按名注册 `BaseTool` 对象，声明 schema、危险等级、`availability` 位掩码等；MCP 动态刷新用 `replace=True` 原子替换同名工具。
 - `registry.register_toolset(toolset: BaseToolSet, *, merge=False)`：注册 `BaseToolSet` 对象（名称、描述、usage_guide、是否默认加载）；分布式声明用 `merge=True` 合并元数据，每个声明对象只预热一次。
-- `registry.dispatch(execution)` / `registry.async_dispatch(execution)`：接收已创建的 `ToolExecution`，按 `tool.is_async` 执行工具调用前 `before_handle` 与工具主体 `handle` 并写回 `body_executed`/`body_completed_normally`/`result`/`state`；同步入口仅允许在非事件循环线程调用，两者在分发前统一拦截未加载工具（`is_toolset_loaded`）。`registry.async_postprocess(execution)` 在结果提交 History 后托管 `after_handle`，与 dispatch 复用同一 TaskOwner 与真实同步 Future。
+- `registry.dispatch(execution)` / `registry.async_dispatch(execution)`：接收工具工厂创建的公共执行对象，经invoke接口按同步/异步声明调度，类型化执行内部发布结果和state；同步入口仅允许在非事件循环线程调用，分发前拦截未加载工具。`registry.async_postprocess(execution)` 在History提交后调度after，复用同一TaskOwner与真实同步Future，不读取具体state。
 - `registry.get_definitions_for_loaded_toolsets(scope, loaded_toolsets)`：按已加载工具集和 scope 返回工具 schema（渐进式加载核心方法）。
 - `registry.get_toolset_catalog(scope, loaded_toolsets)`：返回按当前 Loop 过滤后的工具集目录 `list[ToolsetCatalogEntry]`（`entity/puretype/tool.py` 的只读字段模型：`name`/`description`/`loaded`/`tools`），供系统提示词渲染。
 - toolset 别名、schema 覆盖、动态 schema（`check_fn` + 30s TTL 缓存）。

@@ -15,6 +15,7 @@ from entity.messages import BaseMessage
 from entity.error import ApplicationStoppingError
 from system.lifecycle import TaskOwner
 from interface.approval_system import IApprovalSystem
+from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 
 
@@ -22,7 +23,7 @@ class ApprovalSystem(IApprovalSystem):
     """不在唤醒时请求模型；已配置模型的调用由明确请求方等待。"""
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ILLMProfileStore,))
+        super().__init__(dependencies=(ILLMProfileStore, IFileSystem))
         self._mode_store: ApprovalModeStore
         self._backend_manager: ApprovalBackendManager
         self._allowlist: ToolAllowlistStore

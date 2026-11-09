@@ -1,4 +1,4 @@
-import type { ChatMessage, ContentBlock, DownloadInfo, EmbeddedToolMessage, MessageContent, PendingImage, PendingAudio, PendingVideo, SubagentSession } from "./types";
+import type { ChatMessage, ContentBlock, DownloadInfo, MessageContent, PendingImage, PendingAudio, PendingVideo, SubagentSession } from "./types";
 import { WS_IN } from "./constants/ws";
 import { contentToText } from "./features/chat/messageCollapse";
 
@@ -22,38 +22,15 @@ export interface ParsedToolResult {
   content?: MessageContent;
   imageMarkdown?: string;
   downloadInfo?: DownloadInfo;
-  embeddedMessages?: EmbeddedToolMessage[];
   isError?: boolean;
 }
 
-function parseEmbeddedToolMessages(value: unknown): EmbeddedToolMessage[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const messages: EmbeddedToolMessage[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== "object") continue;
-    const candidate = (item as Record<string, unknown>).queued_message;
-    const message = candidate && typeof candidate === "object" ? candidate : item;
-    if (!message || typeof message !== "object") continue;
-    const record = message as Record<string, unknown>;
-    if (record.role !== "user" || !(typeof record.content === "string" || Array.isArray(record.content))) continue;
-    messages.push({
-      role: "user",
-      character_name: typeof record.character_name === "string" ? record.character_name : undefined,
-      source: typeof record.source === "string" ? record.source : undefined,
-      timestamp: typeof record.timestamp === "string" ? record.timestamp : undefined,
-      content: record.content as EmbeddedToolMessage["content"],
-    });
-  }
-  return messages.length > 0 ? messages : undefined;
-}
-
-export function parseToolResult(raw: MessageContent, _toolName?: string): ParsedToolResult {
-  if (Array.isArray(raw)) return { content: raw, isError: false };
+export function parseToolResult(raw: MessageContent, _toolName?: string, explicitIsError?: boolean): ParsedToolResult {
+  if (Array.isArray(raw)) return { content: raw, isError: explicitIsError ?? false };
   try {
     const parsed = JSON.parse(raw);
-    const isError = !!parsed.error;
+    const isError = explicitIsError ?? !!parsed.error;
     const result: ParsedToolResult = { isError };
-    result.embeddedMessages = parseEmbeddedToolMessages(parsed._queued_messages ?? parsed.queued_messages);
 
     // 提取特殊字段（由前端独立组件渲染）
     if (parsed.markdown) result.imageMarkdown = parsed.markdown;
@@ -76,7 +53,7 @@ export function parseToolResult(raw: MessageContent, _toolName?: string): Parsed
     result.content = JSON.stringify(cleaned, null, 2);
     return result;
   } catch {
-    return { content: raw, isError: false };
+    return { content: raw, isError: explicitIsError ?? false };
   }
 }
 
@@ -120,11 +97,14 @@ export function subagentFeedbackToChatMessages(session: SubagentSession): ChatMe
       return;
     }
     if (role === WS_IN.TOOL_RESULT) {
+      if (typeof msg.is_error !== "boolean") {
+        throw new Error("Subagent tool_result requires a boolean is_error");
+      }
+      const parsed = parseToolResult(msg.content || "", msg.tool_name, msg.is_error);
       if (!msg.tool_call_id) {
-        messages.push({ role: "tool", content: msg.content || "", id, toolName: msg.tool_name });
+        messages.push({ role: "tool", content: parsed.content ?? msg.content ?? "", id, toolName: msg.tool_name, isError: msg.is_error });
         return;
       }
-      const parsed = parseToolResult(msg.content || "", msg.tool_name);
       const card = cards.get(msg.tool_call_id);
       if (card?.toolCard) {
         card.content = parsed.content || msg.content || "";
@@ -135,7 +115,6 @@ export function subagentFeedbackToChatMessages(session: SubagentSession): ChatMe
             content: parsed.content || msg.content || "",
             imageMarkdown: parsed.imageMarkdown,
             downloadInfo: parsed.downloadInfo,
-            embeddedMessages: parsed.embeddedMessages,
             isError: parsed.isError,
           },
         };
@@ -152,7 +131,6 @@ export function subagentFeedbackToChatMessages(session: SubagentSession): ChatMe
               content: parsed.content || msg.content || "",
               imageMarkdown: parsed.imageMarkdown,
               downloadInfo: parsed.downloadInfo,
-              embeddedMessages: parsed.embeddedMessages,
               isError: parsed.isError,
             },
           },

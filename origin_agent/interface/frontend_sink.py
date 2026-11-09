@@ -9,6 +9,7 @@ from entity.puretype import (
     MetadataProfileState,
     ModalityProfileStates,
     ToolchainSummaryProfileState,
+    MainAgentIdentity,
 )
 from fastapi import WebSocket
 from .agent_sink import IAgentSink
@@ -21,6 +22,13 @@ class IFrontendSink(IDPRuntimeSystem, IAgentSink, ABC):
     The upward event contract comes from ``IAgentSink``; this interface only adds
     the WebSocket connection ownership and Profile broadcast operations.
     """
+
+    @abstractmethod
+    async def emit_main_agent_identity(
+        self, session_id: str, identity: MainAgentIdentity, *, agents: list[str] | None = None,
+    ) -> None:
+        """Publish session identity metadata over its existing connection."""
+        ...
 
     @abstractmethod
     async def emit_approval_mode(self, session_id: str, mode: ApprovalMode) -> None:

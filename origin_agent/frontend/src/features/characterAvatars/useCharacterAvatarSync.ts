@@ -1,50 +1,64 @@
-import { useEffect, useRef } from "react";
-import type { AgentspaceEvent, CharacterAvatarsResponseDto } from "../../types";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type { AgentspaceEvent } from "../../types";
 import { fetchWithTimeout } from "../../services/fetchWithTimeout";
 import { subscribeChatAgentspaceEvents } from "../../services/chatAgentspaceEventBus";
 import { TIMING } from "../../constants/timing";
 import { useCharacterAvatarStore } from "./characterAvatarStore";
+import { avatarRelevantEvent, isCharacterAvatarsResponse } from "./mainAgentIdentity";
 
 /** 拉取头像映射并写入 store；失败静默保留旧映射（下次事件/重连重试）。 */
-async function refreshAvatarEntries(): Promise<void> {
+async function refreshAvatarEntries(
+  sessionId: string, generation: number, refreshVersion: number, signal: AbortSignal,
+): Promise<void> {
   try {
     const response = await fetchWithTimeout(
-      "/api/characters/avatars",
-      {},
+      `/api/characters/avatars?session_id=${encodeURIComponent(sessionId)}`,
+      { signal },
       { timeoutMs: TIMING.CRITICAL_REQUEST_TIMEOUT, phase: "character-avatars" },
     );
     if (!response.ok) return;
-    const payload = (await response.json()) as CharacterAvatarsResponseDto;
-    useCharacterAvatarStore.getState().setAvatars(payload);
+    const payload: unknown = await response.json();
+    if (signal.aborted || !isCharacterAvatarsResponse(payload) || payload.session_id !== sessionId) return;
+    useCharacterAvatarStore.getState().setAvatars(payload, generation, refreshVersion);
   } catch {
     // 静默失败：不弹通知，事件/重连 resync 时重试。
   }
 }
 
-/** 判定事件是否可能影响头像映射（事件 path 为 agentspace 相对路径）。 */
-function avatarRelevantEvent(event: AgentspaceEvent): boolean {
-  if (event.kind === "resync") return true;
-  const candidates = [event.path, event.new_path];
-  for (const p of candidates) {
-    if (!p) continue;
-    if (p === "SOUL.md.meta") return true;
-    if (p === "characters/" || p.startsWith("characters/")) return true;
-  }
-  return false;
-}
-
 /** 挂载拉取一次 + 订阅聊天页 Agentspace 事件，命中后去抖重拉。 */
-export function useCharacterAvatarSync(): void {
+export function useCharacterAvatarSync(sessionId: string): void {
   const timerRef = useRef<number | null>(null);
+  const generation = useCharacterAvatarStore((state) => state.generation);
+  const refreshVersion = useCharacterAvatarStore((state) => state.refreshVersion);
+
+  useLayoutEffect(() => {
+    useCharacterAvatarStore.getState().setScope(sessionId);
+  }, [sessionId]);
 
   useEffect(() => {
-    void refreshAvatarEntries();
+    const state = useCharacterAvatarStore.getState();
+    if (!sessionId || state.sessionId !== sessionId || state.generation !== generation
+      || state.refreshVersion !== refreshVersion) return;
+    const controller = new AbortController();
+    void refreshAvatarEntries(sessionId, generation, refreshVersion, controller.signal);
+    return () => controller.abort();
+  }, [sessionId, generation, refreshVersion]);
+
+  useEffect(() => {
     const handle = (event: AgentspaceEvent) => {
-      if (!avatarRelevantEvent(event)) return;
+      const state = useCharacterAvatarStore.getState();
+      if (!sessionId || state.sessionId !== sessionId
+        || !avatarRelevantEvent(event, state.identity, state.avatarPaths)) return;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (event.kind === "resync") {
+        timerRef.current = null;
+        state.invalidate();
+        return;
+      }
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
-        void refreshAvatarEntries();
+        const latest = useCharacterAvatarStore.getState();
+        if (latest.sessionId === sessionId) latest.refresh();
       }, TIMING.CHARACTER_AVATAR_REFRESH_DEBOUNCE);
     };
     const unsubscribe = subscribeChatAgentspaceEvents(handle);
@@ -55,5 +69,5 @@ export function useCharacterAvatarSync(): void {
         timerRef.current = null;
       }
     };
-  }, []);
+  }, [sessionId]);
 }

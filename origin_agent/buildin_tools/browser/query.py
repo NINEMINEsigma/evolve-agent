@@ -12,7 +12,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.constant import QUERY_MAX_RESULTS, QUERY_MAX_RESULTS_HARD
 from entity.puretype import ToolDangerLevel
@@ -169,12 +170,13 @@ The path can be passed directly as the path argument of BrowserClick / BrowserTy
 }
 
 
-class BrowserQueryTool(BaseTool):
+class BrowserQueryTool(TypedTool[None]):
     """在页面中定位元素并产出可复用的元素引用。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserQuery",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_QUERY_SCHEMA,
             is_async=True,
@@ -182,8 +184,10 @@ class BrowserQueryTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_query(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_query(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserQueryTool(),))

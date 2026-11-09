@@ -12,6 +12,7 @@ from entity.puretype import SessionVisualKind, SessionVisualProbeMode, SessionVi
 from gateway.frontend_assets import guess_media_type_with_charset
 from interface.api_component import APIComponent
 from interface.agentspace_service import IAgentspaceService
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 
@@ -68,9 +69,10 @@ class ServeWorkspaceFileAPI(APIComponent):
                             return RedirectResponse(url=service.build_entry_url(state, source=source if probe else None, probe_mode=probe_mode), status_code=307, headers={**HTTP_NO_CACHE_HEADERS, "Cache-Control": "no-store"})
             if probe and state is None:
                 return failure("Invalid visual probe", 400)
-            if not resolved.real.is_file():
+            filesystem = self.get_system(IFileSystem)
+            if not filesystem.is_file(resolved.real):
                 return failure("File not found", 404)
-            with resolved.real.open("rb"):
+            with filesystem.open_binary(resolved.real):
                 pass
             if probe and state is not None:
                 headers[VISUAL_VERSION_HEADER] = (
@@ -81,7 +83,7 @@ class ServeWorkspaceFileAPI(APIComponent):
                 headers[VISUAL_PROBE_MODE_HEADER] = probe_mode.value
             media_type = guess_media_type_with_charset(resolved.real)
             if request.method == "HEAD":
-                headers["Content-Length"] = str(resolved.real.stat().st_size)
+                headers["Content-Length"] = str(filesystem.stat(resolved.real).st_size)
                 return Response(headers=headers, media_type=media_type)
             return FileResponse(str(resolved.real), media_type=media_type, headers=headers)
         except SessionVisualVersionUnavailable:

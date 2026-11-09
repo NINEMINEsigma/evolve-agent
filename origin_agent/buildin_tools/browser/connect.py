@@ -11,7 +11,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.constant import CDP_ENDPOINT_DEFAULT, EDGE_DEBUG_GUIDE
 from entity.puretype import ToolDangerLevel
@@ -113,12 +114,13 @@ Attaches to the running browser over CDP. All existing tabs become accessible to
 }
 
 
-class BrowserConnectTool(BaseTool):
+class BrowserConnectTool(TypedTool[None]):
     """通过 CDP 探测并接管用户的真实浏览器。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserConnect",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_CONNECT_SCHEMA,
             is_async=True,
@@ -126,8 +128,10 @@ class BrowserConnectTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_connect(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_connect(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserConnectTool(),))

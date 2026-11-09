@@ -74,8 +74,15 @@ export function createCharacterProfiles(): CharacterProfilesResponseDto {
   };
 }
 
-export function createCharacterAvatars(): CharacterAvatarsResponseDto {
+export function createCharacterAvatars(sessionId: string, soulFile: string, revision: number): CharacterAvatarsResponseDto {
+  const relative = !soulFile.includes("\\") && !soulFile.includes(":")
+    && soulFile.split("/").every((part) => part !== "" && part !== "." && part !== "..");
   return {
+    session_id: sessionId,
+    identity: {
+      character_name: "main-agent", soul_file: soulFile, soul_meta_file: `${soulFile}.meta`,
+      meta_logical_path: relative ? `ws:${soulFile}.meta` : null, owner_id: `preview:${sessionId}`, revision,
+    },
     main: { name: "main-agent", avatar_path: "", avatar_url: null, error: null },
     characters: ["Research", "Design", "Editor"].map((name) => ({
       name, avatar_path: "", avatar_url: null, error: null,

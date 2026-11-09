@@ -41,6 +41,7 @@ from entity.puretype import (
     ToolCallDelta,
     ToolCallRequest,
     ToolchainSummaryProfileState,
+    MainAgentIdentity,
 )
 from framework import AsyncSystem
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -729,13 +730,16 @@ class FrontendSink(IFrontendSink):
         character_name: str | None = None,
         tool_call_meta: dict | None = None,
         embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None
+        consumed_client_message_ids: list[str] | None = None,
+        *,
+        is_error: bool,
         ) -> None:
         msg = Message(
             type=MessageType.TOOL_RESULT,
             session_id=session_id,
             tool=tool_name,
             result=content,
+            is_error=is_error,
             tool_call_id=tool_call_id,
             character_name=character_name,
             tool_call_meta=tool_call_meta,
@@ -937,6 +941,14 @@ class FrontendSink(IFrontendSink):
             cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
         )
 
+    async def emit_main_agent_identity(
+        self, session_id: str, identity: MainAgentIdentity, *, agents: list[str] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"main_agent_identity": identity.model_dump(mode="json")}
+        if agents is not None:
+            payload["agents"] = agents
+        await self.emit_system_message(session_id, json.dumps(payload, ensure_ascii=False))
+
     async def emit_approval_mode(self, session_id: str, mode: ApprovalMode) -> None:
         await self._send_message_model(session_id, Message(
             type=MessageType.HANDSFREE_MODE, session_id=session_id,
@@ -1121,11 +1133,13 @@ class ParentAgentSink(IAgentSink):
         character_name: str | None = None,
         tool_call_meta: dict | None = None,
         embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None
+        consumed_client_message_ids: list[str] | None = None,
+        *,
+        is_error: bool,
         ) -> None:
         # consumed_client_message_ids 仅为接口一致性；子 Agent 工具结果不消费主会话消息队列
         self._loop.emit_event("tool_result", tool_call_id=tool_call_id,
-                         tool_name=tool_name, content=content)
+                         tool_name=tool_name, content=content, is_error=is_error)
 
     async def emit_history_updated(self, session_id: str) -> None:
         # 子会话没有父主会话 History 的更新权限。

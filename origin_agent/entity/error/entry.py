@@ -1,6 +1,10 @@
 """Entry-layer business exceptions."""
 
 
+class MainAgentIdentityConflictError(ValueError):
+    """The requested main identity conflicts with another participant."""
+
+
 class IncompatibleHistoryError(Exception):
     """会话历史格式不兼容，无法加载。"""
     def __init__(self, session_id: str) -> None:

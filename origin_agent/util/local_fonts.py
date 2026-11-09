@@ -19,11 +19,15 @@ def reject_reparse_components(path: Path) -> None:
     """
     if not path.is_absolute():
         raise LocalFontAccessError("font_reparse", "Font path must be absolute", 400)
+    from interface.filesystem import IFileSystem
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     current = Path(path.anchor)
     for part in path.parts[1:]:
         current = current / part
         try:
-            info = os.lstat(current)
+            info = filesystem.lstat(current)
         except FileNotFoundError:
             return
         if stat.S_ISLNK(info.st_mode):
@@ -60,14 +64,18 @@ def resolve_local_font(font_path: str, *, strict_reparse: bool = False) -> Path:
             404,
         )
 
+    from interface.filesystem import IFileSystem
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
     if strict_reparse:
         reject_reparse_components(candidate)
 
-    font_file = candidate.resolve()
-    if not font_file.exists() or not font_file.is_file():
+    font_file = filesystem.resolve(candidate)
+    if not filesystem.exists(font_file) or not filesystem.is_file(font_file):
         raise LocalFontAccessError("font_not_found", "Font file not found", 404)
 
-    if font_file.stat().st_size > LOCAL_FONT_MAX_BYTES:
+    if filesystem.stat(font_file).st_size > LOCAL_FONT_MAX_BYTES:
         raise LocalFontAccessError(
             "font_too_large",
             f"Font file exceeds {LOCAL_FONT_MAX_BYTES} byte limit",

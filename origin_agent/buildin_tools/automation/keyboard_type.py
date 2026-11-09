@@ -25,7 +25,8 @@ import time
 from ctypes import wintypes
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 logger = logging.getLogger(__name__)
@@ -428,9 +429,10 @@ The window can be obscured or in the background — no foreground focus needed.
 # 注册
 # ---------------------------------------------------------------------------
 
-class KeyboardTypeTool(BaseTool):
+class KeyboardTypeTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="KeyboardType",
             toolset="automation",
             schema=_KEYBOARD_TYPE_SCHEMA,
@@ -440,8 +442,8 @@ class KeyboardTypeTool(BaseTool):
             check_fn=_check_pyautogui,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_keyboard_type(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_keyboard_type(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="automation", tools=(KeyboardTypeTool(),))

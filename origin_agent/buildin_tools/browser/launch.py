@@ -9,6 +9,7 @@ profile（user-data-dir）持久化在 agentspace（ws:browser_profile），
 from __future__ import annotations
 
 from interface.browser_system import IBrowserSystem
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 
@@ -17,7 +18,8 @@ import logging
 import subprocess  # nosec
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.constant import CDP_ENDPOINT_DEFAULT, EDGE_CANDIDATE_PATHS
 from entity.puretype import ToolDangerLevel
@@ -73,7 +75,7 @@ async def _handle_browser_launch(args: dict[str, Any]) -> dict:
         )
 
     resolved = Application.current().get_system(ISandbox).resolve_write(_PROFILE_LOGICAL)
-    resolved.real.mkdir(parents=True, exist_ok=True)
+    Application.current().get_system(IFileSystem).mkdir(resolved.real, parents=True, exist_ok=True)
     Application.current().get_system(IRuntimeSystem).require_running()
     proc = _launch_edge_process(str(resolved.real), endpoint, headless=headless)
     if headless:
@@ -188,12 +190,13 @@ If the CDP endpoint is already reachable, returns `already_running: true` withou
 }
 
 
-class BrowserLaunchTool(BaseTool):
+class BrowserLaunchTool(TypedTool[None]):
     """以调试参数启动 Edge，供 browser 工具组接管。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserLaunch",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_LAUNCH_SCHEMA,
             is_async=True,
@@ -201,8 +204,10 @@ class BrowserLaunchTool(BaseTool):
             danger_level=ToolDangerLevel.dangerous,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_launch(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_launch(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserLaunchTool(),))

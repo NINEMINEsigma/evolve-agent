@@ -4,8 +4,9 @@
 # 版本定义
 # ============================================================================
 
-History_Version = "v2"
-LEGACY_HISTORY_VERSION = "v1"  # 旧历史只读兼容，成功写入只更新v2。
+History_Version = "v3"
+LEGACY_HISTORY_VERSION = "v1"  # v1 历史只读兼容，正常保存只更新 v3。
+LEGACY_HISTORY_V2_VERSION = "v2"  # v2 历史只读兼容，旧 key 保留冻结快照。
 
 
 # ============================================================================
@@ -14,7 +15,7 @@ LEGACY_HISTORY_VERSION = "v1"  # 旧历史只读兼容，成功写入只更新v2
 
 SYSTEM_CHARACTER_NAME: str = "system"
 USER_CHARACTER_NAME: str = "end-user"
-# 主Agent默认角色名：SOUL.md.meta 未配置 [character_name] 时的回退值。
+# 主Agent默认角色名：所选SOUL同级元数据未配置 [character_name] 时的回退值。
 DEFAULT_MAIN_AGENT_CHARACTER_NAME: str = "main-agent"
 # 向后兼容别名，等价于 DEFAULT_MAIN_AGENT_CHARACTER_NAME。
 MAIN_AGENT_CHARACTER_NAME: str = DEFAULT_MAIN_AGENT_CHARACTER_NAME

@@ -46,6 +46,8 @@ import { useMainSessionActivityPolling } from "../features/chat/useMainSessionAc
 import { useSubagentManager } from "./useSubagentManager";
 import { useUploadManager, type UploadManager } from "./useUploadManager";
 import { useWebSocketConnection } from "./useWebSocketConnection";
+import { useCharacterAvatarStore } from "../features/characterAvatars/characterAvatarStore";
+import { isMainAgentIdentity } from "../features/characterAvatars/mainAgentIdentity";
 
 export type { PendingImage, PendingAudio, PendingVideo } from "./useUploadManager";
 export type WebSocketState = ReturnType<typeof useWebSocket>;
@@ -439,7 +441,10 @@ export function useWebSocket() {
     }
     if (message.type === WS_IN.TOOL_RESULT) {
       frameBufferRef.current?.flush();
-      const parsed = parseToolResult(message.result ?? "", message.tool);
+      if (typeof message.is_error !== "boolean") {
+        throw new Error("tool_result requires a boolean is_error");
+      }
+      const parsed = parseToolResult(message.result ?? "", message.tool, message.is_error);
       if (!message.tool_call_id) {
         const liveId = generateUUID();
         console.error("TOOL_RESULT缺少tool_call_id", { liveId });
@@ -452,7 +457,7 @@ export function useWebSocket() {
           imageMarkdown: parsed.imageMarkdown,
           downloadInfo: parsed.downloadInfo,
           toolCallMeta: message.tool_call_meta,
-          embeddedMessages: message.embedded_messages ?? parsed.embeddedMessages,
+          embeddedMessages: message.embedded_messages,
           isError: parsed.isError,
         });
       } else {
@@ -464,7 +469,7 @@ export function useWebSocket() {
             imageMarkdown: parsed.imageMarkdown,
             downloadInfo: parsed.downloadInfo,
             toolCallMeta: message.tool_call_meta,
-            embeddedMessages: message.embedded_messages ?? parsed.embeddedMessages,
+            embeddedMessages: message.embedded_messages,
             isError: parsed.isError,
           },
           message.character_name,
@@ -498,9 +503,15 @@ export function useWebSocket() {
       let parsed: Record<string, any> | null = null;
       let isProtocolMeta = false;
       try {
-        parsed = JSON.parse(message.content);
+        parsed = objectValue(JSON.parse(message.content));
       } catch {
         // 普通文本 system 消息继续进入聊天区；协议处理错误不在解析边界吞掉。
+      }
+      if (parsed && "main_agent_identity" in parsed) {
+        const sid = message.session_id;
+        if (!sid || sessionRef.current?.sessionId !== sid || !isMainAgentIdentity(parsed.main_agent_identity)) return;
+        useCharacterAvatarStore.getState().setIdentity(sid, parsed.main_agent_identity);
+        isProtocolMeta = true;
       }
       if (parsed?.regenerate_trim === true) {
         const sid = message.session_id;

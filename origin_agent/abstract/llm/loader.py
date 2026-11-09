@@ -5,6 +5,7 @@
 """
 
 from interface.sandbox import ISandbox
+from interface.filesystem import IFileSystem
 
 import importlib
 import logging
@@ -89,11 +90,12 @@ def list_llm_clients() -> list[str]:
     """
     from system.application import Application
     from entity.constant import Namespace
+    filesystem = Application.current().get_system(IFileSystem)
     client_dir = Application.current().get_system(ISandbox).get_base(Namespace.CUSTOM_LLM_CLIENT)
-    if not client_dir.is_dir():
+    if not filesystem.is_dir(client_dir):
         return []
     return [
         path.stem
-        for path in sorted(client_dir.glob("*.py"))
+        for path in sorted(filesystem.glob(client_dir, "*.py"))
         if not path.name.startswith("_")
     ]

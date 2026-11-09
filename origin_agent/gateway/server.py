@@ -11,6 +11,7 @@ from gateway.frontend_assets import compute_build_hash, frontend_dist
 from gateway.http_boundary import (
     GatewayAdmissionMiddleware, GatewayAPIRoute, handle_http_exception,
 )
+from interface.filesystem import IFileSystem
 from interface.gateway_system import IGatewaySystem
 
 logger = logging.getLogger(__name__)
@@ -30,9 +31,10 @@ def build_router_app(gateway: IGatewaySystem) -> FastAPI:
     application.include_router(router)
     application.state.build_hash = compute_build_hash()
     dist = frontend_dist()
-    if dist.is_dir():
+    filesystem = gateway.get_system(IFileSystem)
+    if filesystem.is_dir(dist):
         assets_dir = dist / "assets"
-        if assets_dir.is_dir():
+        if filesystem.is_dir(assets_dir):
             # 保留原include_router之后的挂载顺序与静态响应语义。
             application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
         logger.info(

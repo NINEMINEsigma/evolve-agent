@@ -157,6 +157,7 @@ class Message(BaseModel):
     tool: str | None = None
     args: dict[str, Any] | None = None
     result: Any | None = None
+    is_error: StrictBool | None = None  # TOOL_RESULT 必须提供正式错误标志。
     message: str | None = None  # ERROR 类型使用
     request_id: str | None = None  # confirm_request / confirm_response 使用
     action: str | None = None      # confirm_response：allow_once | allow_always | deny

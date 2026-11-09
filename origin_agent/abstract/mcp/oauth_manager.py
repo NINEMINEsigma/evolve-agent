@@ -40,6 +40,7 @@ from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS
 from entity.puretype import MCPOAuthProviderEntry
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from .oauth_callback import OAuthCallbackServer
+from interface.filesystem import IFileSystem
 
 logger = logging.getLogger(__name__)
 
@@ -422,8 +423,10 @@ class MCPOAuthManager:
 
         async with entry.lock:
             tokens_path = self._token_dir / f"{_safe_filename(server_name)}.json"
+            from system.application import Application
+            filesystem = Application.current().get_system(IFileSystem)
             try:
-                mtime_ns = tokens_path.stat().st_mtime_ns
+                mtime_ns = filesystem.stat(tokens_path).st_mtime_ns
             except FileNotFoundError:
                 return False
 

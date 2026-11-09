@@ -6,6 +6,9 @@ export function historyContentRowToChatMessage(row: HistoryContentRowDto): ChatM
   if (row.tool_card) {
     return historyToolCardToChatMessage(row.row_id, row.history_index, row.character_name, row.tool_card);
   }
+  if (row.role === "tool" && typeof row.is_error !== "boolean") {
+    throw new Error("History tool result requires a boolean is_error");
+  }
   const role = row.role === "user"
     ? "user"
     : row.role === "assistant"
@@ -32,6 +35,8 @@ export function historyContentRowToChatMessage(row: HistoryContentRowDto): ChatM
     toolArgsRawMap: undefined,
     activeToolCallKey: undefined,
     toolCallMeta: row.tool_call_meta ?? undefined,
+    embeddedMessages: row.embedded_messages ?? undefined,
+    isError: row.is_error ?? undefined,
     reasoningDuration: row.metrics?.reasoning_duration_ms,
     contentDuration: row.metrics?.content_duration_ms,
     completionTokens: row.metrics?.completion_tokens,

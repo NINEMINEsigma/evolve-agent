@@ -18,7 +18,7 @@ import logging
 from typing import * # type: ignore
 
 from entity.puretype import LLMResponse, ToolAvailability, ToolDangerLevel
-from entity.constant import USER_CHARACTER_NAME
+from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME
 from entity.messages import (
     CharacterConversationMessage,
     FunctionCall,
@@ -29,7 +29,8 @@ from entity.puretype import Role
 from entity.puretype import LLMProfile, SubRuntimeContext
 from system.llm_clients import LLMClientScope
 from entry.tool_post_dispatch import PreparedToolResult
-from entry.base_agent_loop import UserMessage
+from entry.base_agent_loop import ToolContext, UserMessage
+from entry.agent_support.multimodal import prepare_tool_media_request
 from subagent.loop import SubAgentLoop, format_user_message
 from entry.tool_executor import _interrupted_result
 from system.lifecycle import requires_lifecycle_propagation
@@ -96,10 +97,9 @@ class TaskAgentLoop(SubAgentLoop):
         try:
             client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也先进入可追踪 Inbox；临时Agent关闭时只做内存交接。
-            _main_name = Application.current().get_system(IRuntimeSystem).main_agent_character_name
             initial_character_name = (
                 USER_CHARACTER_NAME if message_type == "user_direct"
-                else (self._parent_character_agent or _main_name)
+                else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
             )
             self._inbox.put(UserMessage(
                 content=format_user_message(user_name, message_type, initial_prompt),
@@ -119,10 +119,18 @@ class TaskAgentLoop(SubAgentLoop):
 
                 await self.prepare_mod_context()
                 messages = self._build_history_messages(profile=self._ctx.llm_profile)
+                prepared_request = await prepare_tool_media_request(
+                    messages,
+                    ToolContext(
+                        loop=self, session_id=self.session_id, round_id=active_round_id,
+                        character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
+                    ),
+                    last_user_message=self._history.last_user_message,
+                )
                 tools = self._get_effective_tool_definitions()
                 resp: LLMResponse = await client.chat(
-                    messages, tools, character=self.current_character_agent,
-                    last_user_message=self._history.last_user_message,
+                    prepared_request.messages, tools, character=self.current_character_agent,
+                    last_user_message=prepared_request.last_user_message,
                 )
 
                 if self._cancel_event.is_set():
@@ -231,18 +239,16 @@ class TaskAgentLoop(SubAgentLoop):
                             self._completed = True
                             self._round_active = False
                             return
-                        from entry.agent_support.multimodal import content_to_text
-                        raw_content = content_to_text(tool_msg.content)
-                        self._maybe_record_tool_failure(tc.name, raw_content)
+                        self._maybe_record_tool_failure(tc.name, tool_msg)
 
                         messages.append(tool_msg)
                         _executed_tool_msgs.append(prepared)
 
                     # 延迟注入 follow_up 消息
                     for tm in _executed_tool_msgs:
-                        if tm.message._follow_up_messages:
-                            for fu_msg in tm.message._follow_up_messages:
-                                self._history.add_message(fu_msg)
+                        for fu_msg in tm.follow_up_messages:
+                            self._history.add_message(fu_msg)
+                        tm.follow_up_messages.clear()
                 except BaseException as exc:
                     must_propagate = postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception)
                     logger.exception(

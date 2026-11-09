@@ -57,7 +57,9 @@ class IAgentSink(ABC):
         character_name: str | None = None,
         tool_call_meta: dict | None = None,
         embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None
+        consumed_client_message_ids: list[str] | None = None,
+        *,
+        is_error: bool,
         ) -> None:
         """Send a tool-result event and its embedded messages."""
         ...

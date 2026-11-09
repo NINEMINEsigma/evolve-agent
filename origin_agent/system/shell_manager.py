@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import logging
 import os
-import shutil
 import subprocess  # nosec
 import sys
 import threading
@@ -46,6 +45,7 @@ from entity.error import (
 from system.process_termination import OwnedProcessIdentity
 from system.resource_cleanup import CleanupProducer, ResourceCleanupHandle
 from interface.sandbox import ISandbox
+from interface.filesystem import IFileSystem
 from interface.shell_manager import IShellManager
 from system.shell_text import ShellTextNormalizer
 
@@ -275,7 +275,7 @@ class ShellManager(IShellManager):
     """
 
     def __init__(self) -> None:
-        super().__init__(dependencies=(ISandbox,))
+        super().__init__(dependencies=(ISandbox, IFileSystem))
         self._sandbox: ISandbox | None = None
         self._conpty_spawn_lock = threading.Lock()
         self._operations: set[asyncio.Task[Any]] = set()
@@ -382,7 +382,7 @@ class ShellManager(IShellManager):
             resolved = self.sandbox.resolve_read(cwd)
         except SandboxError as exc:
             raise ShellError(f"cwd resolution failed: {exc}") from exc
-        if not resolved.real.is_dir():
+        if not self.get_system(IFileSystem).is_dir(resolved.real):
             raise ShellError(f"cwd does not exist or is not a directory: {cwd}")
 
         executable, arguments = self._resolve_shell(shell_type)
@@ -1053,8 +1053,7 @@ class ShellManager(IShellManager):
     def _environment_reference(shell_type: str, env_name: str) -> str:
         return f"%{env_name}%" if shell_type == "cmd" else f"$env:{env_name}"
 
-    @staticmethod
-    def _resolve_shell(shell_type: str) -> tuple[str, list[str]]:
+    def _resolve_shell(self, shell_type: str) -> tuple[str, list[str]]:
         ps_init = (
             "try { Remove-Module PSReadLine -ErrorAction Stop } "
             "catch { try { Set-PSReadLineOption -PredictionSource None "
@@ -1072,7 +1071,7 @@ class ShellManager(IShellManager):
             "cmd": ("cmd.exe", ["/Q"]),
         }
         program, arguments = programs[shell_type]
-        executable = shutil.which(program)
+        executable = self.get_system(IFileSystem).which(program)
         if executable is None:
             raise ShellError(f"Shell executable not found: {program}")
         return executable, arguments

@@ -1,16 +1,108 @@
 # Evolve Agent — 开发者文档
 
-## 工具时间格式与模型元信息（2026-11-06，当前约定）
+## 工具时间格式与模型元信息（2026-11-06，适配类型化结果）
 
-ListSessions.last_activity_at、StartShell／StopShell的Shell起始／活动时间及ListDynamicEndpoints.created_at只在工具结果副本转换为运行机器本地日期时间与UTC偏移，精确到秒。ListSessions内部0仍按0排序、不回退创建时间，对外显示null；其他必需时间的0为合法纪元。上述共享模型、服务、会话索引和REST继续保持数值Unix秒，前端导航栏排序、会话簇及资源日期计算不改，不能把工具文本反向送入这些机器通道。
+ListSessions.last_activity_at、StartShell／StopShell的Shell起始／活动时间及ListDynamicEndpoints.created_at只在工具适配层的输出副本转换为运行机器本地日期时间与UTC偏移，精确到秒，并在包装为ToolOutput之前完成。ListSessions内部0仍按0排序、不回退创建时间，对外显示null；其他必需时间的0为合法纪元。上述共享模型、服务、会话索引和REST继续保持数值Unix秒，前端导航栏排序、会话簇及资源日期计算不改，不能把工具文本反向送入这些机器通道。
 
-Cron工具亦统一展示：ScheduleCron／ListCronJobs／RescheduleCronJob／WaitCron的next_run及列表last_run经带时区ISO转换为本地秒级副本，message引用同一值，null保留。CronRouter、CronTaskInfo及REST继续交付原ISO精度供前端倒计时／资源Tab／Tab预览解析，调度／存储／提醒正文不改。ISO输入无时区或非法时真实失败，转换用UTC timedelta整日／整秒避免微秒转浮点进位，不猜时区、不回退原ISO。格式化若发生在任务创建之后失败，不承诺回滚或自动重试。
+Cron工具亦统一展示：ScheduleCron／ListCronJobs／RescheduleCronJob／WaitCron的next_run及列表last_run经带时区ISO转换为本地秒级输出副本，再包装为ToolOutput，message引用同一值，null保留。CronRouter、CronTaskInfo及REST继续交付原ISO精度供前端倒计时／资源Tab／Tab预览解析，调度／存储／提醒正文不改。ISO输入无时区或非法时真实失败，转换用UTC timedelta整日／整秒避免微秒转浮点进位，不猜时区、不回退原ISO。格式化若发生在任务创建之后失败，不承诺回滚或自动重试。
 
-公共ToolResultMessage.get_content覆盖所有经框架交付的工具元信息，为主／辅助模型生成独立副本：_meta.application_time显示带三位毫秒与偏移的时间，不再重复附带绝对application_time_ms；数值审批／调用耗时及相对偏移保留。权威content、prepare／after重附元信息及前端独立tool_call_meta仍保存原数值字段；两执行层只采集一次绝对毫秒再派生文本，主会话审批前／子Agent执行前的原计时口径不变。dict、旧JSON和媒体末尾普通TextBlock分别投影，媒体、mod及附加类型化正文不改。
+公共ToolResultMessage.get_content覆盖所有经框架交付的工具元信息，从独立call_meta构造实际对话模型请求读取的局部副本：application_time显示带三位毫秒与偏移的时间，不再重复附带绝对application_time_ms；数值审批／调用耗时及相对偏移保留。权威call_meta、prepare／after保留的元信息及前端独立tool_call_meta仍保存原数值字段；两执行层只采集一次绝对毫秒再派生文本，主会话审批前／子Agent执行前的原计时口径不变。有序正式正文、媒体、ModTextBlock与embedded_messages保持，不从正文dict、JSON或媒体尾部TextBlock提取框架元信息。
 
-两个前置辅助模块仅依赖标准库及彼此，无新System、业务缓存或第三方依赖。时区按原瞬间转换，不缓存当前偏移；数学下界防止负小数／精度舍入进位，非法输入和平台范围错误真实失败。历史正文不迁移，旧框架元信息只在模型读取有副本，未知缺源时间不猜测；持久化字段、key／typeref及HTTP／WS结构保持。工具链大小估算随get_content文本长度变化，极接近原阈值的压缩选择可能不同，阈值／配对算法未改。
+两个前置辅助模块仅依赖标准库及彼此，无新System、业务缓存或第三方依赖。时区按原瞬间转换，不缓存当前偏移；数学下界防止负小数／精度舍入进位，非法输入和平台范围错误真实失败。旧History v1/v2由版本化加载器先在内存迁移为v3，再通过正式call_meta生成模型副本；既有业务正文时间不回填，未知缺源时间不猜测，不恢复旧运行期结果协议。时间展示本身不再新增持久化版本，当前History v3与HTTP／WS正式结果契约以下节为准。辅助摘要沿message_to_plain_text读取正式正文及嵌入消息，默认不包含调用元信息；工具链大小估算显式计入原始call_meta及媒体载荷长度，不经get_content，保持类型化结果改造后的计量策略。时间投影不改变该元信息计量，工具业务正文的日期文本仍按实际长度计入，阈值／配对算法未改。
 
-用户保护进化内容、备份后，完整时间改动须配套部署util/time_format.py、util/tool_result_metadata.py、四个工具模块（含Cron）、entity/messages.py、entry/tool_executor.py、subagent/loop.py及元信息模型说明；仅补齐Cron时同步time_format.py和cron_tools.py，保留原成果，再完整重启所有可能运行／提升／修复的版本。已有fast普通重启不自动同步origin，force_init不是无损部署；回滚本轮只恢复Cron消费者及ISO入口，不删除既有辅助模块或History。无需仅因本次单独构建前端；开发助手AI不操作workspace或代跑验证。仅源码／文档实施与只读审阅，未运行实际导入、测试、校验、构建或应用。原部分场景已有用户转述Agent通过记录，不证明全部调度路径正确；新增V43—V56待用户人工验收，原V20的Cron工具ISO排除口径已被替代，详见任务2026-11-06_3。
+用户保护进化内容、备份后，完整时间改动须配套部署util/time_format.py、util/tool_result_metadata.py、四个工具模块（含Cron）、entity/messages.py、entry/tool_executor.py、subagent/loop.py及元信息模型说明，并与下文类型化结果／History v3的后端、扩展及前端成组交付；合并版本不能仅同步Cron或时间模块。完整重启所有可能运行／提升／修复的版本，已有fast普通重启不自动同步origin，force_init不是无损部署。时间格式本身无需单独构建前端，合并版本仍须按下节完整部署及构建前端；开发助手AI不操作工作空间或代跑验证。仅源码／文档实施与只读审阅，未运行实际导入、测试、校验、构建或应用。原部分场景已有用户转述Agent通过记录，不证明全部调度路径正确；新增V43—V56待用户人工验收，原V20的Cron工具ISO排除口径已被替代，详见任务2026-11-06_3。
+
+## 进入/退出多Agent后的自动接续（2026-11-09）
+
+EnterMultiAgent与ExitMultiAgent在工具结果提交后请求模式切换接续，并声明不接受同批后续调用。旧Loop仍结束当前工具循环/级联；其工具结果、延迟媒体、用量及资源完整收尾后，SessionManager交接输入和最终用量，再释放目标队列。新队列优先从已提交History接续一次，不追加用户消息、不重放工具。进入时只由准备新身份后的主Agent开始，后续沿原响应路由级联；手动resume的全体初始响应保持。
+
+接续由现有consumer及回复task持有，非持久化state在来源/目标队列间共享，携带目标活动ID。中断取消待接续但保留真实输入；取消、失败和关闭均有明确结算路径，真实任务未结束时不宣布完成。旧Multi退出后不再执行超限旋转；接续前的Read强制user媒体按原顺序严格保存。新Loop继承轮次回调，重连握手重新绑定；History同步processing以当前注册Loop为准。
+
+不新增System、依赖、前端协议或存储key，History v3与Profile版本保持。用户需保护进化内容、成组部署变更后端并完整重启；普通重启不自动同步origin，force_init不是无损部署，无需因本次单独构建前端。仅源码实施与只读审阅，未运行测试、校验、导入、构建或应用；人工验收见任务2026-11-09_1的V01—V32。
+
+## SOUL同级元数据与会话身份（2026-11-09）
+
+主Agent的正文、角色名与头像统一跟随已提交模型配置的SOUL文件，完整文件名追加.meta作为同级元数据。system/soul.py共用路径选择和可选配置读取；普通、随意聊聊及多Agent主参与者各自持有身份快照，Runtime的进程级主角色名接口退役。本节覆盖下文固定SOUL.md.meta与全局名称的旧描述。
+
+身份在输入定向及逻辑请求准备边界应用，已经开始的请求、重试和整批工具保持同一角色。RefreshIdentity在结果提交后登记下一请求重读；新来源自动切换，同源改名仍需该工具。不同名称是不同角色，不改写History、不建立别名或转交旧角色资源；相同名称沿原可见性规则。多Agent先严格保存名单候选再发布身份，冲突明确拒绝。
+
+Multi的process_message、run_pending_round和resume保存入口准备的完整主请求快照，沿本次级联局部传给首次主槽位执行，并由其首个逻辑请求消费一次。输入回显等待或非主参与者先执行期间的配置变更不改变该首请求；后续逻辑请求重新准备最新配置。未执行主槽位的级联不留下快照缓存。
+
+IMainSessionLoop通过只读identity_refresh_pending公开待刷新标记；SessionManager.replace_loop在发布新Loop及队列交接前，与当前Profile同步交接刷新意图。旧Loop为真时调用新Loop的request_identity_refresh，旧值为假不清除新Loop已有意图；模式切换只交接标记，下一请求再按最新已提交配置读取，不携带旧预览或覆盖新owner/revision。
+
+头像GET增加必需session_id，使用现有已加载Loop的身份；唯一WS发布owner/revision与来源。前端按会话与请求代际拒绝迟到结果，监听实际meta及ws头像路径，不新增连接或轮询。全部新快照/调用态不持久化，History v3、Profile v2.1及索引字段不变。详细约定见system、entry、gateway和frontend文档。
+
+本批须配套部署后端、前端、模板及mod并完整重启，由用户在既有运行时前端目录构建刷新；保护本地进化修改，普通重启不自动同步origin，force_init不是无损部署。用户SOUL/meta不自动移动或复制；旧固着mod需要时显式RecallMod重读。仅源码/文档实施和只读审阅，未运行校验、测试、导入、构建或应用，人工验收见任务2026-11-08_5的V01—V43。普通消息显式旧角色目标缺少不可用提示的问题RV3暂缓，相关V19范围按R3记录执行。
+
+## Agentspace编辑器图片与音视频预览（2026-11-08）
+
+独立Agentspace编辑器在原文件树/标签栏中按已登记扩展名打开只读图片、音频和视频，文本继续Monaco编辑、版本化保存与冲突比较。图片复用现有灯箱缩放，音视频使用浏览器原生控件，不自动播放；切换/关闭/刷新后停止旧播放。只有活跃媒体获取有界HEAD及原始文件URL，不将二进制送入文本read接口、不转码或调用模型。文件服务、Sandbox及唯一SSE均复用现有实现。
+
+媒体标签不携带文本草稿、版本或冲突。文件变化/重连只失效预览，顶栏刷新在同步降级时仍可用；同类改名重载，跨类别干净标签关闭后重开，脏文本保留。路径转换统一失效旧/新路径和后代请求，文本快照与错误核对当前路径，按operation_id防止同次移动重复处理后来重建的旧路径。独立预览新增明确来源适配，只覆盖已有虚拟SVG，音视频解码/进度须正式部署实机验收。
+
+无后端端点、依赖、System、History或easysave版本变化。用户须保护本地进化修改，配套部署前端后在既有运行时前端目录自行构建刷新；普通重启不自动同步origin，force_init不是无损部署。回滚配套恢复前端和预览适配再构建，无数据迁移。开发助手AI未运行校验、测试、构建或应用，用户验收仍待执行；完整契约见[前端开发文档](origin_agent/frontend/DEV-README.md)，人工场景见任务2026-11-08_4的V01—V34。
+
+## LSP首次启动与替换修复（2026-11-08）
+
+`LSPManager.start` 移除无来源的 `_closing_handle` 读取，修复首次启动被“已有进程”条件跳过的问题，并把预检查、旧实例释放、新进程创建/初始化、失败收尾及成功返回恢复到同一操作锁内。启动、替换和最终清理共用 `_operation_lock`；状态锁不覆盖响应等待或thread.join。输入拒绝、释放False的cleanup_pending结果、异常聚合、准入复核和成功结果字段均保留既有边界，不新增字段、依赖、System或持久化版本。详细契约见[system开发文档](origin_agent/system/DEV-README.md#lsp首次启动与替换控制流修复2026-11-08)。
+
+仅完成源码/文档实施与只读审阅，未运行测试、导入、校验、构建或应用；用户验收见任务2026-11-08_3的V01—V10及V06a。用户须保护本地进化修改、停机并配套部署到所有可能运行、提升或执行修复的fast/slow/fallback仓库，完整重启Python进程；已有fast普通重启不自动同步origin，force_init不是无损部署。此次无需前端构建、数据迁移或旧文件删除；回滚须恢复该源码及配套文档并完整重启。开发助手AI不操作运行时副本。
+
+## FileSystem审查修订（2026-11-08，P5实施）
+
+R1发现的失败启动查询窗口与模型临时后缀偏差已按P5实施修正，源码结果仍待用户确认与重新REVIEW，未运行验收。Application在注册/唤醒失败后进入STOPPING，依次完成失败awake准备、真实工具工作屏障及全部System关闭准备，随后才进入FAILED并执行原Logger根级联与最终资源清理。准备期间Application.current仍可取得架构；业务准入由Runtime原关闭门禁拒绝。准备失败或取消沿原hold/硬截止处理，不在finally提前写入终态；普通关闭保持原路径。
+
+普通原子文本默认后缀仍为FILESYSTEM_ATOMIC_TMP_SUFFIX（.tmp）；模型外层唯一候选恢复为FILESYSTEM_INTERNAL_ATOMIC_TMP_SUFFIX（.agentspace.tmp）。后者是保留历史值的物理内部标记，原AGENTSPACE_ATOMIC_TMP_SUFFIX通过窄模块引用同一常量；常量依赖单向，FileSystem不依赖Agentspace或Runtime。Watcher继续按内部标记过滤，不扩大到普通.tmp/.bak/.es。正式模型/key不变，配套部署及待验收场景见[FileSystem文档](origin_agent/system/filesystem/DEV-README.md)。
+
+## FileSystem物理层与filesystem工具集（2026-11-08，实施完成）
+
+Application 新增 IFileSystem/FileSystem 槽位，当前清单为22个System。FileSystem只依赖Logger，Runtime新增FileSystem依赖；同步物理路径、元信息、流、普通/原子读写和easysave实现在`system/filesystem/`按职责拆分。Runtime的身份meta、全局工具循环配置与LLMProfileStore已委托该服务，业务锁、版本key、候选内存提交和各自临时文件策略保持。
+
+所有计划内运行期消费者已接入：System显式声明IFileSystem依赖并通过自身get_system获取；Store、Watcher、发现器、MCP/OAuth及独立I/O函数保持原业务参数，在实际入口或私有只读属性中查询Application架构，不传递或缓存FS实例。SessionStore/History、Profile/目标/审批、Agentspace/导出/变量、搜索/加载器、Cron/动态端点、网关、Loop/子Agent及工具的业务锁、版本、预算、恢复和发布策略仍由原所有者负责。
+
+物理层保持普通覆盖、追加、独占创建、原子替换及类型保留easysave的区别，不把它们统一改成另一种提交方式。模型直接保存BaseModel，FileSystem接收调用方EasySaveConfig，不导入业务typeref；返回的流/fd/扫描上下文仍由调用者关闭。MCP的open_text(buffering=1)保留原行缓冲；关闭准备在依赖解绑前等待真实工作，FileSystem不持有后台资源。旧util/atomic_io.py与util/easysave_io.py已删除。
+
+编号实施清单1—83的源码、文档、调用分类及交付记录已完成；仅经源码、限定rg和git diff审阅，未运行测试、导入、校验、构建、应用或用户验收。整批部署、七个旧入口的定向清理和人工验收场景统一见[FileSystem交付文档](origin_agent/system/filesystem/DEV-README.md#整批部署与回滚)。
+
+范围仍按已确认FS-D4/FS-D6：统一origin仓库运行期及因旧入口退役必须适配的宿主调用方，保留启动前、离线和第三方内部I/O。四个不依赖退役入口的宿主钩子time_hook.py、session_meta_hook.py、recent_uploads_hook.py、client_info_hook.py仍有各自直接I/O，明确保留为本批范围外例外，未将所有宿主扩展纳入重构。离线pre-skills/office/docx/scripts/comment.py继续使用util.pathutils，消息模型默认离线reader继续可独立使用；具体分类和关闭审阅见任务E15。
+
+FileSystem不解释逻辑命名空间；Sandbox将实际文件操作、动态空间存储及子进程工作目录探测委托它，保留权限和逻辑结果。bind_read将已授权目标与命名空间根绑定在同次解析结果上，目录项仅提供元信息，内容读取仍独立授权。filesystem工具集位于`buildin_tools/tools/filesystem/`的11个独立模块，Read/ReadForward沿绑定目标访问，工具不查询IFileSystem；包入口为空，沿原递归发现/merge注册。原四个工具入口已删除，ReadForward的既有参数、完整Profile快照、媒体预算和客户端收尾保持。运行期路径、模板和包管理器入口内部查询架构，启动前/离线util保留；消息模型通过可选template_reader业务回调保持独立，两份宿主客户端显式接入运行期reader。通用参数位于`entity/constant/filesystem.py`并显式再导出，原值100行、5次尝试、0.005秒初始退避和.tmp后缀不变。
+
+## ReadForward正式归入filesystem（2026-11-07，当前约定）
+
+指定Profile多媒体转发现由`buildin_tools/tools/filesystem/read_forward.py`独立声明，按既有merge=True流程加入filesystem；名称仍为ReadForward，safe/EVERY、异步、no_timeout、接受同批后续调用，工具集仍按需加载。宿主原自定义入口删除，不保留read_forward工具集或别名。旧加载记录不迁移；仅加载过旧工具集的会话需显式LoadToolset filesystem，已有History无需改写。随意聊聊沿原filesystem白名单使用，其他Agent沿既有授权交集。
+
+保留paths/profile_name/prompt、原字符串化/trim、输入顺序/重复项、单文件20/25/50 MiB及最终内容块JSON45 MiB预算。全文件验证和回复轮次接触登记完成后，按标签与媒体交替、唯一末尾prompt构造一条Role.USER消息，调用一次逻辑chat，仅返回文字。一次逻辑调用仍受客户端/Provider既有重试影响，不保证仅一次HTTP请求；额度也不等于最终HTTP体积或进程内存限制。文件变化不具备事务快照保证。
+
+指定名称的完整Profile图在Store同一共享锁内捕获，目标编辑/删除不改变在途调用，不选择调用方活动或全局引用回退。Read/ReadForward复用entity.constant中的媒体定义和util.media_files公开函数，工具之间不再导入私有MIME接口。Read原模态路由/强制user策略保持；ReadForward不探针、不消费该策略、不向调用方History写原始媒体或安排user follow-up。
+
+本次接入调用局部LLMClientScope及原真实请求/关闭登记器，唯一finally负责退役，双失败保留标准异常组；退役不表示SDK已物理释放。明确文件、目标和模型错误单独处理，未知错误及取消/停止/生命周期保持既有边界。新增文件只包含工具模块与前置辅助模块，没有新System、接口、依赖、前端或持久化类型/key。
+
+用户须保护本地进化内容后停机，成组部署新模块、共用依赖、Read与工具集元数据到所有可能运行/提升/修复的版本，并定向移除宿主旧custom_tools/read_forward.py，否则同名注册失败。已有fast普通重启不自动同步origin，force_init不是无损部署；回滚须成组恢复旧依赖与唯一扩展入口。无需因本次单独构建前端，开发助手AI不操作workspace。仅源码/文档实施和只读审阅，未运行导入、测试、校验、构建、应用或模型请求；用户人工验收见任务2026-11-05_2的V01—V24，详细契约见内置工具和util开发文档。
+
+## 动态端点定向与URL（2026-11-07，当前约定）
+
+2026-11-08空投递修订：HTTP入口在添加端点前缀及入队前检查`content`/`message`，两者均无非空白文字或合法媒体时返回标准422，不创建输入投递记录。`content`为空数组、空白字符串或仅含空白文字块时回退到`message`；有效媒体可单独投递。仅修改后端入口及配套工具说明/指导，无存储或前端变化，未运行测试、校验、构建或应用。
+
+动态端点按会话、执行Agent、逻辑名称共同确定归属，不同归属可以同名；注销只删除自身记录。注册和列表复用统一URL辅助模块，中文名称保持为逻辑值，三个路径段各自编码，返回地址可直接使用，不应重复编码。监听0.0.0.0时返回绝对地址使用127.0.0.1并注明仅供同机；浏览器使用相对url，异机调用按实际服务器IP或域名及部署入口处理，不增加外部地址配置或IPv6监听支持。
+
+输入通过唯一InputDeliveryBuffer在目标工具结果、目标已有级联步骤开始前、或空闲轮次接收。其他Agent的工具不能取走定向回调；级联交替时先严格提交输入，再创建目标Worker，不重复安排角色或增加级联步骤。空闲动态回调单独成批，避免跨目标合批只响应末条。普通输入的路由/提交协议保持，但resume期间等锁轮次不再提前预订，普通补充可能更早嵌入当前工具结果。202仅表示成功入队；目标失效在入队前409拒绝，入队后保存原消息并明确未启动响应。
+
+DynamicEndpointSystem是注册唯一所有者，持有完整三元键记录（含合法但缺失会话的隐藏记录）。新版`dynamic_endpoints.v2.json`根为schema_version与endpoints列表，版本原始值只接受整数2；旧`dynamic_endpoints.json`仅在v2不存在时只读恢复，启动不写迁移，首个真实变更才原子写v2并发布内存，legacy保持冻结。坏v2不回退，非法/不可路由旧身份不改名或跳过；已覆盖的旧记录不能自动恢复。History/Profile/easysave版本、System数量和第三方依赖不变。
+
+用户须保护进化内容、备份会话及两版端点文件，成组部署全部新模块、接口调用方与前端并完整重启，自行在既有运行时前端目录构建刷新；已有fast普通重启不自动同步origin，force_init不是无损部署。回滚须恢复配套源码和升级前备份，不能将冻结legacy当作最新状态。新指导见DynamicEndpoints mod；pre-skills变更不会自动同步已有skills，须用户定向合并。开发助手AI不操作运行数据，未运行导入、测试、校验、构建或应用；人工验收见任务2026-11-07_2的V01—V40。
+
+## 类型化工具结果与History v3（2026-11-07，当前约定）
+
+本节覆盖下文早期工具字典、附加文本和History v2的约定。全部内置、自定义及MCP工具使用 `TypedTool[S]`，由工具工厂创建 `TypedToolExecution[S]`；`handle` 返回 `ToolHandlerResult[S](output=ToolOutput(...), state=...)`。无状态工具固定 `None`；有状态工具声明具体模型，构造与发布均验证，错误结果不能携带状态。异构注册表仅调用公共执行接口，不读取具体状态；调用态不持久化。
+
+正式 `ToolResultMessage` 独立保存有序块正文、`is_error`、`call_meta` 和 `embedded_messages`。普通数据为 `StructuredDataBlock`，文字和媒体直接使用正式块，mod正文保留 `ModTextBlock`；不再使用 `result_text_blocks`、`_blocks` 或 `_user_blocks` 作为运行期结果协议。忙碌期间的用户输入转为 `EmbeddedUserMessage`，仍属于当前工具结果，不另开顶层用户轮次。Read单独选择的 `ToolOutput.user_blocks` 仍在原批次末尾交付。
+
+主/子/临时Agent请求按正式位置遍历正文及嵌入媒体；嵌入媒体按承载工具的能力判断，支持则发送，否则用受控引用Profile生成描述，原媒体留在History，无法转发时明确失败。快照、开关、身份和描述提交覆盖嵌入位置，普通子Agent仍停止时保存，临时Agent不持久化。摘要仅输出无载荷引用；展示与导出保留正式媒体，实时/历史/子会话以明确错误标志定状态。MCP有序内容、结构化数据和元信息分别映射，不抓取资源链接，不把未知二进制发成文字。
+
+History保存key及根稳定名为 `v3` / `v3::History`。`make_history_read_config` 按key分别解码冻结的v1/v2旧根及旧工具消息，`normalize_loaded_history` 只在内存迁移，保留对象引用及末用户引用；正常保存前调用 `validate_current_history`，直接保存正式模型。逐key contains，优先v3/v2/v1；坏v3不回退，未知版本不伪空。旧key保留冻结快照，不双写、不删key、不自动恢复备份。仅兼容明确旧嵌入协议，冲突字段、未知块及遗留 `_user_blocks` 明确拒绝。
+
+用户须先备份会话和进化内容，再配套部署后端、工具扩展、客户端及前端到全部可能执行/提升/修复版本，完整重启并自行在既有运行时前端目录构建刷新。已有fast仓库不会随普通重启同步origin，force_init不是无损部署方式。旧软件只看到旧key的冻结快照；完整回滚须恢复升级前备份。开发助手AI仅修改源码/文档并只读审阅，未执行导入、校验、构建、应用或迁移验收。
 
 ## 主会话列表与已加载Loop查询（2026-11-06）
 
@@ -98,7 +190,7 @@ StartGoal critical，审批前捕获guard，成功时手动转脱手、YOLO保�
 
 ## 模型配置保存的Windows文件占用缓解（2026-11-03，当前约定）
 
-模型配置的外层同目录临时文件采用既有`.agentspace.tmp`共享忽略标记，easysave嵌套备份/临时文件继承标记，原工作空间监听器在读内容前忽略。正式文件仍正常通知，普通`.tmp`/`.bak`/`.es`用户文件不新增过滤。监听器的版本读取通过`util.atomic_io.read_bytes_shared_delete`在Windows仅以只读访问和读/写/删除共享打开，避免本读者阻挡正式文件替换；其他平台、换行归一化和哈希保持。允许删除共享不是权限提升或最新路径事务快照，也不能强制解除其他程序的独占句柄。
+模型配置的外层同目录临时文件采用既有`.agentspace.tmp`共享忽略标记，easysave嵌套备份/临时文件继承标记，原工作空间监听器在读内容前忽略。正式文件仍正常通知，普通`.tmp`/`.bak`/`.es`用户文件不新增过滤。监听器的版本读取通过`IFileSystem.read_bytes_shared_delete`在Windows仅以只读访问和读/写/删除共享打开，避免本读者阻挡正式文件替换；其他平台、换行归一化和哈希保持。允许删除共享不是权限提升或最新路径事务快照，也不能强制解除其他程序的独占句柄。
 
 辅助读取的HANDLE/CRT fd/借用流在调用局部持有；流不拥有fd，各阶段单次释放，释放失败保留真实错误与阶段日志。单OSError仍是非权威版本观察失败，纯I/O异常组记录后返回None，混合原因原样传播。Profile保存采用missing_ok清理本次外层临时文件，主失败与清理失败同时发生时保留标准异常组，不扫描或删除未知备份、不重放保存、不伪成功；mkstemp初始fd关闭保持原有边界。外层提交隔离、先保存后原地提交、直接BaseModel引用图、v2.1与冻结v2均不变。
 
@@ -541,7 +633,7 @@ fast 模式的动态沙盒空间由 Application 持有的 Sandbox 单例统一�
 - `util/error_utils.py`：异常降级与日志辅助，用于可恢复副作用失败时记录日志但不中断主流程；原策略不随迁移改变。
 - `util/local_fonts.py`：在线路由与离线导出的共享字体路径/MIME校验，导出额外拒绝 reparse，在线权限口径不变。
 - `util/pkgmgr.py`：包管理器检测，优先 pnpm，回退 npm，Windows 返回显式 `.cmd` 名称。
-- `util/atomic_io.py`：原子替换、独占创建及无覆盖文件/目录操作；Windows 显式导入该模块时仍绑定 kernel32 DLL，其他辅助模块不因包入口顺带加载它。
+- `util/atomic_io.py`、`util/easysave_io.py` 已退役删除；原子替换、独占/无覆盖操作、共享删除读取及模型原子发布统一经IFileSystem，正式实现位于`system/filesystem/`。
 
 原 system 下十模块已移除，不保留旧路径转发。用户须完整部署新模块与所有调用方，再重启对应运行进程；合并复制不保证清除目标侧旧文件。预置技能源更新不会覆盖已有 `skills/`，需由用户定向同步对应脚本并保留其他修改。开发助手AI不操作运行时副本或已生成技能。本次仅完成源码和只读静态审阅，未运行校验、构建、实际导入或应用；持久化类型、easysave key 与 System 装配均未改变。详细约束见 [util/DEV-README.md](origin_agent/util/DEV-README.md)。
 
@@ -549,6 +641,8 @@ fast 模式的动态沙盒空间由 Application 持有的 Sandbox 单例统一�
 
 - `evolve/code.py`：进化编排，提供 `finalize_evolution()` 触发退出码 `-1`。
 - `evolve/validator.py`：Python 语法与 `py_compile` 目录级检查。
+
+运行期读取/目录扫描在validator函数内部查询IFileSystem；finalize_evolution在Sandbox授权后委托FS检查物理目录。原函数签名、语法结果和纯summary保持，validate_compile的原有子进程调用流程未改。此次仅迁移正式源码中的文件操作，开发助手AI未调用验证器、编译或进化。
 
 ### `entity/`
 

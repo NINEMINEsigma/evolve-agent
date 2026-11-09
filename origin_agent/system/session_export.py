@@ -61,6 +61,7 @@ from util.local_fonts import local_font_mime_type, resolve_local_font
 from system.sandbox import ResolvedPath
 from system.session_store import SessionStore
 from system.session_visual_resources import SessionVisualResourceService
+from interface.filesystem import IFileSystem
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
@@ -207,7 +208,7 @@ class SessionExportService:
         runtime: IRuntimeSystem,
         sessions: ISessionManager,
         sandbox: ISandbox,
-        visuals: SessionVisualResourceService
+        visuals: SessionVisualResourceService,
         ) -> None:
         self._runtime = runtime
         self._sessions = sessions
@@ -221,6 +222,11 @@ class SessionExportService:
             max_workers=SESSION_EXPORT_HEAVY_CAPACITY + SESSION_EXPORT_RESOURCE_CAPACITY,
             thread_name_prefix="session-export",
         )
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     # -- 容量与线程 -----------------------------------------------------
 
@@ -350,12 +356,12 @@ class SessionExportService:
         store = SessionStore(self._runtime.context.workspace / SESSIONS_DIR_NAME)
         path = store.message_metrics_path(session_id)
         try:
-            path_before = path.stat()
+            path_before = self._filesystem.stat(path)
         except FileNotFoundError:
             return {}, "absent"
         try:
-            with path.open("rb") as stream:
-                handle_before = os.fstat(stream.fileno())
+            with self._filesystem.open_binary(path) as stream:
+                handle_before = self._filesystem.fstat(stream.fileno())
                 blocks: list[bytes] = []
                 total = 0
                 while True:
@@ -370,8 +376,8 @@ class SessionExportService:
                     if total > SESSION_EXPORT_HISTORY_MAX_BYTES:
                         raise SessionExportLimitError("Message metrics exceed byte budget")
                     blocks.append(chunk)
-                handle_after = os.fstat(stream.fileno())
-            path_after = path.stat()
+                handle_after = self._filesystem.fstat(stream.fileno())
+            path_after = self._filesystem.stat(path)
         except FileNotFoundError as error:
             logger.warning("session export file check failed kind=metrics session=%s reason=path_disappeared", session_id)
             raise SessionExportChangedError() from error
@@ -418,7 +424,7 @@ class SessionExportService:
             directory_evidence: object = "missing"
             try:
                 directory = self._sandbox.resolve_read(source)
-                info = directory.real.stat()
+                info = self._filesystem.stat(directory.real)
                 configured = True
                 directory_evidence = [str(directory.real), info.st_dev, info.st_ino, info.st_mode]
             except FileNotFoundError:
@@ -485,10 +491,12 @@ class SessionExportService:
             relative = resolved.real.relative_to(base)
         except ValueError as exc:
             raise SandboxError("Resolved path escapes namespace") from exc
+        from system.application import Application
+        filesystem = Application.current().get_system(IFileSystem)
         current = base
         for part in relative.parts:
             current = current / part
-            info = os.lstat(current)
+            info = filesystem.lstat(current)
             if stat.S_ISLNK(info.st_mode):
                 raise SandboxError("Reparse point rejected")
             if os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -544,7 +552,7 @@ class SessionExportService:
 
         logical = source.path
         try:
-            before = os.lstat(path)
+            before = self._filesystem.lstat(path)
         except FileNotFoundError as exc:
             raise _SourceUnavailable("missing", "resource_missing") from exc
         except PermissionError as exc:
@@ -558,8 +566,8 @@ class SessionExportService:
         collected = bytearray()
         total = 0
         try:
-            with path.open("rb") as stream:
-                handle_before = os.fstat(stream.fileno())
+            with self._filesystem.open_binary(path) as stream:
+                handle_before = self._filesystem.fstat(stream.fileno())
                 while True:
                     check()
                     block = stream.read(SESSION_EXPORT_READ_CHUNK_BYTES)
@@ -571,14 +579,14 @@ class SessionExportService:
                     digest.update(block)
                     if keep_content:
                         collected.extend(block)
-                handle_after = os.fstat(stream.fileno())
+                handle_after = self._filesystem.fstat(stream.fileno())
         except FileNotFoundError as exc:
             raise _SourceUnavailable("missing", "resource_missing") from exc
         except PermissionError as exc:
             raise _SourceUnavailable("denied", "permission_denied") from exc
 
         try:
-            final = os.lstat(path)
+            final = self._filesystem.lstat(path)
         except FileNotFoundError as exc:
             raise SessionExportChangedError() from exc
         _assert_read_unchanged(

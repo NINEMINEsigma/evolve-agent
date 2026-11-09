@@ -50,6 +50,7 @@ def _build_system_manifest(
     from interface.browser_system import IBrowserSystem
     from interface.cron_router import ICronRouter
     from interface.dynamic_endpoint_system import IDynamicEndpointSystem
+    from interface.filesystem import IFileSystem
     from interface.frontend_sink import IFrontendSink
     from interface.gateway_system import IGatewaySystem
     from interface.llm_profile_store import ILLMProfileStore
@@ -69,6 +70,7 @@ def _build_system_manifest(
     from subagent.orchestrator import SubAgentOrchestrator
     from system.agentspace.service import AgentspaceService
     from system.llm_profile_store import LLMProfileStore
+    from system.filesystem import FileSystem
     from system.logger import LoggerSystem
     from system.lsp import LSPManager
     from system.modality_capability import ModalityCapabilitySystem
@@ -79,8 +81,9 @@ def _build_system_manifest(
     from system.subprocess_utils import SubprocessRunner
 
     return [
-        (IRuntimeSystem, RuntimeSystem(context)),
         (ILoggerSystem, LoggerSystem()),
+        (IFileSystem, FileSystem()),
+        (IRuntimeSystem, RuntimeSystem(context)),
         (ISubprocessRunner, SubprocessRunner()),
         (ISandbox, Sandbox()),
         (IShellManager, ShellManager()),
@@ -180,7 +183,8 @@ class Application(AsyncArchitecture):
             runtime.mark_running()
             AsyncArchitecture.get_system(self, ICronRouter).activate()
         except BaseException as startup_error:
-            self._state = ApplicationState.FAILED
+            # 准备期间仍可能有在途文件工作，保留已绑定服务的架构查询。
+            self._state = ApplicationState.STOPPING
             # 注册失败时允许取得尚未完成唤醒的实例；Runtime尚未注册则不使用它。
             runtime = self.has_system(IRuntimeSystem)
             if runtime is not None:
@@ -211,7 +215,9 @@ class Application(AsyncArchitecture):
             else:
                 runtime.record_failure(error)
         try:
-            await self._unregister_systems(failed_awake_systems=failed_awake_systems)
+            await self._unregister_systems(
+                failed_awake_systems=failed_awake_systems, startup_failure=True,
+            )
         except BaseException as cleanup_error:
             combined = BaseExceptionGroup("Application startup and cleanup failed", [error, cleanup_error])
             # 根级联或最终清理失败时，保留启动错误和清理错误并一同传播。
@@ -249,6 +255,7 @@ class Application(AsyncArchitecture):
 
     async def _unregister_systems(
         self, *, failed_awake_systems: Sequence[IDPRuntimeSystem] = (),
+        startup_failure: bool = False,
     ) -> None:
         """Prepare while bound, cascade from Logger, then drain resource cleanup."""
         from interface.logger_system import ILoggerSystem
@@ -267,6 +274,9 @@ class Application(AsyncArchitecture):
             await self._prepare_system_shutdown()
         except BaseException as error:
             await self._hold_failed_shutdown(error, runtime)
+        if startup_failure:
+            # 所有依赖使用型工作已退出，才允许终态拒绝后续架构查询。
+            self._state = ApplicationState.FAILED
         await self.shoudown_system(ILoggerSystem)
         failures: list[BaseException] = []
         if runtime is not None:

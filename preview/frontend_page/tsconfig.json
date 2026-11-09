@@ -19,6 +19,7 @@
       "@origin/*": ["../../origin_agent/frontend/src/*"],
       "@preview-original/storage": ["../../origin_agent/frontend/src/constants/storage.ts"],
       "@preview-original/media-api": ["../../origin_agent/frontend/src/features/sessionMedia/api.ts"],
+      "@preview-original/agentspace-media-api": ["../../origin_agent/frontend/src/services/agentspaceMediaApi.ts"],
       "@preview-original/session-site": ["../../origin_agent/frontend/src/hooks/useSessionSite.ts"],
       "@preview-original/audio-recorder": ["../../origin_agent/frontend/src/hooks/useAudioRecorder.ts"],
       "@preview-original/session-export": ["../../origin_agent/frontend/src/features/sessionExport/useSessionExport.ts"],

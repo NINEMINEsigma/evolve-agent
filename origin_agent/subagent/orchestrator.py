@@ -43,8 +43,9 @@ from entity.puretype import (
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from entry.agent_support.multimodal import content_to_text, project_message_display_content
-from util.templates import read_template
+from system.templates import read_template
 from interface.frontend_sink import IFrontendSink
+from interface.filesystem import IFileSystem
 from interface.approval_system import IApprovalSystem
 from interface.agentspace_service import IAgentspaceService
 from interface.cron_router import ICronRouter
@@ -79,7 +80,7 @@ class _OrchestratorContext:
     def __init__(
         self,
         parent_session_id: str,
-        session_manager: ISessionManager
+        session_manager: ISessionManager,
         ) -> None:
         self._parent_session_id: str = parent_session_id
         self._session_manager = session_manager
@@ -574,6 +575,7 @@ class _OrchestratorContext:
                         role="tool_result",
                         tool_call_id=msg.tool_call_id,
                         content=project_message_display_content(msg),
+                        is_error=msg.is_error,
                         character_name=character_name,
                     ))
             status = (
@@ -831,6 +833,7 @@ class _OrchestratorContext:
                         "role": "tool_result",
                         "tool_call_id": msg.tool_call_id,
                         "content": project_message_display_content(msg),
+                        "is_error": msg.is_error,
                     })
             logger.info(
                 "Subagent history loaded | session=%s entries=%d",
@@ -1003,7 +1006,7 @@ class _OrchestratorContext:
         from system.application import Application
         ctx = Application.current().get_system(IRuntimeSystem).context
         directory = ctx.agentspace / SUBAGENT_TEMP_DIR_NAME
-        directory.mkdir(parents=True, exist_ok=True)
+        Application.current().get_system(IFileSystem).mkdir(directory, parents=True, exist_ok=True)
         return directory / f"{session_id}{SUBAGENT_HISTORY_SUFFIX}"
 
 
@@ -1014,7 +1017,7 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
         super().__init__(dependencies=(
             ISessionManager, IApprovalSystem, IFrontendSink,
             IToolRegistry, ICronRouter, IAgentspaceService,
-            ISandbox, ILLMProfileStore, IModalityCapabilitySystem,
+            ISandbox, ILLMProfileStore, IModalityCapabilitySystem, IFileSystem,
         ))
         self._session_manager: ISessionManager | None = None
         self._contexts: dict[str, _OrchestratorContext] = {}

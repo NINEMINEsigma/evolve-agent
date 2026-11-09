@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from interface.llm_profile_store import ILLMProfileStore
+from interface.filesystem import IFileSystem
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.sandbox import ISandbox
 
@@ -27,11 +28,13 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-from util.pathutils import find_repo_root
-from util.templates import read_template
+from system.paths import find_repo_root
+from system.templates import read_template
 from system.context import RuntimeContext
 from entity.constant import STATIC_FILE_HTTP_PREFIX, DOWNLOADS_HTTP_PREFIX
 from entity.puretype import SystemInfo, ToolAvailability, LLMProfile
+from entity.puretype.soul import MainAgentIdentity, SoulFileSelection
+from system.soul import resolve_soul_files
 
 
 def _read_gene() -> str:
@@ -39,9 +42,9 @@ def _read_gene() -> str:
     return _read_if_exists(find_repo_root() / "GENE.md")
 
 
-def _read_soul(agentspace: Path, soul_file: str = "SOUL.md") -> str:
+def _read_soul(selection: SoulFileSelection) -> str:
     """从 agentspace 目录读取可编辑的 SOUL 文件。"""
-    return _read_if_exists(agentspace / soul_file)
+    return _read_if_exists(selection.soul_path)
 
 
 def _platform_info() -> str:
@@ -108,10 +111,12 @@ def _system_info() -> SystemInfo:
 
 def _read_if_exists(path: Path) -> str:
     """返回文件内容的去空白字符串，缺失时返回 ''。"""
-    if not path.is_file():
+    from system.application import Application
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_file(path):
         return ""
     try:
-        return path.read_text(encoding="utf-8").strip()
+        return filesystem.read_text(path, encoding="utf-8").strip()
     except OSError as exc:
         logger.warning("Failed to read template %s: %s", path, exc)
         return ""
@@ -192,7 +197,8 @@ def build_system_prompt(
     runtime_ctx: RuntimeContext | None = None, # 运行时配置：注入 base.txt 占位符
     profile: LLMProfile | None = None, # 活跃 LLM 配置（优先于 runtime_ctx 的已删除字段）
     session_id: str = "", # 当前会话 ID，注入 base.txt 的 {{session_id}} 占位符
-    loaded_toolsets: set[str] | None = None # 会话已加载工具集名称集合
+    loaded_toolsets: set[str] | None = None, # 会话已加载工具集名称集合
+    main_identity: MainAgentIdentity | None = None,
     ) -> list[str]:
     """从分层模板组装完整的 system prompt 列表。
 
@@ -224,9 +230,12 @@ def build_system_prompt(
         blocks.append(gene)
 
     # 0a. SOUL — 人+AI 共同编辑的个性/风格（agentspace/{soul_file}）
-    soul_file_name: str = (profile.soul_file if profile and profile.soul_file else "SOUL.md")
+    selection = resolve_soul_files(Path(agentspace) if agentspace else Path(), profile)
+    soul_file_name = selection.soul_file
+    if main_identity is not None and main_identity.soul_file != soul_file_name:
+        raise ValueError("The request SOUL does not match its identity snapshot")
     workspace_path: Path = Path(workspace) if workspace else Path()
-    soul: str = _read_soul(Path(agentspace) if agentspace else Path(), soul_file_name)
+    soul: str = _read_soul(selection)
     if soul:
         blocks.append(soul)
 
@@ -237,6 +246,12 @@ def build_system_prompt(
         base = base.replace(r"{{agentspace}}", agentspace)
         base = base.replace(r"{{fork_path}}", fork_path)
         base = base.replace(r"{{soul_file}}", soul_file_name)
+        from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, META_FILE_SUFFIX
+        meta_file = selection.meta_logical_path or f"{soul_file_name}{META_FILE_SUFFIX}"
+        soul_location = selection.meta_logical_path[:-len(META_FILE_SUFFIX)] if selection.meta_logical_path else soul_file_name
+        base = base.replace(r"{{soul_path}}", soul_location)
+        base = base.replace(r"{{soul_meta_file}}", meta_file)
+        base = base.replace(r"{{main_agent_character_name}}", main_identity.character_name if main_identity else DEFAULT_MAIN_AGENT_CHARACTER_NAME)
         base = base.replace(r"{{files_prefix}}", STATIC_FILE_HTTP_PREFIX)
         base = base.replace(r"{{downloads_prefix}}", DOWNLOADS_HTTP_PREFIX)
         # 1b. 运行时配置占位符（缺省兜底 "未配置"）

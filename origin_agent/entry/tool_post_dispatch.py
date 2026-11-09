@@ -8,23 +8,26 @@ from interface.tool_registry import IToolRegistry
 import asyncio
 from typing import TYPE_CHECKING, Protocol
 from collections.abc import Awaitable
-from pydantic import BaseModel, ConfigDict, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from entity.messages import ToolResultMessage
+from entity.messages import CharacterConversationMessage, MediaBlock, ToolResultMessage
+from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.puretype import Role, ToolCallMeta, ToolResultNotification
+from entity.puretype_after import ReservedToolInputs, ToolOutput
 from abstract.tools.tool import ToolExecution, ToolPostprocessEffect
 from entry.agent_support.multimodal import (
-    tool_result_to_content, tool_result_to_follow_up, extract_tool_embedded_messages,
+    extract_tool_embedded_messages,
     project_message_display_content,
 )
+from util.tool_results import make_tool_result_message, validate_tool_output
 
 if TYPE_CHECKING:
     from interface.agent_sink import IAgentSink
     from entry.base_agent_loop import BaseAgentLoop
 
 
-class ResultFieldInjector(Protocol):
-    def __call__(self, result: dict) -> dict | None: ...
+class ToolInputInjector(Protocol):
+    def __call__(self) -> ReservedToolInputs: ...
     def bind_result(self, message: ToolResultMessage) -> None: ...
     def mark_appended(self, message: ToolResultMessage, history_index: int) -> None: ...
     def mark_persisted(self) -> None: ...
@@ -38,10 +41,11 @@ class PreparedToolResult(BaseModel):
     message: ToolResultMessage
     notification: ToolResultNotification | None = None
     execution: ToolExecution | None = None
+    follow_up_messages: list[CharacterConversationMessage] = Field(default_factory=list)
     stop_current_round: bool = False
-    _injector: ResultFieldInjector | None = PrivateAttr(default=None)
+    _injector: ToolInputInjector | None = PrivateAttr(default=None)
 
-    def bind_injector(self, injector: ResultFieldInjector | None) -> None:
+    def bind_injector(self, injector: ToolInputInjector | None) -> None:
         self._injector = injector
         if injector is not None:
             injector.bind_result(self.message)
@@ -58,23 +62,24 @@ class PreparedToolResult(BaseModel):
         if self._injector is not None:
             self._injector.abort()
 
-    def update_result_payload(self, result: dict) -> None:
+    def update_result_payload(self, output: ToolOutput) -> None:
         """Update the stored result and notification without losing input reservations."""
-        payload = dict(result)
+        validate_tool_output(output)
+        if output.user_blocks:
+            raise ValueError("Postprocessing replacements must not add user follow-ups")
+        replacement = make_tool_result_message(
+            output, tool_call_id=self.message.tool_call_id,
+            character_name=self.message.character_name, call_meta=None,
+        )
+        self.message.content = replacement.content
+        self.message.is_error = replacement.is_error
         notice = self.notification
         if notice is not None:
-            payload["_meta"] = notice.tool_call_meta.model_dump()
-            if "_queued_messages" in notice.ui_result:
-                payload["_queued_messages"] = notice.ui_result["_queued_messages"]
-        content = tool_result_to_content(payload, tool_call_id=self.message.tool_call_id)
-        self.message.content = content
-        self.message.result_text_blocks = []
-        if notice is not None:
             notice.display_content = project_message_display_content(self.message)
-            notice.ui_result = payload
+            notice.embedded_messages = extract_tool_embedded_messages(self.message)
+            notice.is_error = self.message.is_error
         if self.execution is not None:
-            self.execution.result = payload
-            self.execution.result_text_blocks = ()
+            self.execution.result = output
 
     async def emit(self, sink: IAgentSink) -> None:
         notice = self.notification
@@ -82,6 +87,7 @@ class PreparedToolResult(BaseModel):
             return
         await sink.emit_tool_result(
             notice.session_id, notice.tool_name, notice.tool_call_id, notice.display_content,
+            is_error=notice.is_error,
             character_name=notice.character_name, tool_call_meta=notice.tool_call_meta.model_dump(),
             embedded_messages=notice.embedded_messages,
             consumed_client_message_ids=notice.consumed_client_message_ids,
@@ -165,54 +171,51 @@ class ToolPostprocessor:
 
 
 def prepare_tool_result(
-    result: dict, *, tool_name: str, application_time: str, application_time_ms: int,
+    output: ToolOutput, *, tool_name: str, application_time: str, application_time_ms: int,
     approval_duration_ms: int, invocation_start_offset_ms: int, invocation_duration_ms: int,
     end_time_offset_ms: int, session_id: str, tool_call_id: str, character_name: str,
-    field_injector: ResultFieldInjector | None = None,
+    input_injector: ToolInputInjector | None = None,
     execution: ToolExecution | None = None,
 ) -> PreparedToolResult:
     try:
+        validate_tool_output(output)
         meta = ToolCallMeta(
             application_time=application_time, application_time_ms=application_time_ms,
             approval_duration_ms=approval_duration_ms, invocation_start_offset_ms=invocation_start_offset_ms,
             invocation_duration_ms=invocation_duration_ms, end_time_offset_ms=end_time_offset_ms,
         )
-        result["_meta"] = meta.model_dump()
-        if field_injector is not None:
-            injected = field_injector(result)
-            if injected:
-                result.update(injected)
-        embedded = extract_tool_embedded_messages(result)
-        consumed = result.pop("consumed_client_message_ids", None)
-        follow_up = None
-        if "_user_blocks" in result:
-            follow_up, content = tool_result_to_follow_up(result, character_name, tool_call_id=tool_call_id)
-        else:
-            content = tool_result_to_content(result, tool_call_id=tool_call_id)
-        text_blocks = (
-            execution.result_text_blocks
-            if execution is not None and execution.body_completed_normally else ()
+        reserved = (
+            input_injector() if input_injector is not None
+            else ReservedToolInputs(messages=(), consumed_client_message_ids=())
         )
-        if text_blocks and result.get("error"):
-            raise RuntimeError("Failed tool results cannot carry typed text blocks")
-        message = ToolResultMessage(
-            role=Role.TOOL, character_name=character_name, tool_call_id=tool_call_id,
-            content=content, result_text_blocks=list(text_blocks),
+        message = make_tool_result_message(
+            output, tool_call_id=tool_call_id, character_name=character_name,
+            call_meta=meta, embedded_messages=reserved.messages,
         )
-        message._follow_up_messages = follow_up
+        follow_up: list[CharacterConversationMessage] = []
+        if output.user_blocks:
+            blocks = [block.model_copy(deep=True) for block in output.user_blocks]
+            for block in blocks:
+                if isinstance(block, MediaBlock):
+                    block.source_tool_call_id = tool_call_id
+            follow_up.append(CharacterConversationMessage(
+                role=Role.USER, character_name=SYSTEM_CHARACTER_NAME,
+                content=blocks, visible_characters=[character_name],
+            ))
         prepared = PreparedToolResult(
             message=message,
             notification=ToolResultNotification(
                 tool_name=tool_name, session_id=session_id, tool_call_id=tool_call_id,
                 character_name=character_name, display_content=project_message_display_content(message),
-                tool_call_meta=meta, embedded_messages=embedded,
-                consumed_client_message_ids=consumed, ui_result=result,
+                is_error=message.is_error, tool_call_meta=meta,
+                embedded_messages=extract_tool_embedded_messages(message),
+                consumed_client_message_ids=list(reserved.consumed_client_message_ids) or None,
             ),
-            execution=execution,
+            execution=execution, follow_up_messages=follow_up,
         )
-        prepared.bind_injector(field_injector)
+        prepared.bind_injector(input_injector)
         return prepared
     except BaseException:
-        if field_injector is not None:
-            field_injector.abort()
+        if input_injector is not None:
+            input_injector.abort()
         raise

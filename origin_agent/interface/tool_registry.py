@@ -9,6 +9,8 @@ from entity.puretype import (
     ToolCallRequest,
     ToolDangerLevel,
     ToolsetCatalogEntry,
+    JSONValue,
+    JSONObject,
 )
 from system.lifecycle import TaskOwner
 
@@ -22,10 +24,7 @@ if TYPE_CHECKING:
         ToolPostprocessEffect,
     )
 
-JSONValue: TypeAlias = (
-    str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
-)
-ToolPayload: TypeAlias = dict[str, JSONValue]
+ToolPayload: TypeAlias = JSONObject
 
 
 class IToolRegistry(IDPRuntimeSystem, ABC):

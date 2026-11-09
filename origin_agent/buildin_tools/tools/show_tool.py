@@ -14,7 +14,8 @@ from interface.tool_registry import IToolRegistry
 
 from typing import TYPE_CHECKING, Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from entity.constant import COLLOQUY_TOOLSET_WHITELIST
 
@@ -198,15 +199,15 @@ The visible set depends on the current loop type (parent / sub-agent / colloquy 
 # 注册
 # ---------------------------------------------------------------------------
 
-class ShowTool(BaseTool):
+class ShowTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            name="ShowTool", toolset="core", schema=_SHOW_TOOL_SCHEMA,
+            state_type=type(None), name="ShowTool", toolset="core", schema=_SHOW_TOOL_SCHEMA,
             danger_level=ToolDangerLevel.safe,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(_handle_show_tool(execution.arguments, execution.context))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_show_tool(execution.arguments, execution.context)))
 
 
 TOOLSET = BaseToolSet(name="core", tools=(ShowTool(),))

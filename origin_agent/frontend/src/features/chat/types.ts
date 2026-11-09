@@ -61,6 +61,8 @@ export interface HistoryContentRowDto extends HistorySkeletonRowDto {
   tool_args?: Record<string, unknown> | null;
   tool_args_raw?: string | null;
   tool_call_meta?: import("../../types").ToolCallMeta | null;
+  embedded_messages?: import("../../types").EmbeddedToolMessage[] | null;
+  is_error?: boolean | null;
   metrics?: MessageMetrics | null;
 }
 

@@ -170,7 +170,10 @@ export function extractMessageDependencies(rows: readonly HistoryContentRowDto[]
     if (row.tool_card) {
       scanContent(row.tool_card.result_content, row.row_id, true);
       for (const embedded of row.tool_card.embedded_messages || []) scanContent(embedded.content, row.row_id);
-    } else scanContent(row.content, row.row_id, row.role === "tool");
+    } else {
+      scanContent(row.content, row.row_id, row.role === "tool");
+      for (const embedded of row.embedded_messages || []) scanContent(embedded.content, row.row_id);
+    }
   }
   return { dependencies, issues };
 }

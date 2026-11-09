@@ -7,25 +7,25 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
-import os
-import shutil
 import tarfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from entity.puretype import ToolDangerLevel
+from util.tool_results import output_from_data
 from entity.error import SandboxError
 
 logger = logging.getLogger(__name__)
@@ -110,25 +110,28 @@ def _handle_compress(args: dict[str, Any]) -> dict:
     except SandboxError as exc:
         return tool_error(str(exc))
 
-    if not r_src.real.exists():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.exists(r_src.real):
         return tool_error(f"Source does not exist: {source}", source=source)
 
-    r_out.real.parent.mkdir(parents=True, exist_ok=True)
+    filesystem.mkdir(r_out.real.parent, parents=True, exist_ok=True)
 
     # 如果输出路径已存在，先删除
-    if r_out.real.exists():
-        if r_out.real.is_dir():
-            shutil.rmtree(str(r_out.real))
+    if filesystem.exists(r_out.real):
+        if filesystem.is_dir(r_out.real):
+            filesystem.rmtree(str(r_out.real))
         else:
-            r_out.real.unlink()
+            filesystem.unlink(r_out.real)
 
     try:
         if fmt == "zip":
             with zipfile.ZipFile(str(r_out.real), "w", zipfile.ZIP_DEFLATED) as zf:
-                if r_src.real.is_file():
+                if filesystem.is_file(r_src.real):
                     zf.write(r_src.real, r_src.real.name)
                 else:
-                    for root, _dirs, files in os.walk(r_src.real):
+                    for root, _dirs, files in filesystem.walk(r_src.real):
                         for f in files:
                             abs_path = Path(root) / f
                             arcname = abs_path.relative_to(r_src.real)
@@ -142,7 +145,7 @@ def _handle_compress(args: dict[str, Any]) -> dict:
                     source=source, output=output, format=fmt,
                 )
             with py7zr.SevenZipFile(str(r_out.real), "w") as zf:
-                if r_src.real.is_file():
+                if filesystem.is_file(r_src.real):
                     zf.write(r_src.real, arcname=r_src.real.name)
                 else:
                     zf.writeall(r_src.real, arcname=r_src.real.name)
@@ -157,7 +160,7 @@ def _handle_compress(args: dict[str, Any]) -> dict:
         source=source,
         output=output,
         format=fmt,
-        source_is_dir=r_src.real.is_dir(),
+        source_is_dir=filesystem.is_dir(r_src.real),
     )
 
 
@@ -178,9 +181,12 @@ def _handle_decompress(args: dict[str, Any]) -> dict:
     except SandboxError as exc:
         return tool_error(str(exc))
 
-    if not r_src.real.exists():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.exists(r_src.real):
         return tool_error(f"Source does not exist: {source}", source=source)
-    if not r_src.real.is_file():
+    if not filesystem.is_file(r_src.real):
         return tool_error(f"Source is not a file: {source}", source=source)
 
     # 自动推断格式
@@ -199,7 +205,7 @@ def _handle_decompress(args: dict[str, Any]) -> dict:
             format=fmt,
         )
 
-    r_out.real.mkdir(parents=True, exist_ok=True)
+    filesystem.mkdir(r_out.real, parents=True, exist_ok=True)
 
     try:
         if fmt == "zip":
@@ -233,11 +239,12 @@ def _handle_decompress(args: dict[str, Any]) -> dict:
 # Tool object declaration
 # ---------------------------------------------------------------------------
 
-class CompressTool(BaseTool):
+class CompressTool(TypedTool[None]):
     """将文件或目录压缩为指定格式的压缩包；output 已存在时先删除重建。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="Compress",
             toolset="archive",
             danger_level=ToolDangerLevel.safe,
@@ -316,16 +323,17 @@ Compresses the source (file or directory) into an archive at the output path. If
         },
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """压缩文件或目录。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=_handle_compress(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(_handle_compress(execution.arguments)))
 
 
-class DecompressTool(BaseTool):
+class DecompressTool(TypedTool[None]):
     """将压缩包解压到指定目录；format 留空时按文件名后缀自动推断。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="Decompress",
             toolset="archive",
             danger_level=ToolDangerLevel.safe,
@@ -400,9 +408,9 @@ Decompresses the archive into the target directory. The target directory is auto
         },
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         """解压压缩包。复用模块级无状态 handler，显式传入调用参数。"""
-        return ToolHandlerResult(result=_handle_decompress(execution.arguments))
+        return ToolHandlerResult[None](output=output_from_data(_handle_decompress(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(

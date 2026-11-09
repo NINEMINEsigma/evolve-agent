@@ -8,13 +8,15 @@
 from __future__ import annotations
 
 from interface.browser_system import IBrowserSystem
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
 import uuid
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -58,7 +60,7 @@ async def _handle_browser_screenshot(args: dict[str, Any]) -> dict:
 
     logical = f"ws:logs/browser_screenshots/{uuid.uuid4().hex[:12]}.png"
     resolved = Application.current().get_system(ISandbox).resolve_write(logical)
-    resolved.real.parent.mkdir(parents=True, exist_ok=True)
+    Application.current().get_system(IFileSystem).mkdir(resolved.real.parent, parents=True, exist_ok=True)
     await page.screenshot(path=str(resolved.real), full_page=full_page)
 
     try:
@@ -137,12 +139,13 @@ Tab location follows the same rules as BrowserScreenshot (0-based index, or URL/
 }
 
 
-class BrowserScreenshotTool(BaseTool):
+class BrowserScreenshotTool(TypedTool[None]):
     """对已接管浏览器中的指定标签页截图。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserScreenshot",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_SCREENSHOT_SCHEMA,
             is_async=True,
@@ -150,8 +153,10 @@ class BrowserScreenshotTool(BaseTool):
             danger_level=ToolDangerLevel.write,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_screenshot(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_screenshot(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(name="browser", tools=(BrowserScreenshotTool(),))

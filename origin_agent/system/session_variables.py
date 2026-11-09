@@ -36,6 +36,7 @@ from entity.error import (
     SessionVariableLimitError,
     SandboxError,
 )
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 
@@ -122,6 +123,11 @@ class SessionVariableService:
     def __init__(self, sandbox: ISandbox) -> None:
         self._sandbox = sandbox
 
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
+
     def source_path(self, session_id: str) -> str:
         if (not session_id
                 or session_id in (".", "..")
@@ -155,7 +161,7 @@ class SessionVariableService:
         for index, part in enumerate(parts):
             current = current / part
             try:
-                info = current.lstat()
+                info = self._filesystem.lstat(current)
             except FileNotFoundError:
                 continue
             if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
@@ -163,7 +169,7 @@ class SessionVariableService:
             if _is_link(info):
                 raise SessionVariableInputError("Links and reparse points are not supported", code="unsafe_path", logical_path=logical)
             try:
-                current.resolve(strict=False).relative_to(base.resolve())
+                self._filesystem.resolve(current, strict=False).relative_to(self._filesystem.resolve(base))
             except ValueError as exc:
                 raise SessionVariableInputError("Path escapes workspace", code="unsafe_path", logical_path=logical) from exc
         return current
@@ -215,22 +221,22 @@ class SessionVariableService:
         try:
             with register_access(logical) if register_access is not None else nullcontext():
                 real = self._checked_path(logical)
-                before = real.lstat()
+                before = self._filesystem.lstat(real)
                 if _is_link(before) or not stat.S_ISREG(before.st_mode):
                     node.issues.append(_issue(logical, "unsafe_path", kind="path"))
                     return node
                 if before.st_size > constants.SESSION_VARIABLE_FILE_MAX_BYTES:
                     node.issues.append(_issue(logical, "file_too_large"))
                     return node
-                with real.open("rb") as stream:
-                    opened = os.fstat(stream.fileno())
+                with self._filesystem.open_binary(real) as stream:
+                    opened = self._filesystem.fstat(stream.fileno())
                     if _file_identity(before) != _file_identity(opened):
                         node.issues.append(_issue(logical, "file_changed"))
                         return node
                     raw = stream.read(constants.SESSION_VARIABLE_FILE_MAX_BYTES + 1)
                     budget.consume_read(len(raw), verification=verification)
-                    after_fd = os.fstat(stream.fileno())
-                after = self._checked_path(logical).lstat()
+                    after_fd = self._filesystem.fstat(stream.fileno())
+                after = self._filesystem.lstat(self._checked_path(logical))
                 if (_file_identity(before) != _file_identity(after_fd)
                         or _file_identity(before) != _file_identity(after)
                         or len(raw) != before.st_size):
@@ -263,7 +269,7 @@ class SessionVariableService:
         source = self.source_path(session_id)
         try:
             root = self._checked_path(source)
-            info = root.lstat()
+            info = self._filesystem.lstat(root)
         except FileNotFoundError:
             return SessionVariableSourceSnapshot(session_id=session_id, root_exists=False,
                                                  version=self._version(False, []))
@@ -283,7 +289,7 @@ class SessionVariableService:
             try:
                 directory = self._checked_path(logical_dir)
                 children: list[str] = []
-                with os.scandir(directory) as entries:
+                with self._filesystem.scandir(directory) as entries:
                     for child in entries:
                         budget.check_time()
                         children.append(child.name)
@@ -303,7 +309,7 @@ class SessionVariableService:
                 relative = relative_dir + "/" + name if relative_dir else name
                 logical = source + "/" + relative
                 try:
-                    child_info = (directory / name).lstat()
+                    child_info = self._filesystem.lstat(directory / name)
                 except FileNotFoundError:
                     node = SessionVariableSnapshotNode(relative_path=relative, is_directory=False,
                                                        issues=[_issue(logical, "file_changed")])
@@ -623,9 +629,9 @@ class SessionVariableService:
             current += ("" if current.endswith(":") else "/") + part
             real = self._checked_path(current, write=True)
             try:
-                real.mkdir()
+                self._filesystem.mkdir(real)
             except FileExistsError:
-                if not stat.S_ISDIR(real.lstat().st_mode):
+                if not stat.S_ISDIR(self._filesystem.lstat(real).st_mode):
                     raise SessionVariableConflictError("Parent path is not a directory", logical_path=current)
             self._checked_path(current, write=True)
 
@@ -636,7 +642,7 @@ class SessionVariableService:
         ) -> None:
         def check_owner() -> Path:
             root = self._checked_path(logical_path, write=True)
-            info = root.lstat()
+            info = self._filesystem.lstat(root)
             if (info.st_dev, info.st_ino) != expected_identity or not stat.S_ISDIR(info.st_mode):
                 raise SessionVariableCleanupFailure("Variable target identity changed; refusing cleanup")
             return root
@@ -644,19 +650,19 @@ class SessionVariableService:
         def remove_directory(logical: str) -> None:
             check_owner()
             directory = self._checked_path(logical, write=True)
-            for child in list(directory.iterdir()):
+            for child in list(self._filesystem.iterdir(directory)):
                 check_owner()
                 child_logical = logical + "/" + child.name
                 safe = self._checked_path(child_logical, write=True)
-                info = safe.lstat()
+                info = self._filesystem.lstat(safe)
                 if stat.S_ISDIR(info.st_mode):
                     remove_directory(child_logical)
                 elif stat.S_ISREG(info.st_mode):
-                    self._checked_path(child_logical, write=True).unlink()
+                    self._filesystem.unlink(self._checked_path(child_logical, write=True))
                 else:
                     raise SessionVariableCleanupFailure("Unexpected node in variable target; refusing cleanup")
             check_owner()
-            self._checked_path(logical, write=True).rmdir()
+            self._filesystem.rmdir(self._checked_path(logical, write=True))
 
         try:
             remove_directory(logical_path)
@@ -676,21 +682,21 @@ class SessionVariableService:
         if not any(source.root_exists for source in data.sources):
             # 缺失源保持缺失，但仍拒绝覆盖事先存在的目标。
             root = self._checked_path(logical, write=True)
-            if root.exists():
+            if self._filesystem.exists(root):
                 raise SessionVariableConflictError("Variable target already exists", logical_path=logical)
             yield
             return
         self._ensure_directories(logical.rpartition("/")[0])
         root = self._checked_path(logical, write=True)
         try:
-            root.mkdir()
+            self._filesystem.mkdir(root)
         except FileExistsError as exc:
             raise SessionVariableConflictError("Variable target already exists", logical_path=logical) from exc
-        info = root.lstat()
+        info = self._filesystem.lstat(root)
         owner: SessionVariableDirectoryIdentity = (info.st_dev, info.st_ino)
 
         def check_owner() -> None:
-            current = self._checked_path(logical, write=True).lstat()
+            current = self._filesystem.lstat(self._checked_path(logical, write=True))
             if (current.st_dev, current.st_ino) != owner or not stat.S_ISDIR(current.st_mode):
                 raise SessionVariableConflictError("Variable target identity changed", logical_path=logical)
 
@@ -700,14 +706,14 @@ class SessionVariableService:
                 target = logical + "/" + node.relative_path
                 real = self._checked_path(target, write=True)
                 if node.is_directory:
-                    real.mkdir()
+                    self._filesystem.mkdir(real)
                 else:
                     if node.content is None or node.issues:
                         raise SessionVariableConflictError("Inheritance material is incomplete", logical_path=target)
-                    with real.open("xb") as stream:
+                    with self._filesystem.open_binary(real, "xb") as stream:
                         stream.write(node.content)
                         stream.flush()
-                        os.fsync(stream.fileno())
+                        self._filesystem.fsync(stream.fileno())
                 self._checked_path(target, write=True)
                 check_owner()
             yield

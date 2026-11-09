@@ -18,7 +18,7 @@ from entity.constant import (
     SESSION_MEDIA_PREVIEW_MIME_TYPES,
 )
 from entity.messages import (
-    AudioBlock, BaseMessage, CharacterMessage, History, ImageBlock,
+    AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage, History, ImageBlock,
     MediaBlock, MessageBlock, ToolResultMessage, VideoBlock,
 )
 from entity.error import (
@@ -27,11 +27,14 @@ from entity.error import (
     HistoryMediaPreviewError,
 )
 from entity.puretype import ModalityType, SessionMediaItem, SessionMediaListResponse
+from entity.puretype_after import MessageBlockLocation
+from util.message_content import iter_message_blocks, replace_message_block
 
 
 class HistoryMediaOccurrence(BaseModel):
     history_index: int
     block_index: int
+    location: MessageBlockLocation
     message: BaseMessage
     block: MediaBlock
 
@@ -48,13 +51,11 @@ class HistoryMediaOccurrence(BaseModel):
 
 def iter_history_media(history: History) -> Iterator[HistoryMediaOccurrence]:
     for history_index, message in enumerate(history.iter_messages()):
-        if not isinstance(message.content, list):
-            continue
-        for block_index, block in enumerate(message.content):
+        for block_index, (location, block) in enumerate(iter_message_blocks(message)):
             if isinstance(block, (ImageBlock, AudioBlock, VideoBlock)):
                 yield HistoryMediaOccurrence(
                     history_index=history_index, block_index=block_index,
-                    message=message, block=block,
+                    location=location, message=message, block=block,
                 )
 
 
@@ -85,12 +86,10 @@ def ensure_history_media_identity(history: History) -> bool:
 
     changed = False
     seen_objects: set[int] = set()
+    last_user = history.last_user_message
     for history_index, message in enumerate(history.iter_messages()):
-        if not isinstance(message.content, list):
-            continue
-        content = list(message.content)
-        replaced = False
-        for index, block in enumerate(content):
+        replacement_message = message
+        for location, block in iter_message_blocks(message):
             if not isinstance(block, (ImageBlock, AudioBlock, VideoBlock)):
                 continue
             identity = id(block)
@@ -98,13 +97,17 @@ def ensure_history_media_identity(history: History) -> bool:
                 continue
             if identity in seen_objects:
                 block = block.model_copy()
-                content[index] = block
-                replaced = True
+                replacement_message = replace_message_block(replacement_message, location, block)
             seen_objects.add(identity)
             block.media_id = uuid.uuid4().hex
             changed = True
-        if replaced:
-            history.set_message(history_index, message.model_copy(update={"content": content}))
+        if replacement_message is not message:
+            history.set_message(history_index, replacement_message)
+            if last_user is message:
+                if not isinstance(replacement_message, CharacterConversationMessage):
+                    raise TypeError("Last user message must be a conversation message")
+                last_user = replacement_message
+    history.last_user_message = last_user
     return changed
 
 
@@ -158,13 +161,19 @@ def project_media_item(occurrence: HistoryMediaOccurrence) -> SessionMediaItem:
     else:
         raise TypeError("Unknown History media block")
     message = occurrence.message
+    character_name = message.character_name if isinstance(message, CharacterMessage) else None
+    embedded_index = occurrence.location.embedded_message_index
+    if embedded_index is not None:
+        if not isinstance(message, ToolResultMessage):
+            raise TypeError("Embedded media must belong to a tool result")
+        character_name = message.embedded_messages[embedded_index].character_name
     return SessionMediaItem(
         media_id=block.media_id,
         history_index=occurrence.history_index,
         block_index=occurrence.block_index,
         media_type=occurrence.media_type,
         role=message.role,
-        character_name=message.character_name if isinstance(message, CharacterMessage) else None,
+        character_name=character_name,
         source_path=_safe_source_path(block.source_path),
         tool_call_id=message.tool_call_id if isinstance(message, ToolResultMessage) else block.source_tool_call_id,
         send_multimodal=block.send_multimodal,
@@ -227,12 +236,7 @@ def build_media_history_candidate(
     occurrence: HistoryMediaOccurrence,
     replacement: MediaBlock
     ) -> History:
-    content = occurrence.message.content
-    if not isinstance(content, list):
-        raise TypeError("History media message must have block content")
-    blocks = list(content)
-    blocks[occurrence.block_index] = replacement
-    message = occurrence.message.model_copy(update={"content": blocks})
+    message = replace_message_block(occurrence.message, occurrence.location, replacement)
     messages = list(history.iter_messages())
     messages[occurrence.history_index] = message
     last_user = message if history.last_user_message is occurrence.message else history.last_user_message

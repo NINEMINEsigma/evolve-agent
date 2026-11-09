@@ -10,6 +10,14 @@ import shutil
 import sys
 
 
+def package_manager_candidates() -> tuple[tuple[str, str], ...]:
+    """Return probe names and subprocess names without performing I/O."""
+    return (
+        ("pnpm", "pnpm.cmd" if sys.platform == "win32" else "pnpm"),
+        ("npm", "npm.cmd" if sys.platform == "win32" else "npm"),
+    )
+
+
 def detect_package_manager() -> str:
     """检测可用的包管理器，优先 pnpm，回退 npm。
 
@@ -19,12 +27,7 @@ def detect_package_manager() -> str:
 
     :raises FileNotFoundError: pnpm 和 npm 均不在 PATH 中。
     """
-    # (shutil.which 探测名, subprocess 使用的文件名)
-    candidates: list[tuple[str, str]] = [
-        ("pnpm", "pnpm.cmd" if sys.platform == "win32" else "pnpm"),
-        ("npm", "npm.cmd" if sys.platform == "win32" else "npm"),
-    ]
-    for detect_name, bin_name in candidates:
+    for detect_name, bin_name in package_manager_candidates():
         if shutil.which(detect_name):
             return bin_name
     raise FileNotFoundError("Neither pnpm nor npm found in PATH")

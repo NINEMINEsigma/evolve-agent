@@ -9,16 +9,18 @@
 
 from __future__ import annotations
 
+from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
 
 import logging
 import subprocess  # nosec
 from typing import Any, Dict
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from entity.constant import SUBPROCESS_TIMEOUT_DEFAULT
 from entity.puretype import ToolAvailability
-from util.pkgmgr import detect_package_manager
+from system.pkgmgr import detect_package_manager
 from entity.error import SandboxError
 from system.sandbox import Access
 
@@ -60,11 +62,14 @@ def _handle_validate_frontend(args: dict[str, Any]) -> dict:
     except (SandboxError, FileNotFoundError) as exc:
         return tool_error(str(exc), path=path)
 
-    if not frontend_dir.is_dir():
+    from system.application import Application
+
+    filesystem = Application.current().get_system(IFileSystem)
+    if not filesystem.is_dir(frontend_dir):
         return tool_error(f"Not a directory: {frontend_dir}", path=path)
 
     pkg_json: Any = frontend_dir / "package.json"
-    if not pkg_json.exists():
+    if not filesystem.exists(pkg_json):
         return tool_error("No package.json found in frontend directory", path=path)
 
     pkg_mgr: str = detect_package_manager()
@@ -236,19 +241,20 @@ Creates `node_modules/` and `dist/` in the target directory. Long-running (up to
 # ---------------------------------------------------------------------------
 
 
-class ValidateFrontendTool(BaseTool):
+class ValidateFrontendTool(TypedTool[None]):
     """验证进化的前端代码能否构建。"""
 
     def __init__(self) -> None:
         super().__init__(
+            state_type=type(None),
             name="ValidateFrontend",
             toolset="frontend",
             schema=_VALIDATE_FRONTEND_SCHEMA,
             availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
-    def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=_handle_validate_frontend(execution.arguments))
+    def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(_handle_validate_frontend(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="frontend", tools=(ValidateFrontendTool(),))

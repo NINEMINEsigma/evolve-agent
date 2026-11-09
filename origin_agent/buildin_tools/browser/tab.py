@@ -11,7 +11,8 @@ from interface.browser_system import IBrowserSystem
 import logging
 from typing import Any
 
-from abstract.tools.tool import BaseTool, BaseToolSet, ToolExecution, ToolHandlerResult, tool_error, tool_result
+from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
+from util.tool_results import output_from_data
 from buildin_tools.browser import _connection
 from entity.puretype import ToolDangerLevel
 from system.application import Application
@@ -196,12 +197,13 @@ _BROWSER_CLOSE_TAB_SCHEMA = {
 }
 
 
-class BrowserOpenTabTool(BaseTool):
+class BrowserOpenTabTool(TypedTool[None]):
     """在浏览器中新开标签页并导航到指定 URL。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserOpenTab",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_OPEN_TAB_SCHEMA,
             is_async=True,
@@ -209,16 +211,19 @@ class BrowserOpenTabTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_open_tab(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_open_tab(execution.arguments))
+        )
 
 
-class BrowserActivateTabTool(BaseTool):
+class BrowserActivateTabTool(TypedTool[None]):
     """激活/切换到指定标签页。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserActivateTab",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_ACTIVATE_TAB_SCHEMA,
             is_async=True,
@@ -226,16 +231,19 @@ class BrowserActivateTabTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_activate_tab(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_activate_tab(execution.arguments))
+        )
 
 
-class BrowserCloseTabTool(BaseTool):
+class BrowserCloseTabTool(TypedTool[None]):
     """关闭指定标签页。"""
 
     def __init__(self) -> None:
         super().__init__(
             name="BrowserCloseTab",
+            state_type=type(None),
             toolset="browser",
             schema=_BROWSER_CLOSE_TAB_SCHEMA,
             is_async=True,
@@ -243,8 +251,10 @@ class BrowserCloseTabTool(BaseTool):
             danger_level=ToolDangerLevel.safe,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(await _handle_browser_close_tab(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_browser_close_tab(execution.arguments))
+        )
 
 
 TOOLSET = BaseToolSet(

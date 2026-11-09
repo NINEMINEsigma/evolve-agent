@@ -1,10 +1,48 @@
 # interface/ — System与事件、端点组件契约
 
-## 工具时间投影与机器接口（2026-11-06）
+## 工具时间投影与机器接口（2026-11-06，适配类型化结果）
 
-`ISessionManager.query_sessions`返回的SessionQueryItem.last_activity_at保持float，IShellManager的ShellInfo起始／活动时间及IDynamicEndpointSystem的端点created_at仍为数值Unix秒。ListSessions、StartShell／StopShell、ListDynamicEndpoints各自在工具结果副本转换日期文本；该行为不修改接口签名、服务对象、REST或导航栏排序。
+`ISessionManager.query_sessions`返回的SessionQueryItem.last_activity_at保持float，IShellManager的ShellInfo起始／活动时间及IDynamicEndpointSystem的端点created_at仍为数值Unix秒。ListSessions、StartShell／StopShell、ListDynamicEndpoints各自在工具输出副本中、包装ToolOutput之前转换日期文本；该行为不修改接口签名、服务对象、业务REST或导航栏排序。
 
-`IAgentSink.emit_tool_result`的独立tool_call_meta仍携带数值application_time_ms及int耗时／相对偏移，application_time文本可带毫秒与UTC偏移。正式工具消息get_content为模型生成另一个只读元信息副本，保留可读时刻并移除重复的绝对毫秒，不把模型副本传回Sink或存储。无新增System、接口字段或持久化版本；未运行导入、校验、构建或应用，用户人工验收见任务2026-11-06_3。
+`IAgentSink.emit_tool_result`的独立tool_call_meta仍携带数值application_time_ms及int耗时／相对偏移，application_time文本可带毫秒与UTC偏移。正式工具消息get_content从call_meta为模型生成另一个只读元信息副本，保留可读时刻并移除重复的绝对毫秒，不把模型副本传回Sink或存储，不再从工具正文提取框架元信息。旧History v1/v2先经加载在内存迁移为v3；时间展示不额外新增System、接口字段或持久化版本，合并版本的正式结果及History v3契约以下节为准。未运行导入、校验、构建或应用，用户人工验收见任务2026-11-06_3。
+
+## 模式切换接续公开契约（2026-11-09）
+
+ISessionManager.replace_loop增加keyword-only continue_reply: bool=False，True用于已提交切换工具后的同会话自动接续，等待和失败仍由SessionManager/现有队列所有者负责。History、Profile及身份刷新交接保持；不新增System槽位。
+
+IMainSessionLoop（entry/base_agent_loop.py）新增run_loop_continuation(state)、is_current_session_loop、get_on_round_done及notify_round_done；BaseAgentLoop实现回调存取及adopt_token_usage，只接收来源收尾后累计值并构造独立内存记录，不写新存储。Parent/Multi实现接续入口，Colloquy继承Parent但不开放模式替换。LoopContinuationState来自消息前纯类型，仅phase/activity_id，不含运行对象且不持久化。
+
+队列finish/abort返回bool表示本次是否领取最终结算，只有领取者在当前注册且Runtime运行时通知；跨类只用公开契约。没有HTTP/WS参数或easysave key变化。仅源码实施与只读审阅，未运行导入、测试、校验、构建或应用。
+
+## 会话SOUL身份接口（2026-11-09）
+
+IRuntimeSystem的main_agent_character_name与refresh_main_agent_character_name退役，不保留兼容入口。IMainSessionLoop声明/实现会话身份初始化、请求准备、只读main_agent_identity、登记刷新和发布；owner复用现有公开Loop实例身份。IFrontendSink增加emit_main_agent_identity(session_id, identity, *, agents=None)，沿原SYSTEM消息发送，不给子Agent Sink增加身份广播能力。
+
+IMainSessionLoop增加只读identity_refresh_pending: bool，直接公开已有待刷新标记，写入仍由request_identity_refresh完成。SessionManager.replace_loop在发布与队列handoff前的同步Profile交接段读取旧值：为真则登记新Loop刷新，为假不清除新Loop自己的真值。该OR交接不消费旧标记、不读取meta、不覆盖新owner/revision；下一请求按最新已提交Profile准备。Multi入口首请求快照仅在级联/Worker构造的局部参数中一次性传递，Worker统一request_provider公共协议不变，无新共享或持久化字段。
+
+ISessionManager增加同步update_multi_agent_participants(session_id, *, expected_loop, agents)，核对注册实例后严格保存候选名单。头像响应增加session_id和身份快照，所有新模型均为消息前纯类型且不持久化；无新System或存储key。必须配套部署接口和实现并重启，未运行校验或应用，验收见任务2026-11-08_5。
+
+## IFileSystem物理I/O契约（2026-11-08，最终实施）
+
+新增`filesystem.py::IFileSystem`，继承ILoggableSystem，仅依赖Logger，不继承IDPRuntimeSystem。公开同步路径、元信息、流/fd、普通读写、原子操作及带EasySaveConfig的contains/load/save/save_model_atomic；IFileSystemEntry封装目录项的延迟元信息，不持有业务模型。IFileSystem由包入口显式导出，调用方优先导入窄模块。
+
+Runtime及Sandbox、存储、Agentspace、审批、模态、LSP/Shell、Cron、动态端点、会话/子Agent、MCP、工具发现和Gateway等消费者System已声明依赖，普通System通过自身get_system(IFileSystem)取得服务。AgentLoopSettingsStore等非System叶对象保持业务构造参数，在私有只读属性中查询Application架构；StrictDiscovery实际遍历时同样内部查询，不给Gateway增加构造传参。返回流/目录上下文/fd由调用者关闭，FileSystem不拥有Runtime准备任务。load区分缺文件与缺key；save_model_atomic直接存BaseModel，业务类型配置仍由调用方提供。open_text按P1预留条款及P4补充可选keyword-only buffering: int = -1，逐层透传stdlib open；原调用沿默认，MCP传1保留行缓冲，不改变所有权。完整参数、例外与交付要求见[FileSystem文档](../system/filesystem/DEV-README.md)。
+
+SessionStore/SessionFileChangeStore/SessionGoalStore、SessionExportService及子Agent编排上下文保持原业务构造参数，不传递或缓存FS实例；Store在实际I/O时通过私有只读属性查询Application.current().get_system(IFileSystem)。持有它们的System保留显式FS依赖以保证生命周期顺序。共享load_history_file(path)在函数内延迟导入并查询架构，纯版本转换不要求Application。三个Profile API现有构造已核对匹配，所有计划内运行期迁移已实施；旧util.atomic_io/easysave_io退役，不提供兼容接口。实施仅经源码审阅，运行验收未执行。
+
+ISandbox新增bind_read/stat/read_bytes/open_read；后面三个便利方法分别执行一次绑定，跨多个动作需要保留同一个ISandboxReadAccess。读取对象公开logical/real/namespace和只读文件方法，不重新解析动态映射；namespace使用str，real只供展示/第三方适配，不供项目工具直接I/O。iterdir返回ISandboxDirectoryEntry，仅含name/logical和is_file/is_dir/is_symlink/stat/lstat，无内容读取或写入方法。接口位于sandbox.py，具体运行时包装位于system/sandbox_read_access.py，未新增纯数据或持久化类型。
+
+## 动态端点与输入预订契约（2026-11-07）
+
+IDynamicEndpointSystem.lookup_endpoint/unregister_endpoint均接收session_id、agent_name、name；前者返回记录副本或None，后者仅删除指定归属。register/list/迁移/清理签名保持，列表增加absolute_url_note字符串。store_path指向v2文件，旧名称键查询/注销没有兼容入口，宿主调用方须成组适配。具体存储与锁仍由唯一DynamicEndpointSystem持有，不增加System槽位。
+
+IMainSessionLoop位于entry/base_agent_loop.py：get_tool_input_injector增加必需character_name关键字，run_pending_round改为必需reservation_id关键字及bool结果，新增同步can_respond_as与共用异步report_unavailable_dynamic_target。Parent/Multi配套实现，Colloquy继承Parent；独立子Agent路径不扩大权限。无新持久化类型/key或依赖，部署须配套重启；未运行校验或应用。
+
+## 正式工具结果契约（2026-11-07，当前约定）
+
+`IAgentSink.emit_tool_result(..., *, is_error: bool)` 的错误标志为必需关键字；FrontendSink与ParentAgentSink同签名，工具正文仍为MessageContent，耗时、嵌入消息和消费回执独立传输。Message与SubAgentFeedback的通用字段允许其他事件缺省，但所有tool_result生产入口提供真实bool，前端校验后消费，不从块数组猜测成功。
+
+IToolRegistry复用puretype中的JSONObject/JSONValue，调度BaseTool工厂创建的公共执行对象；具体state由TypedToolExecution[S]独占。IMainSessionLoop提供类型化输入预订器，预订返回正式嵌入消息而不改写工具业务字典。没有新System或生命周期所有者，原准入、保存和取消边界保持；未运行校验或应用。
 
 ## 主会话列表查询契约（2026-11-06）
 

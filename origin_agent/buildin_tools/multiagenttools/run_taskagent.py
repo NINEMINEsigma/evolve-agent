@@ -13,13 +13,14 @@ from interface.subagent_orchestrator import ISubAgentOrchestrator
 from typing import TYPE_CHECKING, Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
+from util.tool_results import output_from_data
 from entity.puretype import ToolAvailability, ToolDangerLevel
 
 if TYPE_CHECKING:
@@ -54,14 +55,15 @@ async def _handle_run_taskagent(
             prompt=prompt,
             profile=profile_snapshot,
         )
-        return tool_result(result.model_dump(exclude_none=True))
+        return tool_result(result.model_dump(mode="json", exclude_none=True))
     except Exception as exc:
         return tool_error(f"Failed to launch taskagent: {exc}")
 
 
-class RunTaskAgentTool(BaseTool):
+class RunTaskAgentTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=type(None),
         name="RunTaskAgent",
         toolset="multiagent",
         schema={
@@ -117,9 +119,9 @@ On failure:
         availability=ToolAvailability.MAIN,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(
-            result=await _handle_run_taskagent(execution.arguments, execution.context)
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](
+            output=output_from_data(await _handle_run_taskagent(execution.arguments, execution.context))
         )
 
 

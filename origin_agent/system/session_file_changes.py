@@ -8,8 +8,6 @@ import os
 from pathlib import Path
 import threading
 
-from easysave import load, save
-
 from entity.constant import (
     SESSION_FILE_CHANGE_KINDS, SESSION_FILE_CHANGE_TOOL_OPERATIONS,
     SESSION_FILE_CHANGES_DEFAULT_LIMIT, SESSION_FILE_CHANGES_MAX_LIMIT,
@@ -21,6 +19,7 @@ from entity.puretype import (
     SessionFileChangesData, SessionFileChangesSummary, SessionFileChangesPage,
 )
 from entity.typeref import make_config
+from interface.filesystem import IFileSystem
 from entity.error import (
     LifecycleFailure,
     SessionFileChangesBusyError,
@@ -30,18 +29,23 @@ from entity.error import (
 
 class SessionFileChangeStore:
     def __init__(self, sessions_root: Path) -> None:
-        self._sessions_root = sessions_root.resolve()
+        self._sessions_root = self._filesystem.resolve(sessions_root)
         self._cache: dict[str, SessionFileChangesData] = {}
         self._locks: dict[str, threading.RLock] = {}
         self._registry_lock = threading.Lock()
         self._closed_sessions: set[str] = set()
+
+    @property
+    def _filesystem(self) -> IFileSystem:
+        from system.application import Application
+        return Application.current().get_system(IFileSystem)
 
     def _validate_session_id(self, session_id: str) -> None:
         if (not session_id
                 or session_id in (".", "..")
                 or any(char in session_id for char in ":/\\\x00\r\n")):
             raise ValueError("Invalid session ID for file changes")
-        (self._sessions_root / session_id).resolve().relative_to(self._sessions_root)
+        self._filesystem.resolve(self._sessions_root / session_id).relative_to(self._sessions_root)
 
     def _session_lock(self, session_id: str) -> threading.RLock:
         self._validate_session_id(session_id)
@@ -156,15 +160,15 @@ class SessionFileChangeStore:
         if session_id in self._closed_sessions:
             raise FileNotFoundError("Session file changes are closed for deletion")
         path = self._sessions_root / session_id / SESSION_FILE_CHANGES_ES_FILENAME
-        if path.with_name(f"{path.name}.bak").exists():
+        if self._filesystem.exists(path.with_name(f"{path.name}.bak")):
             raise FileExistsError("File changes backup requires manual inspection")
         cached = self._cache.get(session_id)
         if cached is not None:
             return cached
-        if not path.exists():
+        if not self._filesystem.exists(path):
             data = SessionFileChangesData(session_id=session_id)
         else:
-            data = load(SESSION_FILE_CHANGES_ES_KEY, make_config(path), SessionFileChangesData)
+            data = self._filesystem.load(SESSION_FILE_CHANGES_ES_KEY, make_config(path), SessionFileChangesData)
             self._validate_data(data, session_id)
         self._cache[session_id] = data
         return data
@@ -228,7 +232,7 @@ class SessionFileChangeStore:
             with self._session_lock(session_id):
                 if session_id in self._closed_sessions or is_cancelled():
                     return False
-                if not (self._sessions_root / session_id).is_dir():
+                if not self._filesystem.is_dir(self._sessions_root / session_id):
                     raise FileNotFoundError("File changes session directory no longer exists")
                 self._validate_actor(actor)
                 candidate = self._load_unlocked(session_id).model_copy(deep=True)
@@ -237,7 +241,7 @@ class SessionFileChangeStore:
                 if is_cancelled():
                     return False
                 path = self._sessions_root / session_id / SESSION_FILE_CHANGES_ES_FILENAME
-                save(SESSION_FILE_CHANGES_ES_KEY, make_config(path), candidate)
+                self._filesystem.save(SESSION_FILE_CHANGES_ES_KEY, make_config(path), candidate)
                 self._cache[session_id] = candidate
                 return True
         except Exception as exc:

@@ -12,14 +12,15 @@ from interface.subagent_orchestrator import ISubAgentOrchestrator
 from typing import Any
 
 from abstract.tools.tool import (
-    BaseTool,
+    TypedTool,
     BaseToolSet,
-    ToolExecution,
+    TypedToolExecution,
     ToolHandlerResult,
     tool_error,
     tool_result,
 )
 from entity.puretype import ToolAvailability, ToolDangerLevel
+from util.tool_results import output_from_data
 
 
 async def _handle_chat_subagent(args: dict[str, Any]) -> dict:
@@ -53,14 +54,15 @@ async def _handle_chat_subagent(args: dict[str, Any]) -> dict:
         from system.application import Application
         orch = Application.current().get_system(ISubAgentOrchestrator)
         result = await orch.chat(parent_session_id=parent_session_id, session_id=session_id, message=message, user_name=user_name, message_type=message_type)
-        return tool_result(result.model_dump(exclude_none=True))
+        return tool_result(result.model_dump(mode="json", exclude_none=True))
     except Exception as exc:
         return tool_error(f"Failed to chat with subagent: {exc}")
 
 
-class ChatSubAgentTool(BaseTool):
+class ChatSubAgentTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
+        state_type=type(None),
         name="ChatSubAgent",
         toolset="multiagent",
         schema={
@@ -158,8 +160,8 @@ If the sub-agent is still generating its current response, the call fails with:
         availability=ToolAvailability.MAIN,
         )
 
-    async def handle(self, execution: ToolExecution) -> ToolHandlerResult:
-        return ToolHandlerResult(result=await _handle_chat_subagent(execution.arguments))
+    async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
+        return ToolHandlerResult[None](output=output_from_data(await _handle_chat_subagent(execution.arguments)))
 
 
 TOOLSET = BaseToolSet(name="multiagent", tools=(ChatSubAgentTool(),))

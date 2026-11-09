@@ -26,7 +26,8 @@ from pydantic import BaseModel
 
 from util.history_storage import select_history_key, normalize_loaded_history
 from entity.messages import AudioBlock, History, ImageBlock, MediaBlock, VideoBlock
-from entity.typeref import make_config
+from entity.puretype_after import LegacyHistoryV1, LegacyHistoryV2
+from entity.typeref import make_config, make_history_read_config
 
 
 DATA_URL_PATTERN = re.compile(r"data:([^\s;,\"<>]+)(?:;[^\s,\"<>]*)?,[^\s\"<>]+")
@@ -122,9 +123,9 @@ def load_history(path: Path, key: str | None = None) -> tuple[History, dict[str,
         raise TypeError("Expected an easysave object graph")
     # raw_load 与 load 共用官方反序列化实现；只读一次以使指纹对应同一份字节快照。
     # 保持缺失字段默认值，但不跳过未知字段，也不调用业务层的工具配对清理。
-    history = raw_load(graph, config=make_config(path))
-    if not isinstance(history, History):
-        raise TypeError("The selected easysave root is not a History")
+    history = raw_load(graph, config=make_history_read_config(path, selected))
+    if not isinstance(history, (History, LegacyHistoryV1, LegacyHistoryV2)):
+        raise TypeError("The selected easysave root is not a supported History")
     if not isinstance(history.messages, list):
         raise TypeError("History.messages must be a list")
     history = normalize_loaded_history(history, selected)
@@ -232,7 +233,7 @@ def main() -> None:
     source.add_argument("--path", type=Path, help="Explicit history.es path")
     parser.add_argument("--sessions-root", type=Path,
                         default=REPOSITORY_ROOT / "workspace" / "sessions")
-    parser.add_argument("--key", default=None, help="Explicit key; default prefers v2, then legacy v1")
+    parser.add_argument("--key", default=None, help="Explicit key; default prefers v3, then v2, then v1")
     parser.add_argument("--start", type=int, default=0, help="Zero-based message index")
     parser.add_argument("--limit", type=positive_int, default=10)
     parser.add_argument("--max-text-chars", type=positive_int, default=4000)

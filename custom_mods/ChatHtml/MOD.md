@@ -23,6 +23,12 @@ Do not wrap HTML in a code fence when the user should see the rendered widget. U
 
 Use browser URLs, not logical sandbox paths, in `src` and `href`. Convert `ws:output/image.png` to `{{files_prefix}}/ws/output/image.png`. See FileDisplay mod for inline and download routes.
 
+## Dynamic callback buttons
+
+Use `RegisterDynamicEndpoint` when a button should send input to the current Agent. Use its already-encoded relative `url` in the widget without encoding it again; read DynamicEndpoints mod for ownership, request content, and response codes. A returned loopback `absolute_url` is only for callers on the Gateway machine, including when the listener is `0.0.0.0`.
+
+HTTP 202 means queued, not that a reply has completed. The target receives its callback through its tool chain, before its existing cascade step, or when idle; another busy Agent does not take it. Check the HTTP status and structured error detail when displaying button feedback.
+
 ## State and lifetime
 
 A widget is associated with a rendered message. Do not assume its in-memory JavaScript state survives a page refresh or a message being remounted. For authoritative numeric or string state independent of chat history, see SessionVariables mod.
