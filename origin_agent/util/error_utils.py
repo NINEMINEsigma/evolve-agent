@@ -1,7 +1,7 @@
-"""异常降级与日志辅助工具。
+"""异常识别、降级与日志辅助工具。
 
-提供统一封装，用于“可恢复副作用失败时记录日志但不中断主流程”的场景。
-本模块只依赖标准库，避免上层模块引入循环依赖。
+提供异常组识别，以及“可恢复副作用失败时记录日志但不中断主流程”的封装。
+本模块仅依赖标准库和异常定义包，不引入业务实现。
 """
 
 from __future__ import annotations
@@ -9,7 +9,18 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable, Coroutine, TypeVar
 
+from entity.error import GatewayPortBusyError
+
 T = TypeVar("T")
+
+
+def contains_port_busy(error: BaseException) -> bool:
+    """判断异常或嵌套异常组中是否包含 Gateway 端口占用拒绝。"""
+    if isinstance(error, GatewayPortBusyError):
+        return True
+    return isinstance(error, BaseExceptionGroup) and any(
+        contains_port_busy(member) for member in error.exceptions
+    )
 
 
 def log_exception(

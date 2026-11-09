@@ -1,5 +1,9 @@
 # util/ — 前置辅助模块
 
+## 启动端口占用识别（2026-11-09）
+
+`error_utils.contains_port_busy(error: BaseException) -> bool`由`main.py`迁入，识别直接的`GatewayPortBusyError`或嵌套`BaseExceptionGroup`中的任意匹配成员，保持原短路判断；不遍历异常cause/context，不改变启动端口占用按普通停止退出的策略。异常类型从`entity.error`显式导入，不依赖Gateway或Application实现，不查询架构。`main.py`仅导入并调用该函数，旧私有函数和未使用的局部异常导入删除。仅源码/文档整理，未运行导入、测试、校验、构建或应用。
+
 ## 工具时间文本与元信息副本（2026-11-06，适配类型化结果）
 
 `time_format.py`提供`format_unix_timestamp(timestamp: float) -> str`与`format_unix_milliseconds(timestamp_ms: int | float) -> str`，单位分别固定为Unix秒／毫秒，不猜单位或解析字符串。运行机器本地时区按原瞬间从UTC转换，不缓存当前偏移；文本为`YYYY-MM-DD HH:MM:SS ±HH:MM`，毫秒入口增加固定三位`.mmm`，历史偏移中的秒完整保留。秒入口先取数学下界到整秒，毫秒入口先取数学下界到整毫秒后用整数商余拆分，防止负小数向零截断及微秒舍入进位。两入口共用私有`_format_local_datetime`，0是合法纪元，缺失值语义由工具承担。
@@ -128,7 +132,7 @@ llm_profile_graph.py公开clone_profile_graph(Sequence[LLMProfile])与same_profi
 | `text_preview.py` | 不改变原文的逐行展示截断 | `util.text_codec` |
 | `media_files.py` | 不读取目标媒体文件的MIME推断与精确媒体分类，保持标准库既有初始化 | `entity.constant`；TYPE_CHECKING引用`entity.puretype.modality.ModalityType` |
 | `convert.py` | 枚举、布尔值转换 | 无 |
-| `error_utils.py` | 可恢复辅助副作用的日志与同步/异步调用包装 | 无 |
+| `error_utils.py` | 异常组中的端口占用识别，以及可恢复辅助副作用的日志与同步/异步调用包装 | `entity.error` |
 | `file_metadata.py` | 同级元数据文本解析；抛出统一 `MetaFormatError` | `entity.error` |
 | `local_fonts.py` | 字体路径/MIME校验；抛出统一 `LocalFontAccessError` | `entity.constant`、`entity.error`；运行期I/O函数局部依赖Application/IFileSystem |
 | `pkgmgr.py` | 纯候选列表与启动前包管理器探测，Windows 返回显式 `.cmd` 名称 | 无 |

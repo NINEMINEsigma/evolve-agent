@@ -636,7 +636,7 @@ fast 模式的动态沙盒空间由 Application 持有的 Sandbox 单例统一�
 - `util/text_preview.py`：无 I/O 的 `truncate_lf_lines` 纯函数，由 Read 在原文分页统计后调用。Read 新参数 `max_line_chars` 默认 1000，仅允许正整数且可显式提高、不能关闭；按 Unicode 码点保留每行前 N 个正文字符，超限附加 ` ... [truncated]`（含前导空格），标识及 LF/CRLF 行尾不占额度，孤立 CR 仍按正文计数。成功文本结果附带 `max_line_chars`、`truncated`、`truncated_lines`（原文件绝对 0-indexed 行索引）；原行数和分页不变，`remaining=0` 仍可有截断。标识不是原文，PatchEdit 使用前需检查截断状态，必要时提高有限上限重读。自动附带 meta、目录和媒体不应用此展示策略，内部完整读取不变；这不是总输出预算或全文件解码内存限制。
 - `util/file_metadata.py`：Read 的元数据文件纯文本解析器，`parse_meta_content(content)` 按独立的 `[key]` 行解析一层字符串字典，保留值的原始空白和换行；非法/重复键及前导非空文字抛带行号的 `MetaFormatError`。`buildin_tools/tools/filesystem.py` 负责通过 Sandbox 读取目标完整名称追加 `.meta` 的同级文件，目录也使用同级 `目录名.meta`；命名空间根目录不附带，显式 `.meta` 不继续嵌套。成功时结果附加 `meta` 字典，缺失省略，元数据访问/解析失败附加错误字符串而保留原结果。会话视觉源目录的 `redirect` 由 `system/session_visual_resources.py` 单层消费，Read 只在 `meta.redirect` 中报告错误，不跟随目标。目录列表隐藏 `.meta` 文件（后缀不区分大小写，保留同后缀目录），其他文件工具与前端文件树不变。自动附带的元数据完整读取不受正文分页或单行字符限制影响；显式 Read `.meta` 目标则按文本正文分页及截断，但不继续查找 `.meta.meta`。ws: 元数据文件沿用回复轮次文件接触登记；当前不自动维护文件。
 - `util/convert.py`：类型转换工具（`as_enum()`、`as_bool()`）。
-- `util/error_utils.py`：异常降级与日志辅助，用于可恢复副作用失败时记录日志但不中断主流程；原策略不随迁移改变。
+- `util/error_utils.py`：异常识别、降级与日志辅助；`contains_port_busy`从`main.py`迁入，递归判断直接异常或嵌套异常组中的`GatewayPortBusyError`，启动端口占用仍按普通停止退出；可恢复副作用失败的日志策略不变。
 - `util/local_fonts.py`：在线路由与离线导出的共享字体路径/MIME校验，导出额外拒绝 reparse，在线权限口径不变。
 - `util/pkgmgr.py`：包管理器检测，优先 pnpm，回退 npm，Windows 返回显式 `.cmd` 名称。
 - `util/atomic_io.py`、`util/easysave_io.py` 已退役删除；原子替换、独占/无覆盖操作、共享删除读取及模型原子发布统一经IFileSystem，正式实现位于`system/filesystem/`。

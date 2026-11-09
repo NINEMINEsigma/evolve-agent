@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from system.application import Application
 from interface.runtime_system import IRuntimeSystem
+from util.error_utils import contains_port_busy
 
 if TYPE_CHECKING:
     from system.context import RuntimeContext
@@ -36,6 +37,18 @@ class App:
         self._shutdown_callbacks = ExitStack()
         self._wake_task: asyncio.Task[bool] | None = None
 
+    async def application_start(self) -> int:
+        try:
+            await self._application.start(shutdown_callbacks=self._shutdown_callbacks)
+            return 0
+        except Exception as exc:
+            # 端口占用是启动前的明确业务拒绝：按普通停止退出，不进入 fallback。
+            if contains_port_busy(exc):
+                logger.error("Gateway port unavailable — normal stop: %s", exc)
+                return EXIT_NORMAL
+            logger.critical("Application startup failed: %s", exc, exc_info=True)
+            return EXIT_FAILURE
+
     async def run(self) -> int:
         """阻塞直到关闭完成；失败关闭返回 1，绝不返回进化成功。"""
         logger.info(
@@ -48,17 +61,10 @@ class App:
 
         self._application = Application(self._ctx)
         application = self._application
-
-        try:
-            await application.start(shutdown_callbacks=self._shutdown_callbacks)
-        except Exception as exc:
-            # 端口占用是启动前的明确业务拒绝：按普通停止退出，不进入 fallback。
-            from entity.error import GatewayPortBusyError
-            if _contains_port_busy(exc):
-                logger.error("Gateway port unavailable — normal stop: %s", exc)
-                return EXIT_NORMAL
-            logger.critical("Application startup failed: %s", exc, exc_info=True)
-            return EXIT_FAILURE
+        
+        application_start_exit_code = await self.application_start()
+        if application_start_exit_code != 0:
+            return application_start_exit_code
 
         runtime = application.get_system(IRuntimeSystem)
 
@@ -101,12 +107,3 @@ class App:
     def disarm_watchdog(self) -> None:
         """仅由 __main__ 在 asyncio.run 及线程池清理完成后调用。"""
         self._shutdown_callbacks.close()
-
-
-def _contains_port_busy(error: BaseException) -> bool:
-    from entity.error import GatewayPortBusyError
-    if isinstance(error, GatewayPortBusyError):
-        return True
-    return isinstance(error, BaseExceptionGroup) and any(
-        _contains_port_busy(member) for member in error.exceptions
-    )
