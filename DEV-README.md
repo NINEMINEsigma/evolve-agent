@@ -1,5 +1,11 @@
 # Evolve Agent — 开发者文档
 
+## WebFetch工具移除（2026-11-09）
+
+内置WebFetch及其独立TOOLSET模块已删除，同时清理专用常量及再导出、extools目录说明、前端审批标签和预置技能引用；其他工具和发现流程保持。旧History与加载记录不改写，无持久化版本或类关系变化。
+
+部署时须由用户保护进化内容后，定向删除所有可能运行、提升或承担修复的fast/slow/fallback仓库中的旧`buildin_tools/extools/web_fetch.py`并完整重启；普通重启不自动同步origin，run.py合并复制及fast仓库的force_init不清除该残留文件。前端标签由用户在既有运行时前端目录构建刷新，预置技能变更须定向合并至已有skills。详细边界见[内置工具开发文档](origin_agent/buildin_tools/DEV-README.md)。开发助手AI未操作运行时副本，未运行导入、测试、校验、构建或应用。
+
 ## 子会话底部started气泡修复（2026-11-09）
 
 普通子Agent和临时Agent启动改为只通过现有`subagent_update`更新running状态，不再把started通知写入聊天反馈。此前该通知不属于子History，前端快照合并却将其作为wsOnly永久保留在末尾；唯一`useSubagentManager`现在在实时接收、快照首次接入及后续合并中定向清理精确`role=status/content=started`的旧通知，其他消息、状态与错误保持。

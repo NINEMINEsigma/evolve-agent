@@ -1,5 +1,9 @@
 # frontend/ — Web 前端
 
+## WebFetch专用标签移除（2026-11-09）
+
+后端移除WebFetch后，`utils/toolLabels.ts`同步删除其专用审批标题映射。通用工具标题回退及旧History展示保持，不新增协议、依赖或数据迁移。用户如需加载此标签清理，须在既有运行时前端目录自行构建刷新；后端旧工具文件的定向删除与重启要求见[内置工具开发文档](../buildin_tools/DEV-README.md)。未运行类型检查、测试、校验、构建或应用。
+
 ## 子会话启动通知与反馈合并（2026-11-09）
 
 子会话启动由既有`subagent_update`的`status=running/feedback=[]`建立状态，名称、interactive和待审批信息照常更新，不生成启动气泡。`useSubagentManager`的私有`isSubagentStartupFeedback`只识别role精确为`status`且content精确为字符串`started`的旧通知，不折叠大小写、不trim、不解析内容块；其他Role的同名正文、其他状态和错误保留，工具`is_error`校验保持。

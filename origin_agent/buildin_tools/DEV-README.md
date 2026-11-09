@@ -1,5 +1,11 @@
 # buildin_tools/ — 内置工具与 BrowserSystem
 
+## WebFetch工具移除（2026-11-09）
+
+`extools/web_fetch.py`及其唯一WebFetch TOOLSET声明已删除，不保留兼容入口或替代工具；发现器继续按原规则扫描其他模块。extools工具集的目录说明仅保留归档与diff用途；Cron和动态端点仍由各自工具集提供。移除仅由该工具使用的DEFAULT_USER_AGENT、WEB_FETCH_MAX_CHARS及公共再导出，前端专用审批标签和预置技能引用同步清理。旧History与工具集加载记录不改写，无存储版本变化。
+
+用户须保护本地进化修改后停机部署，在所有可能运行、提升或承担修复的fast/slow/fallback仓库中定向删除旧的`buildin_tools/extools/web_fetch.py`，再完整重启。普通重启不自动同步origin，run.py合并复制及fast仓库的force_init不会自动删除残留工具；只复制新源码仍可能使旧WebFetch被发现。前端标签更新由用户在既有运行时前端目录构建刷新；pre-skills不会自动覆盖已有skills，相关指导须用户定向合并。开发助手AI不操作运行时副本，仅源码/文档修改与只读差异审阅，未运行导入、测试、校验、构建或应用。
+
 ## 工具业务时间与公共元信息（2026-11-06，适配类型化结果）
 
 ListSessions返回的`last_activity_at`、StartShell／StopShell返回的`shell.started_at`／`shell.last_activity_at`及ListDynamicEndpoints的`created_at`在工具适配层生成独立副本，显示运行机器本地时间与明确UTC偏移，精确到秒，例如`2026-11-06 14:30:00 +08:00`。转换先于ToolOutput包装，最终作为StructuredDataBlock数据交付。仅ListSessions原活动值0表示未知并展示null，不回退创建时间；其排序／分页先按原始数值进行，同秒不同小数值不因展示精度而重排。Shell／端点的0仍是合法纪元。
@@ -196,13 +202,13 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 ## 文件结构与边界
 
-沿用此前新增`tools/session_query.py`后的63个Python文件／51个TOOLSET模块登记基线，本次因新增`tools/read_forward.py`各加一，登记为64／52；此前automation/_win32.py的增加已包含在基线中。未重新核对全部历史数量，下面的数量不是运行校验结果，不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
+以下文件登记沿用ReadForward内置化时64个Python文件／52个TOOLSET模块的历史基线；本次移除WebFetch模块后，按该基线扣减为63／51，extools实际文件登记同步为5／4。tools后续filesystem拆分的当前布局以本页「FileSystem拆分最终交付」为准，以下tools历史清单不表示全包当前数量。未重新核对全部历史数量，下面的数量不是运行校验结果，不包含可选 `custom_tools/`、`MCPRefresh` 或远程 MCP 工具。
 
 | 子包 | 完整文件名 | 文件数 | TOOLSET 声明模块数 |
 |---|---|---:|---:|
 | `tools/` | `__init__.py`、`_file_changes.py`、`_history_compression.py`、`ask_question.py`、`code.py`、`compress_history.py`、`compress_tool_chains.py`、`filesystem.py`、`frontend.py`、`list_uploads.py`、`load_toolset.py`、`lsp.py`、`progress_tools.py`、`read_forward.py`、`refresh_identity.py`、`sandbox_spaces.py`、`session_query.py`、`session_search.py`、`session_variables.py`、`shell.py`、`show_tool.py`、`skills.py` | 22 | 19 |
 | `multiagenttools/` | `__init__.py`、`agents_group.py`、`approval_subagent.py`、`chat_subagent.py`、`enter_multi_agent.py`、`exit_multi_agent.py`、`list_subagents.py`、`profile_builder.py`、`run_subagent.py`、`run_taskagent.py`、`stop_subagent.py`、`stop_taskagent.py` | 12 | 9 |
-| `extools/` | `__init__.py`、`archive_tools.py`、`cron_tools.py`、`diff_tools.py`、`dynamic_endpoint_tools.py`、`web_fetch.py` | 6 | 5 |
+| `extools/` | `__init__.py`、`archive_tools.py`、`cron_tools.py`、`diff_tools.py`、`dynamic_endpoint_tools.py` | 5 | 4 |
 | `browser/` | `__init__.py`、`_connection.py`、`close.py`、`connect.py`、`interact.py`、`launch.py`、`list_tabs.py`、`navigate.py`、`query.py`、`screenshot.py`、`system.py`、`tab.py`、`wait.py` | 13 | 10 |
 | `automation/` | `__init__.py`、`_win32.py`、`keyboard_press.py`、`keyboard_type.py`、`mouse_click.py`、`mouse_drag.py`、`screen_capture.py`、`template_match.py`、`window_enum_child.py`、`window_find.py`、`window_focus.py` | 11 | 9 |
 
@@ -224,7 +230,7 @@ Read从实际调用方的 `ToolContext.llm_profile.force_read_media_as_user` 取
 
 ### 注册与发现
 
-`buildin_tools/` 下全部工具来源（沿用登记基线加本次新模块：`tools/` 19、`extools/` 5、`multiagenttools/` 9、`browser/` 10、`automation/` 9 个模块）均使用 `BaseTool` 子类与顶层 `TOOLSET = BaseToolSet(...)` 声明；每个模块导入只创建无连接工具对象，不取得 Application、不注册、不创建运行时连接。自定义工具与 MCP 来源使用同一对象契约。历史来源迁移与完整用户验收不因本次数量登记被宣称完成，不能启动中间源码。
+`buildin_tools/` 下全部工具来源（沿用历史登记基线并扣除WebFetch：`tools/` 19、`extools/` 4、`multiagenttools/` 9、`browser/` 10、`automation/` 9 个模块；tools当前布局以filesystem拆分章节为准）均使用 `BaseTool` 子类与顶层 `TOOLSET = BaseToolSet(...)` 声明；每个模块导入只创建无连接工具对象，不取得 Application、不注册、不创建运行时连接。自定义工具与 MCP 来源使用同一对象契约。历史来源迁移与完整用户验收不因本次数量登记被宣称完成，不能启动中间源码。
 
 `ToolRegistry` 是依赖 RuntimeSystem 的 AsyncSystem，运行期通过 `get_system(IToolRegistry)` 取得唯一实例；注册期由 `ToolDiscoverySystem` 按 AST 识别顶层 `TOOLSET` 后，以 `register_toolset(toolset, merge=True)` 装载并执行一次 `preheat()`。模块级 registry 单例、函数式 `register`、`ToolEntry`/`ToolsetEntry` 镜像、`HandlerToolAdapter` 与 `UIEventRouter` 均已移除；AST 发现对退役的 `register_tools`、旧全局注册表导入与导入期注册直接失败。
 
@@ -355,7 +361,6 @@ LSP工具与文件修改后的诊断附加统一通过 `Application.current().ge
 
 | 工具文件 | 用途 |
 |----------|------|
-| `web_fetch.py` | 获取指定 URL 的网页内容 |
 | `cron_tools.py` | 一次性/周期性后台定时任务 |
 | `dynamic_endpoint_tools.py` | 动态端点工具（仅参数解析与 `DynamicEndpointSystem` 结果适配） |
 | `archive_tools.py` | 归档工具 |

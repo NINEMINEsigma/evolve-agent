@@ -124,7 +124,7 @@ Delegation choices:
     ),
     BaseToolSet(
         name="extools",
-        description="Web fetch, archive tools, diff tools.",
+        description="Archive tools, diff tools.",
     ),
     BaseToolSet(
         name="cron",

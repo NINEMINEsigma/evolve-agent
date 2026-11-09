@@ -1,5 +1,9 @@
 # abstract/ — 抽象层
 
+## extools目录说明收窄（2026-11-09）
+
+内置WebFetch模块移除后，`tools/toolsets_meta.py`中extools的description仅保留归档和diff用途，不再向模型宣告网页抓取。TOOLSET发现、加载、权限与其他工具集保持原样；无接口或存储变化。部署须同时定向清除旧工具文件并重启，具体边界见[内置工具开发文档](../buildin_tools/DEV-README.md)。未运行导入、测试、校验、构建或应用。
+
 ## 工具发现器接口导入（2026-11-09）
 
 tools/discover.py的ToolDiscoverySystem构造函数复用模块顶层已有的13个接口导入，移除重复局部导入及过时循环依赖注释；System依赖声明、发现/预热顺序和函数内Application查询保持。abstract/mcp/client.py中纯注解接口继续TYPE_CHECKING，不改变interface对具体工具实现的反向类型导入边界。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
