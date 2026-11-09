@@ -1,6 +1,6 @@
 # Custom Hooks — 上下文扩展
 
-`custom_hooks/` 是 Evolve Agent 的上下文扩展点。Loop首次需要收集上下文时加载合法Python钩子并按实例缓存；在既定消息构造或重新生成入口执行收集，将结果附加到对应用户消息末尾，不是在每次模型请求前自动刷新。
+`custom_hooks/` 是 Evolve Agent 的上下文扩展点。Loop首次需要消息扩展或钩子系统提示词时加载合法Python钩子，声明按实例缓存。消息回调在既定消息构造或重新生成入口收集，将结果附加到对应用户消息末尾；可选的 `hook_system_prompt` 则在每次系统提示词组装时单独收集为独立system消息，不刷新消息扩展。
 
 本文只描述钩子接口、调用机制与通用约定，不登记当前目录中的具体钩子或其专属内容。下列文件名和内容均为独立教学示例，不代表已安装扩展。
 
@@ -38,10 +38,10 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
 
 ## 后续如何运行
 
-- Loop首次收集时，`origin_agent/entry/agent_support/messages.py` 扫描 `custom_hooks/*.py` 并加载合法hook，结果按Loop实例缓存。
+- Loop首次收集消息扩展或系统提示词时，`origin_agent/entry/agent_support/messages.py` 扫描 `custom_hooks/*.py` 并加载合法hook，以 `MessageHookDefinition` 按Loop实例缓存回调声明；返回的系统提示词文本不跨组装缓存。
 - 新增、修改或删除 hook 后，需要**重启**进程才能生效（加载结果按 loop 实例缓存在进程内存中）。
 - 不需要手动注册，也不需要修改核心源码。
-- 加载失败以 ERROR 级别记录文件名；单轮收集失败以 WARNING 级别记录对应 tag。
+- 加载失败以 ERROR 级别记录文件名并跳过该模块；消息回调收集失败以 WARNING 级别记录对应 tag。钩子系统提示词的执行异常沿现有请求边界传播，详见下节。
 
 ---
 
@@ -68,11 +68,34 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
 
 调用方会优先以关键字参数形式调用：`fn(session_id=..., workspace=..., runtime_ctx=...)`。因此推荐用默认参数 + `**kwargs` 接收 `runtime_ctx`。
 
-旧的两参数签名 `def hook_message(session_id, workspace)` 仍然兼容：当关键字调用失败时，调用方会自动回退到位置调用。
+旧的两参数签名 `def hook_message(session_id, workspace)` 仍然兼容：仅关键字参数绑定失败时回退到两位置参数调用；函数内部抛出的TypeError不会再次调用该函数。
+
+### 可选的钩子系统提示词
+
+合法消息hook可以额外实现 `hook_system_prompt(session_id: str = "", workspace: str = "", **kwargs) -> str`，返回解释该hook的常态说明。旧hook不需要补写；仅定义此函数而没有必备消息契约的文件仍不会加载。
+
+调用方沿用上述关键字参数和两位置参数兼容规则：`runtime_ctx` 通过关键字传入，`workspace` 是 `RuntimeContext.workspace`。普通主会话、随意聊聊和普通子Agent传自身session_id；多Agent全部参与者传当前主会话session_id，不另传角色参数。普通子Agent取得说明不表示其用户消息开始收集message/fixator回调；临时Agent保持无系统提示词，也不会因本契约加载hook。
+
+该函数必须是无副作用的同步文字构造，不更新计时、首次标记、History或外部文件，不调用 `hook_message` / `hook_fixator` 获取说明。系统提示词组装也可能由只读上下文入口调用，不保证与实际模型HTTP请求一一对应；Provider/SDK重试复用已构造请求，不再次收集。收集器不提供阻止扩展自身副作用的运行时隔离。
+
+返回值及错误策略：
+
+| 情况 | 行为 |
+| --- | --- |
+| 未定义函数 | 兼容旧hook，不追加说明 |
+| 返回None、空串或全空白字符串 | 不追加说明 |
+| 返回非空str | 去掉首尾空白，按文件名顺序各自作为独立system消息；不合并或去重正文 |
+| 属性存在但不可调用（包括显式None），或被识别为异步函数 | 定义错误，沿原加载边界记录ERROR并跳过整个模块 |
+| 返回数字、布尔、列表、对象或awaitable | 抛含文件名和hook_system_prompt的TypeError，不转字符串、不等待；返回的原生coroutine在拒绝前关闭 |
+| 回调执行抛异常 | 不在说明收集器内捕获、重试或伪装空说明，沿原异常类型和现有请求/生命周期边界传播 |
+
+不支持无参调用兜底或异步说明协议。普通主会话沿现有预处理错误展示，多Agent说明异常从request_provider传播并终止该次级联，普通子Agent沿现有run异常与finally收尾；各自错误界面不承诺相同。
+
+说明收集器完全不调用tag/message/fixator回调，也不套用户消息后缀标签。说明应自行标明解释对象及采集边界；它不写入History、不改变动态后缀的可见性，也不修复多Agent既有动态后缀发送缺口。新增或修改后须配套部署后端并重启进程，不提供热更新。
 
 ### 收集时机与压缩、继承摘要
 
-主会话前端输入被消费为独立顶层用户消息时，以及显式重新生成时，会执行收集；工具结果嵌入输入不经过该入口。恢复执行、读取历史和工具循环续轮不因为旧消息存在而重新执行钩子。
+主会话前端输入（队列source为ws）被消费为独立顶层用户消息时，以及显式重新生成时，会执行消息扩展收集；动态端点、Cron等自动投递及工具结果嵌入输入不经过该入口。恢复执行、读取历史和工具循环续轮不因为旧消息存在而重新执行消息回调。钩子系统提示词仍在适用Loop的系统提示词组装入口单独收集。
 
 2026-11-04起，主会话的自动滑动窗口压缩、`CompressHistory`、超限旋转、终结后单源继承及多源继承，新建顶层Role.USER摘要时都收集一次。统一通过 `BaseAgentLoop.extend_summary_message_context` 返回保留原角色、正文和可见性的副本，仅设置两类后缀。原 `build_compression_summary_message` 保留签名并委托一次：自动路径在摘要生成成功后、工具路径在链摘要准备及原中断检查成功后，均在首次修改History之前执行。
 
@@ -104,7 +127,7 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
 
 ## 完整示例
 
-以下为独立教学示例（假设文件名为 `custom_hooks/time_gap_hook.py`），演示非持久化上下文与固着器的区别，不代表目录中存在该扩展。
+以下为独立教学示例（假设文件名为 `custom_hooks/time_gap_hook.py`），演示动态后缀与固着器的区别，不代表目录中存在该扩展。时间间隔只表示同一hook的两次记录调用；自动输入可能在两次调用之间持续交谈，不能据此认定对话中断。
 
 ```python
 import json
@@ -126,7 +149,7 @@ def hook_fixator(session_id: str = "", workspace: str = "", **kwargs) -> str:
     if filesystem.exists(flag_path):
         runtime_flag = json.loads(filesystem.read_text(flag_path, encoding="utf-8"))
         if __file__ not in runtime_flag:
-            return "This is the first message after the program started."
+            return "No startup marker has been recorded for this hook."
     return ""
 
 def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
@@ -140,7 +163,7 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
     if not filesystem.exists(cache_path):
         filesystem.mkdir(cache_path.parent, parents=True, exist_ok=True)
         filesystem.write_text(cache_path, json.dumps({"last_turn_time": now.isoformat()}, ensure_ascii=False))
-        return "this is the first message of the conversation, or session cache is been cleared"
+        return "No previous invocation time is available for this hook in this session."
 
     cache_data = json.loads(filesystem.read_text(cache_path, encoding="utf-8"))
     last_time = datetime.fromisoformat(cache_data["last_turn_time"])
@@ -152,8 +175,8 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
     if interval_seconds > 3600:
         hours = interval_seconds // 3600
         minutes = (interval_seconds % 3600) // 60
-        return f"This conversation is {hours}h {minutes}m after the last one."
-    return f"This message between the previous one is {interval_seconds} seconds."
+        return f"Time since the previous recorded invocation of this hook for this session: {hours}h {minutes}m."
+    return f"Time since the previous recorded invocation of this hook for this session: {interval_seconds} seconds."
 ```
 
 ---
@@ -243,7 +266,7 @@ sm = Application.current().get_system(ISessionManager)   # 正确
 
 - 文件名不要以 `_` 开头，否则会被跳过。
 - 单个脚本可以只定义 `hook_message`，或只定义 `hook_fixator`，或同时定义两者。
-- hook 异常会被调用方捕获并记录日志，但建议关键路径自行处理异常，避免某一轮上下文丢失。
+- 消息回调异常沿原WARNING日志跳过策略；新说明回调执行异常直接传播，定义错误沿ERROR加载失败策略。应按这两条管线分别判断失败，不假设所有hook异常都会被吞掉。
 - 如果需要持久化状态，建议放在 `workspace/session_cache/` 下，避免污染仓库源码。
 - 修改 hook 后需要重启进程才能生效。
 - 内部模块导入必须写在函数体内，且运行时系统一律按接口槽位（`ISessionManager` 等）查询。

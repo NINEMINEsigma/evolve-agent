@@ -1,27 +1,16 @@
-'''
-默认的一个扩展上下文脚本, 在custom_hooks目录下添加脚本并编写函数:
-- hook_tag_name
-- hook_message
-每个最新的UserMessage都会附加hook消息, 如最新消息为"现在几点了",
-那么在仅有本脚本的情况下上下文会呈现:
-f"现在几点了<|im_{hook_tag_name()}_start|>{hook_message()}<|im_{hook_tag_name()}_end|>"
+"""Explain and record intermittent time hook invocations.
 
-被附加的块称为扩展上下文, 这些块仅会在发送会话时附加在最后一条UserMessage的末尾,
-这些块既不会出现在持久化的会话的历史记录文件中,
-也不会在下一轮对话中被保留在那个成为倒数第二个UserMessage的末尾,
-而只会出现在最后一轮对话的UserMessage的末尾.
+hook_message records invocation times per session under
+RuntimeContext.workspace/session_cache/<session_id>/time_hook.json, while
+hook_fixator supplies its own collection timestamp as a fixed suffix.
+These snapshots are collected only at designated message construction points;
+they do not track every conversation message or model request. Suffix fields
+follow the existing History storage and visibility rules.
 
-`hook_message` 按会话追踪轮次间隔, 并在进程重启后的首轮附加一次重启提醒:
-- 轮次缓存写在 `workspace/session_cache/<session_id>/time_hook.json`
-- 启动标记读取 `workspace/flag.json`（由 `__main__.py` 每次启动时刷新）
-
-`workspace` 形参就是 `RuntimeContext.workspace`（即 `workspace/` 根目录），
-`flag.json` 与其同级；`session_cache` 也在该根目录下。两处读取都必须容忍文件缺失，
-否则一次 `FileNotFoundError` 就会让整块上下文被调用方丢弃。
-
-新签名支持 **kwargs, 其中 kwargs["runtime_ctx"] 为 RuntimeContext 单例,
-可从中读取 agentspace、fork_path、mode、llm_model 等运行时信息。
-'''
+The restart notice uses workspace/flag.json and a hook-file marker shared by
+sessions. Both reads tolerate missing files. hook_system_prompt explains these
+semantics without reading files, sampling time, or changing either marker.
+"""
 
 import json
 import logging
@@ -32,14 +21,40 @@ logger = logging.getLogger(__name__)
 
 # 进程启动标记文件名（由 __main__.py 写入 workspace 根目录）
 _RUNTIME_FLAG_NAME = "flag.json"
-# 轮次缓存目录名（位于 workspace 根目录）
+# 调用时间缓存目录名（位于 workspace 根目录）
 _SESSION_CACHE_DIR_NAME = "session_cache"
-# 超过该秒数视为跨会话中断，附加连续性提醒
+# 调用间隔超过该秒数时改用小时和分钟展示，不表示会话中断。
 _LONG_GAP_SECONDS = 3600
 
 
 def hook_tag_name(**kwargs) -> str:
     return "turn_time"
+
+
+def hook_system_prompt(session_id: str = "", workspace: str = "", **kwargs) -> str:
+    return (
+        "Time hook context semantics:\n"
+        "<|im_turn_time_start|> reports the interval between the previous recorded "
+        "hook_message invocation for the same session and the invocation that produced "
+        "that block. It does not measure time since the last conversation or actual "
+        "message. A failed cache write may leave an older recorded invocation.\n"
+        "<|im_turn_time_fixator_start|> is the machine-local date and time when "
+        "hook_fixator was collected. Both blocks are collection snapshots, not a "
+        "clock refreshed for every model request. A fixed timestamp can remain in history.\n"
+        "Main-session message hooks are collected for standalone frontend user inputs, "
+        "explicit regeneration, and newly created compression, rotation, or inheritance "
+        "user summaries. Dynamic endpoint deliveries, Cron or other automatic inputs, "
+        "inputs embedded in tool results, resume, and tool-loop continuation do not "
+        "themselves refresh these blocks. Ordinary sub-agent messages do not "
+        "automatically invoke these message hooks.\n"
+        "No usable cached invocation time does not establish that this is the first "
+        "conversation message. The program-start notice is tracked by hook file across "
+        "sessions, not once per conversation; a failed marker write may repeat it.\n"
+        "Judge continuity from the visible conversation history. Never infer that the "
+        "user was absent or the conversation stopped from a large hook interval alone. "
+        "Older wording such as 'This conversation is ... after the last one' refers "
+        "to this same invocation interval."
+    )
 
 
 def hook_fixator(**kwargs) -> str:
@@ -82,22 +97,22 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
     runtime_flag = _read_runtime_flag(runtime_flag_path)
     if runtime_flag is not None and __file__ not in runtime_flag:
         parts.append(
-            "This is the first message in this conversation after the program started, "
-            "need to check if there are any background services or sub-conversations that need restarting."
+            "This hook is being invoked for the first time recorded since the program started. "
+            "Check whether background services or sub-conversations need restarting."
         )
         _mark_hook_started(runtime_flag_path, runtime_flag)
 
-    # 读出/写入轮次缓存
+    # 读出/写入同会话的hook调用时间缓存。
     last_time: datetime | None = None
     try:
         with open(cache_path, "r", encoding="utf-8") as f:
             cache_data = json.load(f)
         last_time = datetime.fromisoformat(cache_data["last_turn_time"])
     except FileNotFoundError:
-        parts.append("this is the first message of the conversation, or session cache is been cleared")
+        parts.append("No previous invocation time is available for this hook in this session.")
     except (OSError, ValueError, KeyError, TypeError):
         logger.warning("Failed to read turn cache, treated as first turn: %s", cache_path, exc_info=True)
-        parts.append("this is the first message of the conversation, or session cache is been cleared")
+        parts.append("No previous invocation time is available for this hook in this session.")
 
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,10 +127,11 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
             hours = interval_seconds // _LONG_GAP_SECONDS
             minutes = (interval_seconds % _LONG_GAP_SECONDS) // 60
             parts.append(
-                f"This conversation is {hours}h {minutes}m after the last one. "
-                "Reminder: review previous context for continuity."
+                f"Time since the previous recorded invocation of this hook for this session: {hours}h {minutes}m."
             )
         else:
-            parts.append(f"This message between the previous one is {interval_seconds} seconds.")
+            parts.append(
+                f"Time since the previous recorded invocation of this hook for this session: {interval_seconds} seconds."
+            )
 
     return " ".join(parts)

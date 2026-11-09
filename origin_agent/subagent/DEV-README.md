@@ -1,5 +1,13 @@
 # subagent/ — 子代理与多代理系统
 
+## 普通子Agent的钩子系统提示词（2026-11-09）
+
+`SubAgentLoop._build_system_prompt`在原mod目录之后追加继承的`_collect_hook_system_prompts()`结果，每次从`_ctx.system_prompts`的局部副本组装；不将说明写回档案或History。Base沿同一个按Loop实例缓存的`MessageHookDefinition`回调清单，向可选同步`hook_system_prompt`传当前子会话自身session_id、进程RuntimeContext.workspace及runtime_ctx，不能替换成资源所属父会话ID。
+
+此管线只执行说明回调，不执行tag/message/fixator；子Agent得到解释不代表消息开始附加上下文扩展，也不更新时间缓存或记忆首次标记。None/空白不追加，非空str各自是独立system段落；新回调执行异常和非法返回真实失败，沿现有run异常处理及finally收尾，不伪装空说明。声明加载仍按原ERROR边界处理，旧消息收集策略保持。说明函数必须无副作用，不提供扩展运行时隔离；只读上下文组装也可能执行它，SDK重试不重新收集。
+
+`TaskAgentLoop._build_system_prompt`继续返回空列表，因而临时Agent不通过此功能加载hook或获得system。普通子Agent的实例固定Profile、父消息注入、审批、工具授权、History保存和生命周期保持。成组部署新纯类型、Base/辅助和子Loop及宿主扩展后完整重启，无新System、前端或存储版本。仅源码/文档与只读审阅，未运行校验、测试、实际导入、构建或应用；人工验收见任务2026-11-09_3 V08、V10—V12、V16—V18及R1。
+
 ## 编排上下文接口导入（2026-11-09）
 
 orchestrator.py的_build_tool_set和_build_task_tool_set复用模块顶层已有IToolRegistry导入，删除两处局部重复导入；Application继续在函数内延迟导入并在原位置查询架构。工具范围、危险等级筛选和所有生命周期行为保持。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。

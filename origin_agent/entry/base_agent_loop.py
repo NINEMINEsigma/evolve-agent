@@ -44,6 +44,7 @@ from entity.puretype import (
     SessionMediaUpdateResponse,
     TokenUsageRecord,
     MessageContent,
+    MessageHookDefinition,
     LLMProfile,
     MainAgentIdentity,
     MainAgentRequestSnapshot,
@@ -89,6 +90,7 @@ from entity.constant import (
 from entry.agent_support.messages import (
     build_full_history_messages,
     collect_all_hooks_context,
+    collect_hook_system_prompts,
     load_message_hooks,
 )
 from entry.agent_support.multimodal import (
@@ -404,7 +406,7 @@ class BaseAgentLoop(ABC):
         self._inbox: Inbox = Inbox(app.get_system(IRuntimeSystem))
         self._cancel_event: asyncio.Event = asyncio.Event()
         self._disgust_event: asyncio.Event = asyncio.Event()
-        self._message_hooks_cache: list[dict] | None = None
+        self._message_hooks_cache: list[MessageHookDefinition] | None = None
         self._history: History = History()
         # 导出身份与变更代际只存在于内存，不改变 History 存储格式。
         self._session_export_instance_id = uuid.uuid4().hex
@@ -1859,7 +1861,7 @@ class BaseAgentLoop(ABC):
 
     # -- Hook 支持（所有 loop 共享）----------------------------------------
 
-    def _load_message_hooks(self) -> list[dict]:
+    def _load_message_hooks(self) -> list[MessageHookDefinition]:
         """加载 custom_hooks 目录中的消息扩展 hook，结果按 loop 实例缓存。"""
         if self._message_hooks_cache is not None:
             return self._message_hooks_cache
@@ -1872,6 +1874,15 @@ class BaseAgentLoop(ABC):
     def _get_workspace(self) -> str:
         """返回当前 loop 使用的 workspace 路径。"""
         return str(self.app.get_system(IRuntimeSystem).context.workspace)
+
+    def _collect_hook_system_prompts(self) -> list[str]:
+        """Collect hook instructions for this Loop without collecting message suffixes."""
+        return collect_hook_system_prompts(
+            hooks=self._load_message_hooks(),
+            session_id=self.session_id,
+            workspace=self._get_workspace(),
+            runtime_ctx=self.app.get_system(IRuntimeSystem).context,
+        )
 
     def _collect_hooks_context(
         self,

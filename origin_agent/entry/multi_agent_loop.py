@@ -1113,6 +1113,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             dynamic_spaces = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
             if dynamic_spaces:
                 prompts.append(dynamic_spaces)
+            prompts.extend(self._collect_hook_system_prompts())
             if is_final_round:
                 template_path = get_templates_dir() / "multiagent" / "multi_agent_final_round_prompt.txt"
                 with self.app.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as source:

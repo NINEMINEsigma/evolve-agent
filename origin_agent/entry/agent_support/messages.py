@@ -10,11 +10,12 @@ import importlib.util
 import logging
 import sys
 import types
+from inspect import iscoroutinefunction
 from pathlib import Path
 from typing import * # type: ignore
 
 from system.prompt import build_system_prompt
-from entity.puretype import Role, ToolAvailability, LLMProfile, MainAgentIdentity
+from entity.puretype import Role, ToolAvailability, LLMProfile, MainAgentIdentity, MessageHookDefinition
 from entity.messages import History, BaseMessage, CharacterSystemMessage
 
 if TYPE_CHECKING:
@@ -23,14 +24,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def load_message_hooks(hooks_dir: Path, logger: logging.Logger) -> list[dict]:
+def load_message_hooks(hooks_dir: Path, logger: logging.Logger) -> list[MessageHookDefinition]:
     """加载 custom_hooks 中的消息扩展 hook。
 
     hooks_dir 由调用方从 Sandbox.get_base(Namespace.CUSTOM_HOOKS) 获取。
     """
     from system.application import Application
 
-    hooks: list[dict] = []
+    hooks: list[MessageHookDefinition] = []
     logger.info("Loading message hooks from %s", hooks_dir)
     filesystem = Application.current().get_system(IFileSystem)
     if not filesystem.is_dir(hooks_dir):
@@ -56,6 +57,7 @@ def load_message_hooks(hooks_dir: Path, logger: logging.Logger) -> list[dict]:
             mod = importlib.util.module_from_spec(spec)
             sys.modules[module_name] = mod
             spec.loader.exec_module(mod)
+            # 外部钩子的可选导出只在动态发现边界探测；后续固定字段显式访问声明模型。
             if (
                 hasattr(mod, "hook_tag_name")
                 and (hasattr(mod, "hook_message") or hasattr(mod, "hook_fixator"))
@@ -64,11 +66,18 @@ def load_message_hooks(hooks_dir: Path, logger: logging.Logger) -> list[dict]:
                 msg_fn = mod.hook_message if hasattr(mod, "hook_message") else None
                 fixator_fn = mod.hook_fixator if hasattr(mod, "hook_fixator") else None
                 if callable(tag_fn) and (callable(msg_fn) or callable(fixator_fn)):
-                    hooks.append({
-                        "tag_fn": tag_fn,
-                        "msg_fn": msg_fn if callable(msg_fn) else None,
-                        "fixator_fn": fixator_fn if callable(fixator_fn) else None,
-                    })
+                    system_prompt_fn = None
+                    if hasattr(mod, "hook_system_prompt"):
+                        system_prompt_fn = mod.hook_system_prompt
+                        if not callable(system_prompt_fn) or iscoroutinefunction(system_prompt_fn):
+                            raise TypeError(f"{fpath.name}: hook_system_prompt must be a synchronous callable")
+                    hooks.append(MessageHookDefinition(
+                        source_name=fpath.name,
+                        tag_fn=tag_fn,
+                        msg_fn=msg_fn if callable(msg_fn) else None,
+                        fixator_fn=fixator_fn if callable(fixator_fn) else None,
+                        system_prompt_fn=system_prompt_fn,
+                    ))
                     logger.info("Loaded message hook: %s", fpath.name)
                 else:
                     logger.info("Skipping %s: hook attributes are not callable", fpath.name)
@@ -100,7 +109,7 @@ def _call_hook_with_runtime_ctx(
 
 
 def _collect_hook_parts(
-    hooks: list[dict],
+    hooks: list[MessageHookDefinition],
     session_id: str,
     workspace: str,
     runtime_ctx: "RuntimeContext | None" = None
@@ -111,15 +120,15 @@ def _collect_hook_parts(
     for hook in hooks:
         tag = ""
         try:
-            tag = _call_hook_with_runtime_ctx(hook["tag_fn"], session_id, workspace, runtime_ctx)
+            tag = _call_hook_with_runtime_ctx(hook.tag_fn, session_id, workspace, runtime_ctx)
             if not tag:
                 continue
-            if callable(hook.get("msg_fn")):
-                msg = _call_hook_with_runtime_ctx(hook["msg_fn"], session_id, workspace, runtime_ctx)
+            if callable(hook.msg_fn):
+                msg = _call_hook_with_runtime_ctx(hook.msg_fn, session_id, workspace, runtime_ctx)
                 if msg:
                     hooks_parts.append(f"<|im_{tag}_start|>{msg}<|im_{tag}_end|>")
-            if callable(hook.get("fixator_fn")):
-                fix = _call_hook_with_runtime_ctx(hook["fixator_fn"], session_id, workspace, runtime_ctx)
+            if callable(hook.fixator_fn):
+                fix = _call_hook_with_runtime_ctx(hook.fixator_fn, session_id, workspace, runtime_ctx)
                 if fix:
                     fixator_parts.append(f"<|im_{tag}_fixator_start|>{fix}<|im_{tag}_fixator_end|>")
         except Exception:
@@ -128,7 +137,7 @@ def _collect_hook_parts(
 
 
 def collect_all_hooks_context(
-    hooks: list[dict],
+    hooks: list[MessageHookDefinition],
     session_id: str,
     workspace: str,
     runtime_ctx: "RuntimeContext | None" = None
@@ -145,6 +154,31 @@ def collect_all_hooks_context(
         len(hooks_context), len(fixator_context),
     )
     return hooks_context, fixator_context
+
+
+def collect_hook_system_prompts(
+    hooks: list[MessageHookDefinition],
+    session_id: str,
+    workspace: str,
+    runtime_ctx: RuntimeContext | None = None,
+) -> list[str]:
+    """Collect hook instructions without invoking message or fixator callbacks."""
+    prompts: list[str] = []
+    for hook in hooks:
+        if hook.system_prompt_fn is None:
+            continue
+        prompt = _call_hook_with_runtime_ctx(hook.system_prompt_fn, session_id, workspace, runtime_ctx)
+        if prompt is None:
+            continue
+        if not isinstance(prompt, str):
+            # 只关闭本次返回的原生协程，不等待或接管外部awaitable/Task。
+            if isinstance(prompt, types.CoroutineType):
+                prompt.close()
+            raise TypeError(f"{hook.source_name}: hook_system_prompt must return str or None")
+        prompt = prompt.strip()
+        if prompt:
+            prompts.append(prompt)
+    return prompts
 
 
 def build_agent_system_prompt(

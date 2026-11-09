@@ -19,6 +19,7 @@ The original puretype.py module is split by responsibility:
                   LLMProfileUpdateRequest, LLMProfileDeleteRequest, LLMProfileMutationResponse,
                   LLMProfileDeleteResult, ModalityCapability
     skills      : SkillPayload, SkillInfo
+    hooks       : MessageHookDefinition
     session     : Loop, SessionStatus, LoopMeta, SessionInfo, SessionView, SessionListResponse, SessionRuntimeStatus,
                   SessionTabCapabilities, SessionTerminationResult,
                   SessionTagsUpdateRequest, SessionTitleUpdateRequest, SessionMessageEditRequest,
@@ -52,6 +53,7 @@ not re-exported here; import them from entity.puretype_after.
 """
 
 from .json_value import JSONObject, JSONValue
+from .hooks import MessageHookDefinition
 from .loop_continuation import LoopContinuationState
 from .soul import (
     SoulFileSelection, MainAgentIdentity, MainAgentRequestSnapshot,
@@ -328,6 +330,7 @@ from .agentspace import (
 )
 
 __all__ = [
+    "MessageHookDefinition",
     "LoopContinuationState",
     "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
     "AgentRequestSnapshot",

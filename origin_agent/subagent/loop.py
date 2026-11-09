@@ -213,6 +213,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         mod_catalog = load_mod_catalog_block()
         if mod_catalog:
             prompts.append(mod_catalog)
+        prompts.extend(self._collect_hook_system_prompts())
         return prompts
 
     async def _on_context_over_limit(self) -> None:

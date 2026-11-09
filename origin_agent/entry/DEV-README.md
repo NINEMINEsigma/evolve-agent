@@ -1,5 +1,19 @@
 # entry/ — Agent 主循环
 
+## 钩子系统提示词契约（2026-11-09）
+
+合法消息hook新增可选同步`hook_system_prompt(session_id="", workspace="", **kwargs)`，与消息扩展走两条独立管线。`load_message_hooks`按原文件排序和合法消息条件发现，将文件名及tag/message/fixator/system_prompt回调保存为`entity.puretype.MessageHookDefinition`；`BaseAgentLoop._message_hooks_cache`持有`list[MessageHookDefinition] | None`，首次消息或说明收集时加载，后续仅复用声明。动态发现允许探测外部可选导出，业务阶段固定字段显式访问，不保存说明文本、请求或服务实例。
+
+`collect_hook_system_prompts(hooks, session_id, workspace, runtime_ctx=None) -> list[str]`只调用可选说明回调，完全不执行tag/message/fixator。沿既有关键字优先、仅参数绑定TypeError才回退两位置参数的调用规则；内部TypeError不重试。None/空白略过，非空str去首尾空白后各是一个system段落；不套用户后缀标签、不合并去重。非法返回抛含文件名的TypeError，原生coroutine拒绝前关闭；异步定义或存在但不可调用的新属性沿原ERROR加载边界跳过模块。说明执行异常不捕获或伪装空结果；旧消息收集的WARNING后跳过策略保持。
+
+Base新增`_collect_hook_system_prompts()`复用缓存，显式提供当前Loop的session_id、RuntimeContext.workspace及runtime_ctx。Parent在mod目录后、目标状态前追加；Colloquy继承，不增加覆写。Multi在每次`_run_single_agent`的request_provider中、主/非主分支合流且动态空间之后、最终轮说明之前追加；所有参与者使用当前主会话sid，Worker不重复收集，不写回AgentProfile，也不改变首次主请求的身份/Profile快照。普通子Agent在自己的组装入口使用自身sid，临时Agent保留空system覆写。通用模板构造、build_full_history_messages和Profile构造器均不承担注入。
+
+说明是每次组装的局部材料，不写入History；只读get_full_history等入口也可能组装，Provider/SDK重试则复用原请求。因此说明函数须无副作用，不更新时间、首次门控或外部状态。普通主会话说明异常沿现有预处理错误展示，多Agent异常从request_provider传播并终止该次级联，普通子Agent沿原run异常与finally收尾，不统一改造错误界面；停止和生命周期异常保持原边界。
+
+消息扩展继续只在既定前端顶层输入、重新生成及新建压缩/旋转/继承user摘要收集。动态端点、Cron等自动输入、工具结果内嵌输入、恢复及工具续轮不因本能力新增message/fixator调用。动态后缀可见性和多Agent既有发送缺口保持，摘要收集不重复。宿主time hook将时间间隔解释为上次记录的调用间隔，不能据此推断对话停顿。
+
+成组部署新纯类型/导出、messages辅助、Base/Parent/Multi、普通子Loop和宿主扩展后完整重启；无新System、前端协议或存储key。仅源码/文档实施及只读审阅，未运行校验、测试、实际导入、构建或应用；用户验收与部署/回滚见任务2026-11-09_3的V01—V18及R1。
+
 ## 主会话运行期接口导入（2026-11-09）
 
 base_agent_loop.py、session_manager.py、multi_agent_loop.py和parent_agent_loop.py的运行期interface导入合并到模块顶层，删除函数内重复绑定和TYPE_CHECKING中的重复项。仅供注解的IAgentSink及LoopSessionManager模块的ISessionManager继续TYPE_CHECKING；具体实现类、Application的既有延迟导入和实际架构查询位置保持。目标、身份、旋转、终结及模式切换流程未改。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。

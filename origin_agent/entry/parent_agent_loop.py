@@ -214,6 +214,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         mod_catalog = load_mod_catalog_block()
         if mod_catalog:
             prompts.append(mod_catalog)
+        prompts.extend(self._collect_hook_system_prompts())
         from system.session_goals.prompt import build_goal_state_block
         from entity.constant.session_goals import GOAL_STATE_TEMPLATE
         snapshot = self.app.get_system(ISessionManager).goals.prompt_snapshot(self.session_id, self.current_character_agent)

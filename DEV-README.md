@@ -1,5 +1,15 @@
 # Evolve Agent — 开发者文档
 
+## 钩子系统提示词与时间采集语义（2026-11-09）
+
+custom_hooks合法消息钩子新增可选同步`hook_system_prompt(session_id="", workspace="", **kwargs)`，在每次系统提示词组装时返回关于该hook的常态解释。普通主会话、随意聊聊、多Agent全部参与者及普通子Agent均接入；临时Agent继续无system。消息回调与说明回调独立，说明收集不调用tag/message/fixator，不更新计时或首次标记，不写入History。无此函数的旧hook保持兼容，单独只有说明函数的文件不成为合法消息hook。
+
+加载结果以纯字段`MessageHookDefinition`按Loop实例缓存，文本不跨组装缓存；无新增注册器、System或Application服务镜像。None/空白说明略过，非空str按文件顺序独立注入；不可调用/异步声明沿原ERROR加载边界跳过模块，非法返回及说明执行异常真实失败。旧消息收集的WARNING日志跳过策略保持。参数仍支持既有关键字与两参数回退，内部TypeError不重试。新函数必须无副作用，因只读上下文入口也可能组装，且不表示SDK每次重试重新执行。详细协议见[custom_hooks文档](custom_hooks/README.md)与[entry文档](origin_agent/entry/DEV-README.md)。
+
+time hook的间隔文案改为同一会话“上次记录的hook调用至本次调用”，并常驻说明：动态端点、Cron等自动投递、恢复和工具续轮不刷新消息扩展；前端独立顶层输入、显式重新生成和新建压缩/旋转/继承user摘要会收集。固定日期与动态间隔都是采集快照，不能凭大间隔推断用户离开或对话中断；缺失缓存不等于首次发言，启动标记按hook文件跨会话登记。原时间计算、JSON字段、路径及状态写入策略保持，旧History不重写，旧误导文案按相同采集语义解释。
+
+本次不改前端协议、History/easysave key或缓存格式，无数据迁移/旧文件删除要求。用户须保护进化内容与备份，停机成组部署两个entity文件、entry辅助/Base/Parent/Multi、普通子Loop及宿主time_hook后完整重启所有可能运行/提升/修复的版本；普通重启既有fast仓库不自动同步origin，force_init不是无损部署。无需因本次单独构建前端；回滚成组恢复文件即可。开发助手AI不操作workspace，仅源码/文档实施及只读审阅，未运行校验、测试、实际导入、构建或应用；用户人工验收见任务2026-11-09_3的V01—V18及R1。
+
 ## 业务模块接口导入整理（2026-11-09）
 
 Application、工具发现器、Gateway、子Agent编排器及主会话Loop相关的9个业务文件，运行期使用的interface类统一通过职责子模块在模块顶层显式导入，函数内重复和未使用导入已移除。Application的具体System实现仍只在_build_system_manifest内延迟导入；架构查询、API组件发现/装配及其他业务操作仍在原调用位置执行，System槽位、依赖声明和生命周期流程保持不变。
@@ -579,7 +589,7 @@ fast 模式的动态沙盒空间由 Application 持有的 Sandbox 单例统一�
 
 - **自定义工具**：在 `custom_tools/` 目录下编写 `.py` 文件，声明顶层固定名称 `TOOLSET = BaseToolSet(...)`，其中持有 `BaseTool` 子类实例；导入只创建无连接、无 Application 查询的工具对象，`ToolDiscoverySystem` 按 AST 识别 `TOOLSET` 后交给唯一 `ToolRegistry` 注册并预热，导入期不注册、不取得运行时服务。
 - **自定义 LLM 客户端**：在 `custom_llm_client/` 目录下编写 `.py` 文件，暴露 `create_llm_client(runtime_context, profile)` 工厂函数，返回 `BaseLLMClient` 子类实例。
-- **自定义钩子**：在 `custom_hooks/` 下实现 `hook_tag_name()` 与 `hook_message()`，返回的上下文块会追加到用户消息末尾。
+- **自定义钩子**：在 `custom_hooks/` 下实现 `hook_tag_name()` 与 `hook_message()` / `hook_fixator()` 至少一个，返回上下文扩展块；可选 `hook_system_prompt()` 返回独立钩子系统提示词，每次适用Loop组装时收集，不执行消息回调或写入History。
 - **本地模型**：在 `custom_models/` 下放置 `.gguf` 文件，可作为审批模型自动加载。
 - **技能文件**：运行时 `skills/` 目录存放 `SKILL.md`，通过 `load_skill` / `list_skills` 工具加载。`pre-skills/` 提供参考模板。
 - **插件**：`abstract/plugins/discover.py` 基于目录扫描插件，解析 `plugin.yaml`，启发式检测 provider 类型。

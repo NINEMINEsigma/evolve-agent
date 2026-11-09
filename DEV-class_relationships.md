@@ -1,5 +1,19 @@
 # Agent Loop 类关系图
 
+## 钩子系统提示词的声明与归属（2026-11-09）
+
+`entity/puretype/hooks.py::MessageHookDefinition`是无方法、非持久化BaseModel，显式保存source_name及tag_fn/msg_fn/fixator_fn/system_prompt_fn；仅依赖标准库和pydantic，由puretype入口导出，不依赖正式消息类、不进入typeref。`load_message_hooks`仍是动态发现边界，按文件名排序返回声明模型；BaseAgentLoop的既有`_message_hooks_cache`由`list[dict] | None`改为`list[MessageHookDefinition] | None`，所有权及首次加载缓存保持，不保存说明文本或当前请求。
+
+Base新增protected自用方法`_collect_hook_system_prompts() -> list[str]`，复用缓存并把当前Loop的session_id/workspace/runtime_ctx交给独立`collect_hook_system_prompts`。后者仅执行新说明回调，不调用tag/message/fixator，不读取他类protected字段，不建第二份注册表。Parent在自身提示词组装调用，Colloquy继承；Multi在每次request_provider的公共分支调用一次；普通Sub在自身组装调用并使用自己的sid。Task原显式空system覆写保持，不在基类历史拼接强行注入，不向Profile或History追加说明。
+
+| 所有者 | 声明/材料 | 生命周期与访问 |
+| --- | --- | --- |
+| BaseAgentLoop | `_message_hooks_cache`、`_load_message_hooks()`、`_collect_hook_system_prompts()` | 同一Loop持有声明，继承类通过self调用；不新增外部protected访问 |
+| MessageHookDefinition | 文件名、四种回调引用 | 纯声明，不持有Application、Runtime、模块、会话、返回文本或后台资源 |
+| 各提示词组装调用 | `list[str]`说明及独立system消息 | 仅本次局部请求/视图；不缓存到AgentProfile/_ctx或持久化History |
+
+新说明函数要求无副作用；缺失/空白合法，定义非法沿原ERROR加载边界跳过，执行异常及非法返回真实失败，旧message/fixator异常策略保持。反射仅用于外部可选导出发现，业务字段显式访问。无新继承层、System、框架依赖、Application字段、持久化类/type token/key。time hook只新增常态解释并纠正调用间隔/首次记录文案，缓存和启动标记所有权不改。仅源码/文档与只读审阅，未运行校验、测试、实际导入、构建或应用；完整边界和用户验收见任务2026-11-09_3及entry/subagent文档。
+
 ## 业务模块接口导入位置（2026-11-09）
 
 Application、工具发现器、Gateway、子Agent编排器及主会话Loop相关业务模块合并运行期interface导入到模块顶层；具体实现及架构查询继续沿原延迟边界，纯注解继续TYPE_CHECKING。未新增继承关系、System依赖边、对象所有者、protected字段访问或持久化类型。接口包集中再导出及util运行期I/O入口的局部导入保持，完整范围见根DEV-README的「业务模块接口导入整理」。本次仅源码/文档及只读差异审阅，未运行导入、校验、测试、构建或应用。
@@ -1109,7 +1123,7 @@ classDiagram
 | `_session_export_instance_id` / `_session_export_epoch` | `BaseAgentLoop` | `str` / `int` | 只读导出使用的非持久化实例身份和变更代际；保存、新活动、会话切换及历史加载/重置边界更新，不改变 History 存储 |
 | `_inbox` | `BaseAgentLoop` | `Inbox` | 收件箱；子类通过 `self._inbox` 访问属合法继承 |
 | `_cancel_event` | `BaseAgentLoop` | `asyncio.Event` | 取消/中断信号；`ToolContext.is_interrupted` 读取 `loop._cancel_event` |
-| `_message_hooks_cache` | `BaseAgentLoop` | `list[dict] \| None` | hook 缓存 |
+| `_message_hooks_cache` | `BaseAgentLoop` | `list[MessageHookDefinition] \| None` | 消息和系统提示词共用的hook回调声明缓存，不缓存返回文本 |
 | `_history` | `BaseAgentLoop` / `MultiAgentLoop` | `History` | BaseAgentLoop 定义；MultiAgentLoop 覆盖传入 |
 | `_session_store` | `BaseAgentLoop` / `MultiAgentLoop` | `SessionStore \| None` | BaseAgentLoop 定义；MultiAgentLoop 覆盖 |
 | `_token_usage` | `BaseAgentLoop` / `MultiAgentLoop` | `int` | 累计 token；MultiAgentLoop 独立维护 |
