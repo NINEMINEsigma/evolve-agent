@@ -40,12 +40,12 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
           forceExpanded={ctx.inputTourPinned}
           uploading={ws.uploading}
           archived={ctx.currentSessionArchived}
-          hasActiveProfile={!!ws.llmProfiles?.activeProfile || (ctx.targetSessions.length > 0 && !ctx.targetSessions.includes("main"))}
+          hasActiveProfile={!!ws.llmProfiles?.activeProfile || !ctx.inputTargets.selection.targetSessions.includes("main")
+            || !!ctx.inputTargets.blockedReason}
           sessionId={ws.sessionId}
           taskProgress={ws.taskProgress}
-          onSend={() => {
-            ws.send(ctx.targetSessions, ctx.visibleCharacters, ctx.responseCharacters);
-          }}
+          onSend={ws.send}
+          onDeliveryImageClick={ctx.setLightboxSrc}
           onUpload={ws.handleFileInputChange}
           onUploadClick={ws.handleUploadClick}
           onInterrupt={ws.interrupt}
@@ -63,13 +63,9 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
           onRemovePendingVideo={ws.removePendingVideo}
           onPasteVideo={ws.handlePasteVideos}
           inputRef={ws.inputRef}
-          subagentSessions={ws.subagentSessions}
-          targetSessions={ctx.targetSessions}
-          setTargetSessions={ctx.setTargetSessions}
+          inputTargets={ctx.inputTargets}
+          onRefreshInputTargets={ws.refreshInputTargets}
           agents={ws.agents}
-          visibleCharacters={ctx.visibleCharacters}
-          responseCharacters={ctx.responseCharacters}
-          onToggleAgentState={ctx.onToggleAgentState}
           pendingAsks={ws.pendingAsks}
           pendingConfirms={ws.pendingConfirms}
           onRespondAsk={ws.respondAsk}

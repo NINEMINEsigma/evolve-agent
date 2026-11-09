@@ -40,6 +40,7 @@ class MessageType(str, Enum):
     """WebSocket 消息类型枚举。"""
 
     USER_MESSAGE = "user_message"
+    USER_MESSAGE_DELIVERY = "user_message_delivery"
     ASSISTANT_MESSAGE = "assistant_message"
     TOOL_CALL = "tool_call"
     TOOL_RESULT = "tool_result"
@@ -69,6 +70,27 @@ class MessageType(str, Enum):
     MODALITY_PROFILE_CHANGED = "modality_profile_changed"
     AGENTSPACE_EVENT = "agentspace_event"
     CLIENT_DIAGNOSTIC = "client_diagnostic"
+
+
+class UserMessageTargetDelivery(BaseModel):
+    """One target's admission result, independent from model consumption."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    target_session_id: str = Field(min_length=1)
+    status: Literal["accepted", "rejected"]
+    reason: str | None = None
+
+
+class UserMessageDeliveryEvent(BaseModel):
+    """A complete non-persistent admission receipt for one user request."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    type: Literal[MessageType.USER_MESSAGE_DELIVERY] = MessageType.USER_MESSAGE_DELIVERY
+    session_id: str = Field(min_length=1)
+    client_message_id: str = Field(min_length=1)
+    targets: list[UserMessageTargetDelivery] = Field(min_length=1)
 
 
 class HistoryUpdatedEvent(BaseModel):

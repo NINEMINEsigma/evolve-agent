@@ -281,7 +281,7 @@ class ChatRuntimeController {
     const draftHtml = state.draftHtml;
     const draftText = state.draftText;
     this.abortAll();
-    useChatRuntimeStore.getState().beginSession(sessionId);
+    useChatRuntimeStore.getState().beginSession(sessionId, { preservePendingMessages: true });
     useChatRuntimeStore.getState().setDraft(draftHtml, draftText);
     await this.initialize(sessionId, historyCount ?? 0);
   }

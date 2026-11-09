@@ -6,6 +6,7 @@ import type {
   MessageContent,
   SessionRuntimeStatus,
   ToolCardResult,
+  UserMessageDeliveryEvent,
 } from "../../types";
 import type {
   ChatFollowMode,
@@ -27,6 +28,9 @@ import { isLongChatMessage } from "./messageCollapse";
 import { mergeToolCard, toolCardLiveId } from "./toolCards";
 import { STORAGE_KEYS } from "../../constants/storage";
 import { isMessageVisible } from "./messageVisibility";
+import { MAIN_INPUT_TARGET, INPUT_DELIVERY_TIMEOUT_MS, INPUT_DELIVERY_NOTICE_LIMIT,
+  INPUT_DELIVERY_CHARACTER_LIMIT, INPUT_DELIVERY_PREVIEW_LIMIT } from "../../constants/inputTargets";
+import { countInputMaterialCharacters, previewInputMaterial } from "../inputTargets/inputDeliveryMaterials";
 
 export interface ChatRuntimeState {
   showSystemUserMessages: boolean;
@@ -73,7 +77,7 @@ export interface ChatRuntimeState {
   resourcesLoading: boolean;
   resourcesError: string | null;
 
-  beginSession: (sessionId: string) => number;
+  beginSession: (sessionId: string, options?: { preservePendingMessages?: boolean }) => number;
   resetSession: () => void;
   trimHistoryForRegeneration: (trim: RegenerateTrimPayload) => number;
   cancelOptimisticMainSessionActivity: (activityId: string) => void;
@@ -105,8 +109,14 @@ export interface ChatRuntimeState {
   clearMainSessionActivityPlaceholders: () => void;
   setProcessing: (processing: boolean) => void;
   setDraft: (html: string, text: string) => void;
-  addPendingMessage: (clientMessageId: string, content: MessageContent) => void;
+  addPendingMessage: (clientMessageId: string, content: MessageContent, targetSessions: string[]) => void;
+  markPendingMessageSent: (clientMessageId: string) => void;
+  applyUserMessageDelivery: (event: UserMessageDeliveryEvent) => void;
   removePendingMessages: (ids: string[]) => void;
+  discardPendingMessages: (ids: string[]) => void;
+  expirePendingDeliveries: (now: number) => void;
+  markPendingDeliveriesUnknown: () => void;
+  dismissPendingDelivery: (clientMessageId: string) => void;
   clearPendingMessages: () => void;
   setFollowMode: (mode: ChatFollowMode) => void;
   setVisibleRange: (range: ChatVisibleRange) => void;
@@ -119,6 +129,57 @@ export interface ChatRuntimeState {
   setResourcesLoading: (loading: boolean) => void;
   setResources: (resources: HistoryResourcesResponseDto | null) => void;
   setResourcesError: (error: string | null) => void;
+}
+
+export function isPendingDeliveryMaterialProtected(message: PendingChatMessage): boolean {
+  return message.targetSessions.some((id) => message.targetOutcomes[id].status === "pending")
+    || (message.targetOutcomes[MAIN_INPUT_TARGET]?.status === "accepted" && message.mainConsumption === "waiting");
+}
+export function selectPendingMessageCount(state: ChatRuntimeState): number {
+  return Object.values(state.pendingMessages).filter(isPendingDeliveryMaterialProtected).length;
+}
+export function selectInputDeliveryNotices(state: ChatRuntimeState): Array<[string, PendingChatMessage]> {
+  return Object.entries(state.pendingMessages).filter(([, item]) => !item.noticeDismissed
+    && (item.mainConsumption === "unknown" || item.targetSessions.some((id) =>
+      item.targetOutcomes[id].status === "rejected" || item.targetOutcomes[id].status === "unknown")));
+}
+function settlePendingMessages(messages: Record<string, PendingChatMessage>): Record<string, PendingChatMessage> {
+  const next = { ...messages };
+  const terminal: Array<[string, PendingChatMessage]> = [];
+  for (const [id, item] of Object.entries(next)) {
+    const allAccepted = item.targetSessions.every((target) => item.targetOutcomes[target].status === "accepted");
+    if ((allAccepted && (item.mainConsumption === "confirmed" || item.mainConsumption === "not_applicable"))
+      || (item.noticeDismissed && !isPendingDeliveryMaterialProtected(item))) {
+      delete next[id];
+      continue;
+    }
+    if (isPendingDeliveryMaterialProtected(item)) continue;
+    const targetOutcomes = Object.fromEntries(item.targetSessions.map((target) => {
+      const outcome = item.targetOutcomes[target];
+      return [target, { ...outcome, reason: outcome.reason?.slice(0, INPUT_DELIVERY_PREVIEW_LIMIT) ?? null }];
+    }));
+    let normalized = { ...item, targetOutcomes,
+      materialTruncated: item.materialTruncated || item.targetSessions.some((target) =>
+        (item.targetOutcomes[target].reason?.length ?? 0) > INPUT_DELIVERY_PREVIEW_LIMIT) };
+    const overhead = normalized.contentPreview.length + normalized.targetSessions.reduce((total, target) =>
+      total + target.length + (targetOutcomes[target].reason?.length ?? 0), 0);
+    if (normalized.materialCharacters + overhead > INPUT_DELIVERY_CHARACTER_LIMIT) {
+      normalized = { ...normalized, content: null, materialCharacters: 0, materialTruncated: true };
+    }
+    next[id] = normalized;
+    terminal.push([id, normalized]);
+  }
+  terminal.sort((left, right) => left[1].timestamp - right[1].timestamp);
+  const weight = (item: PendingChatMessage) => item.materialCharacters + item.contentPreview.length
+    + item.targetSessions.reduce((total, target) => total + target.length + (item.targetOutcomes[target].reason?.length ?? 0), 0);
+  let characters = terminal.reduce((total, [, item]) => total + weight(item), 0);
+  while (terminal.length > INPUT_DELIVERY_NOTICE_LIMIT || characters > INPUT_DELIVERY_CHARACTER_LIMIT) {
+    const oldest = terminal.shift();
+    if (!oldest) break;
+    characters -= weight(oldest[1]);
+    delete next[oldest[0]];
+  }
+  return next;
 }
 
 const initialState = {
@@ -375,12 +436,14 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
     set({ showSystemUserMessages });
   },
 
-  beginSession: (sessionId) => {
+  beginSession: (sessionId, options) => {
     const nextGeneration = get().generation + 1;
     set((state) => ({
       ...initialState,
       sessionId,
       generation: nextGeneration,
+      pendingMessages: options?.preservePendingMessages && sessionId && state.sessionId === sessionId
+        ? state.pendingMessages : {},
       // 同会话历史重建保留当前选择；真正切换或初次进入才关闭。
       requireToolCall: Boolean(state.sessionId) && state.sessionId === sessionId
         ? state.requireToolCall : false,
@@ -1260,18 +1323,103 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
   },
   setDraft: (draftHtml, draftText) => set({ draftHtml, draftText }),
 
-  addPendingMessage: (clientMessageId, content) => set((state) => ({
+  addPendingMessage: (clientMessageId, content, targetSessions) => set((state) => ({
     pendingMessages: {
       ...state.pendingMessages,
-      [clientMessageId]: { content, timestamp: Date.now() },
+      [clientMessageId]: {
+        content, timestamp: Date.now(), sentAt: null, sessionId: state.sessionId,
+        contentPreview: previewInputMaterial(content), materialTruncated: false,
+        materialCharacters: countInputMaterialCharacters(content),
+        targetSessions: [...targetSessions],
+        targetOutcomes: Object.fromEntries(targetSessions.map((target) => [target, { status: "pending" as const, reason: null }])),
+        mainConsumption: targetSessions.includes(MAIN_INPUT_TARGET) ? "waiting" : "not_applicable",
+        noticeDismissed: false,
+      },
     },
   })),
 
+  markPendingMessageSent: (id) => set((state) => {
+    const item = state.pendingMessages[id];
+    if (!item) return state;
+    return { pendingMessages: { ...state.pendingMessages, [id]: { ...item, sentAt: Date.now() } } };
+  }),
+  applyUserMessageDelivery: (event) => {
+    let allRejected = false;
+    set((state) => {
+      const item = state.pendingMessages[event.client_message_id];
+      if (state.sessionId !== event.session_id || !item || item.sessionId !== event.session_id) return state;
+      if (event.targets.length !== item.targetSessions.length
+        || event.targets.some((target) => !item.targetSessions.includes(target.target_session_id))) {
+        console.error("Delivery receipt target set does not match the request");
+        return state;
+      }
+      if (event.targets.some((target) => {
+        const previous = item.targetOutcomes[target.target_session_id];
+        return (previous.status === "accepted" || previous.status === "rejected") && previous.status !== target.status;
+      })) {
+        console.error("Conflicting delivery receipt ignored");
+        return state;
+      }
+      const targetOutcomes = { ...item.targetOutcomes };
+      for (const target of event.targets) {
+        const previous = targetOutcomes[target.target_session_id];
+        if (previous.status === "pending" || previous.status === "unknown") {
+          targetOutcomes[target.target_session_id] = { status: target.status, reason: target.reason ?? null };
+        }
+      }
+      allRejected = item.targetSessions.every((target) => targetOutcomes[target].status === "rejected");
+      const next: PendingChatMessage = { ...item, targetOutcomes,
+        mainConsumption: targetOutcomes[MAIN_INPUT_TARGET]?.status === "rejected" ? "not_applicable" : item.mainConsumption };
+      return { pendingMessages: settlePendingMessages({ ...state.pendingMessages, [event.client_message_id]: next }) };
+    });
+    if (allRejected) get().cancelOptimisticMainSessionActivity(`local:${event.client_message_id}`);
+  },
   removePendingMessages: (ids) => set((state) => {
+    const pendingMessages = { ...state.pendingMessages };
+    for (const id of ids) {
+      const item = pendingMessages[id];
+      if (!item || !item.targetSessions.includes(MAIN_INPUT_TARGET)) continue;
+      if (item.targetOutcomes[MAIN_INPUT_TARGET].status === "rejected") console.error("Main consumption contradicts rejection receipt");
+      pendingMessages[id] = { ...item, mainConsumption: "confirmed", targetOutcomes: {
+        ...item.targetOutcomes, [MAIN_INPUT_TARGET]: { status: "accepted", reason: null },
+      } };
+    }
+    return { pendingMessages: settlePendingMessages(pendingMessages) };
+  }),
+  discardPendingMessages: (ids) => set((state) => {
     if (!ids.length) return state;
     const pendingMessages = { ...state.pendingMessages };
     for (const id of ids) delete pendingMessages[id];
     return { pendingMessages };
+  }),
+  expirePendingDeliveries: (now) => set((state) => {
+    const pendingMessages = { ...state.pendingMessages };
+    for (const [id, item] of Object.entries(pendingMessages)) {
+      if (item.sentAt === null || now - item.sentAt < INPUT_DELIVERY_TIMEOUT_MS) continue;
+      const targetOutcomes = Object.fromEntries(item.targetSessions.map((target) => [target,
+        item.targetOutcomes[target].status === "pending"
+          ? { status: "unknown" as const, reason: null } : item.targetOutcomes[target],
+      ]));
+      pendingMessages[id] = { ...item, targetOutcomes,
+        mainConsumption: targetOutcomes[MAIN_INPUT_TARGET]?.status === "unknown" && item.mainConsumption === "waiting"
+          ? "unknown" : item.mainConsumption };
+    }
+    return { pendingMessages: settlePendingMessages(pendingMessages) };
+  }),
+  markPendingDeliveriesUnknown: () => set((state) => {
+    const pendingMessages = Object.fromEntries(Object.entries(state.pendingMessages).map(([id, item]) => [id, {
+      ...item,
+      targetOutcomes: Object.fromEntries(item.targetSessions.map((target) => [target,
+        item.targetOutcomes[target].status === "pending" ? { status: "unknown" as const, reason: null } : item.targetOutcomes[target],
+      ])),
+      mainConsumption: item.mainConsumption === "waiting" ? "unknown" as const : item.mainConsumption,
+    }]));
+    return { pendingMessages: settlePendingMessages(pendingMessages) };
+  }),
+  dismissPendingDelivery: (id) => set((state) => {
+    const item = state.pendingMessages[id];
+    if (!item) return state;
+    return { pendingMessages: settlePendingMessages({ ...state.pendingMessages, [id]: { ...item, noticeDismissed: true } }) };
   }),
   clearPendingMessages: () => set({ pendingMessages: {} }),
   setFollowMode: (followMode) => set({ followMode }),

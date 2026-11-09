@@ -48,6 +48,11 @@ import { useUploadManager, type UploadManager } from "./useUploadManager";
 import { useWebSocketConnection } from "./useWebSocketConnection";
 import { useCharacterAvatarStore } from "../features/characterAvatars/characterAvatarStore";
 import { isMainAgentIdentity } from "../features/characterAvatars/mainAgentIdentity";
+import type { InputTargetEnvironment, InputTargetScope } from "../features/inputTargets/types";
+import { sameTargetScope } from "../features/inputTargets/inputTargetSelection";
+import inputTargetLabels from "../features/inputTargets/inputTargetMessages.json";
+import { useInputTargetSelection } from "../features/inputTargets/useInputTargetSelection";
+import { INPUT_DELIVERY_TIMEOUT_MS, INPUT_DELIVERY_PREVIEW_LIMIT, MAIN_INPUT_TARGET } from "../constants/inputTargets";
 
 export type { PendingImage, PendingAudio, PendingVideo } from "./useUploadManager";
 export type WebSocketState = ReturnType<typeof useWebSocket>;
@@ -141,9 +146,9 @@ function decodeSessionSubagents(payload: unknown, sessionId: string): Record<str
   if (subagents === null || typeof subagents !== "object" || Array.isArray(subagents)) {
     throw new Error("Invalid subagents payload");
   }
-  for (const entry of Object.values(subagents as Record<string, unknown>)) {
+  for (const [id, entry] of Object.entries(subagents as Record<string, unknown>)) {
     const item = objectValue(entry);
-    if (typeof item.session_id !== "string" || typeof item.name !== "string") {
+    if (typeof item.session_id !== "string" || item.session_id !== id || typeof item.name !== "string") {
       throw new Error("Invalid subagent entry");
     }
     if (item.status !== "running" && item.status !== "completed" && item.status !== "terminated") {
@@ -163,6 +168,7 @@ export function useWebSocket() {
   const conn = useWebSocketConnection();
   const subagent = useSubagentManager();
   const processing = useChatRuntimeStore((state) => state.processing);
+  const pendingDeliveries = useChatRuntimeStore((state) => state.pendingMessages);
   const sessionRef = useRef<SessionStore | null>(null);
   const uploadRef = useRef<UploadManager | null>(null);
   const connRef = useRef(conn);
@@ -182,6 +188,52 @@ export function useWebSocket() {
   } | null>(null);
   // 只用于阻止切会话期间提交旧身份；不承载新的会话真相源。
   const sessionTransitionRef = useRef(true);
+  const targetScopeRef = useRef<InputTargetScope>({ sessionId: "", epoch: 0 });
+  const advanceTargetScope = useCallback((sessionId: string) => {
+    const scope = { sessionId, epoch: targetScopeRef.current.epoch + 1 };
+    targetScopeRef.current = scope;
+    sessionRef.current?.beginAgentRosterScope(scope);
+    sessionRef.current?.dynamicEndpointResource.reset();
+    subagentRef.current.beginTargetScope(scope);
+    return scope;
+  }, []);
+  const targetRefreshRef = useRef<{ scope: InputTargetScope; promise: Promise<void> } | null>(null);
+  const refreshInputTargets = useCallback((): Promise<void> => {
+    const scope = targetScopeRef.current;
+    const owner = sessionRef.current;
+    if (!scope.sessionId || !owner || owner.resourceScope.sessionId !== scope.sessionId
+      || connRef.current.wsRef.current?.readyState !== WebSocket.OPEN) return Promise.resolve();
+    const existing = targetRefreshRef.current;
+    if (existing && sameTargetScope(scope, existing.scope)) return existing.promise;
+    const resourceScope = owner.resourceScope;
+    const request = { scope, promise: Promise.resolve() };
+    const run = async () => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!sameTargetScope(scope, targetScopeRef.current) || !owner.isResourceScopeCurrent(resourceScope)) return;
+        const token = subagentRef.current.beginSnapshot(scope);
+        try {
+          const subagents = await fetchJsonWithTimeout(
+            `/api/sessions/${scope.sessionId}/subagents`, {},
+            { timeoutMs: CRITICAL_TIMEOUT_MS, phase: "subagents" },
+            (payload) => decodeSessionSubagents(payload, scope.sessionId),
+          );
+          if (!sameTargetScope(scope, targetScopeRef.current) || !owner.isResourceScopeCurrent(resourceScope)) return;
+          if (subagentRef.current.mergeSnapshot(token, { subagents })) return;
+          if (attempt === 1) subagentRef.current.failSnapshot(token, inputTargetLabels.snapshotChanging);
+        } catch (error) {
+          if (sameTargetScope(scope, targetScopeRef.current) && owner.isResourceScopeCurrent(resourceScope)) {
+            subagentRef.current.failSnapshot(token, error instanceof Error ? error.message : inputTargetLabels.snapshotError);
+          }
+          return;
+        }
+      }
+    };
+    request.promise = run().finally(() => {
+      if (targetRefreshRef.current === request) targetRefreshRef.current = null;
+    });
+    targetRefreshRef.current = request;
+    return request.promise;
+  }, []);
 
   const isResourceScopeCurrent = useCallback((scope: SessionResourceScope): boolean =>
     sessionRef.current?.isResourceScopeCurrent(scope) ?? false, []);
@@ -197,7 +249,8 @@ export function useWebSocket() {
     // 端点快照使用自己的 Token（同一 sid 同源在途读取合并）；子会话读取独立进行。
     const endpointToken = owner.dynamicEndpointResource.beginRequest();
     const scope = { sessionId: sid, generation: owner.resourceScope.generation };
-    const [toolRes, subagentRes] = await Promise.allSettled([
+    const connectionScope = targetScopeRef.current;
+    const [toolRes] = await Promise.allSettled([
       endpointToken
         ? fetchJsonWithTimeout(
             `/api/sessions/${sid}/tool-resources`, { signal: endpointToken.signal },
@@ -205,13 +258,9 @@ export function useWebSocket() {
             (payload) => decodeSessionToolResources(payload, sid),
           )
         : Promise.reject(new Error("Tool resources read skipped")),
-      fetchJsonWithTimeout(
-        `/api/sessions/${sid}/subagents`, {},
-        { timeoutMs: CRITICAL_TIMEOUT_MS, phase: "subagents" },
-        (payload) => decodeSessionSubagents(payload, sid),
-      ),
+      refreshInputTargets(),
     ]);
-    if (!owner.isResourceScopeCurrent(scope)) return;
+    if (!owner.isResourceScopeCurrent(scope) || !sameTargetScope(connectionScope, targetScopeRef.current)) return;
     if (endpointToken) {
       if (toolRes.status === "fulfilled") {
         owner.setTaskProgress(toolRes.value.task_progress);
@@ -220,20 +269,42 @@ export function useWebSocket() {
         owner.dynamicEndpointResource.failRequest(endpointToken, toolRes.reason instanceof Error ? toolRes.reason.message : errorLabels.requestFailed);
       }
     }
-    if (subagentRes.status === "fulfilled") {
-      subagentRef.current.mergeSnapshot(sid, {
-        subagents: subagentRes.value,
-      });
-    }
   });
 
   const session = useSessionStore({
     onSessionRotated: (newSid, oldSid) => {
       sessionTransitionRef.current = true;
+      advanceTargetScope(newSid);
       subagentRef.current.setSubagentSessionsMap((previous) => ({ ...previous, [oldSid]: {} }));
       chatRuntimeController.beginSession(newSid);
     },
   });
+
+  useEffect(() => {
+    if (!conn.connected) return;
+    const scope = targetScopeRef.current;
+    let due = Infinity;
+    for (const item of Object.values(pendingDeliveries)) {
+      if (item.sessionId === scope.sessionId && item.sentAt !== null
+        && item.targetSessions.some((id) => item.targetOutcomes[id].status === "pending")) {
+        due = Math.min(due, item.sentAt + INPUT_DELIVERY_TIMEOUT_MS);
+      }
+    }
+    if (!Number.isFinite(due)) return;
+    const timer = setTimeout(() => {
+      if (sameTargetScope(scope, targetScopeRef.current)
+        && useChatRuntimeStore.getState().sessionId === scope.sessionId) {
+        const state = useChatRuntimeStore.getState();
+        const now = Date.now();
+        const newlyUnknown = Object.values(state.pendingMessages).some((item) => item.sentAt !== null
+          && now - item.sentAt >= INPUT_DELIVERY_TIMEOUT_MS
+          && item.targetSessions.some((id) => item.targetOutcomes[id].status === "pending"));
+        state.expirePendingDeliveries(now);
+        if (newlyUnknown) sessionRef.current?.showOperationNotice({ kind: "warning", message: inputTargetLabels.unknown });
+      }
+    }, Math.max(0, due - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pendingDeliveries, conn.connected, session.sessionId, session.agentRoster.scope.epoch]);
 
   const appendLocalMessage = useCallback((
     role: "user" | "assistant" | "system" | "error" | "tool",
@@ -250,6 +321,29 @@ export function useWebSocket() {
   });
   const llmProfiles = useLlmProfiles(session.sessionId);
   const llmProfilesRef = useRef(llmProfiles);
+  const identitySessionId = useCharacterAvatarStore((state) => state.sessionId);
+  const mainIdentity = useCharacterAvatarStore((state) => state.identity);
+  const readInputEnvironment = useCallback((): InputTargetEnvironment => {
+    const scope = targetScopeRef.current;
+    const identity = useCharacterAvatarStore.getState();
+    const owner = sessionRef.current;
+    return {
+      scope,
+      roster: owner?.readAgentRoster() ?? { scope, status: "loading", names: [], error: null },
+      subagents: subagentRef.current.readTargetSnapshot(scope),
+      mainIdentity: identity.identity,
+      identitySessionId: identity.sessionId,
+    };
+  }, []);
+  const inputTargets = useInputTargetSelection({
+    sessionId: session.sessionId,
+    environment: { scope: targetScopeRef.current, roster: session.agentRoster,
+      subagents: subagent.targetSnapshot, mainIdentity, identitySessionId },
+    readEnvironment: readInputEnvironment,
+    onNotice: session.showOperationNotice,
+  });
+  const inputTargetsRef = useRef(inputTargets);
+  useLayoutEffect(() => { inputTargetsRef.current = inputTargets; }, [inputTargets]);
   useMainSessionActivityPolling(session.sessionId, conn.connected);
 
   const frameBufferRef = useRef<StreamFrameBuffer | null>(null);
@@ -266,8 +360,7 @@ export function useWebSocket() {
   useEffect(() => { llmProfilesRef.current = llmProfiles; }, [llmProfiles]);
   useEffect(() => {
     const sid = session.sessionId;
-    sessionTransitionRef.current = !sid || sid !== llmProfiles.sessionId
-      || sid !== useChatRuntimeStore.getState().sessionId;
+    sessionTransitionRef.current = !sid || sid !== useChatRuntimeStore.getState().sessionId;
   });
 
   const reportTransportDiagnostic = useCallback((diagnostic: ClientDiagnostic) => {
@@ -311,8 +404,10 @@ export function useWebSocket() {
     const runtime = useChatRuntimeStore.getState();
     if (typeof message.token_usage === "number") sessionRef.current?.setTokenUsage(message.token_usage);
     if (typeof message.context_tokens === "number") sessionRef.current?.setContextTokens(message.context_tokens);
-    if (Array.isArray(message.agents)) sessionRef.current?.setAgents(message.agents);
-    else if (message.agents === null) sessionRef.current?.setAgents([]);
+    const targetScope = targetScopeRef.current.sessionId === sid
+      ? targetScopeRef.current : advanceTargetScope(sid);
+    if (Array.isArray(message.agents)) sessionRef.current?.applyAgentRoster(targetScope, message.agents);
+    else if (message.agents === null) sessionRef.current?.applyAgentRoster(targetScope, []);
     const historyCount = message.history_count ?? 0;
     if (typeof message.processing === "boolean") useChatRuntimeStore.getState().setProcessing(message.processing);
     const handshake = historyHandshakeRef.current;
@@ -592,6 +687,21 @@ export function useWebSocket() {
    * 此处按判别联合的 type 字面量分流：流式事件直接消费，非流事件交给 helpers。
    */
   const handleMessage = useCallback((message: WSMessage) => {
+    if (message.type === WS_IN.USER_MESSAGE_DELIVERY) {
+      const state = useChatRuntimeStore.getState();
+      const before = state.pendingMessages[message.client_message_id];
+      state.applyUserMessageDelivery(message);
+      const after = useChatRuntimeStore.getState().pendingMessages[message.client_message_id];
+      const failure = after
+        ? after.targetSessions.find((id) => after.targetOutcomes[id].status === "rejected"
+          && before?.targetOutcomes[id]?.status !== "rejected")
+        : before ? message.targets.find((target) => target.status === "rejected"
+          && before.targetOutcomes[target.target_session_id]?.status !== "rejected")?.target_session_id : undefined;
+      if (failure) sessionRef.current?.showOperationNotice({ kind: "error", message:
+        `${inputTargetLabels.failed}: ${failure} · ${after?.targetOutcomes[failure].reason
+          ?? message.targets.find((target) => target.target_session_id === failure)?.reason ?? ""}`.slice(0, INPUT_DELIVERY_PREVIEW_LIMIT) });
+      return;
+    }
     if (message.type === WS_IN.HISTORY_UPDATED) {
       if (message.session_id !== useChatRuntimeStore.getState().sessionId) return;
       frameBufferRef.current?.flush();
@@ -623,6 +733,7 @@ export function useWebSocket() {
   const newChat = useCallback(() => {
     window.history.replaceState({}, "", "/");
     sessionTransitionRef.current = true;
+    advanceTargetScope("");
     conn.disconnect();
     sessionRef.current?.newChat();
     chatRuntimeController.beginSession("");
@@ -632,6 +743,7 @@ export function useWebSocket() {
   const switchSession = useCallback((sid: string) => {
     if (sessionRef.current?.sessionId === sid) return;
     sessionTransitionRef.current = true;
+    advanceTargetScope(sid);
     window.history.replaceState({}, "", `/?session=${sid}`);
     conn.disconnect();
     sessionRef.current?.switchSession(sid);
@@ -643,6 +755,7 @@ export function useWebSocket() {
 
   const onOpen = useCallback(() => {
     const runtime = useChatRuntimeStore.getState();
+    advanceTargetScope(sessionRef.current?.sessionId || runtime.sessionId);
     historyHandshakeRef.current = {
       sessionId: runtime.sessionId, generation: runtime.generation, liveVersion: runtime.liveVersion,
     };
@@ -656,6 +769,14 @@ export function useWebSocket() {
   const onClose = useCallback(() => {
     // 断线不等同于 Loop 空闲；活动轮询在重连后负责恢复权威状态。
     sessionRef.current?.setApprovalModeSyncStatus("unavailable");
+    advanceTargetScope(sessionRef.current?.sessionId || "");
+    const state = useChatRuntimeStore.getState();
+    const hadPending = Object.values(state.pendingMessages).some((item) =>
+      item.targetSessions.some((id) => item.targetOutcomes[id].status === "pending"));
+    const hadConsumptionWait = Object.values(state.pendingMessages).some((item) => item.mainConsumption === "waiting");
+    state.markPendingDeliveriesUnknown();
+    if (hadPending || hadConsumptionWait) sessionRef.current?.showOperationNotice({ kind: "warning",
+      message: hadPending ? inputTargetLabels.unknown : inputTargetLabels.consumptionUnknown });
   }, []);
 
   const onSessionDeleted = useCallback(() => {
@@ -680,6 +801,8 @@ export function useWebSocket() {
     return () => {
       frameBufferRef.current?.cancel();
       chatRuntimeController.abortAll();
+      targetScopeRef.current = { sessionId: "", epoch: targetScopeRef.current.epoch + 1 };
+      useChatRuntimeStore.getState().markPendingDeliveriesUnknown();
       conn.disconnect();
     };
   }, [conn.connect, conn.disconnect]);
@@ -697,11 +820,7 @@ export function useWebSocket() {
     [session.sessionId, subagent.subagentSessionsMap],
   );
 
-  const send = useCallback((
-    targetSessions: string[],
-    visibleCharacters?: string[],
-    responseCharacters?: string[],
-  ) => {
+  const send = useCallback(() => {
     const runtime = useChatRuntimeStore.getState();
     const currentSession = sessionRef.current;
     const currentUpload = uploadRef.current;
@@ -711,12 +830,19 @@ export function useWebSocket() {
     if (archived || currentConnection.wsRef.current.readyState !== WebSocket.OPEN) return;
     const sid = currentSession.sessionId;
     const manager = llmProfilesRef.current;
-    if (sessionTransitionRef.current || !sid || runtime.sessionId !== sid || manager.sessionId !== sid) {
+    if (sessionTransitionRef.current || !sid || runtime.sessionId !== sid) {
       currentSession.showOperationNotice({ kind: "warning", message: "正在切换会话，请稍候再发送。" });
       return;
     }
-    const profileName = manager.toProfileName(sid);
-    const sendsToMain = targetSessions.length === 0 || targetSessions.includes("main");
+    const selection = inputTargetsRef.current.prepareSend();
+    if (!selection) return;
+    const { targetSessions, visibleCharacters, responseCharacters } = selection;
+    const sendsToMain = targetSessions.includes(MAIN_INPUT_TARGET);
+    if (sendsToMain && manager.sessionId !== sid) {
+      currentSession.showOperationNotice({ kind: "warning", message: inputTargetLabels.syncRoster });
+      return;
+    }
+    const profileName = sendsToMain ? manager.toProfileName(sid) : "";
     if (sendsToMain && !profileName) {
       currentSession.showOperationNotice({ kind: "warning", message: manager.selectionError
         || (manager.selectionStatus === "loading" ? "正在读取该会话的模型配置，请稍候。" : "请先在顶部栏选择该会话的待用模型。") });
@@ -734,14 +860,14 @@ export function useWebSocket() {
       : blocks;
     const requireToolCall = shouldRequireToolCall(runtime, sendsToMain);
     const clientMessageId = generateUUID();
-    runtime.addPendingMessage(clientMessageId, content);
+    runtime.addPendingMessage(clientMessageId, content, targetSessions);
     if (sendsToMain) {
       runtime.beginOptimisticMainSessionActivity(clientMessageId, "user_message");
     }
     const releaseUnsentMessage = () => {
       const current = useChatRuntimeStore.getState();
       if (current.sessionId !== sid) return;
-      current.removePendingMessages([clientMessageId]);
+      current.discardPendingMessages([clientMessageId]);
       if (sendsToMain) {
         current.cancelOptimisticMainSessionActivity(`local:${clientMessageId}`);
       }
@@ -756,8 +882,8 @@ export function useWebSocket() {
         client_info: collectClientInfo(),
         llm_profile_name: profileName ?? "",
         require_tool_call: requireToolCall,
-        ...(visibleCharacters ? { visible_characters: visibleCharacters } : {}),
-        ...(responseCharacters ? { response_characters: responseCharacters } : {}),
+        ...(sendsToMain && readInputEnvironment().roster.names.length > 0
+          ? { visible_characters: visibleCharacters, response_characters: responseCharacters } : {}),
       });
     } catch (cause) {
       releaseUnsentMessage();
@@ -767,12 +893,13 @@ export function useWebSocket() {
       releaseUnsentMessage();
       return;
     }
+    runtime.markPendingMessageSent(clientMessageId);
     if (requireToolCall) runtime.clearRequireToolCall(sid);
     runtime.setDraft("", "");
     currentUpload.setPendingImages([]);
     currentUpload.setPendingAudios([]);
     currentUpload.setPendingVideos([]);
-    runtime.setProcessing(true);
+    if (sendsToMain) runtime.setProcessing(true);
   }, []);
 
   const mergeSessions = useCallback(async (sources: string[]) => {
@@ -1076,6 +1203,8 @@ export function useWebSocket() {
   }, [session.sessionId]);
 
   return {
+    inputTargets,
+    refreshInputTargets,
     isResourceScopeCurrent,
     showOperationNoticeForScope,
     status: conn.status,

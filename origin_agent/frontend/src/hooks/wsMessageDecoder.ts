@@ -1,4 +1,5 @@
 import { WS_IN } from "../constants/ws";
+import { isUserMessageDeliveryEvent } from "../features/inputTargets/deliveryEventGuards";
 import type { NonStreamWSMessage, WSMessage } from "../types";
 import {
   isHistoryUpdatedEvent,
@@ -49,6 +50,13 @@ export function decodeWSMessage(raw: string): WSMessage | null {
   }
 
   // 流式事件：实际结构校验
+  if (typeField === WS_IN.USER_MESSAGE_DELIVERY) {
+    if (!isUserMessageDeliveryEvent(parsed)) {
+      console.error("[ws decode] Invalid user_message_delivery event");
+      return null;
+    }
+    return parsed;
+  }
   if (typeField === WS_IN.STREAM_DELTA) {
     if (!isStreamDeltaEvent(parsed)) {
       console.error("[ws decode] stream_delta 载荷非法，已丢弃", { type: WS_IN.STREAM_DELTA });

@@ -5,6 +5,7 @@
 保持 ``from entity.constant import NAME`` 的兼容性。
 """
 
+from .input_targets import INPUT_TARGETS_UNAVAILABLE_STATUS, INPUT_TARGETS_EMPTY_STATUS
 from .frontend_build import (
     FRONTEND_BUILD_SIGNATURE_FILE,
     FRONTEND_BUILD_SIGNATURE_SOURCES,
@@ -766,6 +767,8 @@ __all__ = [
     "COMPRESS_HISTORY_MIN_MESSAGES",
     "COMPRESSED_TOOL_CHAIN_CALL_NAME",
     "TOOL_CHAIN_COMPRESS_MIN_CHARS",
+    "INPUT_TARGETS_UNAVAILABLE_STATUS",
+    "INPUT_TARGETS_EMPTY_STATUS",
     "History_Type_Version",
     "ToolResultMessage_Type_Version", "StructuredDataBlock_Type_Version",
     "EmbeddedUserMessage_Type_Version", "ToolCallMeta_Type_Version",

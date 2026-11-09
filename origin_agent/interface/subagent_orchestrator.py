@@ -44,6 +44,13 @@ class ISubAgentOrchestrator(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def user_direct_unavailable_reason(
+        self, parent_session_id: str, session_id: str,
+    ) -> str | None:
+        """Check current direct-input eligibility without accepting input."""
+        ...
+
+    @abstractmethod
     async def chat_user_direct(
         self,
         parent_session_id: str,

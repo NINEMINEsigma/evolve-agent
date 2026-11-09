@@ -29,6 +29,8 @@ import { TIMING } from "../constants/timing";
 import { fetchJsonWithTimeout } from "../services/fetchJsonWithTimeout";
 import { HttpResponseError, isPreExecutionRejection } from "../services/httpErrors";
 import errorLabels from "../services/httpErrorLabels.json";
+import type { AgentRosterSnapshot, InputTargetScope } from "../features/inputTargets/types";
+import { sameTargetScope } from "../features/inputTargets/inputTargetSelection";
 
 type InteractionKind = "confirm" | "ask";
 type InteractionSubmissionPhase = "submitting" | "uncertain";
@@ -115,7 +117,10 @@ export interface SessionStore {
   resourceScope: SessionResourceScope;
   isResourceScopeCurrent: (scope: SessionResourceScope) => boolean;
   agents: string[];
-  setAgents: React.Dispatch<React.SetStateAction<string[]>>;
+  agentRoster: AgentRosterSnapshot;
+  beginAgentRosterScope: (scope: InputTargetScope) => void;
+  applyAgentRoster: (scope: InputTargetScope, names: string[]) => void;
+  readAgentRoster: () => AgentRosterSnapshot;
   mergeMode: boolean;
   setMergeMode: React.Dispatch<React.SetStateAction<boolean>>;
   selectedForMerge: Set<string>;
@@ -169,7 +174,22 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>("manual");
   const [approvalModeSyncStatus, setApprovalModeSyncStatus] = useState<ApprovalModeSyncStatus>("loading");
   const [taskProgress, setTaskProgress] = useState<Record<string, TaskProgress>>({});
-  const [agents, setAgents] = useState<string[]>([]);
+  const [agentRoster, setAgentRoster] = useState<AgentRosterSnapshot>({
+    scope: { sessionId, epoch: 0 }, status: "loading", names: [], error: null,
+  });
+  const agentRosterRef = useRef(agentRoster);
+  const beginAgentRosterScope = useCallback((scope: InputTargetScope) => {
+    const next: AgentRosterSnapshot = { scope, status: "loading", names: [], error: null };
+    agentRosterRef.current = next;
+    setAgentRoster(next);
+  }, []);
+  const applyAgentRoster = useCallback((scope: InputTargetScope, names: string[]) => {
+    if (!sameTargetScope(agentRosterRef.current.scope, scope)) return;
+    const next: AgentRosterSnapshot = { scope, status: "ready", names: [...names], error: null };
+    agentRosterRef.current = next;
+    setAgentRoster(next);
+  }, []);
+  const readAgentRoster = useCallback(() => agentRosterRef.current, []);
   const [mergeMode, setMergeMode] = useState(false);
   const [selectedForMerge, setSelectedForMerge] = useState<Set<string>>(new Set());
   const [terminatingSessions, setTerminatingSessions] = useState<Set<string>>(new Set());
@@ -407,11 +427,15 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
           return;
         }
         if (Array.isArray(data.agents)) {
-          setAgents(data.agents);
+          if (message.session_id === sidRef.current && stringList(data.agents)) {
+            applyAgentRoster(agentRosterRef.current.scope, data.agents);
+          }
           return;
         }
         if ("agents" in data) {
-          setAgents([]);
+          if (data.agents === null && message.session_id === sidRef.current) {
+            applyAgentRoster(agentRosterRef.current.scope, []);
+          }
           return;
         }
       } catch {
@@ -495,7 +519,7 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   const dismissOperationNotice = useCallback(() => setOperationNotice(null), []);
 
   const resetVolatile = useCallback(() => {
-    setAgents([]);
+    beginAgentRosterScope(agentRosterRef.current.scope);
     setTokenUsage(0);
     setContextTokens(0);
     setTaskProgress({});
@@ -747,7 +771,7 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
     },
     resourceScope: resourceScopeRef.current,
     isResourceScopeCurrent,
-    agents, setAgents,
+    agents: agentRoster.names, agentRoster, beginAgentRosterScope, applyAgentRoster, readAgentRoster,
     mergeMode, setMergeMode, selectedForMerge, setSelectedForMerge,
     shells: shellResource.snapshot.data ?? [], setShells: shellResource.setData,
     cronTasks: cronResource.snapshot.data ?? [], setCronTasks: cronResource.setData,

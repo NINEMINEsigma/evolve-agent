@@ -2,6 +2,7 @@
 export const WS_IN = {
   SYSTEM:            "system",
   USER_MESSAGE:      "user_message",
+  USER_MESSAGE_DELIVERY: "user_message_delivery",
   ASSISTANT_MESSAGE: "assistant_message",
   TOOL_CALL:         "tool_call",
   TOOL_RESULT:       "tool_result",

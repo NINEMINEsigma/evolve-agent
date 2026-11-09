@@ -363,6 +363,18 @@ class _OrchestratorContext:
             from_parent=message.source != "user",
         )
 
+    def user_direct_unavailable_reason(self, session_id: str) -> str | None:
+        if session_id in self._starting:
+            return "Sub-Agent is still starting."
+        sub = self._active.get(session_id)
+        if sub is None:
+            return "Sub-Agent is no longer available in this parent session."
+        if isinstance(sub, TaskAgentLoop):
+            return "Task Agents do not accept direct user input."
+        if sub.completed or sub.terminated or sub.inbox.frozen:
+            return "Sub-Agent no longer accepts input."
+        return None
+
     async def chat_user_direct(
         self,
         session_id: str,
@@ -370,19 +382,14 @@ class _OrchestratorContext:
         co_recipients: list[str] | None = None
         ) -> SubAgentChatResult:
         """最终用户直接向子会话发送消息。"""
-        if session_id in self._starting:
+        reason = self.user_direct_unavailable_reason(session_id)
+        if reason is not None:
             return SubAgentChatResult(
                 success=False,
                 session_id=session_id,
-                error="Sub-agent is still starting. Please wait for startup to finish.",
+                error=reason,
             )
-        sub = self._active.get(session_id)
-        if sub is None:
-            return SubAgentChatResult(
-                success=False,
-                session_id=session_id,
-                error="Sub-agent not found (may have been stopped or completed).",
-            )
+        sub = self._active[session_id]
         sub.inject_parent_message(
             message, "User", "user_direct", co_recipients, character_name=USER_CHARACTER_NAME
         )
@@ -1084,6 +1091,16 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
             parent_session_id=parent_session_id,
             history_path=history_path,
         )
+
+    def user_direct_unavailable_reason(
+        self, parent_session_id: str, session_id: str,
+    ) -> str | None:
+        if self._frozen:
+            return "Sub-Agent input is shutting down."
+        context = self._contexts.get(parent_session_id)
+        if context is None:
+            return "Sub-Agent is not available in this parent session."
+        return context.user_direct_unavailable_reason(session_id)
 
     async def chat_user_direct(
         self,

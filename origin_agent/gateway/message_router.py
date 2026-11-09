@@ -5,9 +5,9 @@ ws_chat 仅保留 WebSocket 连接生命周期管理，通过 ``MessageRouter.ro
 委托消息处理。
 
 USER_MESSAGE 在 route 内同步完成目标校验与输入登记（S21/RV5/RV9）：
-主会话登记 ``QueuedMessage``，子会话经编排器同步接收接口登记 Inbox
-记录，全部成功后才启动仅处理已登记输入的后台准备任务；关闭刷新按
-记录只落 History，不再生成。
+主会话登记 ``QueuedMessage``，独立子会话先检查资格，在后台准备期间
+真实注入Inbox前再次检查；主输入ready后按目标返回输入投递回执。
+关闭刷新按已接受记录只落History，不再生成。
 
 消息类型与处理方法映射：
     USER_MESSAGE      → 同步登记 + 后台准备任务
@@ -43,7 +43,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import *
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 from .chat import Message, MessageType
 from entity.constant import (
@@ -54,6 +55,7 @@ from entity.constant import (
     USER_CHARACTER_NAME,
 )
 from entity.puretype import (
+    SubAgentChatResult, UserMessageTargetDelivery, UserMessageDeliveryEvent,
     ClientInfo,
     QueuedMessage,
     SessionInfo,
@@ -178,20 +180,13 @@ class MessageRouter:
             try:
                 accepted, reject_reason = self._accept_user_message(msg)
             except ApplicationStoppingError:
-                await self.ws.send_text(
-                    json.dumps(
-                        Message(
-                            type=MessageType.ERROR,
-                            session_id=self.sid,
-                            message="Application is shutting down; the message was not accepted.",
-                        ).model_dump(exclude_none=True),
-                        ensure_ascii=False,
-                    )
+                await self._reject_user_message(
+                    msg, "Application is shutting down; the message was not accepted.",
                 )
                 return True
             if accepted is None:
                 if reject_reason is not None:
-                    await self._send_router_error(reject_reason)
+                    await self._reject_user_message(msg, reject_reason)
                 return True
             from system.application import Application
             Application.current().get_system(IGatewaySystem).spawn_work(
@@ -261,8 +256,7 @@ class MessageRouter:
             logger.error("User message for unknown session=%s", self.sid)
             raise ApplicationStoppingError(f"Session does not exist: {self.sid}")
         if session_info.status == SessionStatus.archived:
-            # 归档目标由后台准备任务按原协议回送错误，不产生输入记录。
-            return _AcceptedUserMessage(sequence=None, archived=True), None
+            return None, "This session has been archived. Select a continuation session."
 
         loop = _get_loop(self.sid)
         if loop is None:
@@ -274,7 +268,7 @@ class MessageRouter:
         ):
             return None, "llm_profile_name must be provided as a string"
 
-        target_sessions: list[str] = msg.target_sessions or ["main"]
+        target_sessions = list(dict.fromkeys(msg.target_sessions or ["main"]))
         content = msg.content or ""
 
         # 指定 Profile 必须命中；未命中不产生任何记录。
@@ -283,7 +277,16 @@ class MessageRouter:
             try:
                 store.get_profile(msg.llm_profile_name)
             except ProfileNotFoundError:
-                return None, f"LLM Profile 不存在：{msg.llm_profile_name}"
+                return None, f"LLM Profile does not exist: {msg.llm_profile_name}"
+
+        orch = get_subagent_orchestrator()
+        if orch is None:
+            raise RuntimeError("Sub-Agent orchestrator is unavailable")
+        for target in target_sessions:
+            if target != "main":
+                reason = orch.user_direct_unavailable_reason(self.sid, target)
+                if reason is not None:
+                    return None, f"Target {target} is unavailable: {reason}"
 
         main_sequence: int | None = None
         if "main" in target_sessions:
@@ -327,7 +330,7 @@ class MessageRouter:
         from system.application import Application
         runtime = Application.current().get_system(IRuntimeSystem)
         try:
-            await self._prepare_user_message_inner(msg, accepted)
+            deliveries = await self._prepare_user_message_inner(msg, accepted)
             if accepted.sequence is not None:
                 loop = _get_loop(self.sid)
                 if loop is None:
@@ -340,17 +343,50 @@ class MessageRouter:
         except BaseException as error:
             runtime.record_failure(error)
             raise
+        # 回执只报告接收事实；断线不能撤销ready或变成业务准备失败。
+        await self._send_user_message_delivery(msg.client_message_id, deliveries)
+
+    async def _reject_user_message(self, msg: Message, reason: str) -> None:
+        await self._send_user_message_delivery(
+            msg.client_message_id,
+            [UserMessageTargetDelivery(
+                target_session_id=target, status="rejected", reason=reason,
+            ) for target in dict.fromkeys(msg.target_sessions or ["main"])],
+        )
+
+    async def _send_user_message_delivery(
+        self, client_message_id: str | None, targets: list[UserMessageTargetDelivery],
+    ) -> None:
+        if not targets or len({item.target_session_id for item in targets}) != len(targets):
+            raise RuntimeError("Delivery receipt must contain unique request targets")
+        for item in targets:
+            if item.status == "rejected" and not item.reason:
+                raise RuntimeError("Rejected delivery requires a reason")
+            if item.status == "accepted" and item.reason is not None:
+                raise RuntimeError("Accepted delivery cannot have a rejection reason")
+        if not client_message_id:
+            failures = [item.reason for item in targets if item.status == "rejected"]
+            if failures:
+                await self._send_router_error("; ".join(reason for reason in failures if reason))
+            return
+        payload = UserMessageDeliveryEvent(
+            session_id=self.sid, client_message_id=client_message_id, targets=targets,
+        ).model_dump_json(exclude_none=True)
+        if self.ws.application_state is WebSocketState.DISCONNECTED:
+            return
+        try:
+            await self.ws.send_text(payload)
+        except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
+            logger.info("Delivery receipt connection closed | session=%s", self.sid)
+        except RuntimeError:
+            if self.ws.application_state is not WebSocketState.DISCONNECTED:
+                raise
 
     async def _prepare_user_message_inner(
         self,
         msg: Message,
         accepted: "_AcceptedUserMessage"
-        ) -> None:
-        if accepted.archived:
-            await self._send_router_error(
-                "This session has been archived. Please switch to the continuation session or create a new one."
-            )
-            return
+        ) -> list[UserMessageTargetDelivery]:
         from system.application import Application
 
         loop = _get_loop(self.sid)
@@ -393,11 +429,22 @@ class MessageRouter:
             self.bind_round_done_callback()
 
         # 等待子会话转发完成
+        by_target = {
+            "main": UserMessageTargetDelivery(target_session_id="main", status="accepted"),
+        } if accepted.sequence is not None else {}
         if subagent_tasks:
             results = await asyncio.gather(*subagent_tasks, return_exceptions=True)
-            for res in results:
-                if isinstance(res, Exception):
-                    logger.warning("Subagent forward failed: %s", res)
+            for sub_id, res in zip(sub_ids, results, strict=True):
+                if isinstance(res, BaseException):
+                    raise res
+                if not isinstance(res, SubAgentChatResult) or res.session_id != sub_id:
+                    raise RuntimeError("Sub-Agent returned an inconsistent delivery result")
+                by_target[sub_id] = UserMessageTargetDelivery(
+                    target_session_id=sub_id,
+                    status="accepted" if res.success else "rejected",
+                    reason=None if res.success else (res.error or "Sub-Agent rejected input."),
+                )
+        return [by_target[target] for target in accepted.target_sessions]
 
     async def handle_confirm_response(self, msg: Message) -> None:
         """处理审批响应。"""
@@ -668,49 +715,26 @@ class MessageRouter:
         if not any(t != "main" for t in target_sessions):
             return subagent_tasks, sub_ids, name_map
 
-        try:
-            orch = get_subagent_orchestrator()
-            sub_ids = [t for t in target_sessions if t != "main"]
-            also_main = "main" in target_sessions
-
-            from system.application import Application
-            gateway = Application.current().get_system(IGatewaySystem)
-
-            # 建立 session_id → name 映射
-            try:
-                snapshot = orch.get_snapshot(parent_session_id=self.sid)
-                for sess_id, info in snapshot.subagents.items():
-                    name_map[sess_id] = info.name
-            except Exception:
-                logger.warning("Failed to get subagent snapshot for session=%s", self.sid, exc_info=True)
-
-            for sub_id in sub_ids:
-                other_ids = [o for o in sub_ids if o != sub_id]
-                other_names: list[str] = []
-                for o in other_ids:
-                    name = name_map.get(o)
-                    if name:
-                        other_names.append(name)
-                    else:
-                        logger.warning(
-                            "Skipping unnamed co-recipient session | parent=%s target=%s co_recipient=%s",
-                            self.sid, sub_id, o,
-                        )
-                if also_main:
-                    other_names.append("the Parent Agent (main session)")
-                subagent_tasks.append(
-                    gateway.spawn_work(
-                        orch.chat_user_direct(
-                            parent_session_id=self.sid,
-                            session_id=sub_id,
-                            message=str(content),
-                            co_recipients=other_names,
-                        ),
-                        name=f"user-to-subagent-{sub_id[:16]}",
-                    )
-                )
-        except Exception as exc:
-            logger.warning("Failed to dispatch subagent messages: %s", exc)
+        orch = get_subagent_orchestrator()
+        if orch is None:
+            raise RuntimeError("Sub-Agent orchestrator is unavailable")
+        sub_ids = [t for t in target_sessions if t != "main"]
+        also_main = "main" in target_sessions
+        from system.application import Application
+        gateway = Application.current().get_system(IGatewaySystem)
+        snapshot = orch.get_snapshot(parent_session_id=self.sid)
+        name_map = {sess_id: info.name for sess_id, info in snapshot.subagents.items()}
+        for sub_id in sub_ids:
+            other_names = [name_map[other] for other in sub_ids if other != sub_id and name_map.get(other)]
+            if also_main:
+                other_names.append("the Parent Agent (main session)")
+            subagent_tasks.append(gateway.spawn_work(
+                orch.chat_user_direct(
+                    parent_session_id=self.sid, session_id=sub_id,
+                    message=str(content), co_recipients=other_names,
+                ),
+                name=f"user-to-subagent-{sub_id[:16]}",
+            ))
 
         return subagent_tasks, sub_ids, name_map
 
@@ -802,13 +826,15 @@ class MessageRouter:
         # agents 是会话级模式状态，必须按会话当前注册 Loop 计算：轮次所属 Loop
         # 可能已被 replace_loop 退役（如 ExitMultiAgent），沿用退役 MultiAgentLoop
         # 的参与者列表会把 ExitMultiAgent 推送的清空通知重新覆盖为过期列表。
-        # 与 server.py 握手处 HISTORY_SYNC 的口径保持一致。
+        # 与websocket/chat握手一致：已加载普通模式明确空名单，缺失Loop不猜模式。
         agents_info: list[str] | None = None
         current_loop = _get_loop(self.sid)
         if current_loop is not None:
             from entry.multi_agent_loop import MultiAgentLoop
             if isinstance(current_loop, MultiAgentLoop):
                 agents_info = list(current_loop.get_agents().keys())
+            else:
+                agents_info = []
         try:
             await self.ws.send_text(
                 json.dumps(

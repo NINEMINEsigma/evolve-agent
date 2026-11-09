@@ -1,5 +1,23 @@
 # frontend/ — Web 前端
 
+## 普通模式名单确认来源（2026-11-09）
+
+配套后端在握手及轮次History同步明确发送普通模式agents=[]，因此新建/重连普通及随意聊聊会话可以结束名单loading。Multi保留实际名单，字段缺失只表示本消息没有名单更新，不能清空已有权威值或推断普通模式。主Agent实际名字仍来自main_agent_identity.character_name，main逻辑目标及空名单不承载名字。
+
+握手身份发送await后，后端为History同步重新查询当前Loop，防止进入/退出Multi期间旧空名单/旧角色列表覆盖新状态；前端不新增猜测或轮询。需与已修改前后端成组部署重启并由用户构建刷新；源码/只读审阅不代表运行验收通过，V38—V48见任务2026-11-09_4。
+
+## 输入目标生命周期与投递反馈（2026-11-09）
+
+useWebSocket组合层唯一useInputTargetSelection持有原三个按会话持久化选择，Layout只传controller，历史消息三态编辑独立。features/inputTargets/inputTargetSelection统一运行且可交互条件、保留有效目标、全部失效恢复main及权威普通模式清理。没有可交互子会话且当前目标仅为main时隐藏会话目标按钮行，自动恢复main后同样隐藏；有可交互子会话或仍存在异常/未恢复的子目标时显示，以保留切回主会话的入口。多Agent角色三态行及状态提示独立。发送前再次同步计算，若点击时才发现改变则保留草稿/附件并停止本次发送，提示后由用户再次发送，不隐式改投。
+
+SessionStore持有权威角色名单，SubagentManager持有子会话快照及当前epoch逐ID确认；ref与React值是同一已发布快照。新epoch清空运行确认，旧running缓存仅展示；实时事件只能确认自身ID，完整快照受epoch/requestSequence/wsRevision保护，过期最多补取一次，失败显示并可主动重试。仅main不等子快照，仅子不等主名单/身份/Profile；混合目标检查实际依赖并集。普通模式不发旧角色字段；仅子发送不创建主活动或设置主processing。
+
+独立user_message_delivery事件经严格守卫解码。唯一chatRuntimeStore.pendingMessages同时保存各目标接收事实与独立mainConsumption；主回显/工具消费同时证明main接受和消费，允许回执与回显任意先后。部分子失败可与主等待同时展示。30秒只将尚未确认接收的目标标未知，主已接受的长等待不算投递超时；断线丢消费回显时显示消费未知，不按正文猜client_message_id、不自动重发。失败/新超时亦通过已有页面操作通知提醒，输入栏收起时仍可见。唯一可取消deadline timer不持有正文。invalidateAfterMutation显式保留同sid记录，真正切会话/新聊天清除；不持久化，不承诺刷新恢复。
+
+InputDeliveryNotices默认折叠，展开才复用MessageBody/MessageAttachments；图片回调沿ChatTab/InputBar回到既有Layout灯箱，无新图片Owner。无实际等待的终态材料最多10条、12,582,912个UTF-16字符单元（按两字节估算24MiB）；超大单条释放content，仅留4096字符预览及原因摘要，最旧终态按预算移除。真实待消费记录受保护，预算不是全部在途输入或浏览器堆硬上限。关闭提示不取消服务端输入。
+
+须配套部署后端接口/编排器/网关/模型/常量和前端，完整重启并由用户在既有运行时前端目录构建刷新；普通重启不自动同步origin，force_init不是无损部署。无新依赖、System、存储键或持久化迁移。未运行类型检查、lint、测试、构建或应用；人工场景V01—V37及替代关系见任务2026-11-09_4。
+
 ## WebFetch专用标签移除（2026-11-09）
 
 后端移除WebFetch后，`utils/toolLabels.ts`同步删除其专用审批标题映射。通用工具标题回退及旧History展示保持，不新增协议、依赖或数据迁移。用户如需加载此标签清理，须在既有运行时前端目录自行构建刷新；后端旧工具文件的定向删除与重启要求见[内置工具开发文档](../buildin_tools/DEV-README.md)。未运行类型检查、测试、校验、构建或应用。

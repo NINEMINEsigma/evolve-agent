@@ -6,11 +6,14 @@ import RecorderButton from "./RecorderButton";
 import ApprovalModeBadge from "./ApprovalModeBadge";
 import PopupLayer from "./primitives/PopupLayer";
 import type { PendingImage, PendingAudio, PendingVideo } from "../hooks/useWebSocket";
-import type { ApprovalMode, ApprovalModeSyncStatus, AskAnswerItem, AskRequest, ConfirmRequest, InterruptStatus, SubagentSession, TargetSessionOption, TaskProgress } from "../types";
+import type { ApprovalMode, ApprovalModeSyncStatus, AskAnswerItem, AskRequest, ConfirmRequest, InterruptStatus, TaskProgress } from "../types";
+import type { InputTargetController } from "../features/inputTargets/types";
+import targetLabels from "../features/inputTargets/inputTargetMessages.json";
 import { escapeHtml } from "../utils";
-import { SID_DISPLAY_LEN } from "../constants/session";
 import { DIMENSIONS } from "../constants/dimensions";
-import { selectChatRenderRows, useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
+import { MAIN_INPUT_TARGET } from "../constants/inputTargets";
+import { selectChatRenderRows, selectPendingMessageCount, useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
+import InputDeliveryNotices from "../features/inputTargets/InputDeliveryNotices";
 import { isMainSessionBusyForToolCall, TOOL_CALL_REQUIREMENT_LABELS } from "../features/chat/toolCallRequirement";
 import { useEdgeDrawer } from "../hooks/useEdgeDrawer";
 
@@ -94,14 +97,11 @@ interface InputBarProps {
   onRemovePendingVideo: (id: string) => void;
   onPasteVideo: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
   inputRef: RefObject<HTMLDivElement>;
-  subagentSessions: Record<string, SubagentSession>;
-  targetSessions: string[];
-  setTargetSessions: (ids: string[]) => void;
+  inputTargets: InputTargetController;
+  onRefreshInputTargets: () => Promise<void>;
+  onDeliveryImageClick: (src: string) => void;
   // multi-agent visibility
   agents: string[];
-  visibleCharacters: string[];
-  responseCharacters: string[];
-  onToggleAgentState: (agentName: string) => void;
   // 工具交互队列（ask/confirm 变形）
   pendingAsks: AskRequest[];
   pendingConfirms: ConfirmRequest[];
@@ -156,13 +156,10 @@ export default function InputBar({
   onRemovePendingVideo,
   onPasteVideo,
   inputRef,
-  subagentSessions,
-  targetSessions,
-  setTargetSessions,
+  inputTargets,
+  onRefreshInputTargets,
+  onDeliveryImageClick,
   agents,
-  visibleCharacters,
-  responseCharacters,
-  onToggleAgentState,
   pendingAsks,
   pendingConfirms,
   onRespondAsk,
@@ -173,10 +170,12 @@ export default function InputBar({
   approvalModelName,
   onSetApprovalMode,
 }: InputBarProps) {
+  const { targetSessions, visibleCharacters, responseCharacters } = inputTargets.selection;
+  const { targetOptions, setTargetSessions } = inputTargets;
   const runtime = useChatRuntimeStore();
   const input = runtime.draftHtml;
   const inputText = runtime.draftText;
-  const pendingMessageCount = Object.keys(runtime.pendingMessages).length;
+  const pendingMessageCount = selectPendingMessageCount(runtime);
   const followMode = runtime.followMode;
   const chatEmpty = selectChatRenderRows(runtime).length === 0 && !runtime.processing;
   const setInput = useCallback((html: string) => {
@@ -275,10 +274,8 @@ export default function InputBar({
     if (active instanceof Element && surfaceRef.current?.contains(active)) return;
     setInputFocused(false);
   });
-  const activeSubagents = Object.values(subagentSessions).filter(
-    (session) => session.status === "running" && session.interactive !== false,
-  );
-  const hasSubagents = activeSubagents.length > 0;
+  const hasSubagents = targetOptions.length > 1;
+  const showTargetSessions = hasSubagents || targetSessions.length !== 1 || targetSessions[0] !== MAIN_INPUT_TARGET;
 
   // 非空普通单Agent输入栏固定使用底部停靠位置；没有必须常驻显示的交互时，启用独立热区控制的三态抽屉。
   // 空会话保留原有的居中完整输入栏，不参与自动隐藏；空闲且位于聊天底部时自动展开，离底后恢复收缩。
@@ -316,13 +313,6 @@ export default function InputBar({
       // 忽略剪贴板权限或读取失败
     }
   };
-
-  const targetOptions: TargetSessionOption[] = [
-    { id: "main", name: "主会话" },
-    ...activeSubagents
-      .sort((a, b) => a.session_id.localeCompare(b.session_id))
-      .map<TargetSessionOption>((s) => ({ id: s.session_id, name: s.name || s.session_id.slice(0, SID_DISPLAY_LEN), status: s.status })),
-  ];
 
   const toggleTarget = (id: string) => {
     const selected = new Set(targetSessions);
@@ -435,16 +425,16 @@ export default function InputBar({
             ⏳ {pendingMessageCount}
           </div>
         )}
-        {hasSubagents && (
+        {showTargetSessions && (
           <div className="input-target-row">
-            {targetOptions.map((opt: TargetSessionOption) => {
+            {targetOptions.map((opt) => {
               const active = targetSessions.includes(opt.id);
               const tooltip = `${opt.name} · 当前消息${active ? "将会" : "不会"}发送至该会话`;
               return (
               <button
                 key={opt.id}
                 type="button"
-                className={`input-target-chip ${active ? "active" : ""} input-target-chip-${opt.status || "main"}`}
+                className={`input-target-chip ${active ? "active" : ""} input-target-chip-${opt.id === "main" ? "main" : "running"}`}
                 onClick={() => toggleTarget(opt.id)}
                 data-tooltip={tooltip}
                 title={opt.name}
@@ -456,6 +446,10 @@ export default function InputBar({
             })}
           </div>
         )}
+        {inputTargets.blockedReason && <div className="input-target-status" role="status">
+          <span>{inputTargets.blockedReason}</span>
+          <button type="button" onClick={() => void onRefreshInputTargets()}>{targetLabels.retry}</button>
+        </div>}
         {agents.length > 0 && (
           <div className="input-agent-row">
             {agents.map((agent) => {
@@ -468,7 +462,7 @@ export default function InputBar({
                   key={agent}
                   type="button"
                   className={`input-agent-chip ${stateClass}`}
-                  onClick={() => onToggleAgentState(agent)}
+                  onClick={() => inputTargets.toggleAgentState(agent)}
                   data-tooltip={`${agent} · ${stateLabel}`}
                 >
                   <span className="input-agent-chip-dot" />
@@ -479,6 +473,7 @@ export default function InputBar({
           </div>
         )}
         
+        <InputDeliveryNotices onImageClick={onDeliveryImageClick} />
         {/* ── 上行：输入区独占整行 ── */}
         <RichInput
           ref={inputRef}

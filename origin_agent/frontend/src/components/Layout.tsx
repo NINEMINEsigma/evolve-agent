@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Sidebar from "./Sidebar";
 import Header from "./Header";
 import Lightbox from "./Lightbox";
@@ -11,7 +11,7 @@ import SessionExportDialog from "../features/sessionExport/SessionExportDialog";
 import { useSessionExport } from "../features/sessionExport/useSessionExport";
 import type { WebSocketState } from "../hooks/useWebSocket";
 import { STORAGE_KEYS } from "../constants/storage";
-import { COLLOQUY_SID, NO_CHARACTER_SELECTION } from "../constants/session";
+import { COLLOQUY_SID } from "../constants/session";
 import { DIMENSIONS } from "../constants/dimensions";
 import { usePersistentState } from "../hooks/usePersistentState";
 import { usePersistentSessionState } from "../hooks/usePersistentSessionState";
@@ -51,29 +51,6 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const [performanceTelemetryOpen, setPerformanceTelemetryOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistentState(STORAGE_KEYS.SIDEBAR_COLLAPSED, false);
-  const [targetSessions, setTargetSessions] = usePersistentSessionState<string[]>(
-    STORAGE_KEYS.TARGET_SESSIONS, ws.sessionId, ["main"]);
-  const [visibleCharacters, setVisibleCharacters] = usePersistentSessionState<string[]>(
-    STORAGE_KEYS.VISIBLE_CHARACTERS, ws.sessionId, ["all-agents"]);
-  const [responseCharacters, setResponseCharacters] = usePersistentSessionState<string[]>(
-    STORAGE_KEYS.RESPONSE_CHARACTERS, ws.sessionId, []);
-  const previousRosterRef = useRef<{ sessionId: string; names: Set<string> } | null>(null);
-  useEffect(() => {
-    if (!ws.sessionId || ws.agents.length === 0) return;
-    const previous = previousRosterRef.current;
-    const names = new Set(ws.agents);
-    previousRosterRef.current = { sessionId: ws.sessionId, names };
-    if (!previous || previous.sessionId !== ws.sessionId) return;
-    const retired = new Set([...previous.names].filter((name) => !names.has(name)));
-    if (retired.size === 0) return;
-    const clean = (selection: string[]) => {
-      const filtered = selection.filter((name) => !retired.has(name));
-      if (filtered.length === selection.length) return selection;
-      return filtered.length ? filtered : [NO_CHARACTER_SELECTION];
-    };
-    setVisibleCharacters(clean);
-    setResponseCharacters(clean);
-  }, [ws.sessionId, ws.agents, setVisibleCharacters, setResponseCharacters]);
 
   const [stagePaused, setStagePaused] = usePersistentSessionState<boolean>(
     STORAGE_KEYS.STAGE_PAUSED, ws.sessionId, false);
@@ -113,7 +90,6 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     direction: "left",
   });
 
-  const prevSubagentIdsRef = useRef<Record<string, Set<string>>>({});
   const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
@@ -127,43 +103,6 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
-
-  useEffect(() => {
-    const currentIds = new Set(Object.keys(ws.subagentSessions));
-    const prevIds = prevSubagentIdsRef.current[ws.sessionId] || new Set();
-    prevSubagentIdsRef.current[ws.sessionId] = currentIds;
-
-    const hasRemoval = Array.from(prevIds).some((id) => !currentIds.has(id));
-    if (!hasRemoval) return;
-
-    setTargetSessions((prev) => {
-      const activeIds = new Set(["main", ...Object.keys(ws.subagentSessions)]);
-      const cleaned = prev.filter((id) => activeIds.has(id));
-      if (cleaned.length === 0 || !cleaned.includes("main")) return ["main"];
-      return cleaned;
-    });
-  }, [ws.sessionId, ws.subagentSessions]);
-
-  const onToggleAgentState = (agentName: string) => {
-    let curVisible = visibleCharacters.includes("all-agents") ? ws.agents : [...visibleCharacters];
-    let curResponse = [...responseCharacters];
-    const vis = curVisible.includes(agentName);
-    const res = curResponse.includes(agentName);
-
-    if (!vis && !res) {
-      curVisible.push(agentName);
-      curResponse = curResponse.filter((a) => a !== agentName);
-    } else if (vis && !res) {
-      if (!curResponse.includes(agentName)) curResponse.push(agentName);
-    } else {
-      curVisible = curVisible.filter((a) => a !== agentName);
-      curResponse = curResponse.filter((a) => a !== agentName);
-    }
-    const allVisible = ws.agents.length > 0 && ws.agents.every((a) => curVisible.includes(a));
-    const newVisible = allVisible ? ["all-agents"] : curVisible;
-    setVisibleCharacters(newVisible);
-    setResponseCharacters(curResponse);
-  };
 
   const handleToggleMessageVisibility = useCallback((messageId: string, agentName: string) => {
     const msg = useChatRuntimeStore.getState().contentByRowId[messageId];
@@ -227,11 +166,7 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     fileChanges: tabSystem.fileChanges,
     goals: tabSystem.goals,
     sessionId: ws.sessionId,
-    targetSessions,
-    setTargetSessions,
-    visibleCharacters,
-    responseCharacters,
-    onToggleAgentState,
+    inputTargets: ws.inputTargets,
     onToggleMessageVisibility: handleToggleMessageVisibility,
     setLightboxSrc,
     currentSessionArchived,

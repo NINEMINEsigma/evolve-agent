@@ -1209,3 +1209,41 @@
     animation-duration: 1ms !important;
   }
 }
+/* 输入目标同步及有界投递材料，复用输入栏原有玻璃表面。 */
+.input-target-status,
+.input-delivery-notice-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.input-target-status {
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.input-target-status button,
+.input-delivery-notice button {
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.input-delivery-notices {
+  max-height: min(35vh, 280px);
+  overflow-y: auto;
+  width: 100%;
+}
+.input-delivery-notice {
+  border: 1px solid rgba(210, 155, 80, 0.45);
+  border-radius: 8px;
+  padding: 8px;
+  margin: 4px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.input-delivery-notice ul { margin: 4px 0; padding-inline-start: 18px; }
+.input-delivery-notice summary { cursor: pointer; }
+.input-delivery-material { max-height: 220px; overflow: auto; }
+.input-delivery-material img,
+.input-delivery-material video { max-width: 100%; }

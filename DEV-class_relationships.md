@@ -1,5 +1,19 @@
 # Agent Loop 类关系图
 
+## 握手与轮次的权威名单发送归属（2026-11-09）
+
+ChatWebSocketAPI持有原请求局部manager/Loop，在身份发送await之后重新查询当前注册Loop，同步捕获并序列化History同步的名单、processing、计数与用量；普通/随意聊聊明确空列表，Multi实际名单，缺失不提供模式。MessageRouter轮次同步继续由当前注册Loop决定名单/processing，轮次参数Loop仅提供原History/用量。主Agent实际名字仍由既有MainAgentIdentity/身份事件负责。
+
+以上均为连接/调用局部变量，不新增Owner、System、缓存、锁、protected访问或持久化字段，原继承关系及异常边界不变。与输入目标修复成组部署；未运行导入、校验、测试、构建或应用，人工验收见任务2026-11-09_4的P4/P5场景。
+
+## 输入选择与投递结果归属（2026-11-09）
+
+ISubAgentOrchestrator增加只读同步user_direct_unavailable_reason；唯一编排器查询已有父上下文，真实chat_user_direct在无await注入段复用准入。MessageRouter只保存调用局部完整目标结果并发送独立UserMessageDeliveryEvent纯模型，不引入投递System、共享账本或持久化字段。MultiAgentLoop仅增加初始ws响应失效状态，Parent/队列/Worker及模式交接继承关系不变。
+
+前端唯一useWebSocket持有useInputTargetSelection；原localStorage三键所有权从Layout移到该hook。SessionStore拥有角色名单，SubagentManager拥有当前scope/token/revision和逐ID运行/不可用确认；同步ref与React发布同一快照。chatRuntimeStore.pendingMessages是输入材料和接收/主消费事实的唯一表，不保存到History。历史修改重建可显式保留同sid记录，真正切换清除。InputDeliveryNotices只在render投影材料，图片由既有Layout灯箱持有，无额外Owner。
+
+无新增protected外部访问、System槽位、服务缓存、继承或存储版本。前后端成组部署及待用户验收见任务2026-11-09_4；未运行测试、导入、校验、构建或应用。
+
 ## 子会话启动状态与反馈归属（2026-11-09）
 
 `_OrchestratorContext`的普通/临时Agent启动沿现有`_push_subagent_ws(event=None, status_override=running)`发布状态，`SubAgentUpdate.status`仍是运行状态载体，启动反馈为空。active/name登记、历史回放、初始提示、任务和waiter创建顺序及回滚所有权保持，不将启动通知加入History。

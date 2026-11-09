@@ -172,9 +172,23 @@ export interface StreamBatch {
   activeToolCallKey?: string;
 }
 
+export interface InputTargetOutcome {
+  status: "pending" | "accepted" | "rejected" | "unknown";
+  reason: string | null;
+}
+export type MainInputConsumption = "not_applicable" | "waiting" | "confirmed" | "unknown";
 export interface PendingChatMessage {
-  content: MessageContent;
+  content: MessageContent | null;
+  contentPreview: string;
+  materialTruncated: boolean;
+  materialCharacters: number;
   timestamp: number;
+  sentAt: number | null;
+  sessionId: string;
+  targetSessions: string[];
+  targetOutcomes: Record<string, InputTargetOutcome>;
+  mainConsumption: MainInputConsumption;
+  noticeDismissed: boolean;
 }
 
 export type ChatTelemetryEventKind =

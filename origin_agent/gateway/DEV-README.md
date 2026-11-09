@@ -1,5 +1,17 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## agents明确空名单与主身份（2026-11-09）
+
+握手和轮次HISTORY_SYNC对当前已加载普通/随意聊聊Loop明确发送agents=[]；Multi发送实际名单；没有当前Loop时不更新名单，不把缺失当作普通模式。主Agent实际名字继续由main_agent_identity.character_name传递，target_sessions中的main仍为逻辑主会话目标。
+
+握手在身份发送await后重新取得当前Loop，同步捕获并序列化其名单、processing、History计数与用量；当前Loop缺失则只用原Loop历史材料且不提供名单。轮次同步继续按当前注册Loop决定模式和processing，参数Loop保留原轮次History/用量职责。身份更新可省略agents，不能清除已确认名单。无新协议字段或存储版本；须配套E1/E2及前端部署，人工时序验收由用户执行，未运行校验或应用。
+
+## 输入投递回执与失效目标（2026-11-09）
+
+USER_MESSAGE在任何主输入登记前保序去重并检查全部显式子目标；同步可判定的非法目标整条拒绝。后台准备逐目标读取SubAgentChatResult并核对session_id，正常子拒绝不撤销已登记的主输入；内部错误/取消仍走既有失败边界。主队列mark_ready后发送严格user_message_delivery事件，包含session_id、client_message_id及全部目标accepted/rejected结果。归档、字段/Profile/目标及关闭中拒绝亦关联原ID；无ID旧客户端保留ERROR提示。
+
+事件使用独立纯模型，不经通用Message伪装；accepted主目标只表示队列登记，子目标表示Inbox注入。序列化错误真实失败；专用回执发送在业务准备捕获之外处理明确断线，不撤销ready或因已识别断线触发Runtime失败。无持久化迁移或新System。前后端须成组部署重启，用户自行构建运行时前端；未运行校验或应用，人工场景见任务2026-11-09_4。
+
 ## Gateway运行期接口导入（2026-11-09）
 
 session_manager.py的ISandbox和system.py的APIComponent移到模块顶层显式导入；其余函数内重复接口导入及_create_multi_loop中未使用的IRuntimeSystem移除。API组件发现/绑定仍只在display_apis执行，恢复Loop及其他具体实现保留原延迟导入，模块导入不新增架构查询或组件装配。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。

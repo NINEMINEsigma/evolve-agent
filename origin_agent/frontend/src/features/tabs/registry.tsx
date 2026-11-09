@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { InputTargetController } from "../inputTargets/types";
 import type { WebSocketState } from "../../hooks/useWebSocket";
 import type { useSessionSite } from "../../hooks/useSessionSite";
 import type { SessionStageState } from "../../hooks/useSessionStage";
@@ -40,11 +41,7 @@ export interface TabRenderContext {
   sessionId: string;
   // chat tab
   inputTourPinned: boolean;
-  targetSessions: string[];
-  setTargetSessions: React.Dispatch<React.SetStateAction<string[]>>;
-  visibleCharacters: string[];
-  responseCharacters: string[];
-  onToggleAgentState: (agentName: string) => void;
+  inputTargets: InputTargetController;
   onToggleMessageVisibility: (messageId: string, agentName: string) => void;
   setLightboxSrc: (src: string | null) => void;
   currentSessionArchived: boolean;

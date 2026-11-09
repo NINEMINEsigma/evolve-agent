@@ -104,16 +104,25 @@ class ChatWebSocketAPI(APIComponent):
             await _send_approval_mode_state(ws, sid)
             loop = manager.get_loop(sid)
             if loop is not None:
-                agents_info: list[str] | None = None
+                agents_info: list[str] | None = []
                 from entry.multi_agent_loop import MultiAgentLoop
                 if isinstance(loop, MultiAgentLoop):
                     agents_info = list(loop.get_agents().keys())
                 await sink.emit_main_agent_identity(sid, loop.main_agent_identity, agents=agents_info)
-                await ws.send_text(json.dumps(Message(
+                # 身份发送可能等待；重新确认当前Loop，不能用旧名单覆盖模式替换通知。
+                current_loop = manager.get_loop(sid)
+                history_loop = current_loop if current_loop is not None else loop
+                agents_info = None
+                if current_loop is not None:
+                    agents_info = list(current_loop.get_agents().keys()) if isinstance(current_loop, MultiAgentLoop) else []
+                history_payload = json.dumps(Message(
                     type=MessageType.HISTORY_SYNC, session_id=sid,
-                    history_count=loop.loop.history.count, processing=loop.loop.is_active(),
-                    token_usage=loop.get_token_usage(), context_tokens=loop.get_context_tokens(), agents=agents_info,
-                ).model_dump(exclude_none=True), ensure_ascii=False))
+                    history_count=history_loop.loop.history.count,
+                    processing=current_loop.is_active() if current_loop is not None else False,
+                    token_usage=history_loop.get_token_usage(), context_tokens=history_loop.get_context_tokens(),
+                    agents=agents_info,
+                ).model_dump(exclude_none=True), ensure_ascii=False)
+                await ws.send_text(history_payload)
             agentspace_service = self.get_system(IAgentspaceService)
 
             async def _send_current_agentspace_event(event: AgentspaceEvent) -> None:

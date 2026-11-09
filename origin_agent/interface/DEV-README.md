@@ -1,5 +1,11 @@
 # interface/ — System与事件、端点组件契约
 
+## 用户直投子会话准入（2026-11-09）
+
+ISubAgentOrchestrator新增同步`user_direct_unavailable_reason(parent_session_id, session_id) -> str | None`，只检查现有父会话上下文，不创建上下文或History快照；None仅表示当前具备资格，不表示已接收。普通子Agent必须未完成、未终止且Inbox未冻结，临时Agent拒绝用户交互。真实chat_user_direct注入前复用检查且中间无await；接口槽位、System依赖和生命周期保持。
+
+非持久化输入投递回执模型位于entity/puretype/ws.py并显式导出。它不进入IAgentSink、typeref或History，accepted不承诺模型响应/保存完成。需配套前后端部署；未运行测试、导入、校验、构建或应用。
+
 ## 工具时间投影与机器接口（2026-11-06，适配类型化结果）
 
 `ISessionManager.query_sessions`返回的SessionQueryItem.last_activity_at保持float，IShellManager的ShellInfo起始／活动时间及IDynamicEndpointSystem的端点created_at仍为数值Unix秒。ListSessions、StartShell／StopShell、ListDynamicEndpoints各自在工具输出副本中、包装ToolOutput之前转换日期文本；该行为不修改接口签名、服务对象、业务REST或导航栏排序。

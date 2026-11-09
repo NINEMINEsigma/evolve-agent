@@ -1,5 +1,11 @@
 # subagent/ — 子代理与多代理系统
 
+## 用户输入资格与投递结果（2026-11-09）
+
+编排器公开user_direct_unavailable_reason只查询已有父会话上下文，启动中、缺失、临时Agent、完成/终止或Inbox冻结均返回明确拒绝原因；不会创建空上下文或复制History。chat_user_direct在真正inject_parent_message前再次检查且中间无await，正常拒绝返回SubAgentChatResult；注入成功后仍沿原尽力WebSocket回显，不把回显不可达改称拒绝。
+
+Gateway逐项消费该结果并关联原client_message_id。accepted只证明进入Inbox，注入后断线/取消而无回执时前端只显示结果未知，不自动重发。父Agent聊天、子Agent反馈、关闭落历史和资源所有权保持。配套部署接口、编排器、网关与前端并重启；未运行验收，场景见任务2026-11-09_4。
+
 ## 子会话启动只更新状态（2026-11-09）
 
 `_OrchestratorContext._start_subagent`与`_start_taskagent`在登记active/name后，复用`_push_subagent_ws`的空event发送`status=running`和`feedback=[]`，不再发送`role=status/content=started`聊天反馈。临时Agent继续`interactive=False`；普通子Agent继续先建立状态、再回放历史和初始提示，最后创建run任务与waiter，启动回滚、失败反馈、审批及停止语义保持。

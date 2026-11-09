@@ -253,6 +253,7 @@ export interface ToolCardData {
 /** WebSocket 入站消息的全部 type 字面量（与 constants/ws.ts::WS_IN 对应）。 */
 export type MessageType =
   | "system"
+  | "user_message_delivery"
   | "user_message"
   | "assistant_message"
   | "tool_call"
@@ -283,7 +284,19 @@ export type MessageType =
  * 流式事件由 StreamDeltaEvent / StreamDoneEvent 承载各自的 type 字面量，
  * 非流式事件类型不得再声明这两个字面量，避免宽类型漏掉流式结构约束。
  */
-export type NonStreamMessageType = Exclude<MessageType, "stream_delta" | "stream_done" | "history_updated">;
+export type NonStreamMessageType = Exclude<MessageType, "stream_delta" | "stream_done" | "history_updated" | "user_message_delivery">;
+
+export interface UserMessageTargetDelivery {
+  target_session_id: string;
+  status: "accepted" | "rejected";
+  reason?: string;
+}
+export interface UserMessageDeliveryEvent {
+  type: "user_message_delivery";
+  session_id: string;
+  client_message_id: string;
+  targets: UserMessageTargetDelivery[];
+}
 
 export interface HistoryUpdatedEvent {
   type: "history_updated";
@@ -434,7 +447,7 @@ export type NonStreamWSMessage = NonStreamWSMessageBase & (
  * WebSocket 入站消息的判别联合：流式事件使用具体结构化类型，
  * 其余沿用 NonStreamWSMessage。以 message.type 字面量收窄区分。
  */
-export type WSMessage = StreamDeltaEvent | StreamDoneEvent | HistoryUpdatedEvent | NonStreamWSMessage;
+export type WSMessage = StreamDeltaEvent | StreamDoneEvent | HistoryUpdatedEvent | UserMessageDeliveryEvent | NonStreamWSMessage;
 
 export interface ToolCallMeta {
   application_time: string;         // 人类可读的申请时间，如 "2026-07-11 14:30:25.123"

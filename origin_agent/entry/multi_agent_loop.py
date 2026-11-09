@@ -47,6 +47,7 @@ from entity.constant import (
     LOG_PREVIEW_CHARS,
     ALL_AGENTS_CHARACTER_REF_NAME,
     DYNAMIC_SANDBOX_MANAGEMENT_TOOL_NAMES,
+    INPUT_TARGETS_UNAVAILABLE_STATUS, INPUT_TARGETS_EMPTY_STATUS,
 )
 from system.paths import get_templates_dir
 from util.templates import render_multi_agent_prompt
@@ -631,11 +632,12 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         should_run = False
                     if should_run:
                         await self.publish_main_agent_identity()
-                        selected_response = next(
-                            (m.payload.response_characters for m in reversed(items)
+                        response_item = next(
+                            (m.payload for m in reversed(items)
                              if m.payload.response_characters is not None),
                             None,
                         )
+                        selected_response = response_item.response_characters if response_item is not None else None
                         cascade_chars = (
                             [target] if target is not None
                             else selected_response if selected_response
@@ -649,6 +651,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             require_tool_call=require_tool_call,
                             required_initial_character=target,
                             initial_main_request=initial_main_request,
+                            report_unavailable_initial=(target is None and (
+                                response_item.source == "ws" if response_item is not None
+                                else items[-1].payload.source == "ws"
+                            )),
                         )
                         if (
                             self.is_current_session_loop()
@@ -811,6 +817,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         require_tool_call: bool = False,
         required_initial_character: str | None = None,
         initial_main_request: MainAgentRequestSnapshot | None = None,
+        report_unavailable_initial: bool = False,
         ) -> None:
         """串行动态队列级联调度。
 
@@ -844,6 +851,15 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 "Ignoring unknown response_characters: %s", invalid_chars
             )
 
+        if report_unavailable_initial:
+            unavailable = [name for name in dict.fromkeys(response_characters) if name not in valid_chars]
+            if unavailable:
+                text = (
+                    INPUT_TARGETS_UNAVAILABLE_STATUS.format(characters=", ".join(unavailable))
+                    if valid_chars else INPUT_TARGETS_EMPTY_STATUS
+                )
+                self.append_system_status(text, session_id=self.session_id)
+                await self._sink.emit_system_message(self.session_id, text)
         if required_initial_character is not None and required_initial_character not in valid_chars:
             await self.report_unavailable_dynamic_target(required_initial_character)
             return

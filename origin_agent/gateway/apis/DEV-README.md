@@ -1,5 +1,11 @@
 # gateway/apis/ — API端点组件
 
+## 普通模式权威名单与握手再查询（2026-11-09）
+
+websocket/chat对已加载普通/随意聊聊Loop在身份消息中明确附带agents=[]，实际名字仍由main_agent_identity.character_name及原owner/revision传递。Multi使用实际参与名单；不存在首次Loop时不捏造身份或模式。exclude_none保持，空数组明确输出。
+
+身份发送await后重新查询当前注册Loop，在无额外await的同步段取得名单、processing、History计数和用量并序列化，再发送HISTORY_SYNC，避免握手旧名单覆盖期间发生的模式切换。当前Loop缺失时省略agents、processing为false，首次捕获Loop只提供原历史/用量材料，不作为当前模式依据。无新字段、Owner、锁或重试。需与本任务前后端成组部署；未运行导入、校验、测试、构建或应用，人工场景见任务2026-11-09_4的V38—V48。
+
 ## 接续期间的WebSocket回调（2026-11-09）
 
 websocket/chat在创建MessageRouter后、receive循环前调用bind_round_done_callback，将当前连接的轮次通知安装到当前注册Loop。重连不需要额外用户消息也能接收模式切换接续结束的History同步；沿唯一WebSocket，不新增轮询/路由/事件。旧连接回调不在异步handoff完成时重新覆盖新连接。

@@ -1,5 +1,11 @@
 # entry/ — Agent 主循环
 
+## 用户初始响应角色失效反馈（2026-11-09）
+
+MultiAgentLoop.run_pending_round在选择本轮最后非None响应字段时保留来源；仅实际采用普通ws初始名单时为_cascade开启report_unavailable_initial。过滤后部分失效明确报告跳过项，全部无效写正式SystemStatusMessage引导用户选择主Agent后沿原空级联返回，不自动转交原消息。状态模板集中entity/constant/input_targets.py。
+
+默认空数组、全体引用、模型DSL后续级联、动态端点专有失效处理、Parent输入消费、工具预订、模式切换接续及关闭落历史保持。无History/easysave版本变化。当前仅源码实施和只读审阅，未运行导入、校验、构建或应用；配套部署与人工验收见任务2026-11-09_4。
+
 ## 钩子系统提示词契约（2026-11-09）
 
 合法消息hook新增可选同步`hook_system_prompt(session_id="", workspace="", **kwargs)`，与消息扩展走两条独立管线。`load_message_hooks`按原文件排序和合法消息条件发现，将文件名及tag/message/fixator/system_prompt回调保存为`entity.puretype.MessageHookDefinition`；`BaseAgentLoop._message_hooks_cache`持有`list[MessageHookDefinition] | None`，首次消息或说明收集时加载，后续仅复用声明。动态发现允许探测外部可选导出，业务阶段固定字段显式访问，不保存说明文本、请求或服务实例。

@@ -1,7 +1,9 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { SubagentMessage, SubagentSession, WSMessage } from "../types";
 import { CONTENT_PREVIEW_LEN } from "../constants/session";
 import { contentToText } from "../features/chat/messageCollapse";
+import type { InputTargetScope, SubagentSnapshotToken, SubagentTargetSnapshot } from "../features/inputTargets/types";
+import { isInteractiveSubagent, sameTargetScope } from "../features/inputTargets/inputTargetSelection";
 
 function isSubagentStartupFeedback(message: SubagentMessage): boolean {
   return message.role === "status" && message.content === "started";
@@ -30,19 +32,66 @@ export interface SubagentManager {
   subagentIdleCountdown: number | null;
   setSubagentIdleCountdown: React.Dispatch<React.SetStateAction<number | null>>;
   handleMessage: (msg: WSMessage, currentSessionId: string) => void;
-  mergeSnapshot: (sid: string, data: { subagents?: Record<string, SubagentSession> }) => void;
+  targetSnapshot: SubagentTargetSnapshot;
+  beginTargetScope: (scope: InputTargetScope) => void;
+  beginSnapshot: (scope: InputTargetScope) => SubagentSnapshotToken;
+  mergeSnapshot: (token: SubagentSnapshotToken, data: { subagents?: Record<string, SubagentSession> }) => boolean;
+  failSnapshot: (token: SubagentSnapshotToken, reason: string) => void;
+  readTargetSnapshot: (scope: InputTargetScope) => SubagentTargetSnapshot;
 }
 
 export function useSubagentManager(): SubagentManager {
-  const [subagentSessionsMap, setSubagentSessionsMap] = useState<Record<string, Record<string, SubagentSession>>>({});
+  const [subagentSessionsMap, publishSessionMap] = useState<Record<string, Record<string, SubagentSession>>>({});
+  const sessionsRef = useRef(subagentSessionsMap);
+  const [targetSnapshot, publishTargetSnapshot] = useState<SubagentTargetSnapshot>({
+    scope: { sessionId: "", epoch: 0 }, status: "loading", sessions: {},
+    confirmedRunningIds: new Set(), confirmedUnavailableIds: new Set(), error: null,
+  });
+  const targetRef = useRef(targetSnapshot);
+  const revisionRef = useRef(0);
+  const requestRef = useRef(0);
+  const publishTarget = useCallback((next: SubagentTargetSnapshot) => {
+    targetRef.current = next;
+    publishTargetSnapshot(next);
+  }, []);
+  const setSubagentSessionsMap = useCallback<SubagentManager["setSubagentSessionsMap"]>((update) => {
+    const next = typeof update === "function" ? update(sessionsRef.current) : update;
+    sessionsRef.current = next;
+    publishSessionMap(next);
+    const current = targetRef.current;
+    publishTarget({ ...current, sessions: next[current.scope.sessionId] || {} });
+  }, [publishTarget]);
+  const beginTargetScope = useCallback((scope: InputTargetScope) => {
+    revisionRef.current = 0;
+    requestRef.current += 1;
+    publishTarget({ scope, status: "loading", sessions: sessionsRef.current[scope.sessionId] || {},
+      confirmedRunningIds: new Set(), confirmedUnavailableIds: new Set(), error: null });
+  }, [publishTarget]);
+  const beginSnapshot = useCallback((scope: InputTargetScope): SubagentSnapshotToken => {
+    if (!sameTargetScope(scope, targetRef.current.scope)) return { ...scope, requestSequence: -1, wsRevision: -1 };
+    const requestSequence = ++requestRef.current;
+    publishTarget({ ...targetRef.current, status: "loading", error: null });
+    return { ...scope, requestSequence, wsRevision: revisionRef.current };
+  }, [publishTarget]);
+  const failSnapshot = useCallback((token: SubagentSnapshotToken, reason: string) => {
+    if (!sameTargetScope(token, targetRef.current.scope) || token.requestSequence !== requestRef.current) return;
+    publishTarget({ ...targetRef.current, status: "error", error: reason });
+  }, [publishTarget]);
+  const readTargetSnapshot = useCallback((scope: InputTargetScope): SubagentTargetSnapshot => {
+    if (sameTargetScope(scope, targetRef.current.scope)) return targetRef.current;
+    return { scope, status: "loading", sessions: sessionsRef.current[scope.sessionId] || {},
+      confirmedRunningIds: new Set(), confirmedUnavailableIds: new Set(), error: null };
+  }, []);
   const [subagentIdleCountdown, setSubagentIdleCountdown] = useState<number | null>(null);
 
-  const mergeSnapshot = useCallback((sid: string, data: { subagents?: Record<string, SubagentSession> }) => {
-    if (!data.subagents) return;
+  const mergeSnapshot = useCallback((token: SubagentSnapshotToken, data: { subagents?: Record<string, SubagentSession> }) => {
+    if (!data.subagents || !sameTargetScope(token, targetRef.current.scope)
+      || token.requestSequence !== requestRef.current || token.wsRevision !== revisionRef.current) return false;
+    const sid = token.sessionId;
     for (const session of Object.values(data.subagents)) {
       for (const feedback of session.feedback || []) requireToolResultErrorFlag(feedback);
     }
-    setSubagentSessionsMap((prevMap) => {
+    const merge = (prevMap: Record<string, Record<string, SubagentSession>>) => {
       const incoming = data.subagents as Record<string, SubagentSession>;
       const prev = prevMap[sid] || {};
       const merged: Record<string, SubagentSession> = {};
@@ -81,8 +130,15 @@ export function useSubagentManager(): SubagentManager {
         }
       }
       return { ...prevMap, [sid]: merged };
+    };
+    setSubagentSessionsMap(merge(sessionsRef.current));
+    const sessions = sessionsRef.current[sid] || {};
+    publishTarget({ scope: targetRef.current.scope, status: "ready", sessions, error: null,
+      confirmedRunningIds: new Set(Object.values(sessions).filter(isInteractiveSubagent).map((item) => item.session_id)),
+      confirmedUnavailableIds: new Set(Object.values(sessions).filter((item) => !isInteractiveSubagent(item)).map((item) => item.session_id)),
     });
-  }, []);
+    return true;
+  }, [setSubagentSessionsMap, publishTarget]);
 
   const handleMessage = useCallback((msg: WSMessage, currentSessionId: string) => {
     if (msg.type !== "subagent_update") return;
@@ -91,6 +147,7 @@ export function useSubagentManager(): SubagentManager {
       const data = JSON.parse(raw);
       const subId = data.session_id || "";
       const parentId = msg.session_id || currentSessionId;
+      if (parentId !== targetRef.current.scope.sessionId) return;
       const rawFeedback = Array.isArray(data.feedback) ? data.feedback : [];
       for (const feedback of rawFeedback) requireToolResultErrorFlag(feedback);
       for (const item of rawFeedback) {
@@ -102,7 +159,17 @@ export function useSubagentManager(): SubagentManager {
           break;
         }
       }
-      setSubagentSessionsMap((prevMap) => {
+      revisionRef.current += 1;
+      const runningIds = new Set(targetRef.current.confirmedRunningIds);
+      const unavailableIds = new Set(targetRef.current.confirmedUnavailableIds);
+      if (data._removed || data.status === "completed" || data.status === "terminated" || data.interactive === false) {
+        runningIds.delete(subId);
+        unavailableIds.add(subId);
+      } else if (data.status === "running" && data.interactive === true) {
+        runningIds.add(subId);
+        unavailableIds.delete(subId);
+      }
+      const merge = (prevMap: Record<string, Record<string, SubagentSession>>) => {
         const prev = prevMap[parentId] || {};
         if (data._removed) {
           const next = { ...prev };
@@ -155,11 +222,13 @@ export function useSubagentManager(): SubagentManager {
             },
           },
         };
-      });
+      };
+      setSubagentSessionsMap(merge(sessionsRef.current));
+      publishTarget({ ...targetRef.current, confirmedRunningIds: runningIds, confirmedUnavailableIds: unavailableIds });
     } catch {
       console.error("Invalid subagent update payload");
     }
-  }, []);
+  }, [setSubagentSessionsMap, publishTarget]);
 
   return {
     subagentSessionsMap,
@@ -168,5 +237,6 @@ export function useSubagentManager(): SubagentManager {
     setSubagentIdleCountdown,
     handleMessage,
     mergeSnapshot,
+    targetSnapshot, beginTargetScope, beginSnapshot, failSnapshot, readTargetSnapshot,
   };
 }

@@ -264,6 +264,8 @@ from .agent import (
 )
 from .ws import (
     MessageType,
+    UserMessageTargetDelivery,
+    UserMessageDeliveryEvent,
     Message,
     StreamDeltaEvent,
     StreamDoneEvent,
@@ -513,6 +515,8 @@ __all__ = [
     "CharacterProfileEntry",
     "CharacterProfilesResponse",
     # ws
+    "UserMessageTargetDelivery",
+    "UserMessageDeliveryEvent",
     "MessageType",
     "Message",
     "StreamDeltaEvent",
