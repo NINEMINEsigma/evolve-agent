@@ -27,6 +27,7 @@ from interface.subagent_orchestrator import ISubAgentOrchestrator
 from interface.subprocess_runner import ISubprocessRunner
 from interface.tool_registry import IToolRegistry
 from system.lifecycle import close_resources
+from util.system_lifecycle import collect_failed_awake_systems
 from util.system_manifest import build_system_manifest
 
 if TYPE_CHECKING:
@@ -125,13 +126,7 @@ class Application(AsyncArchitecture):
             runtime = self.has_system(IRuntimeSystem)
             if runtime is not None:
                 shutdown_callbacks.callback(runtime.disarm_shutdown_deadline)
-            failed_awake_systems = tuple(
-                instance for slot, instance in systems
-                if isinstance(instance, IDPRuntimeSystem)
-                and self.has_system(slot) is instance
-                and instance.system_slot is not None
-                and not instance.is_awake
-            )
+            failed_awake_systems = collect_failed_awake_systems(self, systems)
             await self._cleanup_startup_failure(
                 startup_error, runtime, failed_awake_systems=failed_awake_systems,
             )
