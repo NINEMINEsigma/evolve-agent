@@ -14,6 +14,7 @@ from fastapi import APIRouter, FastAPI
 from gateway.lifecycle import GatewayAdmission, GatewayReadyTracker
 from system.lifecycle import TaskOwner, close_resources
 
+from interface.api_component import APIComponent
 from interface.approval_system import IApprovalSystem
 from interface.agentspace_service import IAgentspaceService
 from interface.cron_router import ICronRouter
@@ -126,8 +127,6 @@ class GatewaySystem(IGatewaySystem):
     def display_apis(self, router: APIRouter) -> None:
         """Discover once, assemble every endpoint, then display ordered routes."""
         # 唤醒期间不反查尚未awake的Gateway槽位，也不在模块导入时装配组件。
-        from interface.api_component import APIComponent
-
         if self._api_assembly_started or any(
             isinstance(component, APIComponent) for component in self.system_components
         ):

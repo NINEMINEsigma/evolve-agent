@@ -1,5 +1,11 @@
 # Evolve Agent — 开发者文档
 
+## 业务模块接口导入整理（2026-11-09）
+
+Application、工具发现器、Gateway、子Agent编排器及主会话Loop相关的9个业务文件，运行期使用的interface类统一通过职责子模块在模块顶层显式导入，函数内重复和未使用导入已移除。Application的具体System实现仍只在_build_system_manifest内延迟导入；架构查询、API组件发现/装配及其他业务操作仍在原调用位置执行，System槽位、依赖声明和生命周期流程保持不变。
+
+仅用于类型注解的TYPE_CHECKING导入保持；util/history_storage.py及util/local_fonts.py在运行期I/O入口内延迟导入Application/IFileSystem的前置辅助模块边界保持。导入任何interface子模块仍会执行interface/__init__.py的集中再导出，本次未改变包入口或接口定义。仅完成源码/文档整理与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
+
 ## 工具时间格式与模型元信息（2026-11-06，适配类型化结果）
 
 ListSessions.last_activity_at、StartShell／StopShell的Shell起始／活动时间及ListDynamicEndpoints.created_at只在工具适配层的输出副本转换为运行机器本地日期时间与UTC偏移，精确到秒，并在包装为ToolOutput之前完成。ListSessions内部0仍按0排序、不回退创建时间，对外显示null；其他必需时间的0为合法纪元。上述共享模型、服务、会话索引和REST继续保持数值Unix秒，前端导航栏排序、会话簇及资源日期计算不改，不能把工具文本反向送入这些机器通道。

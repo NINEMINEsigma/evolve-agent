@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 from interface.agentspace_service import IAgentspaceService
+from interface.approval_system import IApprovalSystem
 from interface.cron_router import ICronRouter
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
+from interface.frontend_sink import IFrontendSink
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
 
@@ -34,7 +36,6 @@ from system.session_store import SessionStore
 if TYPE_CHECKING:
     from entry.parent_agent_loop import ParentAgentLoop
     from interface.session_manager import ISessionManager
-    from interface.session_metadata_service import ISessionMetadataService
     from entity.puretype import LoopMeta
 
 logger = logging.getLogger(__name__)
@@ -355,7 +356,6 @@ def context_limit_rotation_finished_status(new_sid: str) -> str:
 async def _notify_context_limit_rotation_started(session_id: str) -> None:
     """旋转开始时立刻通知当前页面。这条状态不写入 History。"""
     from entity.constant import CONTEXT_LIMIT_ROTATION_STARTED_STATUS
-    from interface.frontend_sink import IFrontendSink
     from system.application import Application
 
     await Application.current().get_system(IFrontendSink).emit_system_message(
@@ -380,7 +380,6 @@ async def announce_context_limit_rotation(
     连接改挂和路由通知失败不回滚已经提交的延续会话。
     """
     from entity.puretype.ws import Message, MessageType
-    from interface.frontend_sink import IFrontendSink
     from system.application import Application
 
     sink = Application.current().get_system(IFrontendSink)
@@ -473,7 +472,6 @@ async def terminate_and_rotate_session(
         )
 
     from system.application import Application
-    from interface.approval_system import IApprovalSystem
     from entity.error import SessionVariableError, SessionVariableConflictError, SessionVariableCleanupFailure
 
     variable_service = Application.current().get_system(IAgentspaceService).session_variables

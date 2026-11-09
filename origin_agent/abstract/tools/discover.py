@@ -161,21 +161,6 @@ class ToolDiscoverySystem(IToolDiscoverySystem):
     """Own startup discovery without duplicating registries or MCP connections."""
 
     def __init__(self) -> None:
-        # 延迟类型导入，避免 abstract.tools 包入口形成业务模块循环导入。
-        from interface.approval_system import IApprovalSystem
-        from interface.browser_system import IBrowserSystem
-        from interface.cron_router import ICronRouter
-        from interface.dynamic_endpoint_system import IDynamicEndpointSystem
-        from interface.mcp_system import IMCPSystem
-        from interface.session_manager import ISessionManager
-        from interface.subagent_orchestrator import ISubAgentOrchestrator
-        from interface.agentspace_service import IAgentspaceService
-        from interface.lsp_manager import ILSPManager
-        from interface.modality_capability_system import IModalityCapabilitySystem
-        from interface.sandbox import ISandbox
-        from interface.session_metadata_service import ISessionMetadataService
-        from interface.shell_manager import IShellManager
-
         super().__init__(dependencies=(
             IToolRegistry, ISandbox, IShellManager,
             IAgentspaceService, ISessionMetadataService, IApprovalSystem,

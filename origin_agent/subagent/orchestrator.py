@@ -891,7 +891,6 @@ class _OrchestratorContext:
     def _build_tool_set(self) -> list[dict[str, Any]]:
         """构建子 Agent 的工具集 — 仅包含 availability 包含 SUBAGENT 或 EVERY 的工具。"""
         from system.application import Application
-        from interface.tool_registry import IToolRegistry
         tool_registry = Application.current().get_system(IToolRegistry)
         return tool_registry.get_definitions_for_availability(ToolAvailability.SUBAGENT)
 
@@ -902,7 +901,6 @@ class _OrchestratorContext:
         然后按 danger_level 过滤为 safe。
         """
         from system.application import Application
-        from interface.tool_registry import IToolRegistry
         tool_registry = Application.current().get_system(IToolRegistry)
         all_defs: list[dict] = tool_registry.get_definitions_for_availability(
             ToolAvailability.TASKAGENT,

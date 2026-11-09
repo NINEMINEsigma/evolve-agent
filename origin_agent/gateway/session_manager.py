@@ -21,6 +21,7 @@ from interface.frontend_sink import IFrontendSink
 from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.modality_capability_system import IModalityCapabilitySystem
+from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
@@ -453,7 +454,6 @@ class SessionManager(ISessionManager):
         replacement_profile: LLMProfile | None
         ) -> tuple[list[str], list[str]]:
         """Replace all committed selections; running requests keep their snapshots."""
-        from interface.llm_profile_store import ILLMProfileStore
         switched: list[str] = []
         busy: list[str] = []
         with self._app.get_system(ILLMProfileStore).locked():
@@ -526,7 +526,6 @@ class SessionManager(ISessionManager):
         history_store_dir: Path | None = None
         ) -> IMainSessionLoop:
         """根据索引中的 LoopMeta 重建 MultiAgentLoop。"""
-        from interface.runtime_system import IRuntimeSystem
         from entry.multi_agent_loop import MultiAgentLoop
         from subagent.profile import CharacterProfileResolver
         from system.paths import get_templates_dir
@@ -536,8 +535,6 @@ class SessionManager(ISessionManager):
         info = self._chat_sm.get(session_id)
         agents_names: list[str] = (info.agents or []) if info else []
 
-        from interface.sandbox import ISandbox
-        from interface.llm_profile_store import ILLMProfileStore
         sandbox = self._app.get_system(ISandbox)
         profile_store = self._app.get_system(ILLMProfileStore)
         resolver = CharacterProfileResolver(sandbox, profile_store)
@@ -757,7 +754,6 @@ class SessionManager(ISessionManager):
                 or new_queue.has_loop_continuation()
             ):
                 raise LifecycleFailure("Continuation requires a source reply and an inactive target")
-            from interface.llm_profile_store import ILLMProfileStore
             with self._app.get_system(ILLMProfileStore).locked():
                 new_loop.set_profile(old_loop.loop.active_llm_profile)
                 if old_loop.identity_refresh_pending:
@@ -863,7 +859,6 @@ class SessionManager(ISessionManager):
             self._chat_sm.update_loop_type(session_id, Loop.multi, agents)
             # 通知前端 agents 列表已变更
             try:
-                from interface.frontend_sink import IFrontendSink
                 sink = self._app.get_system(IFrontendSink)
                 import json as _json
                 ws = sink.get_ws(session_id)
@@ -879,7 +874,6 @@ class SessionManager(ISessionManager):
             self._chat_sm.update_loop_type(session_id, Loop.parent)
             # 通知前端 agents 列表已清空（退出多 Agent 模式）
             try:
-                from interface.frontend_sink import IFrontendSink
                 sink = self._app.get_system(IFrontendSink)
                 import json as _json
                 ws = sink.get_ws(session_id)

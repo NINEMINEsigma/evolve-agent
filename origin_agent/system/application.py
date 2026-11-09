@@ -13,10 +13,31 @@ from framework import AsyncArchitecture, AsyncSystem
 
 from entity.constant import ApplicationState, ShutdownReason
 from entity.error import LifecycleFailure
+from interface.agentspace_service import IAgentspaceService
+from interface.approval_system import IApprovalSystem
+from interface.browser_system import IBrowserSystem
+from interface.cron_router import ICronRouter
+from interface.dynamic_endpoint_system import IDynamicEndpointSystem
+from interface.filesystem import IFileSystem
+from interface.frontend_sink import IFrontendSink
+from interface.gateway_system import IGatewaySystem
+from interface.llm_profile_store import ILLMProfileStore
+from interface.logger_system import ILoggerSystem
+from interface.lsp_manager import ILSPManager
+from interface.mcp_system import IMCPSystem
+from interface.modality_capability_system import IModalityCapabilitySystem
+from interface.runtime_system import IDPRuntimeSystem, IRuntimeSystem
+from interface.sandbox import ISandbox
+from interface.session_manager import ISessionManager
+from interface.session_metadata_service import ISessionMetadataService
+from interface.shell_manager import IShellManager
+from interface.subagent_orchestrator import ISubAgentOrchestrator
+from interface.subprocess_runner import ISubprocessRunner
+from interface.tool_discovery_system import IToolDiscoverySystem
+from interface.tool_registry import IToolRegistry
 from system.lifecycle import close_resources
 
 if TYPE_CHECKING:
-    from interface.runtime_system import IDPRuntimeSystem, IRuntimeSystem
     from system.context import RuntimeContext
 
 logger = logging.getLogger(__name__)
@@ -45,28 +66,6 @@ def _build_system_manifest(
     from entry.agent_sink import FrontendSink
     from gateway.session_manager import SessionManager
     from gateway.system import GatewaySystem
-    from interface.approval_system import IApprovalSystem
-    from interface.agentspace_service import IAgentspaceService
-    from interface.browser_system import IBrowserSystem
-    from interface.cron_router import ICronRouter
-    from interface.dynamic_endpoint_system import IDynamicEndpointSystem
-    from interface.filesystem import IFileSystem
-    from interface.frontend_sink import IFrontendSink
-    from interface.gateway_system import IGatewaySystem
-    from interface.llm_profile_store import ILLMProfileStore
-    from interface.logger_system import ILoggerSystem
-    from interface.lsp_manager import ILSPManager
-    from interface.mcp_system import IMCPSystem
-    from interface.modality_capability_system import IModalityCapabilitySystem
-    from interface.runtime_system import IRuntimeSystem
-    from interface.sandbox import ISandbox
-    from interface.session_manager import ISessionManager
-    from interface.session_metadata_service import ISessionMetadataService
-    from interface.shell_manager import IShellManager
-    from interface.subagent_orchestrator import ISubAgentOrchestrator
-    from interface.subprocess_runner import ISubprocessRunner
-    from interface.tool_discovery_system import IToolDiscoverySystem
-    from interface.tool_registry import IToolRegistry
     from subagent.orchestrator import SubAgentOrchestrator
     from system.agentspace.service import AgentspaceService
     from system.llm_profile_store import LLMProfileStore
@@ -173,8 +172,6 @@ class Application(AsyncArchitecture):
         self._state = ApplicationState.STARTING
         systems = _build_system_manifest(self._startup_context)
         order = self._validate_system_graph(systems)
-        from interface.cron_router import ICronRouter
-        from interface.runtime_system import IDPRuntimeSystem, IRuntimeSystem
         try:
             for system_type, system in systems:
                 # NOTE: 逻辑上不应该重复注册, 重复的也不会以返回值false完成调用
@@ -240,9 +237,6 @@ class Application(AsyncArchitecture):
 
     async def _prepare_system_shutdown(self) -> None:
         """Quiesce real tool work before preparing resource owners in dependency order."""
-        from interface.runtime_system import IDPRuntimeSystem
-        from interface.tool_registry import IToolRegistry
-
         systems = tuple(self._get_system_stack())
         for system in systems:
             if isinstance(system, IToolRegistry):
@@ -258,9 +252,6 @@ class Application(AsyncArchitecture):
         startup_failure: bool = False,
     ) -> None:
         """Prepare while bound, cascade from Logger, then drain resource cleanup."""
-        from interface.logger_system import ILoggerSystem
-        from interface.runtime_system import IRuntimeSystem
-
         # 启动失败可能没有Runtime或只有未唤醒实例；正常路径通过get_system获取。
         runtime = self.has_system(IRuntimeSystem)
         if runtime is not None and runtime.is_awake:
@@ -290,19 +281,6 @@ class Application(AsyncArchitecture):
 
     async def _stop_business(self) -> None:
         """P3 步骤 2—7：冻结输入、停止生成、提交 History、保留输出到最后。"""
-        from interface.approval_system import IApprovalSystem
-        from interface.cron_router import ICronRouter
-        from interface.frontend_sink import IFrontendSink
-        from interface.gateway_system import IGatewaySystem
-        from interface.llm_profile_store import ILLMProfileStore
-        from interface.mcp_system import IMCPSystem
-        from interface.modality_capability_system import IModalityCapabilitySystem
-        from interface.session_manager import ISessionManager
-        from interface.session_metadata_service import ISessionMetadataService
-        from interface.subagent_orchestrator import ISubAgentOrchestrator
-        from interface.subprocess_runner import ISubprocessRunner
-        from interface.tool_registry import IToolRegistry
-
         gateway = AsyncArchitecture.get_system(self, IGatewaySystem)
         sessions = AsyncArchitecture.get_system(self, ISessionManager)
         orchestrator = AsyncArchitecture.get_system(self, ISubAgentOrchestrator)
@@ -365,7 +343,6 @@ class Application(AsyncArchitecture):
         await asyncio.shield(task)
 
     async def _shutdown_impl(self) -> None:
-        from interface.runtime_system import IRuntimeSystem
         runtime = self.get_system(IRuntimeSystem)
         self._state = ApplicationState.STOPPING
         failures: list[BaseException] = []

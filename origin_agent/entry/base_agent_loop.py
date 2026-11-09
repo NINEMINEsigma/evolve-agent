@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from interface.agentspace_service import IAgentspaceService
 from interface.filesystem import IFileSystem
+from interface.frontend_sink import IFrontendSink
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
+from interface.session_manager import ISessionManager
 from interface.session_metadata_service import ISessionMetadataService
 from interface.tool_registry import IToolRegistry
 
@@ -118,7 +120,6 @@ if TYPE_CHECKING:
     from system.context import RuntimeContext
     from system.application import Application
     from interface.agent_sink import IAgentSink
-    from interface.session_manager import ISessionManager
     from entry.tool_post_dispatch import PreparedToolResult, ToolInputInjector
     from entry.session_message_queue import SessionMessageQueue
 
@@ -708,13 +709,11 @@ class BaseAgentLoop(ABC):
 
     def is_tool_turn_limit_reached(self, turn_count: int) -> bool:
         if isinstance(self, IMainSessionLoop):
-            from interface.session_manager import ISessionManager
             if self.app.get_system(ISessionManager).goals.is_running(self.session_id):
                 return False
         return turn_count >= self.max_tool_turns
 
     def prepare_goal_inputs(self, items: list[InputDelivery[QueuedMessage]]) -> bool:
-        from interface.session_manager import ISessionManager
         from entity.constant.session_goals import GOAL_STALE_INPUT_MESSAGE
         valid = True
         for delivery in items:
@@ -729,7 +728,6 @@ class BaseAgentLoop(ABC):
 
     def fail_active_goal(self, reason: str) -> None:
         if isinstance(self, IMainSessionLoop):
-            from interface.session_manager import ISessionManager
             from entity.constant.session_goals import GOAL_NOTE_MAX_CHARS
             self.app.get_system(ISessionManager).goals.end_for_loop_failure(
                 self.session_id, self.get_session_export_guard()[0], reason=reason[:GOAL_NOTE_MAX_CHARS],
@@ -2001,8 +1999,6 @@ class IMainSessionLoop(ABC):
         return character_name == self.primary_agent_name
 
     async def publish_main_agent_identity(self) -> None:
-        from interface.frontend_sink import IFrontendSink
-
         identity = self.main_agent_identity
         token = (self.loop.session_id, identity.revision)
         if token == self._identity_notified:
@@ -2165,7 +2161,6 @@ class IMainSessionLoop(ABC):
         """
         sid = self.loop.session_id
         if reason == "user":
-            from interface.session_manager import ISessionManager
             from entity.constant.session_goals import GOAL_USER_CANCEL_REASON
             goals = self.loop.app.get_system(ISessionManager).goals
             goals.invalidate(sid)
@@ -2400,8 +2395,6 @@ class IMainSessionLoop(ABC):
             await callback(self)
 
     def is_current_session_loop(self) -> bool:
-        from interface.session_manager import ISessionManager
-
         return self.loop.app.get_system(ISessionManager).get_loop(self.loop.session_id) is self
 
     @abstractmethod

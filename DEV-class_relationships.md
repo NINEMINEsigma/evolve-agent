@@ -1,5 +1,9 @@
 # Agent Loop 类关系图
 
+## 业务模块接口导入位置（2026-11-09）
+
+Application、工具发现器、Gateway、子Agent编排器及主会话Loop相关业务模块合并运行期interface导入到模块顶层；具体实现及架构查询继续沿原延迟边界，纯注解继续TYPE_CHECKING。未新增继承关系、System依赖边、对象所有者、protected字段访问或持久化类型。接口包集中再导出及util运行期I/O入口的局部导入保持，完整范围见根DEV-README的「业务模块接口导入整理」。本次仅源码/文档及只读差异审阅，未运行导入、校验、测试、构建或应用。
+
 ## 工具时间展示与模型读取副本（2026-11-06，适配类型化结果）
 
 时间展示不新增继承关系、System槽位、Application所有权、protected字段或跨类私有访问。四个工具模块各自拥有本次输出的展示副本，均在包装为ToolOutput之前转换：ListSessions在数值排序分页之后转换活动时间，Shell启动／停止共用_shell_info_to_result，端点只投影handler结果、不改公开服务适配函数；Cron由_format_cron_schedule_result／_format_cron_task_info复制成功结果与强类型任务快照，message和结构化next_run共用本地化字段，列表同时转换last_run。SessionQueryItem、ShellInfo、DynamicEndpointInfo的数值字段及CronTaskInfo的ISO字段仍属于原服务／存储；无类型镜像或第二份业务真相。

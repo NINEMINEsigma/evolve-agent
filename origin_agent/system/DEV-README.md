@@ -1,5 +1,9 @@
 # system/ — 基础设施与异步生命周期
 
+## Application接口导入（2026-11-09）
+
+application.py中运行期使用的interface类统一在模块顶层按职责子模块显式导入，manifest、启动及关闭方法复用同一绑定，删除重复和未使用的局部导入。RuntimeContext仍只作TYPE_CHECKING引用，具体System实现仍在_build_system_manifest中延迟导入；注册、查询、失败启动及关闭流程保持原调用时序。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
+
 ## SOUL路径与会话身份（2026-11-09）
 
 新增soul.py无缓存函数：resolve_soul_files沿原agentspace/Profile.soul_file选择正文并在完整路径后追加.meta；read_soul_metadata复用IFileSystem及parse_meta_content，仅在可选元数据边界处理缺失、OSError、解码及格式错误。缺失不读取其他SOUL的meta，错误日志保留诊断，返回条目错误不暴露新增物理路径。逻辑映射为词法归一化，不改链接/既有非默认路径语义。

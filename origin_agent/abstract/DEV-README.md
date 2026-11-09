@@ -1,5 +1,9 @@
 # abstract/ — 抽象层
 
+## 工具发现器接口导入（2026-11-09）
+
+tools/discover.py的ToolDiscoverySystem构造函数复用模块顶层已有的13个接口导入，移除重复局部导入及过时循环依赖注释；System依赖声明、发现/预热顺序和函数内Application查询保持。abstract/mcp/client.py中纯注解接口继续TYPE_CHECKING，不改变interface对具体工具实现的反向类型导入边界。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
+
 ## 工具时间元信息的正式模型接口（2026-11-06，适配类型化结果）
 
 OpenAI／Anthropic转换器沿既有get_content／as_content读取正式ToolResultMessage，不直接将权威content当作最终Provider文本。工具消息在该读取边界从独立call_meta生成局部模型副本，application_time为带三位毫秒和UTC偏移的本地文本，不重复发送application_time_ms；数值耗时／偏移及其他键保留。辅助to_summary_dict沿message_to_plain_text读取正式正文及嵌入消息，默认不包含调用元信息，不经过get_content；各Provider不重复实现时间格式化。

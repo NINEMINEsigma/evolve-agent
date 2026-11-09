@@ -1,5 +1,9 @@
 # entry/ — Agent 主循环
 
+## 主会话运行期接口导入（2026-11-09）
+
+base_agent_loop.py、session_manager.py、multi_agent_loop.py和parent_agent_loop.py的运行期interface导入合并到模块顶层，删除函数内重复绑定和TYPE_CHECKING中的重复项。仅供注解的IAgentSink及LoopSessionManager模块的ISessionManager继续TYPE_CHECKING；具体实现类、Application的既有延迟导入和实际架构查询位置保持。目标、身份、旋转、终结及模式切换流程未改。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
+
 ## 工具元信息的单次采样与读取副本（2026-11-06，适配类型化结果）
 
 ToolExecutor在原审批前位置只捕获一次绝对整数毫秒application_time_ms，经util.time_format.format_unix_milliseconds派生带三位毫秒与UTC偏移的本地application_time。审批等待、调用耗时及相对偏移继续由原单调时钟计量；safe／拒绝／早退等已有分支仍按原管线准备元信息，不改变审批决定或补造计时。

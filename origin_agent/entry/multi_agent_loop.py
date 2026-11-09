@@ -167,7 +167,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             primary if key == self._main_agent_name else value
             for key, value in self._agents.items()
         }
-        from interface.session_manager import ISessionManager
 
         self.app.get_system(ISessionManager).update_multi_agent_participants(
             self.session_id, expected_loop=self, agents=list(agents),
@@ -361,7 +360,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         return ToolAvailability.MULTI_AGENT
 
     async def terminate_session(self) -> SessionTerminationResult:
-        from interface.session_manager import ISessionManager
         with self.app.get_system(ISessionManager).goals.termination_scope(self.session_id):
             await self.interrupt_for_termination()
             return await self._terminate_session_impl()

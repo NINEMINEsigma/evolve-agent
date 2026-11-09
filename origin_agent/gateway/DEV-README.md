@@ -1,5 +1,9 @@
 # gateway/ — WebSocket / HTTP 网关与会话管理
 
+## Gateway运行期接口导入（2026-11-09）
+
+session_manager.py的ISandbox和system.py的APIComponent移到模块顶层显式导入；其余函数内重复接口导入及_create_multi_loop中未使用的IRuntimeSystem移除。API组件发现/绑定仍只在display_apis执行，恢复Loop及其他具体实现保留原延迟导入，模块导入不新增架构查询或组件装配。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
+
 ## 模式切换接续交接（2026-11-09）
 
 SessionManager.replace_loop新增keyword-only continue_reply=False；两个切换工具传True。True要求现有活跃来源回复、共享History和空闲目标，随意聊聊拒绝。同步交接现有Profile、身份刷新意图及轮次回调，登记目标queued活动和唯一state后发布新Loop；不在after等待新回复。

@@ -1,5 +1,9 @@
 # subagent/ — 子代理与多代理系统
 
+## 编排上下文接口导入（2026-11-09）
+
+orchestrator.py的_build_tool_set和_build_task_tool_set复用模块顶层已有IToolRegistry导入，删除两处局部重复导入；Application继续在函数内延迟导入并在原位置查询架构。工具范围、危险等级筛选和所有生命周期行为保持。仅源码/文档与只读差异审阅，未运行实际导入、校验、测试、构建或应用。
+
 ## 子／临时Agent工具时间元信息（2026-11-06，适配类型化结果）
 
 SubAgentLoop在工具获批后的原执行前位置只采样一次application_time_ms，再经util.time_format.format_unix_milliseconds生成带毫秒及UTC偏移的本地文本。TaskAgentLoop继承此执行路径。审批此前已完成，原approval_duration_ms为0及执行开始口径保持，不把本次采样宣称为此前父Agent审批申请时刻；调用耗时与偏移仍用原单调时钟。
