@@ -297,17 +297,13 @@ def _build_frontend(force: bool = False) -> bool:
         return False
 
 
-def main() -> int:
-    cli: dict = parse_cli()
-    ctx: RuntimeContext = _build_context(cli)
-
+def before_app_run(cli: dict, ctx: RuntimeContext) -> int:
     # 创建运行时标志文件, 可供hook判断启动时间等
     runtime_flag_file: Path = ctx.workspace / "flag.json"
     with open(runtime_flag_file, "w", encoding="utf-8") as f:
         json.dump({
             "start_time": datetime.datetime.now().isoformat()
             }, f, ensure_ascii=False)    
-
 
     # 仅当通过 --log 显式请求时才创建日志文件。
     log_target: str | None = str(ctx.log_path) if "log" in cli else None
@@ -328,6 +324,19 @@ def main() -> int:
     if not _build_frontend(force=frontend_force_build):
         logger.critical("Frontend build FAILED — aborting start")
         return 1  # 非零，非(-1) → 触发 run.py fallback 分支
+
+    return 0
+
+
+def main() -> int:
+    cli: dict = parse_cli()
+    ctx: RuntimeContext = _build_context(cli)
+
+    before_app_run_exit_code = before_app_run(cli, ctx)
+    if before_app_run_exit_code != 0:
+        return before_app_run_exit_code
+
+    logger: logging.Logger = logging.getLogger("agent")
 
     app: App = App(ctx)
     exit_code: int
