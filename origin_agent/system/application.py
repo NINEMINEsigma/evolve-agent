@@ -113,11 +113,10 @@ class Application(AsyncArchitecture):
         systems = build_system_manifest(self._startup_context)
         order = self._validate_system_graph(systems)
         try:
+            # NOTE: 逻辑上不应该重复注册, 重复的也不会以返回值false完成调用
             for system_type, system in systems:
-                # NOTE: 逻辑上不应该重复注册, 重复的也不会以返回值false完成调用
                 await self.register(system, system_type=system_type)
-            runtime = self.get_system(IRuntimeSystem)
-            runtime.mark_running()
+            self.get_system(IRuntimeSystem).mark_running()
             self.get_system(ICronRouter).activate()
         except BaseException as startup_error:
             # 准备期间仍可能有在途文件工作，保留已绑定服务的架构查询。
@@ -128,10 +127,12 @@ class Application(AsyncArchitecture):
                 shutdown_callbacks.callback(runtime.disarm_shutdown_deadline)
             failed_awake_systems = collect_failed_awake_systems(self, systems)
             await self._cleanup_startup_failure(
-                startup_error, runtime, failed_awake_systems=failed_awake_systems,
-            )
+                startup_error, 
+                runtime, 
+                failed_awake_systems=failed_awake_systems,
+                )
             raise
-        shutdown_callbacks.callback(runtime.disarm_shutdown_deadline)
+        shutdown_callbacks.callback(self.get_system(IRuntimeSystem).disarm_shutdown_deadline)
         self._state = ApplicationState.RUNNING
         logger.info("Application started | systems=%d", len(order))
 

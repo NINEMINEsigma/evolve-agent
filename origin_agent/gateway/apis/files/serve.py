@@ -42,6 +42,14 @@ class ServeWorkspaceFileAPI(APIComponent):
             except ValueError:
                 return failure("Invalid visual probe mode", 400)
 
+        def missing_file() -> Response:
+            # 仅已识别的可选视觉入口 HEAD 探测将缺失作为正常结果。
+            if probe and state is not None and request.method == "HEAD":
+                missing_headers = {**headers, VISUAL_PROBE_MODE_HEADER: probe_mode.value}
+                missing_headers.pop(VISUAL_VERSION_HEADER, None)
+                return Response(status_code=204, headers=missing_headers)
+            return failure("File not found", 404)
+
         try:
             resolved = sandbox.resolve_read(logical)
             if raw and probe:
@@ -71,7 +79,7 @@ class ServeWorkspaceFileAPI(APIComponent):
                 return failure("Invalid visual probe", 400)
             filesystem = self.get_system(IFileSystem)
             if not filesystem.is_file(resolved.real):
-                return failure("File not found", 404)
+                return missing_file()
             with filesystem.open_binary(resolved.real):
                 pass
             if probe and state is not None:
@@ -93,7 +101,7 @@ class ServeWorkspaceFileAPI(APIComponent):
         except SessionVisualResourceError:
             return failure("Invalid visual request", 400)
         except FileNotFoundError:
-            return failure("File not found", 404)
+            return missing_file()
         except PermissionError:
             return failure("File access denied", 403)
 

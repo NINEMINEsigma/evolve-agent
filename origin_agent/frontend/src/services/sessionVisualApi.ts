@@ -30,13 +30,16 @@ export async function requestSessionVisualProbe(
     timeoutMs: SESSION_VISUAL.TIMEOUT_MS,
     phase: `${kind} visual ${mode} probe`,
   });
-  if (response.status === 404) return { status: "missing", error: "Visual entry not found (HTTP 404)" };
   if (response.status === 403) return { status: "forbidden", error: "Visual access denied (HTTP 403)" };
   if (response.status === 409) return { status: "conflict", error: "Visual source changed (HTTP 409)" };
-  if (response.status !== 200) throw new Error(`Visual ${mode} probe failed (HTTP ${response.status})`);
+  if (response.status !== 200 && response.status !== 204) throw new Error(`Visual ${mode} probe failed (HTTP ${response.status})`);
+  if (response.headers.get(SESSION_VISUAL.PROBE_MODE_HEADER) !== mode) {
+    throw new Error("Invalid visual probe protocol: mode header missing or mismatched");
+  }
+  if (response.status === 204) return { status: "missing" };
   const version = response.headers.get(SESSION_VISUAL.VERSION_HEADER);
-  if (response.headers.get(SESSION_VISUAL.PROBE_MODE_HEADER) !== mode || !version?.trim()) {
-    throw new Error("Invalid visual probe protocol: mode or version header missing");
+  if (!version?.trim()) {
+    throw new Error("Invalid visual probe protocol: version header missing");
   }
   return { status: "ready", finalUrl: stripProbeQuery(response.url), version };
 }

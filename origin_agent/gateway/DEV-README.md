@@ -147,7 +147,7 @@ USER_MESSAGE/重新生成只传llm_profile_name；空字符串明确无配置。
 
 文件/download/zip共享唯一Sandbox，先逻辑授权再由FileSystem执行自有I/O。ZIP保留逐文件权限、链接/reparse排除、累计大小和线程池；库内部读取归FileResponse/StaticFiles/zipfile。上传保留硬链接→copy2及原错误边界。运行helper/Store内部查询FS，不传播参数或缓存。
 
-视觉HEAD支持visual_probe=entry与1，缺省/空/0为普通访问，其他400；visual_raw只接受1。源.meta单层redirect，307保留模式，最终200同时带X-Session-Visual-Probe和Version，版本不能跨模式比较。404缺失、403拒绝、409来源变化、503签名不可用；目录503不等于入口失效，未知错误不伪200。普通GET/HEAD不额外扫描。
+视觉HEAD支持visual_probe=entry与1，缺省/空/0为普通访问，其他400；visual_raw只接受1。源.meta单层redirect，307保留模式，最终200同时带X-Session-Visual-Probe和Version，版本不能跨模式比较。已识别且完成路径核对的可选视觉入口HEAD探测缺失时返回204，回显探测模式头，不带版本或正文，表示正常未部署；普通文件GET/HEAD及带探测参数的GET缺失仍为404。403拒绝、409来源变化、503签名不可用；目录503不等于入口失效，未知错误不伪成功。普通GET/HEAD不额外扫描。探测协议须与前端成组部署。
 
 Agentspace写操作携operation_id，write携expected_version，rename只允许basename；冲突409、非UTF8 415、文件锁423，参数格式错误422。用户delete进垃圾桶，工具Delete仍永久删除。独立编辑器SSE先resync/locks，断线重取快照；聊天视觉复用WS，不另开SSE。
 

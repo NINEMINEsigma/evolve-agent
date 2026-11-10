@@ -54,6 +54,7 @@ Request、WebSocket、session_id、订阅、Future、结果均为调用局部，
 - dynamic 使用框架已解码三元路径。content/message 至少有非空白文字或合法媒体，空 content 回退 message；都空时在 lookup/前缀/入队前422。最终准入复检到 push 无 await；202只证明队列接收，失效目标409，缺失404。
 - session_goals 全部 async，在主循环访问 ISessionManager.goals，不把可变缓存传线程。取消先提交目标终态再中断已捕获轮次，不能影响后来目标。
 - uploads 保留硬链接→copy2、逐文件结果、选择器取消空结果和提交前准入复检。宿主来源物理路径不等同 Sandbox逻辑路径。
+- files 的 visual_probe=entry/1 HEAD 仅对已识别、完成路径核对的可选视觉入口将文件缺失返回204，回显X-Session-Visual-Probe且不带版本/正文；可用时仍为200并带模式与版本。普通文件访问（含GET探测）缺失仍404，403/409/503与未知故障保持原错误边界，禁止将所有404统一改为成功。前端以204表示missing，协议须成组部署。
 
 ## 文件访问与维护
 

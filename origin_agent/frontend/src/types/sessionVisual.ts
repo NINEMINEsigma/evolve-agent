@@ -20,7 +20,7 @@ export type SessionVisualUpdateStatus = "idle" | "checking" | "ready" | "error";
 
 export type SessionVisualProbeResult =
   | { readonly status: "ready"; readonly finalUrl: string; readonly version: string }
-  | { readonly status: "missing"; readonly error: string }
+  | { readonly status: "missing" }
   | { readonly status: "forbidden"; readonly error: string }
   | { readonly status: "conflict"; readonly error: string };
 

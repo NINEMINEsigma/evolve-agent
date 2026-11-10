@@ -117,7 +117,7 @@ force_read_media_as_user为必需bool，新建false/复制保留，原生checkbo
 
 ## 会话视觉与头像
 
-sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_style再独立mode=1目录版本，stage仅entry。模式头/非空版本必须匹配，不跨模式比较。目录失败保入口/已载网页CSS并报告更新错误；入口404/403清可用，其他可保旧快照标错，不折为missing。每Hook唯一effect、代际、controller、poll/debounce；单链有限重验，失败至少5秒、目录失败至少15秒，事件/可见恢复不绕过截止，手动刷新可重置。旧finally不改新状态。
+sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_style再独立mode=1目录版本，stage仅entry。模式头必须匹配；200还必须带非空版本，不跨模式比较。已识别的可选入口缺失以204返回，前端记为missing且不附错误，保留轮询以发现后续部署；意外404仍按请求失败处理，不伪装未部署。目录失败保入口/已载网页CSS并报告更新错误；入口缺失/403清可用，其他错误可保旧快照标错，不折为missing。每Hook唯一effect、代际、controller、poll/debounce；单链有限重验，失败至少5秒、目录失败至少15秒，事件/可见恢复不绕过截止，手动刷新可重置。旧finally不改新状态。此探测协议须前后端成组部署。
 
 监听源.meta/目录和已解析ws目标，忽略.git内部但不忽略根删除；非ws靠轮询。页面隐藏不发自动请求，切会话render隐藏旧URL。完整目录基线提交才触发更新，不保证跨请求快照。Site首次点击挂iframe，切Tab保留，切sid重建；可用网页不常驻展示后台探测错误。CSS加载与入口/目录错误独立，真实GET/转换成功才清加载错；PostCSS作用域、相对url重写，禁止@import。
 
