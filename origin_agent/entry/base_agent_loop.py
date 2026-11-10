@@ -43,6 +43,8 @@ from entity.puretype import (
     SessionMediaListResponse,
     SessionMediaUpdateResponse,
     TokenUsageRecord,
+    AgentContextUsage,
+    Usage,
     MessageContent,
     MessageHookDefinition,
     LLMProfile,
@@ -115,7 +117,7 @@ from entry.history_media import (
     reuse_unchanged_media_blocks,
 )
 from system.session_store import SessionStore
-from entity.error import ApplicationStoppingError, HistoryPersistenceError, LifecycleFailure
+from entity.error import ApplicationStoppingError, HistoryPersistenceError, LifecycleFailure, TokenUsageStorageError
 
 if TYPE_CHECKING:
     from entity.puretype_after import SessionExportHistorySource
@@ -414,6 +416,7 @@ class BaseAgentLoop(ABC):
         self._session_store: SessionStore | None = None
         self._history_failure: HistoryPersistenceError | None = None
         self._token_record: TokenUsageRecord = TokenUsageRecord()
+        self._token_record_loaded = False
         # gateway SessionManager 引用（由 server 层注入，用于旋转/归档）；
         # 仅主会话 loop 使用，子 Agent loop 保持 None
         self._session_manager: ISessionManager | None = None
@@ -752,35 +755,79 @@ class BaseAgentLoop(ABC):
 
     def _ensure_token_record_loaded(self) -> None:
         """首次访问时从磁盘恢复 token 使用记录（幂等）。"""
-        if self._token_record.token_usage or self._token_record.prompt_tokens:
+        if self._token_record_loaded:
             return
-        if self._session_store is None:
-            return
-        try:
-            record = self._session_store.read_token_usage(self.session_id)
-        except Exception:
-            logger.exception("Failed to load token usage for session=%s", self.session_id)
-            return
-        if record.token_usage or record.prompt_tokens:
-            self._token_record = record
+        if self._session_store is not None:
+            self._token_record = self._session_store.read_token_usage(self.session_id)
+        self._token_record_loaded = True
+
+    def _get_usage_character_names(self) -> tuple[str, ...]:
+        return (self.current_character_agent,)
+
+    def get_usage_snapshot(self) -> TokenUsageRecord:
+        """Return an isolated snapshot without persisting roster-only projections."""
+        self._ensure_token_record_loaded()
+        snapshot = self._token_record.model_copy(deep=True)
+        for name in self._get_usage_character_names():
+            snapshot.agents.setdefault(name, None)
+        return snapshot
 
     def get_token_usage(self) -> int:
         self._ensure_token_record_loaded()
         return self._token_record.token_usage
 
-    def get_context_tokens(self) -> int:
+    def get_context_tokens(self, character_name: str | None = None) -> int:
         self._ensure_token_record_loaded()
-        return self._token_record.prompt_tokens
+        name = character_name if character_name is not None else (
+            self.primary_agent_name if isinstance(self, IMainSessionLoop) else self.current_character_agent
+        )
+        context = self._token_record.agents.get(name)
+        return context.prompt_tokens if context is not None else 0
+
+    def record_request_usage(
+        self, *, session_id: str, character_name: str, usage: Usage, profile: LLMProfile,
+    ) -> None:
+        """Commit exactly one complete response using its fixed request identity."""
+        self._ensure_token_record_loaded()
+        if session_id != self.session_id:
+            raise LifecycleFailure("Request usage belongs to a different session")
+        try:
+            agents = self.get_usage_snapshot().agents
+            agents[character_name] = AgentContextUsage(
+                prompt_tokens=usage.prompt_tokens,
+                max_context_tokens=profile.max_context_tokens,
+                model=profile.model,
+            )
+            candidate = TokenUsageRecord(
+                revision=self._token_record.revision + 1,
+                token_usage=self._token_record.token_usage + usage.total_tokens,
+                agents=agents,
+            )
+        except Exception as exc:
+            raise TokenUsageStorageError(session_id, "write", exc) from exc
+        if self._session_store is not None:
+            self._session_store.write_token_usage(session_id, candidate)
+        self._token_record = candidate
 
     def reset_context_tokens(self) -> None:
-        """Invalidate the previous prompt token count after History compression."""
-        self._token_record.prompt_tokens = 0
+        """Invalidate measurements while keeping consumption and revision monotonic."""
+        self._ensure_token_record_loaded()
+        try:
+            candidate = TokenUsageRecord(
+                revision=self._token_record.revision + 1,
+                token_usage=self._token_record.token_usage,
+                agents=dict.fromkeys(self.get_usage_snapshot().agents),
+            )
+        except Exception as exc:
+            raise TokenUsageStorageError(self.session_id, "write", exc) from exc
+        if self._session_store is not None:
+            self._session_store.write_token_usage(self.session_id, candidate)
+        self._token_record = candidate
 
-    def adopt_token_usage(self, *, token_usage: int, context_tokens: int) -> None:
+    def adopt_token_usage(self, record: TokenUsageRecord) -> None:
         """Adopt settled same-session usage without sharing mutable state or saving early."""
-        self._token_record = TokenUsageRecord(
-            token_usage=token_usage, prompt_tokens=context_tokens,
-        )
+        self._token_record = TokenUsageRecord.model_validate(record).model_copy(deep=True)
+        self._token_record_loaded = True
 
     def handoff_token_usage(self, old_sid: str, new_sid: str) -> None:
         """把当前用量原样封存到来源会话，再为延续会话换上独立的空记录。
@@ -790,25 +837,22 @@ class BaseAgentLoop(ABC):
         if old_sid == new_sid:
             raise ValueError("Token usage handoff requires two distinct sessions")
         self._persist_token_usage(old_sid)
-        self._token_record = TokenUsageRecord()
-        self._persist_token_usage(new_sid)
+        candidate = TokenUsageRecord()
+        if self._session_store is not None:
+            self._session_store.write_token_usage(new_sid, candidate)
+        self._token_record = candidate
+        self._token_record_loaded = True
 
     async def _push_usage_update(self, session_id: str) -> None:
         """推送 token 消耗到前端。"""
-        try:
-            await self.get_sink().emit_usage_update(
-                session_id, self._token_record.token_usage, self._token_record.prompt_tokens,
-            )
-        except Exception:
-            logger.warning("Failed to push usage update for session=%s", session_id, exc_info=True)
+        snapshot = self.get_usage_snapshot()
+        await self.get_sink().emit_usage_update(session_id, snapshot)
 
     def _persist_token_usage(self, session_id: str) -> None:
+        self._ensure_token_record_loaded()
         if self._session_store is None:
             return
-        try:
-            self._session_store.write_token_usage(session_id, self._token_record)
-        except Exception as exc:
-            logger.exception("Failed to persist token usage for session %s: %s", session_id, exc)
+        self._session_store.write_token_usage(session_id, self._token_record)
 
     # -- 持久化（所有 loop 共享）-------------------------------------------
 
@@ -1383,6 +1427,7 @@ class BaseAgentLoop(ABC):
         updated_msg = msg.model_copy(update=updates)
         self._history.set_message(index, updated_msg)
         self.save_history(self.session_id)
+        self.reset_context_tokens()
         result = SessionMessageEditResult(
             updated=True,
             session_id=self.session_id,
@@ -1414,6 +1459,7 @@ class BaseAgentLoop(ABC):
             )
         self._history.truncate_to(remove_from)
         self.save_history(self.session_id)
+        self.reset_context_tokens()
         logger.info("Delete messages ok | session=%s removed_from=%d remaining=%d", self.session_id, remove_from, self._history.count)
         return SessionMessageDeletionResult(
             deleted=True,
@@ -1456,6 +1502,7 @@ class BaseAgentLoop(ABC):
 
         # 持久化
         self.save_history(self.session_id)
+        self.reset_context_tokens()
 
         logger.info("Delete single message ok | session=%s removed=%s remaining=%d",
                     self.session_id, result.removed_indices, result.remaining_count)
@@ -1510,6 +1557,7 @@ class BaseAgentLoop(ABC):
         # ── 截断到目标 user 消息（含）之后 ──
         self._history.truncate_to(last_user_idx + 1)
         self.save_history(self.session_id)
+        self.reset_context_tokens()
 
         # ── 刷新上下文扩展块（重新生成 ≡ 重新发送）──
         # 重新收集 hooks，同时覆写动态块与固定块并持久化
@@ -2356,8 +2404,11 @@ class IMainSessionLoop(ABC):
         """返回当前会话累计 token 消耗。"""
 
     @abstractmethod
-    def get_context_tokens(self) -> int:
+    def get_context_tokens(self, character_name: str | None = None) -> int:
         """返回当前上下文 token 数。"""
+
+    def get_usage_snapshot(self) -> TokenUsageRecord:
+        return self.loop.get_usage_snapshot()
 
     @abstractmethod
     def set_profile(self, profile: LLMProfile | None) -> None:

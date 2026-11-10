@@ -1,5 +1,11 @@
 # Evolve Agent 独立前端预览
 
+## 按Agent的上下文用量
+
+预览PreviewSession持有与正式协议同构的usage快照（version/revision/token_usage/agents），握手与轮次同步复用它。multi场景展示main-agent与Design的不同占用/模型上限，Research为null；普通/随意聊聊/归档各有独立测量，空会话没有伪造请求数据。回复仅更新实际模拟响应者，历史编辑/删除/重生成使各角色测量为空并递增revision，累计保留；新会话独立初始记录。顶部使用28px原布局、主Agent长条/百分比；多Agent tooltip保留标题/主百分比/已用/剩余/会话累计，仅在进度区域逐行列出名称/进度条，不展示模型信息，最多五行后内部纵向滚动。未知与已测零分开，待用Profile不改变已测比例。
+
+以上都是固定内存演示；不读取真实会话、工作空间或模型。协议与正式前后端成组更新，预览不兼容旧双标量用量。320/390px、多角色tooltip内部纵向滚动、悬停/键盘/触摸/隐藏清理及迟到revision场景须由用户自行验收；源码同步不表示已构建或运行通过。
+
 ## 头像会话归属适配（2026-11-09）
 
 虚拟/api/characters/avatars要求session_id，通过唯一PreviewStore查现有虚拟会话，并按其已提交Profile提供身份、SOUL同级meta来源及头像条目。模拟SYSTEM身份通知与正式DTO一致，供当前会话generation/owner/revision守卫消费；不访问真实SOUL、运行文件、后端或模型。默认演示角色仍为main-agent，不模拟读取用户人格文件。

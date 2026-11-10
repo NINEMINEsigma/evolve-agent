@@ -42,6 +42,8 @@ require_tool_call 为单次 StrictBool，省略false，忙碌时固定false，�
 
 ## 聊天 WebSocket
 
+用量统一为usage正式快照（version=2、revision、token_usage、agents映射），HISTORY_SYNC直接携带，实时SYSTEM.content携带含usage的对象；不再发送旧token_usage/context_tokens标量。握手、轮次、恢复、重新生成、旋转及历史编辑/删除成功响应复用Loop.get_usage_snapshot，角色null必须保留。agents顶层数组仍只表示当前模式名单，与usage.agents不同。前端依sid/revision拒绝迟到快照；后端/前端/预览必须成组升级。现有query_sessions不新增用量字段或磁盘扫描，后续查询可复用正式Store/Loop入口。
+
 `/ws/chat?resume=<sid>` 无resume创建新会话，有resume恢复已有会话；不存在/删除中拒绝，不创建随机替代。该resume不同于REST恢复工具链。握手本身不应用浏览器尚未提交的Profile选择。WS连接准入允许STARTING/RUNNING，STOPPING以1001拒绝；每条新输入复检。
 
 连接登记后全部初始化包在统一try/finally：失败不继续不完整握手；订阅清理失败也释放交互Future与连接登记，旧连接不能清理已接管的新连接。明确断线正常收尾，通用RuntimeError不能当断线。

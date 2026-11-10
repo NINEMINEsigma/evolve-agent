@@ -20,6 +20,7 @@ import type {
   ShellInfo,
   SidebarItem,
   TaskProgress,
+  TokenUsageRecord,
   WSMessage,
 } from "../types";
 import { STORAGE_KEYS } from "../constants/storage";
@@ -94,10 +95,8 @@ export interface SessionStore {
   clearPendingInteractions: () => void;
   sessionId: string;
   setSessionId: React.Dispatch<React.SetStateAction<string>>;
-  tokenUsage: number;
-  setTokenUsage: React.Dispatch<React.SetStateAction<number>>;
-  contextTokens: number;
-  setContextTokens: React.Dispatch<React.SetStateAction<number>>;
+  usage: TokenUsageRecord | null;
+  applyUsageSnapshot: (sessionId: string, snapshot: TokenUsageRecord) => void;
   sessions: SessionInfo[];
   setSessions: React.Dispatch<React.SetStateAction<SessionInfo[]>>;
   searchQuery: string;
@@ -167,8 +166,8 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   const [pendingConfirms, setPendingConfirms] = useState<ConfirmRequest[]>([]);
   const [pendingAsks, setPendingAsks] = useState<AskRequest[]>([]);
   const [sessionId, setSessionIdState] = useState(() => new URLSearchParams(window.location.search).get("session") ?? "");
-  const [tokenUsage, setTokenUsage] = useState(0);
-  const [contextTokens, setContextTokens] = useState(0);
+  const [sessionUsage, setSessionUsage] = useState<{ sessionId: string; snapshot: TokenUsageRecord } | null>(null);
+  const sessionUsageRef = useRef(sessionUsage);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>("manual");
@@ -221,6 +220,14 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   // 会话资源归属：sid 与单调代际；effect 同步 ref，用 sidRef 在 render 期判定真实变化。
   const resourceScopeRef = useRef<SessionResourceScope>({ sessionId, generation: 0 });
   const sidRef = useRef(sessionId);
+  const applyUsageSnapshot = useCallback((sid: string, snapshot: TokenUsageRecord): void => {
+    if (!sid || sidRef.current !== sid) return;
+    const previous = sessionUsageRef.current;
+    if (previous?.sessionId === sid && previous.snapshot.revision >= snapshot.revision) return;
+    const next = { sessionId: sid, snapshot };
+    sessionUsageRef.current = next;
+    setSessionUsage(next);
+  }, []);
   const shellResource = useSessionResourceSnapshot<ShellInfo[]>(resourceScopeRef);
   const cronResource = useSessionResourceSnapshot<CronTask[]>(resourceScopeRef);
   const dynamicEndpointResource = useSessionResourceSnapshot<DynamicEndpoint[]>(resourceScopeRef);
@@ -251,6 +258,8 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
         return;
       }
       sidRef.current = next;
+      sessionUsageRef.current = null;
+      setSessionUsage(null);
       resourceScopeRef.current = { sessionId: next, generation: resourceScopeRef.current.generation + 1 };
       shellResource.reset();
       cronResource.reset();
@@ -402,15 +411,10 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
           setServerInfo(data.server_info);
           return;
         }
-        if (data.token_usage !== undefined) setTokenUsage(data.token_usage);
-        if (data.context_tokens !== undefined) setContextTokens(data.context_tokens);
-        if (data.token_usage !== undefined || data.context_tokens !== undefined) return;
         if (data.action === "session_rotated") {
           const oldSid = sessionId;
           setSessionId(data.new_sid);
           localStorage.setItem(STORAGE_KEYS.SESSION_ID, data.new_sid);
-          setTokenUsage(0);
-          setContextTokens(0);
           setTaskProgress({});
           clearPendingInteractions();
           callbacksRef.current.onSessionRotated?.(data.new_sid, oldSid);
@@ -520,8 +524,8 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
 
   const resetVolatile = useCallback(() => {
     beginAgentRosterScope(agentRosterRef.current.scope);
-    setTokenUsage(0);
-    setContextTokens(0);
+    sessionUsageRef.current = null;
+    setSessionUsage(null);
     setTaskProgress({});
     setInterruptStatus("idle");
     setApprovalModeSyncStatus("loading");
@@ -757,7 +761,9 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
 
   return {
     pendingConfirms, pendingAsks, clearPendingInteractions,
-    sessionId, setSessionId, tokenUsage, setTokenUsage, contextTokens, setContextTokens,
+    sessionId, setSessionId,
+    usage: sessionUsage?.sessionId === sessionId ? sessionUsage.snapshot : null,
+    applyUsageSnapshot,
     sessions, setSessions, searchQuery, setSearchQuery,
     approvalMode, setApprovalMode, approvalModeSyncStatus, setApprovalModeSyncStatus,
     taskProgress, setTaskProgress,

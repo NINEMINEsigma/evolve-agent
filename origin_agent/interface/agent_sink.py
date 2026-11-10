@@ -8,6 +8,7 @@ from entity.puretype import (
     MessageMetrics,
     ToolCallDelta,
     ToolCallRequest,
+    TokenUsageRecord,
 )
 
 
@@ -137,8 +138,7 @@ class IAgentSink(ABC):
     async def emit_usage_update(
         self,
         session_id: str,
-        token_usage: int,
-        context_tokens: int
+        usage: TokenUsageRecord
         ) -> None:
         """Send token-usage counters."""
         ...

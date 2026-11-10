@@ -4,6 +4,8 @@
 
 ## 声明与执行要求
 
+CompressHistory/CompressToolChains在History保存成功后调用Loop.reset_context_tokens：使全部角色的最近请求测量为null，保留会话累计并递增usage revision，必要保存失败直接传播；不把未知当已测0。普通工具结果追加不自动清空测量，不重复登记模型消耗。两个工具保持原有after提交顺序和History版本。
+
 五个来源按 tools→extools→multiagenttools→automation→browser 顺序发现，包内按路径排序。模块以顶层 `TOOLSET = BaseToolSet(...)` 声明 `TypedTool[S]`，导入只创建无连接对象，不查询 Application 或注册。可选 custom_tools 和独立 component.mcp_tools 之后加入同一 Registry。读取、AST、导入、预热、冲突失败直接传播。
 
 before_handle→handle→正式结果提交→after_handle 为统一顺序。handle 返回 `ToolHandlerResult[S]`，无状态固定 None，有状态使用明确模型；错误无 state。ToolOutput 使用有序正式 blocks、is_error 及 Read 专用 user_blocks，不使用正文暗字段。调用状态、History 引用、进化意图和取消事实不写共享工具实例。

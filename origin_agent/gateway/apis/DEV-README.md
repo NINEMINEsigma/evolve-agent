@@ -47,6 +47,8 @@ Request、WebSocket、session_id、订阅、Future、结果均为调用局部，
 
 ## 关键端点契约
 
+用量载荷统一为usage: TokenUsageRecord，不保留旧双标量。握手仍在身份通知await后重查当前Loop并捕获；轮次/恢复/重新生成/旋转同步发送完整快照，角色null保持。历史编辑、整轮删除、单条删除成功返回usage；重新生成截断通知携带失效后的快照，最终同步携最新revision。历史变更与必要用量保存不是跨文件事务，存储失败不能伪装空统计或成功。该协议未增加公开查询端点，部署须同步正式前端与预览。
+
 - websocket/chat 在 receive 前 bind_round_done_callback，重连可直接收到模式接续结束同步。握手先发当前主身份，await 后重新查询注册 Loop，再同步捕获并序列化名单、活动、History数与用量。普通/随意聊聊 agents=[]，Multi为实际名单；当前 Loop 缺失不捏造名单，历史材料可沿首次捕获值。身份通知省略 agents 不清除已确认名单。
 - characters/avatars 必需 session_id；只读已加载 Loop，归档可读，不隐式恢复。同步捕获已应用身份，再将 Sandbox、身份和真实 ID 传线程，响应 no-store，包含会话归属。
 - sessions 列表使用 SessionListResponse/SessionView，每项必含 continuations；关系来自 parents，普通列表隐藏随意聊聊，延续按创建时间/ID排序。不输出旧单值 continuation。

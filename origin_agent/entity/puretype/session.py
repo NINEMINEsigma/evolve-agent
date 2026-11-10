@@ -6,6 +6,7 @@ from entity.constant.session_goals import SESSION_GOAL_ID_PATTERN
 from ._base import MessageContent, TypedMessageContent
 from .llm import MessageMetrics
 from .session_visual import SessionVisualResources
+from .token_usage import TokenUsageRecord
 
 # ---------------------------------------------------------------------------
 # Loop Types
@@ -335,6 +336,7 @@ class SessionMessageEditResult(BaseModel):
 
     updated: bool
     session_id: str
+    usage: TokenUsageRecord | None = None
     index: int | None = None
     role: str | None = None
     content: str | dict[str, Any] | list[dict[str, Any]] | None = None
@@ -350,8 +352,7 @@ class SessionMessageDeletionResult(BaseModel):
     removed_indices: list[int] = Field(default_factory=list)
     remaining_count: int | None = None
     history_count: int | None = None
-    token_usage: int | None = None
-    context_tokens: int | None = None
+    usage: TokenUsageRecord | None = None
     error: str | None = None
 
 
@@ -393,20 +394,6 @@ class SessionMergeResult(BaseModel):
     session_id: str | None = None
     sources: list[str] = Field(default_factory=list)
     error: str | None = None
-
-
-# ---------------------------------------------------------------------------
-# Token Usage Types
-# ---------------------------------------------------------------------------
-
-class TokenUsageRecord(BaseModel):
-    """token 使用量持久化结构，对应 token_usage.json。"""
-
-    token_usage: int = 0
-    """会话累计 token 总消耗量。"""
-
-    prompt_tokens: int = 0
-    """最近一次 LLM 调用的 prompt token 数（已消耗上下文）。"""
 
 
 # ---------------------------------------------------------------------------

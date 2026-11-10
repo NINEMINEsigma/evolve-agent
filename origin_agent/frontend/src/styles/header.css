@@ -154,6 +154,7 @@
 }
 
 .context-progress-label { min-width: 24px; text-align: right; }
+.context-progress-badge:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
 .header-pill {
   position: absolute;

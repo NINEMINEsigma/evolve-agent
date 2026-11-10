@@ -29,6 +29,7 @@ from entity.puretype import (
     LLMProfile,
     SessionRuntimeResourceTransferResult,
     SessionTerminationResult,
+    TokenUsageRecord,
 )
 from system.templates import read_template
 from system.session_store import SessionStore
@@ -92,7 +93,7 @@ class LoopSessionManager:
         优先使用活跃 LLM profile 的 token 限制（网页端切换时），
         未切换时回退到 RuntimeContext 启动配置。
         """
-        current_tokens: int = self._loop.last_prompt_tokens
+        current_tokens: int = self._loop.get_context_tokens(self._loop.primary_agent_name)
         if current_tokens == 0:
             return False
         limits = profile if profile is not None else LLMProfile()
@@ -291,8 +292,7 @@ class LoopSessionManager:
             session_id,
             new_sid,
             history_count=self._loop.history.count,
-            token_usage=self._loop.get_token_usage(),
-            context_tokens=self._loop.get_context_tokens(),
+            usage=self._loop.get_usage_snapshot(),
             processing=self._loop.is_processing(),
         )
 
@@ -370,8 +370,7 @@ async def announce_context_limit_rotation(
     new_sid: str,
     *,
     history_count: int,
-    token_usage: int,
-    context_tokens: int,
+    usage: TokenUsageRecord,
     processing: bool,
     agents: list[str] | None = None,
 ) -> None:
@@ -408,8 +407,7 @@ async def announce_context_limit_rotation(
             session_id=new_sid,
             history_count=history_count,
             processing=processing,
-            token_usage=token_usage,
-            context_tokens=context_tokens,
+            usage=usage,
             agents=agents,
         ),
     )

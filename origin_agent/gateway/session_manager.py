@@ -790,8 +790,7 @@ class SessionManager(ISessionManager):
                     if state is not None and state.phase == "failed":
                         raise LifecycleFailure("Source reply failed before continuation handoff")
                     new_loop.loop.adopt_token_usage(
-                        token_usage=old_loop.get_token_usage(),
-                        context_tokens=old_loop.get_context_tokens(),
+                        old_loop.get_usage_snapshot(),
                     )
                     if (self._inputs_frozen or self.runtime.state is not ApplicationState.RUNNING
                             or self.get_loop(session_id) is not new_loop):

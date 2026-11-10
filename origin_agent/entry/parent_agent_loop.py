@@ -32,7 +32,7 @@ from typing import Any, Dict, List, TYPE_CHECKING
 from system.llm_clients import LLMClientScope
 from entity.puretype import (
     InputDelivery, LoopContinuationState, SessionStatus,
-    LLMResponse, ToolCallRequest, Role, Loop, ToolAvailability, TokenUsageRecord,
+    LLMResponse, ToolCallRequest, Role, Loop, ToolAvailability,
     MessageContent, LLMProfile, MessageMetrics, QueuedMessage, HistoryRowLink,
     MainAgentIdentity, MainAgentRequestSnapshot,
     SessionHistoryRowKind, MainSessionActivitySource, MainSessionActivityPhase,
@@ -652,6 +652,11 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         started_at=stream_started_at,
                     )
                     return ""
+                self.record_request_usage(
+                    session_id=sid, character_name=request_character_name,
+                    usage=resp.usage, profile=request_profile,
+                )
+                await self._push_usage_update(sid)
                 if self._cancel_event.is_set():
                     await self._emit_stream_done(
                         sid, stream_id, "cancelled",
@@ -670,12 +675,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         return resp.content
                     self.append_system_status("已中断", session_id=sid)
                     return ""
-
-                if resp.usage.prompt_tokens:
-                    self._token_record.prompt_tokens = resp.usage.prompt_tokens
-                    self._token_record.token_usage += resp.usage.total_tokens
-                    self._persist_token_usage(sid)
-                await self._push_usage_update(sid)
 
                 if resp.tool_calls:
                     tool_names = ", ".join(tc.name for tc in resp.tool_calls)
@@ -1204,12 +1203,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
     @property
     def last_prompt_tokens(self) -> int:
         """返回最近一次 prompt 的 token 数。"""
-        return self._token_record.prompt_tokens
-
-    @last_prompt_tokens.setter
-    def last_prompt_tokens(self, value: int) -> None:
-        """设置最近一次 prompt 的 token 数。"""
-        self._token_record.prompt_tokens = value
+        return self.get_context_tokens(self.primary_agent_name)
 
     def get_full_history(self, session_id: str) -> list[BaseMessage]:
         """返回完整历史消息（供外部生命周期管理使用）。"""
@@ -1244,11 +1238,13 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
     def reset_history(self, session_id: str | None = None) -> None:
         """清空当前历史并可选持久化。"""
+        if session_id is not None and session_id != self.session_id:
+            raise ValueError("History reset requires the current session")
         self._history = History()
         self._session_export_epoch += 1
-        self._token_record = TokenUsageRecord()
         if session_id is not None:
             self.save_history(session_id)
+        self.reset_context_tokens()
 
     def load_history(self, history: History) -> None:
         """从外部加载历史到当前 loop。"""

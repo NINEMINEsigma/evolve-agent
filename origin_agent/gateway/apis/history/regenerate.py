@@ -52,6 +52,7 @@ class RegenerateResponseAPI(APIComponent):
                         "regenerate_trim": True, "keep_count": result.remaining_count,
                         "message_index": result.message_index, "message_suffix": result.message_suffix,
                         "dynamic_message_suffix": result.dynamic_message_suffix,
+                        "usage": loop.get_usage_snapshot().model_dump(mode="json", exclude_none=False),
                     }),
                 ))
             require_business_http(self.gateway.admission)
@@ -72,7 +73,7 @@ class RegenerateResponseAPI(APIComponent):
             await send_optional_ws_message(ws, Message(
                 type=MessageType.HISTORY_SYNC, session_id=session_id,
                 history_count=loop.loop.history.count, processing=loop.loop.is_active(),
-                token_usage=loop.get_token_usage(), context_tokens=loop.get_context_tokens(),
+                usage=loop.get_usage_snapshot(),
             ))
         logger.info("Regenerate ok | session=%s", session_id)
         return {"regenerate": True, "session_id": session_id, "history_count": loop.loop.history.count}

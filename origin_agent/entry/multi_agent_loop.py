@@ -36,7 +36,7 @@ from entity.messages import (
 )
 from entity.puretype import (
     InputDelivery, LoopContinuationState, SessionStatus,
-    Role, ToolAvailability, AgentProfile, LoopMeta, Loop, TokenUsageRecord,
+    Role, ToolAvailability, AgentProfile, LoopMeta, Loop,
     MessageContent, LLMProfile, QueuedMessage, SessionTerminationResult,
     MainSessionActivitySource, MainSessionActivityPhase,
 )
@@ -106,17 +106,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             SessionStore(history_store_dir) if history_store_dir else None
         )
 
-        # token 消耗统计：从磁盘恢复历史累计值，避免从普通模式切换后覆盖已有消耗
-        self._token_record: TokenUsageRecord = TokenUsageRecord()
         # 旋转通知：old_sid → new_sid（供 gateway 层 pop_session_rotated 读取）
         self._session_rotated_notify: dict[str, str] = {}
-        if self._session_store is not None:
-            try:
-                self._token_record = self._session_store.read_token_usage(session_id)
-            except Exception as exc:
-                logger.warning(
-                    "Failed to load token usage for session %s: %s", session_id, exc
-                )
+        self._ensure_token_record_loaded()
 
         logger.info(
             "MultiAgentLoop initialized | session=%s agents=%d history_store=%s token_usage=%d",
@@ -144,6 +136,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
     def get_agents(self) -> dict[str, AgentProfile]:
         """返回当前多 Agent loop 中的 agent 配置档案副本。"""
         return dict(self._agents)
+
+    def _get_usage_character_names(self) -> tuple[str, ...]:
+        return tuple(self._agents)
 
     def _get_main_identity_agents(self) -> list[str] | None:
         return list(self._agent_names)
@@ -226,22 +221,19 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
     # 以下 _is_context_over_limit 仅为 process_message 级别的兜底检测。
 
     def _is_context_over_limit(self, safety_margin: int = 5000) -> bool:
-        """检查最后一次 LLM 调用的 prompt_tokens 是否超过全局上下文上限。
-
-        per-agent 的超限检测已在 Worker tool loop 内通过 max_context_tokens 完成，
-        此方法作为兜底：当 Worker 使用全局 RuntimeContext 配置时（max_context_tokens=0），
-        回退到主 agent 配置的上限检测。
-        """
-        if self._token_record.prompt_tokens == 0:
-            return False
-        profile = self.capture_active_llm_profile()
-        if profile is None:
-            return False
-        max_output = profile.max_output_tokens or LLMProfile().max_output_tokens
-        max_context = profile.max_context_tokens or LLMProfile().max_context_tokens
-        return (
-            self._token_record.prompt_tokens + max_output + safety_margin
-        ) > max_context
+        """Check each current participant against its own next-request budget."""
+        for name, agent in self._agents.items():
+            current_tokens = self.get_context_tokens(name)
+            if current_tokens == 0:
+                continue
+            profile = self.capture_active_llm_profile() if self.is_primary_agent(name) else agent.llm_profile
+            if profile is None:
+                continue
+            max_output = profile.max_output_tokens or LLMProfile().max_output_tokens
+            max_context = profile.max_context_tokens or LLMProfile().max_context_tokens
+            if current_tokens + max_output + safety_margin > max_context:
+                return True
+        return False
 
     async def _rotate_session_for_context_limit(self) -> str:
         """摘要成功后创建并切换到多Agent延续会话。"""
@@ -284,8 +276,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             old_sid,
             new_sid,
             history_count=self._history.count,
-            token_usage=self.get_token_usage(),
-            context_tokens=self.get_context_tokens(),
+            usage=self.get_usage_snapshot(),
             processing=self.is_processing(),
             agents=list(self._agents.keys()),
         )
@@ -336,25 +327,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         """返回当前 loop 的代表角色名。多 Agent 模式下返回首个 Agent。"""
         return self._agent_names[0] if self._agent_names else USER_CHARACTER_NAME
 
-    def get_token_usage(self) -> int:
-        """返回会话级累计总 token 消耗（含普通模式已累积部分）。"""
-        # NOTE: 不调用 _ensure_token_record_loaded — MultiAgentLoop 在构造函数中已从磁盘恢复
-        return self._token_record.token_usage
-
-    def get_context_tokens(self) -> int:
-        """返回最近一次 LLM 调用的 prompt_tokens。
-
-        多 Agent 模式下各 agent 的上下文不同，该值仅为最近一次 agent 调用的上下文快照，
-        不代表整个多 Agent 会话的统一上下文占用。
-        """
-        # NOTE: 不调用 _ensure_token_record_loaded — MultiAgentLoop 在构造函数中已从磁盘恢复
-        return self._token_record.prompt_tokens
-
     # -- LLM 客户端 -------------------------------------------------------
 
     def clear_session(self) -> None:
         """清空 History。"""
         self._history.clear_messages()
+        if self._session_store is not None:
+            self.save_history(self.session_id)
+        self.reset_context_tokens()
         logger.info("Cleared multi-agent session | session=%s", self.session_id)
 
     def get_tool_availability_scope(self) -> ToolAvailability:
@@ -494,7 +474,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
                     if not self.is_current_session_loop():
                         return ""
-                    if self._token_record.prompt_tokens > 0 and self._is_context_over_limit():
+                    if self._is_context_over_limit():
                         logger.warning(
                             "Context limit reached after cascade, rotating | session=%s",
                             self.session_id,
@@ -658,7 +638,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         )
                         if (
                             self.is_current_session_loop()
-                            and self._token_record.prompt_tokens > 0
                             and self._is_context_over_limit()
                         ):
                             if not await self._try_rotate_session_for_context_limit():
@@ -752,7 +731,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     )
                     if not self.is_current_session_loop():
                         return ""
-                    if self._token_record.prompt_tokens > 0 and self._is_context_over_limit():
+                    if self._is_context_over_limit():
                         if not await self._try_rotate_session_for_context_limit():
                             return ""
                     return ""
@@ -1164,17 +1143,13 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             try:
                 result = await worker.run(require_tool_call=require_tool_call)
             except asyncio.CancelledError:
-                # 强制中断：worker 内部已固化部分输出；此处聚合 token 后上抛，
-                # _cascade 捕获 CancelledError 后停止级联，不启动后续参与Agent。
-                self._aggregate_worker_usage(worker)
+                # 已返回请求已逐次登记；取消只停止级联，不重复汇总。
                 raise
             except Exception:
                 logger.exception(
                     "Agent worker run failed | session=%s character=%s final=%s",
                     self.session_id, character_name, is_final_round,
                 )
-                # 即使 worker 异常，也要把已累加的 token 消耗同步回 loop，避免部分消耗丢失
-                self._aggregate_worker_usage(worker)
                 # 持久化 worker 已收集的 metrics
                 if worker._collected_metrics and self._session_store is not None:
                     try:
@@ -1185,8 +1160,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         )
                 raise
 
-            self._aggregate_worker_usage(worker, result)
-
             logger.info(
                 "Agent worker done | session=%s character=%s token_usage=%d",
                 self.session_id, character_name, self._token_record.token_usage,
@@ -1195,24 +1168,3 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         finally:
             self.end_agentspace_round(character_name, round_id)
 
-    def _aggregate_worker_usage(
-        self,
-        worker: MultiAgentWorker,
-        result: WorkerResult | None = None
-        ) -> None:
-        """将 worker 的 token 消耗聚合到 loop 级累计值，并持久化、推送前端。"""
-        total_token_usage = result.total_token_usage if result is not None else worker.total_token_usage
-        last_prompt_tokens = result.last_prompt_tokens if result is not None else worker.last_prompt_tokens
-
-        if total_token_usage:
-            self._token_record.token_usage += total_token_usage
-            self._token_record.prompt_tokens = last_prompt_tokens
-            self._persist_token_usage(self.session_id)
-            # 异步推送在前端展示；_push_usage_update 内部捕获异常，不会阻塞级联
-            try:
-                asyncio.get_running_loop().create_task(
-                    self._push_usage_update(self.session_id)
-                )
-            except RuntimeError:
-                # 无运行事件循环时（如同步测试场景），忽略推送
-                pass

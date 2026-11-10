@@ -104,7 +104,7 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | Application | _startup_context、_state、_shutdown_task、_shutdown_failures | 装配输入与协调状态，无业务服务镜像 |
 | RuntimeSystem | _context、_lock、_state、_loop、_shutdown_event、_shutdown_reason、_failures | 进程准入/生命周期，不持会话身份 |
 | RuntimeSystem | _cleanup、_llm_cleanup_producer、_agent_loop_settings、_input_sequence、_shutdown_deadline | 清理登记、循环配置、全局输入序号、5秒watchdog |
-| BaseAgentLoop | _history、_session_store、_history_failure、_token_record | 正典历史、严格保存状态、累计与最近请求用量；Multi使用同字段接入共享History |
+| BaseAgentLoop | _history、_session_store、_history_failure、_token_record、_token_record_loaded | 正典历史、严格保存状态、会话累计与按角色最近请求快照；明确加载状态不靠零值猜测，Multi共用 |
 | BaseAgentLoop | _inbox、_cancel_event、_disgust_event | 输入与轮次信号，公开访问cancel/is_interrupted |
 | BaseAgentLoop | _active_llm_profile、_session_manager | 已提交根选择、主会话管理接口，非请求SDK |
 | BaseAgentLoop | _processing、_process_lock、_main_session_activity、_main_session_activity_revision | 串行回复及非持久活动，is_active包含准备/排队 |
@@ -118,7 +118,7 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | MultiAgentLoop | _agents、_agent_names、_main_agent_name、_sink、_session_rotated_notify | 参与档案/主槽位、串行路由与旋转通知 |
 | MultiAgentWorker | _request_provider、_required_character_name、_tools、_sink、_loop | 每请求材料提供者、目标校验与工具定义，不保存旧_system_prompts/_messages/_llm |
 | MultiAgentWorker | _round_id、_activity_id、_input_sequences、_stream_consumer、_tool_executor、_turn_counter | 单参与者本轮协作材料 |
-| MultiAgentWorker | _total_token_usage、_last_prompt_tokens、_collected_metrics | 汇总用量和消息metrics |
+| MultiAgentWorker | _total_token_usage、_last_prompt_tokens、_collected_metrics | 本Worker结果/超限材料和消息metrics；真实请求逐次交Base登记，不在Worker结束重复累计 |
 | StreamConsumer | _sink、_cancel_event、_last_partial | 流发送/取消/当前部分结果；客户端与角色是consume实参 |
 | ToolExecutor | _loop、_tool_stats、_turn_counter、_cancel_cleanup_tasks、_runtime | 单Loop分发与清理等待；它非System，可持显式Runtime引用，无SDK字段 |
 | SessionMessageQueue | _loop、_runtime、_event_loop、_input_buffer、_wakeup | 输入唯一登记与所属循环，不是旧_pending裸deque |
@@ -153,7 +153,7 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | MessageRouter | get_loop、队列accept/mark_ready、bind_round_done_callback | 主Manager当前Loop与输入Owner |
 | 用户直投 | user_direct_unavailable_reason、chat_user_direct | 编排器只查已有上下文并在注入前无await复检 |
 | Gateway握手/轮次同步 | MultiAgentLoop.get_agents及主Loop的活动/身份公开能力 | agents=[]明确普通，缺Loop不猜；await后重查 |
-| 模式工具 | replace_loop(continue_reply=True)、identity_refresh_pending/request_identity_refresh | Manager发布/退役，刷新意图OR交接，不复用旧身份快照 |
+| 模式工具 | replace_loop(continue_reply=True)、identity_refresh_pending/request_identity_refresh | Manager发布/退役，刷新意图OR交接，不复用旧身份快照；用量在来源完整收尾后get_usage_snapshot/adopt_token_usage深复制交接 |
 | RunTaskAgent | capture_active_llm_profile | 工具执行时捕父最新完整配置，非旧ToolContext快照 |
 | Profile变更 | Store锁与replace_loops_using_profile | 根提交后更新所有选择，在途固定副本保持 |
 | Shell工具/资源API | IShellManager的list/stop/migrate公开接口 | 按资源父ID+角色权限与真实cleanup状态 |
@@ -170,7 +170,8 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 
 | 访问方 | 内部入口 | 用途与限制 |
 |---|---|---|
-| MultiAgentLoop | MultiAgentWorker._collected_metrics | 单Worker结束后合并消息metrics；用量已有汇总路径，不能扩展为任意字段访问 |
+| MultiAgentLoop | MultiAgentWorker._collected_metrics | 单Worker结束后合并消息metrics；用量已逐请求登记，不能扩展为任意字段访问 |
+| MultiAgentWorker | BaseAgentLoop._push_usage_update | 每次完整响应登记后顺序await推送；记录通过公开record_request_usage/get_usage_snapshot访问，不创建后台统计任务 |
 | TaskAgentLoop | entry.tool_executor._interrupted_result | 中断/异常时正式工具配对占位；私有模块函数复用，不代表普通工具错误可吞生命周期失败 |
 
 以上清单覆盖主要协作者，不宣称源代码不存在其他局部实现耦合。维护跨类契约时同时核对定义、调用方与此表，已改为公开接口的旧protected访问不继续登记为当前事实。
@@ -257,6 +258,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | TabDataProvider | 角色/动态空间/媒体/变量Hook | 每种唯一，预览不请求 |
 | useSessionGoals | summary与五个页面通道 | 各自Owner/revision/cursor，摘要不擦页面错误 |
 | characterAvatarStore/Sync | 实际会话身份与映射 | sid/generation/owner/revision，待用Profile不驱动 |
+| useGlobalTooltip | 唯一DOM浮层、隐藏timer、context活动/抑制宿主和临时MutationObserver | 多Agent仅名称/条行；限高内部滚动；仅可见context命中，关闭移除焦点项/活动引用并断开观察；按会话/主身份/模式/名单退役宿主 |
 | useSessionVisualResource/ChatStyle | HEAD链、CSS请求、timer/controller | entry与目录独立，旧finally不改新代际 |
 | useAgentspace/MediaFilePreview | 文本/媒体标签、SSE、HEAD/player来源租约 | kind/id/path/epoch，播放器按effect释放 |
 | useLlmProfileEditor / useAgentLoopSettings | 内存草稿与写入不确定状态 | 不由读取覆盖脏值，不重放未知写入 |

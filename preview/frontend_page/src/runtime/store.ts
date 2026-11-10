@@ -146,6 +146,7 @@ export class PreviewStore {
     if (!Array.isArray(sources) || sources.some((id) => typeof id !== "string")) throw new PreviewValidationError([{ loc: ["body", "sources"], msg: "Expected source session identifiers", type: "list_type" }]);
     for (const id of sources) if (this.session(id).info.status !== "archived") throw new PreviewHttpError(409, "merge_source_not_archived", "Only archived sources can be continued", { source_id: id });
     const empty = structuredClone(this.emptyTemplate);
+    empty.usage = { version: 2, revision: 0, token_usage: 0, agents: { "main-agent": null } };
     const id = this.nextId("preview-session");
     empty.info = { id, title: sources.length ? labels.script.title : "", status: "active", created_at: PREVIEW.epochMs / 1000, parents: sources };
     empty.variables.session_id = id;
@@ -242,11 +243,18 @@ export class PreviewStore {
       operation_count: session.changes.reduce((sum, item) => sum + item.operation_count, 0),
       last_operated_at: session.changes.length ? PREVIEW.timestamp : null };
   }
+  invalidateUsage(id: string): void {
+    const session = this.session(id);
+    session.usage = { ...session.usage, revision: session.usage.revision + 1,
+      agents: Object.fromEntries([...new Set([...Object.keys(session.usage.agents),
+        ...(session.agents.length ? session.agents : ["main-agent"])])].map((name) => [name, null])) };
+  }
   trim(id: string, keep: number): void {
     const session = this.session(id);
     session.rows = session.rows.filter((row) => row.history_index < keep && (!row.tool_card || (row.tool_card.result_history_index ?? keep) < keep));
     session.historyCount = keep;
     session.media = session.media.filter((item) => item.history_index < keep);
+    this.invalidateUsage(id);
   }
   deleteAt(id: string, index: number): void {
     const session = this.idle(id);
@@ -265,6 +273,7 @@ export class PreviewStore {
     }
     for (const item of session.media) item.history_index -= removed.filter((value) => value < item.history_index).length;
     session.historyCount -= removed.length;
+    this.invalidateUsage(id);
   }
   profileState(name: string | null): ApprovalProfileState {
     const profile = this.profiles.find((item) => item.name === name);

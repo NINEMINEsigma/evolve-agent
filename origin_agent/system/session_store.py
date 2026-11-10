@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 
 from entity.messages import History
-from entity.puretype import TokenUsageRecord, MessageMetrics
+from entity.puretype import TokenUsageRecord, LegacyTokenUsageRecord, MessageMetrics
 from entity.constant import (
     History_Version as __SessionStore_Version__,
     SESSION_LLM_PROFILE_FILENAME,
     GLOBAL_LLM_PROFILE_FILENAME,
     LOADED_TOOLSETS_FILENAME,
+    TOKEN_USAGE_JSON_FILENAME, TOKEN_USAGE_JSON_VERSION,
 )
 from entity.typeref import make_config
 
@@ -26,6 +27,7 @@ from util.history_storage import validate_current_history
 from entity.error import (
     HistoryPersistenceError,
     LifecycleFailure,
+    TokenUsageStorageError,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,7 +56,7 @@ class SessionStore:
         return self.session_dir(session_id) / "summary.txt"
 
     def token_usage_path(self, session_id: str) -> Path:
-        return self.session_dir(session_id) / "token_usage.json"
+        return self.session_dir(session_id) / TOKEN_USAGE_JSON_FILENAME
 
     def tool_resources_path(self, session_id: str) -> Path:
         # 旧单文件（仅兼容读取，不再写入）
@@ -134,15 +136,35 @@ class SessionStore:
         session_id: str,
         record: TokenUsageRecord
         ) -> None:
-        payload = record.model_dump_json()
-        self._filesystem.write_text_atomic(self.token_usage_path(session_id), payload)
+        try:
+            validated = TokenUsageRecord.model_validate(record)
+            if type(validated.version) is not int or validated.version != TOKEN_USAGE_JSON_VERSION:
+                raise ValueError("Unsupported token usage version")
+            payload = validated.model_dump_json(exclude_none=False)
+            self._filesystem.write_text_atomic(self.token_usage_path(session_id), payload)
+        except Exception as exc:
+            raise TokenUsageStorageError(session_id, "write", exc) from exc
 
     def read_token_usage(self, session_id: str) -> TokenUsageRecord:
-        path = self.token_usage_path(session_id)
-        if not self._filesystem.exists(path):
-            return TokenUsageRecord()
-        data = json.loads(self._filesystem.read_text(path, encoding="utf-8"))
-        return TokenUsageRecord.model_validate(data)
+        try:
+            path = self.token_usage_path(session_id)
+            if not self._filesystem.exists(path):
+                return TokenUsageRecord()
+            data = json.loads(self._filesystem.read_text(path, encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Token usage must be a JSON object")
+            if "version" not in data:
+                if set(data) != {"token_usage", "prompt_tokens"}:
+                    raise ValueError("Invalid legacy token usage fields")
+                legacy = LegacyTokenUsageRecord.model_validate(data)
+                return TokenUsageRecord(token_usage=legacy.token_usage)
+            if type(data["version"]) is not int or data["version"] != TOKEN_USAGE_JSON_VERSION:
+                raise ValueError("Unsupported token usage version")
+            if set(data) != {"version", "revision", "token_usage", "agents"}:
+                raise ValueError("Invalid token usage fields")
+            return TokenUsageRecord.model_validate(data)
+        except Exception as exc:
+            raise TokenUsageStorageError(session_id, "read", exc) from exc
 
     def read_summary(self, session_id: str) -> str:
         path = self.summary_path(session_id)

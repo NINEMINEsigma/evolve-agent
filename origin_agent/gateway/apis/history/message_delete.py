@@ -24,7 +24,7 @@ class DeleteHistoryMessageAPI(APIComponent):
         if not result.deleted:
             raise business_http_error(400, GatewayErrorCode.MESSAGE_DELETE_REJECTED, result.error or "Message deletion rejected", details={"session_id": session_id, "message_index": index})
         result = result.model_copy(update={
-            "token_usage": loop.get_token_usage(), "context_tokens": loop.get_context_tokens(),
+            "usage": loop.get_usage_snapshot(),
             "history_count": loop.loop.history.count,
         })
         logger.info("Delete single message result | session=%s index=%d deleted=%s remaining=%s", session_id, index, result.deleted, result.remaining_count)

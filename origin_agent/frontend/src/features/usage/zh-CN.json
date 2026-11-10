@@ -1,0 +1,12 @@
+{
+  "title": "上下文用量",
+  "listLabel": "各 Agent 的最近请求上下文占用",
+  "unknown": "—",
+  "noMeasurement": "暂无有效请求测量",
+  "unknownLimit": "上下文上限未知",
+  "recentRequest": "已用上下文",
+  "remaining": "剩余空间",
+  "exceeded": "超出",
+  "sessionTotal": "会话累计消耗",
+  "tokens": "tokens"
+}

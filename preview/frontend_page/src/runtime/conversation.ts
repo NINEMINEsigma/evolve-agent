@@ -9,7 +9,7 @@ export function syncHistory(runtime: PreviewRuntime, id: string): void {
   const session = runtime.store.session(id);
   runtime.events.emitSession(id, { type: "history_sync", session_id: id, history_count: session.historyCount,
     processing: session.activity !== null, agents: session.agents,
-    token_usage: session.tokenUsage, context_tokens: session.contextTokens });
+    usage: structuredClone(session.usage) });
 }
 function linkRow(runtime: PreviewRuntime, id: string, streamId: string, row: HistoryContentRowDto, liveId?: string): void {
   runtime.events.emitSession(id, { type: "system", session_id: id, content: JSON.stringify({ stream_meta: {
@@ -34,6 +34,8 @@ export async function runScriptedReply(
     runtime.events.emitSession(sessionId, { type: "subagent_update", session_id: sessionId, result: JSON.stringify({ ...subagent, feedback }) });
   }
   if (!targets.includes("main")) { syncHistory(runtime, sessionId); return; }
+  const profile = runtime.store.profiles.find((item) => item.name === session.profileName);
+  if (!profile) throw new Error("Preview request Profile is unavailable");
   const activityId = runtime.store.nextId("activity");
   const streamId = runtime.store.nextId("stream");
   session.activity = { activity_id: activityId, revision: 1, source: input.regenerate ? "regenerate" : "user_message", phase: "waiting_first_token", stream_id: streamId, character_name: "main-agent" };
@@ -68,7 +70,11 @@ export async function runScriptedReply(
   const row = runtime.store.appendMessage(sessionId, "assistant", labels.script.reply, author);
   row.reasoning_content = labels.script.reasoning;
   row.metrics = { reasoning_duration_ms: 640, content_duration_ms: 2600, completion_tokens: 248, tokens_per_second: 95.4 };
-  session.tokenUsage += 1600; session.contextTokens += 820;
+  const previous = Object.prototype.hasOwnProperty.call(session.usage.agents, author) ? session.usage.agents[author] : null;
+  session.usage = { ...session.usage, revision: session.usage.revision + 1,
+    token_usage: session.usage.token_usage + 1600,
+    agents: { ...session.usage.agents, [author]: { prompt_tokens: (previous?.prompt_tokens ?? 0) + 820,
+      max_context_tokens: profile.max_context_tokens, model: profile.model } } };
   linkRow(runtime, sessionId, streamId, row, streamId);
   runtime.events.emitSession(sessionId, { type: "stream_done", session_id: sessionId, stream_id: streamId,
     content: labels.script.reply, finish_reason: "stop", metrics: row.metrics });

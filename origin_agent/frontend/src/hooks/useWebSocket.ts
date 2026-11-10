@@ -48,6 +48,7 @@ import { useUploadManager, type UploadManager } from "./useUploadManager";
 import { useWebSocketConnection } from "./useWebSocketConnection";
 import { useCharacterAvatarStore } from "../features/characterAvatars/characterAvatarStore";
 import { isMainAgentIdentity } from "../features/characterAvatars/mainAgentIdentity";
+import { getVisibleAgentUsage, isTokenUsageRecord } from "../features/usage/usageSnapshot";
 import type { InputTargetEnvironment, InputTargetScope } from "../features/inputTargets/types";
 import { sameTargetScope } from "../features/inputTargets/inputTargetSelection";
 import inputTargetLabels from "../features/inputTargets/inputTargetMessages.json";
@@ -323,6 +324,19 @@ export function useWebSocket() {
   const llmProfilesRef = useRef(llmProfiles);
   const identitySessionId = useCharacterAvatarStore((state) => state.sessionId);
   const mainIdentity = useCharacterAvatarStore((state) => state.identity);
+  const isMultiAgent = session.agentRoster.scope.sessionId === session.sessionId
+    && session.agentRoster.status === "ready" && session.agentRoster.names.length > 0;
+  const primaryAgentName = session.agentRoster.scope.sessionId === session.sessionId
+    && session.agentRoster.status === "ready" && identitySessionId === session.sessionId && mainIdentity
+    && (!session.agentRoster.names.length || session.agentRoster.names.includes(mainIdentity.character_name))
+    ? mainIdentity.character_name : null;
+  const agentUsage = useMemo(() => {
+    const roster = session.agentRoster;
+    if (roster.scope.sessionId !== session.sessionId || roster.status !== "ready") return [];
+    const names = roster.names.length > 0 ? roster.names
+      : identitySessionId === session.sessionId && mainIdentity ? [mainIdentity.character_name] : [];
+    return getVisibleAgentUsage(session.usage, names);
+  }, [session.agentRoster, session.sessionId, session.usage, identitySessionId, mainIdentity]);
   const readInputEnvironment = useCallback((): InputTargetEnvironment => {
     const scope = targetScopeRef.current;
     const identity = useCharacterAvatarStore.getState();
@@ -393,6 +407,14 @@ export function useWebSocket() {
     return () => chatRuntimeController.setDiagnosticReporter(null);
   }, [reportTransportDiagnostic]);
 
+  const receiveUsageSnapshot = useCallback((sid: string, value: unknown): void => {
+    if (!isTokenUsageRecord(value)) {
+      console.error("Invalid usage snapshot");
+      return;
+    }
+    sessionRef.current?.applyUsageSnapshot(sid, value);
+  }, []);
+
   const handleHistorySync = useCallback((message: NonStreamWSMessage) => {
     const sid = message.session_id || sessionRef.current?.sessionId || "";
     if (!sid) return;
@@ -402,8 +424,7 @@ export function useWebSocket() {
       localStorage.setItem(STORAGE_KEYS.SESSION_ID, sid);
     }
     const runtime = useChatRuntimeStore.getState();
-    if (typeof message.token_usage === "number") sessionRef.current?.setTokenUsage(message.token_usage);
-    if (typeof message.context_tokens === "number") sessionRef.current?.setContextTokens(message.context_tokens);
+    receiveUsageSnapshot(sid, message.usage);
     const targetScope = targetScopeRef.current.sessionId === sid
       ? targetScopeRef.current : advanceTargetScope(sid);
     if (Array.isArray(message.agents)) sessionRef.current?.applyAgentRoster(targetScope, message.agents);
@@ -430,7 +451,7 @@ export function useWebSocket() {
     useChatRuntimeStore.getState().setCanonicalHandoffReady(true);
     fetchToolResourcesRef.current(sid);
     sessionRef.current?.fetchSessions();
-  }, []);
+  }, [receiveUsageSnapshot]);
 
   const handleNonStreamMessage = useCallback((message: NonStreamWSMessage) => {
     if (routeChatTransportMessage(
@@ -608,8 +629,13 @@ export function useWebSocket() {
         useCharacterAvatarStore.getState().setIdentity(sid, parsed.main_agent_identity);
         isProtocolMeta = true;
       }
+      if (parsed && "usage" in parsed && parsed.regenerate_trim !== true) {
+        receiveUsageSnapshot(message.session_id ?? "", parsed.usage);
+        isProtocolMeta = true;
+      }
       if (parsed?.regenerate_trim === true) {
         const sid = message.session_id;
+        const trimUsage = parsed.usage;
         if (!sid || sessionRef.current?.sessionId !== sid
           || useChatRuntimeStore.getState().sessionId !== sid) return;
         if (!isRegenerateTrimPayload(parsed)) {
@@ -631,6 +657,7 @@ export function useWebSocket() {
         frameBufferRef.current?.cancel();
         streamDoneSeenRef.current = false;
         chatRuntimeController.applyRegenerateTrim(sid, parsed);
+        receiveUsageSnapshot(sid, trimUsage);
         return;
       }
       const streamMeta = parsed?.stream_meta;
@@ -679,7 +706,7 @@ export function useWebSocket() {
     }
     sessionRef.current?.handleMessage(message);
     subagentRef.current.handleMessage(message, sessionRef.current?.sessionId ?? "");
-  }, [appendLocalMessage, handleHistorySync]);
+  }, [appendLocalMessage, handleHistorySync, receiveUsageSnapshot]);
 
   /**
    * WebSocket 入站消息统一入口。
@@ -1012,8 +1039,10 @@ export function useWebSocket() {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }),
       });
       if (data.updated !== true || data.session_id !== scope.sessionId || data.index !== message.messageIndex
-        || (typeof data.content !== "string" && !Array.isArray(data.content))) throw new Error(errorLabels.invalidResponse);
+        || (typeof data.content !== "string" && !Array.isArray(data.content))
+        || !isTokenUsageRecord(data.usage)) throw new Error(errorLabels.invalidResponse);
       if (!owner.isResourceScopeCurrent(scope)) return;
+      owner.applyUsageSnapshot(scope.sessionId, data.usage);
       const savedContent = data.content as MessageContent;
       useChatRuntimeStore.setState((state) => ({ contentByRowId: {
         ...state.contentByRowId, [id]: { ...message, content: savedContent, edited: true },
@@ -1030,8 +1059,10 @@ export function useWebSocket() {
     try {
       const data = await requestOperation(`/api/sessions/${scope.sessionId}/messages?count=${count}`, { method: "DELETE" });
       if (data.deleted !== true || data.session_id !== scope.sessionId || !Number.isSafeInteger(data.history_count)
-        || (data.history_count as number) < 0) throw new Error(errorLabels.invalidResponse);
-      if (owner.isResourceScopeCurrent(scope)) await chatRuntimeController.invalidateAfterMutation(data.history_count as number);
+        || (data.history_count as number) < 0 || !isTokenUsageRecord(data.usage)) throw new Error(errorLabels.invalidResponse);
+      if (!owner.isResourceScopeCurrent(scope)) return;
+      owner.applyUsageSnapshot(scope.sessionId, data.usage);
+      await chatRuntimeController.invalidateAfterMutation(data.history_count as number);
     } catch (error) {
       showOperationNoticeForScope(scope, { kind: "error", message: error instanceof Error ? error.message : errorLabels.requestFailed });
     }
@@ -1044,12 +1075,10 @@ export function useWebSocket() {
     try {
       const data = await requestOperation(`/api/sessions/${scope.sessionId}/messages/single?index=${index}`, { method: "DELETE" });
       if (data.deleted !== true || data.session_id !== scope.sessionId || !Number.isSafeInteger(data.history_count)
-        || (data.history_count as number) < 0) throw new Error(errorLabels.invalidResponse);
+        || (data.history_count as number) < 0 || !isTokenUsageRecord(data.usage)) throw new Error(errorLabels.invalidResponse);
       if (!owner.isResourceScopeCurrent(scope)) return;
+      owner.applyUsageSnapshot(scope.sessionId, data.usage);
       await chatRuntimeController.invalidateAfterMutation(data.history_count as number);
-      if (!owner.isResourceScopeCurrent(scope)) return;
-      if (typeof data.token_usage === "number") owner.setTokenUsage(data.token_usage);
-      if (typeof data.context_tokens === "number") owner.setContextTokens(data.context_tokens);
     } catch (error) {
       showOperationNoticeForScope(scope, { kind: "error", message: error instanceof Error ? error.message : errorLabels.requestFailed });
     }
@@ -1212,8 +1241,10 @@ export function useWebSocket() {
     pendingConfirms: session.pendingConfirms,
     pendingAsks: session.pendingAsks,
     sessionId: session.sessionId,
-    tokenUsage: session.tokenUsage,
-    contextTokens: session.contextTokens,
+    usage: session.usage,
+    agentUsage,
+    isMultiAgent,
+    primaryAgentName,
     sessions: session.sessions,
     setSessions: session.setSessions,
     searchQuery: session.searchQuery,
@@ -1224,7 +1255,6 @@ export function useWebSocket() {
     taskProgress: session.taskProgress,
     dynamicEndpoints: session.dynamicEndpoints,
     subagentSessions,
-    llmMaxContextTokens: llmProfiles.activeProfile?.max_context_tokens ?? 0,
     llmModelName: llmProfiles.activeProfile?.model ?? "",
     llmProfiles,
     approvalModelName: llmProfiles.approvalProfileName ?? "",

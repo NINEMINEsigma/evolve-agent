@@ -138,7 +138,7 @@ class ColloquyLoop(ParentAgentLoop):
         self._history.remove_unpaired_tool_calls()
         self._history.insert_message(summary_message, 0)
         self.save_history(sid)
-        self._token_record.prompt_tokens = 0
+        self.reset_context_tokens()
 
         # 7. 通知前端
         await self._frontend_sink.emit_system_message(sid, "压缩完成")

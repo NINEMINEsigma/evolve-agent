@@ -166,6 +166,8 @@
 | Agentspace事件 | 文件/锁/resync元数据，聊天走已有WS，独立编辑器走SSE | AgentspaceEvent |
 | 媒体实例 | History每次进入的独立媒体身份/开关，关闭仅影响后续请求视图，不删载荷或禁止转发原媒体 | History media instance |
 | 压缩 | 摘要替换早期上下文保当前会话；Colloquy沿自身滑窗 | compression |
+| Agent上下文用量快照 | 按会话和实际角色名保存最近请求的占用、模型及上限；null表示尚无有效测量，0表示已测零；会话累计消耗独立保留 | Agent context usage snapshot |
+| 用量修订号 | 同一会话用量提交/失效时递增，用于拒绝迟到快照；新会话独立计数 | usage revision |
 | 工具链 | 连续带调用assistant与工具结果段，user/纯文本assistant/system终止链 | tool chain |
 | 工具链压缩 | 完整可压链替换成不可调用CompressedToolChain与摘要结果；共享候选准备，不截会话轮次 | tool chain compression |
 
@@ -220,7 +222,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 关联会话快捷入口 | 全部有效父/延续导航 | RelatedSessionShortcut |
 | 侧栏遮罩 / 抽屉热区 | 移动背景遮罩 / 桌面边缘触发 | sidebar-backdrop / sidebar-hotzone |
 | 抽屉状态 / 抽屉状态机 | hidden/peek/open，弹出交互可pinned | useEdgeDrawer |
-| 顶部栏 / 页头 | 28px结构性常驻Header，不是浮层/抽屉 | Header |
+| 顶部栏 / 页头 | 28px结构性常驻Header；顶部上下文仅主Agent长条/百分比，多Agent列表位于tooltip内部 | Header |
 | 主徽章（别名：状态胶囊） | 顶部待用模型入口 | HeaderPill |
 | 侧栏开关按钮 / 会话身份区域 | 折叠导航 / 标题与ID复制 | sidebar-toggle / SessionIdentity |
 | 连接健康灯 / 上下文进度徽章 | 连接状态 / 上下文及用量 | ConnectionStatusLight / ContextProgressBadge |

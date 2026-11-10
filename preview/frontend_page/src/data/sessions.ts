@@ -16,7 +16,8 @@ function createSession(id: string, title: string): PreviewSession {
       parents: [], parent: null, tags: [...content.sessions.tags],
     },
     rows: [], historyCount: 0, profileName: PREVIEW.defaultProfile,
-    approvalMode: "manual", agents: [], activity: null, tokenUsage: 0, contextTokens: 0,
+    approvalMode: "manual", agents: [], activity: null,
+    usage: { version: 2, revision: 0, token_usage: 0, agents: { "main-agent": null } },
     media: [], changes: [], revision: 0,
     variables: {
       session_id: id, directory_path: `ws:sessions/${id}/variables`,
@@ -96,8 +97,8 @@ function addCover(session: PreviewSession): void {
 
 function addResources(session: PreviewSession): void {
   const id = session.info.id;
-  session.tokenUsage = 28460;
-  session.contextTokens = 12680;
+  session.usage = { version: 2, revision: 1, token_usage: 28460,
+    agents: { "main-agent": { prompt_tokens: 12680, max_context_tokens: 128000, model: "demo-reasoning" } } };
   session.changes = [
     {
       path: "ws:reports/brief.md", kind: "file", display_state: "created",
@@ -249,6 +250,8 @@ function createMulti(): PreviewSession {
   }, content.sessions.toolWriteResult);
   addMessage(session, "assistant", content.sessions.multiConclusion);
   addResources(session);
+  session.usage.agents.Design = { prompt_tokens: 8200, max_context_tokens: 64000, model: "demo-design" };
+  session.usage.agents.Research = null;
   return session;
 }
 
@@ -320,8 +323,8 @@ function createArchived(): PreviewSession {
   session.info.last_activity_at = PREVIEW.epochMs / 1000 - 7200;
   addMessage(session, "user", content.sessions.archivedUser);
   addMessage(session, "assistant", content.sessions.archivedReply);
-  session.tokenUsage = 6420;
-  session.contextTokens = 3180;
+  session.usage = { version: 2, revision: 1, token_usage: 6420,
+    agents: { "main-agent": { prompt_tokens: 3180, max_context_tokens: 128000, model: "demo-reasoning" } } };
   return session;
 }
 
@@ -356,8 +359,8 @@ export function createSeedSessions(): PreviewSession[] {
   colloquy.info.tags = [];
   addMessage(colloquy, "user", content.sessions.colloquyUser);
   addMessage(colloquy, "assistant", content.sessions.colloquyReply);
-  colloquy.tokenUsage = 860;
-  colloquy.contextTokens = 420;
+  colloquy.usage = { version: 2, revision: 1, token_usage: 860,
+    agents: { "main-agent": { prompt_tokens: 420, max_context_tokens: 128000, model: "demo-reasoning" } } };
 
   const showcase = createShowcase();
   showcase.goalState.todos = [previewTodo(previewGoalId(1), goalLabels.showcaseTodos[0], "completed"),

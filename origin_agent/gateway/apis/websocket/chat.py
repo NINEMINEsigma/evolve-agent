@@ -119,7 +119,7 @@ class ChatWebSocketAPI(APIComponent):
                     type=MessageType.HISTORY_SYNC, session_id=sid,
                     history_count=history_loop.loop.history.count,
                     processing=current_loop.is_active() if current_loop is not None else False,
-                    token_usage=history_loop.get_token_usage(), context_tokens=history_loop.get_context_tokens(),
+                    usage=history_loop.get_usage_snapshot(),
                     agents=agents_info,
                 ).model_dump(exclude_none=True), ensure_ascii=False)
                 await ws.send_text(history_payload)

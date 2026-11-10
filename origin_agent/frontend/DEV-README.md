@@ -27,7 +27,7 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 
 ## 布局、导航与引导
 
-app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。Header显示会话标题/ID、主徽章、上下文进度和连接健康；审批入口在输入栏，命令菜单在Tab栏底部。
+app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。普通与多Agent模式顶部都保留原长进度条和右侧百分比，不显示角色名或增加第二行；主条按当前会话已应用主身份查找，不猜名单第一项/最近响应者。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。审批入口在输入栏，命令菜单在Tab栏底部。
 
 Tab注册表包含chat/goals/activity/resources/changes/media/variables/subagents/characters/site/llm/sandbox。新增Tab同时更新注册、能力派生、唯一数据Owner、预览和引导分组，不复制计数常量。默认聊天，切会话render即屏蔽旧激活状态；禁用不切换，当前项变禁用则回聊天。TabStage以visibility保留外层挂载，Site iframe首次明确点击才创建，不因悬停或reloadKey预加载。
 
@@ -54,6 +54,12 @@ useInputTargetSelection在useWebSocket组合层唯一持有按会话保存的三
 一次强制工具由chatRuntimeStore.requireToolCall持有，不持久化。空闲主发送成功即消费，send=false/同步异常保留；重生成发出Promise后消费，后续失败不恢复。忙碌补充、仅子、resume/ask/confirm不消费。真切会话重置，同sid重载/重连保留；服务端可能因状态延迟按普通补充处理，前端不据此恢复开关。
 
 ## WebSocket、HTTP与活动
+
+useSessionStore唯一持有带sid的usage快照，ref与state同步发布；useWebSocket是HISTORY_SYNC、SYSTEM、重生成截断和历史修改HTTP的唯一用量接收入口，统一严格守卫后按sid/revision准入。相同修订幂等，迟到快照拒绝；真切会话/旋转同步清空，同sid重连保留。坏统计不阻断合法History同步，不落聊天气泡；修改HTTP坏成功响应保留已知值并报告，不自动重放写请求。
+
+ContextProgressBadge按已确认名单与已应用主身份显示，旧改名/退出角色不展示；null或上限未知为破折号，测得0显示0%，比例只用最近真实请求记录的max_context_tokens。tooltip在两种模式均保留标题、主Agent百分比、已用/上限、剩余与会话累计，未知不退化为普通文字；多Agent只扩展进度区域为每行名称与条的列表，默认五行限高并在内部纵向滚动。标题/统计区不收缩，列表在视口剩余预算内收缩；坏列表不丢弃已有统计。角色行不额外插模型名或明细，不意味着移除原卡片统计。features/usage将当前名单投影为仅含角色与两个计数的DOM载荷，正式模型中的model仍保留用于其他查询。
+
+useGlobalTooltip仍拥有唯一DOM浮层：仅可见context变体接受鼠标，250ms关闭窗口支持跨越宿主间隙，进入浮层不重置滚动；焦点、ArrowDown进列表、Escape关闭/还焦抑制和触摸点外关闭沿同一effect处理。关闭立即删除可聚焦内容、活动宿主和timer并断开Observer；同sid改名/模式/名单变化也通过完整宿主key退役旧卡片。MutationObserver仅在context打开期间监听宿主断开，不监听属性或建立轮询。其他tooltip保留原80ms/鼠标行为，全部新增监听器在卸载成对清理。
 
 连接实例+代际先拒绝旧消息，再解码。stream_delta/done、history_updated、tool_calls_discarded、投递回执等正式协议严格守卫，非法载荷只输出固定脱敏诊断；其他非流事件沿其具体校验边界，不声称全部强校验。工具增量为顶层对象，不JSON.parse(content)；非空stream/session、有限数值及实际字段约束按后端模型，不能额外收紧允许空id/负index。
 

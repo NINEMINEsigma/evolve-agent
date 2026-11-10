@@ -424,6 +424,14 @@ class MultiAgentWorker:
                     collected_metrics=self._collected_metrics,
                 )
 
+            self._loop.loop.record_request_usage(
+                session_id=self._loop.loop.session_id, character_name=self.character_name,
+                usage=resp.usage, profile=request_profile,
+            )
+            self._total_token_usage += resp.usage.total_tokens
+            self._last_prompt_tokens = resp.usage.prompt_tokens
+            await self._loop.loop._push_usage_update(self._loop.loop.session_id)
+
             # 发送 stream_done，固化本轮自然语言文本到前端
             await self._emit_stream_done(
                 self._loop.loop.session_id,
@@ -433,11 +441,6 @@ class MultiAgentWorker:
                 metrics=resp.metrics,
                 started_at=stream_started_at,
             )
-
-            # 收集 token 消耗
-            if resp.usage and resp.usage.total_tokens > 0:
-                self._total_token_usage += resp.usage.total_tokens
-                self._last_prompt_tokens = resp.usage.prompt_tokens
 
             # ── 超限检测 ──
             # 每次LLM响应后检查，与普通模式主会话一致

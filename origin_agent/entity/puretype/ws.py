@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 from .agentspace import AgentspaceEvent
 from .llm import MessageMetrics, ToolCallDelta, ToolCallRequest
+from .token_usage import TokenUsageRecord
 
 class ConfirmResponseRequest(BaseModel):
     """HTTP 审批确认响应请求。"""
@@ -227,8 +228,7 @@ class Message(BaseModel):
     # HISTORY_SYNC：正典历史同步元数据（正文由 REST 按需读取）
     history_count: int | None = None
     processing: bool | None = None
-    token_usage: int | None = None
-    context_tokens: int | None = None
+    usage: TokenUsageRecord | None = None
     agents: list[str] | None = None
     # APPROVAL_PROFILE_CHANGED：审批 Profile 状态变更通知
     approval_profile_name: str | None = None

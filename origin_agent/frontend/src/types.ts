@@ -1,5 +1,18 @@
 export type AgentspaceEntryKind = "file" | "dir";
 
+export interface AgentContextUsage {
+  prompt_tokens: number;
+  max_context_tokens: number;
+  model: string;
+}
+
+export interface TokenUsageRecord {
+  version: 2;
+  revision: number;
+  token_usage: number;
+  agents: Record<string, AgentContextUsage | null>;
+}
+
 export interface DynamicSandboxSpace {
   name: string;
   path: string;
@@ -430,8 +443,7 @@ interface NonStreamWSMessageBase {
   approval_mode?: ApprovalMode;             // HANDSFREE_MODE：服务端权威审批模式（manual/handsfree/yolo）
   history_count?: number;                    // HISTORY_SYNC：当前正典 History 消息数
   processing?: boolean;                      // HISTORY_SYNC：主会话是否正在处理
-  token_usage?: number;                      // HISTORY_SYNC：累计 token
-  context_tokens?: number;                   // HISTORY_SYNC：当前上下文 token
+  usage?: TokenUsageRecord;                  // HISTORY_SYNC：按角色的最近请求快照
   agents?: string[] | null;                  // HISTORY_SYNC：多Agent参与角色
   agentspace_event?: AgentspaceEvent;        // AGENTSPACE_EVENT：聊天页视觉资源变化
   client_diagnostic?: ClientDiagnostic;      // CLIENT_DIAGNOSTIC：脱敏传输诊断

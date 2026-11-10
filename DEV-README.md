@@ -163,6 +163,10 @@ SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭
 
 ## 模型、存储与扩展开发
 
+主会话用量保存在 token_usage.json v2，TokenUsageRecord 保存会话累计消耗、单调 revision 和按实际角色名的最近请求测量（prompt_tokens/max_context_tokens/model）。null 表示无有效测量，真实零值独立保留；旧无版本文件只迁移累计消耗，无法归属的占用不猜测。Parent/Multi 每次完整响应只登记一次，Worker 结束不再累计。压缩与人工历史修改使测量失效且修订号递增，普通追加不重算占用；同会话清空仍保留累计消耗。模式切换深复制交接完整记录，旋转换新会话才归零。快照查询供既有传输与未来查询复用，不新增公开端点；独立子/临时Agent不并入本统计。
+
+既有 WS/HTTP 用量统一传 usage 正式快照，旧 token_usage/context_tokens 标量传输退役。前端按 sid/revision 拒绝迟到快照，只展示实际名单，使用请求记录中的上限。Header保持28px，顶部主Agent长条不显示角色名；tooltip在普通/多Agent模式都保留标题、主Agent百分比/已用/剩余与会话累计，仅将多Agent进度区域扩展为逐角色名称/进度条列表，超过五行在容器内纵向滚动，不展示模型信息。后端、正式前端、预览须成组部署并刷新，不混用旧协议；不变更 History/Profile/easysave key。
+
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
 easysave直接保存BaseModel并保留类型/引用，不先model_dump。持久结构或语义变化升级key，load前contains；未知格式不能伪空。History当前v3，缺新key才依次读v2/v1冻结类型并内存转换；Profile当前v2.1，缺才读v2，保旧冻结快照。损坏新格式不回退，旧备份冲突按明确策略处理。原子替换不保证多文件事务，Windows共享删除读取不解决其他独占句柄。

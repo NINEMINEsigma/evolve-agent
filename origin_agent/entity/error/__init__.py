@@ -55,6 +55,7 @@ from .system import (
     DynamicSandboxNotFoundError,
     HistoryPersistenceError,
     LifecycleFailure,
+    TokenUsageStorageError,
     MetadataGenerationError,
     MetadataProfileUnavailableError,
     ModalityDescriptionError,
@@ -86,6 +87,7 @@ from .system import (
 from .util import LocalFontAccessError, MetaFormatError
 
 __all__ = [
+    "TokenUsageStorageError",
     "ModConfigurationError", "ModRequestError", "ModBudgetExceededError",
     "ModSourceChangedError", "ModTemplateError",
     "AgentspaceAlreadyExistsError",

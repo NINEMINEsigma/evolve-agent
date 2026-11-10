@@ -1,7 +1,7 @@
 import type {
   ApprovalMode, AskRequest, ConfirmRequest, CronTask, DynamicEndpoint, LlmProfile,
   MainSessionActivitySnapshot, MessageContent, SessionInfo, ShellInfo, SubagentSession,
-  TaskProgress, WSMessage, DynamicSandboxSpaceWithAvailability,
+  TaskProgress, WSMessage, DynamicSandboxSpaceWithAvailability, TokenUsageRecord,
 } from "@origin/types";
 import type { HistoryContentRowDto } from "@origin/features/chat/types";
 import type { GoalDetailInfo, GoalJournalEntry, GoalTodoSnapshot, SessionTodoItem } from "@origin/features/sessionGoals/types";
@@ -46,8 +46,7 @@ export interface PreviewSession {
   approvalMode: ApprovalMode;
   agents: string[];
   activity: MainSessionActivitySnapshot | null;
-  tokenUsage: number;
-  contextTokens: number;
+  usage: TokenUsageRecord;
   media: SessionMediaItemDto[];
   changes: SessionFileChangeEntryDto[];
   revision: number;

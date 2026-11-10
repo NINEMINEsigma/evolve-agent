@@ -26,6 +26,8 @@
 
 ## 错误分类边界
 
+TokenUsageStorageError定义于system.py，继承LifecycleFailure并保留session_id、operation（read/write）、cause与异常链。未知用量JSON版本、字段/数值损坏、读取与必要保存失败均传播，不回退为空或转换成普通模型错误；明确缺文件由Store返回空初始记录。该异常不进入easysave/typeref。
+
 | 场景 | 处理契约 |
 |---|---|
 | 主Agent身份冲突 | `MainAgentIdentityConflictError(ValueError)` 表示候选主名称与独立参与者冲突，保留原角色表；名单必要保存失败仍是 LifecycleFailure |

@@ -97,19 +97,62 @@
 }
 
 .global-tooltip--context-usage {
+  --context-usage-row-height: 28px;
+  --context-usage-visible-rows: 5;
+  --context-usage-row-gap: 6px;
+  --context-usage-outer-height: 28px;
   width: 252px;
   max-width: min(252px, calc(100vw - var(--tooltip-viewport-margin) - var(--tooltip-viewport-margin)));
   padding: 12px 14px;
   white-space: normal;
 }
 
+.global-tooltip--context-usage.visible { pointer-events: auto; }
+
+.global-tooltip-context-agents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--context-usage-row-gap);
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: calc(var(--context-usage-row-height) * var(--context-usage-visible-rows) + var(--context-usage-row-gap) * (var(--context-usage-visible-rows) - 1));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+}
+
+.global-tooltip-context-agent {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 var(--context-usage-row-height);
+  min-width: 0;
+}
+
+.global-tooltip-context-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.global-tooltip-context-agents:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+.global-tooltip-context-progress--unknown { border: 1px dashed var(--text-muted); opacity: 0.55; }
+
 .global-tooltip-context-usage {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
+  max-height: calc(100dvh - var(--tooltip-viewport-margin) * 2 - var(--context-usage-outer-height));
 }
 
 .global-tooltip-context-heading {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -156,6 +199,7 @@
 .global-tooltip-context-progress-value--danger { background: linear-gradient(90deg, #df596a, #ff9aa6); }
 
 .global-tooltip-context-stats {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;

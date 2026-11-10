@@ -85,6 +85,8 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 
 ## History、元数据与目标
 
+SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段version/revision/token_usage/agents必须完整，角色值为最近请求的prompt_tokens/max_context_tokens/model或null。计数严格为非负JavaScript安全整数，拒绝bool/字符串/浮点，保存前重验嵌套模型；未知版本、坏文件、缺字段与混合格式为TokenUsageStorageError。缺文件只返回空记录，不创建文件；合法无版本旧格式只在内存保留累计，不猜旧占用归属，下一正式提交才写新版。写入继续原子替换并保留null，不自动恢复备份或降级为空。计数候选保存后才发布，History与用量并非跨文件事务。
+
 `SessionStore.read_history` 先共享版本化读取/内存迁移，再做未配对工具调用清理。写入先验证正式模型，再直接保存 History v3；v1/v2 冻结，不加载即写盘或自动恢复备份。辅助读取不做配对清理。
 
 `SessionMetadataService` 的标题、标签、摘要、重生成摘要与确保摘要五个入口登记完整请求，覆盖读取到必要写盘；内部调用不嵌套请求包装。共享 Profile 锁与局部客户端 Scope，不另建锁/客户端池。停止后不新建模型；普通元数据失败由业务边界处理，生命周期与取消传播。首条标题任务按会话防重，明确辅助失败可用 30 字符截取回退，关闭竞态不再写标题。

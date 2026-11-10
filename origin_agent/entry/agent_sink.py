@@ -42,6 +42,7 @@ from entity.puretype import (
     ToolCallRequest,
     ToolchainSummaryProfileState,
     MainAgentIdentity,
+    TokenUsageRecord,
 )
 from framework import AsyncSystem
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -894,12 +895,10 @@ class FrontendSink(IFrontendSink):
     async def emit_usage_update(
         self,
         session_id: str,
-        token_usage: int,
-        context_tokens: int
+        usage: TokenUsageRecord
         ) -> None:
         payload = json.dumps({
-            "token_usage": token_usage,
-            "context_tokens": context_tokens,
+            "usage": usage.model_dump(mode="json", exclude_none=False),
         }, ensure_ascii=False)
         await self._send_msg(session_id, "usage_update", "", payload)
 
@@ -1229,20 +1228,12 @@ class ParentAgentSink(IAgentSink):
     async def emit_usage_update(
         self,
         session_id: str,
-        token_usage: int,
-        context_tokens: int
+        usage: TokenUsageRecord
         ) -> None:
-        """转发 token 消耗更新到父 Agent 前端。"""
-        try:
-            from system.application import Application
-            sink = Application.current().get_system(IFrontendSink)
-            await sink.emit_usage_update(
-                self._loop.parent_session_id, token_usage, context_tokens,
-            )
-        except Exception:
-            logger.warning(
-                "Failed to forward usage_update to parent session=%s", session_id, exc_info=True
-            )
+        """Keep child usage scoped to its own session, never the parent snapshot."""
+        from system.application import Application
+        sink = Application.current().get_system(IFrontendSink)
+        await sink.emit_usage_update(session_id, usage)
 
     async def emit_progress(
         self,

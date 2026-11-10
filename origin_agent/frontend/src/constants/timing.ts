@@ -1,6 +1,7 @@
 /** 超时/间隔常量 (ms) */
 export const TIMING = {
   TOOLTIP_HIDE_DELAY:    80,      // tooltip 延迟隐藏
+  CONTEXT_TOOLTIP_HIDE_DELAY: 250, // 上下文浮层允许鼠标跨越宿主间隙的隐藏延迟（毫秒）
   WS_KEEPALIVE:          20_000,  // WebSocket keepalive 间隔
   WS_RECONNECT_BASE:     1_000,   // WebSocket 重连延迟基数
   WS_MAX_RECONNECT_DELAY: 30_000, // WebSocket 最大重连延迟

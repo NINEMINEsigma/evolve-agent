@@ -34,11 +34,13 @@ System 显式声明依赖并查询服务；非 System 运行期入口内部查�
 
 ## 会话身份与模式接续
 
+主Loop提供get_usage_snapshot() -> TokenUsageRecord，Base按角色登记最近完整请求，快照含version=2/revision/token_usage/agents；get_context_tokens(character_name=None)保留数字兼容，未知返回0，正式快照以null区分未知。adopt_token_usage(record: TokenUsageRecord)仅接收来源完整结算后的深复制，不再次累计或写盘。IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord)由网络边界序列化，子Sink不改写为父会话ID。统计归属为会话+实际角色，查询不改缓存/文件，不提供新公开HTTP接口。
+
 身份归各主会话 Loop，包含所选 SOUL/meta 来源、owner 和 revision；Runtime 不提供全局主角色名。`IFrontendSink.emit_main_agent_identity(session_id, identity, *, agents=None)` 沿已有 SYSTEM 消息发布；头像响应必需 session_id 和身份快照。
 
 `identity_refresh_pending` 只读，写入使用 `request_identity_refresh`。`replace_loop` 在发布和队列 handoff 前将旧刷新意图 OR 交给新 Loop，不读 meta、不继承旧 owner/revision，下一请求按最新已提交 Profile 准备。`update_multi_agent_participants(..., expected_loop, agents)` 核对当前注册实例，先严格保存候选名单再发布身份。
 
-`replace_loop(..., continue_reply=False)` 可为已提交切换工具请求一次接续。主 Loop 提供 `run_loop_continuation`、当前实例判断、轮次回调存取/通知；`adopt_token_usage` 接收来源完整收尾后的累计值。`LoopContinuationState` 仅 phase/activity_id、非持久化。队列 finish/abort 的 bool 表示领取最终结算，只有领取者在当前实例且 Runtime 运行时通知。Colloquy 不开放模式替换。
+`replace_loop(..., continue_reply=False)` 可为已提交切换工具请求一次接续。主 Loop 提供 `run_loop_continuation`、当前实例判断、轮次回调存取/通知；`adopt_token_usage` 接收来源完整收尾后的累计与全部角色测量及修订号。`LoopContinuationState` 仅 phase/activity_id、非持久化。队列 finish/abort 的 bool 表示领取最终结算，只有领取者在当前实例且 Runtime 运行时通知。Colloquy 不开放模式替换。
 
 ## 输入、工具结果与时间
 

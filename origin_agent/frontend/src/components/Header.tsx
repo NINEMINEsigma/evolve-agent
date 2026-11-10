@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import ModelProfileMenu from "./ModelProfileMenu";
 import SessionIdentity from "./SessionIdentity";
 import ContextProgressBadge from "./ContextProgressBadge";
+import type { AgentUsageItem } from "../features/usage/usageSnapshot";
 import ConnectionStatusLight from "./ConnectionStatusLight";
 import type { LlmProfileManager } from "../hooks/useLlmProfiles";
 
@@ -9,9 +10,10 @@ interface HeaderProps {
   status: string;
   sessionId: string;
   sessionTitle: string;
-  tokenUsage: number;
-  contextTokens: number;
-  llmMaxContextTokens: number;
+  tokenUsage: number | null;
+  agentUsage: readonly AgentUsageItem[];
+  isMultiAgent: boolean;
+  primaryAgentName: string | null;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   agents?: string[];
@@ -25,14 +27,17 @@ export default function Header({
   sessionId,
   sessionTitle,
   tokenUsage,
-  contextTokens,
-  llmMaxContextTokens,
+  agentUsage,
+  isMultiAgent,
+  primaryAgentName,
   sidebarCollapsed,
   onToggleSidebar,
   isMobile = false,
   llmProfiles,
   modelMenuBlocked = false,
 }: HeaderProps) {
+  const primaryUsage = agentUsage.find((item) => item.characterName === primaryAgentName);
+  const usageKey = JSON.stringify([sessionId, primaryAgentName, isMultiAgent, agentUsage.map((item) => item.characterName)]);
   return (
     <header className="app-header" data-tour="header">
       <div className="header-session-area">
@@ -57,11 +62,13 @@ export default function Header({
         <SessionIdentity title={sessionTitle} sessionId={sessionId} />
       </div>
       <div className="header-trapezoid">
-        <ContextProgressBadge
-          contextTokens={contextTokens}
-          llmMaxContextTokens={llmMaxContextTokens}
+        {primaryUsage && <ContextProgressBadge
+          key={usageKey}
+          characterName={primaryUsage.characterName}
+          usage={primaryUsage.usage}
           tokenUsage={tokenUsage}
-        />
+          tooltipItems={isMultiAgent ? agentUsage : undefined}
+        />}
         <HeaderPill
           status={status}
           llmModelName={llmProfiles?.activeProfile?.model ?? ""}

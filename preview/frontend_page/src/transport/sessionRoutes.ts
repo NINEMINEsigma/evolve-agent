@@ -222,7 +222,8 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
         if (!store.profiles.some((item) => item.name === profileName)) throw new PreviewHttpError(404, "profile_not_found", "Unknown profile");
         if (body.require_tool_call !== undefined) flag(body.require_tool_call, ["body", "require_tool_call"]);
         store.trim(id, index + 1);
-        runtime.events.emitSession(id, { type: "system", session_id: id, content: JSON.stringify({ regenerate_trim: true, keep_count: index + 1, message_index: index }) });
+        runtime.events.emitSession(id, { type: "system", session_id: id, content: JSON.stringify({ regenerate_trim: true,
+          keep_count: index + 1, message_index: index, usage: session.usage }) });
         enqueueReply(runtime, id, { content: row.content, profileName, requireToolCall: body.require_tool_call === true, regenerate: true });
         return jsonResponse({ regenerate: true });
       }
@@ -281,8 +282,10 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
         row.content_excerpt = typeof row.content === "string" ? row.content.slice(0, 80) : null;
       }
       if (visible !== undefined) row.visible_characters = visible;
+      store.invalidateUsage(id);
       runtime.events.emitSession(id, { type: "history_updated", session_id: id });
-      return jsonResponse({ updated: true, content: row.content, visible_characters: row.visible_characters, session_id: id, index: row.history_index });
+      return jsonResponse({ updated: true, content: row.content, visible_characters: row.visible_characters,
+        session_id: id, index: row.history_index, usage: session.usage });
     }
   }
   if (method === "DELETE" && (suffix === "messages" || suffix === "messages/single")) {
@@ -296,7 +299,7 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       for (let index = 0; index < count && session.rows.length; index += 1) store.deleteAt(id, session.rows[session.rows.length - 1].history_index);
     }
     runtime.events.emitSession(id, { type: "history_updated", session_id: id });
-    return jsonResponse({ deleted: true, session_id: id, history_count: session.historyCount, token_usage: session.tokenUsage, context_tokens: session.contextTokens });
+    return jsonResponse({ deleted: true, session_id: id, history_count: session.historyCount, usage: session.usage });
   }
   return null;
 }

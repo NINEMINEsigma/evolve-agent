@@ -27,7 +27,8 @@ The original puretype.py module is split by responsibility:
                   SessionMessageEditResult, SessionMessageDeletionResult,
                   SessionRegenerateResult, SessionToolResources,
                   SessionRuntimeResourceTransferResult, SessionMergeResult,
-                  History skeleton/page/resource DTO, SessionMessageEntry, TokenUsageRecord, QueuedMessage
+                  History skeleton/page/resource DTO, SessionMessageEntry, QueuedMessage
+    token_usage : AgentContextUsage, TokenUsageRecord, LegacyTokenUsageRecord
     session_query : SessionQueryRequest, SessionQueryItem, SessionQueryPage
     subagent    : SubAgentStatus, SubAgentFeedback, SubAgentPendingApproval,
                   SubAgentLaunchResult, SubAgentChatResult, SubAgentApprovalResult,
@@ -218,13 +219,13 @@ from .session import (
     SessionHistoryDownloadResource,
     SessionHistoryResourcesResponse,
     SessionMessageEntry,
-    TokenUsageRecord,
     GoalExecutionTicket,
     QueuedMessage,
     MainSessionInterruptResult,
     ToolChainSpan,
 )
 from .session_query import SessionQueryRequest, SessionQueryItem, SessionQueryPage
+from .token_usage import AgentContextUsage, TokenUsageRecord, LegacyTokenUsageRecord
 from .session_goals import (
     TodoStatus, GoalStatus, GoalJournalKind, GoalTransferState,
     SessionTodoItem, GoalTodoSnapshot, SessionGoalRecord, GoalJournalEntry,
@@ -494,6 +495,7 @@ __all__ = [
     "SessionHistoryResourcesResponse",
     "SessionMessageEntry",
     "TokenUsageRecord",
+    "AgentContextUsage", "LegacyTokenUsageRecord",
     "QueuedMessage",
     "MainSessionInterruptResult",
     "ToolChainSpan",

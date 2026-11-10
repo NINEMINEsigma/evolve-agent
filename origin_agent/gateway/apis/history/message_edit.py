@@ -27,7 +27,7 @@ class EditHistoryMessageAPI(APIComponent):
         logger.info("Edit message result | session=%s index=%d updated=%s", session_id, message_index, result.updated)
         if not result.updated:
             raise business_http_error(400, GatewayErrorCode.MESSAGE_EDIT_REJECTED, result.error or "Message edit rejected", details={"session_id": session_id, "message_index": message_index})
-        return result
+        return result.model_copy(update={"usage": loop.get_usage_snapshot()})
 
 
 api = EditHistoryMessageAPI()

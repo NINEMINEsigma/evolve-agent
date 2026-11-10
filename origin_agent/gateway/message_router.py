@@ -835,6 +835,7 @@ class MessageRouter:
                 agents_info = list(current_loop.get_agents().keys())
             else:
                 agents_info = []
+        usage = loop.get_usage_snapshot()
         try:
             await self.ws.send_text(
                 json.dumps(
@@ -843,8 +844,7 @@ class MessageRouter:
                         session_id=self.sid,
                         history_count=loop.loop.history.count,
                         processing=current_loop.is_active() if current_loop is not None else False,
-                        token_usage=loop.get_token_usage(),
-                        context_tokens=loop.get_context_tokens(),
+                        usage=usage,
                         agents=agents_info,
                     ).model_dump(exclude_none=True),
                     ensure_ascii=False,
@@ -867,5 +867,5 @@ class MessageRouter:
         from system.application import Application
         sink = Application.current().get_system(IFrontendSink)
         await sink.emit_usage_update(
-            self.sid, loop.get_token_usage(), loop.get_context_tokens(),
+            self.sid, loop.get_usage_snapshot(),
         )

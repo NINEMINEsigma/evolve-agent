@@ -30,7 +30,7 @@ class ResumeSessionAPI(APIComponent):
             await send_optional_ws_message(ws, Message(
                 type=MessageType.HISTORY_SYNC, session_id=session_id,
                 history_count=loop.loop.history.count, processing=loop.loop.is_active(),
-                token_usage=loop.get_token_usage(), context_tokens=loop.get_context_tokens(),
+                usage=loop.get_usage_snapshot(),
             ))
         return {"resumed": True, "session_id": session_id, "history_count": loop.loop.history.count}
 

@@ -94,6 +94,16 @@ class LifecycleFailure(RuntimeError):
     """生命周期约定被破坏或资源未在期限内结束。"""
 
 
+class TokenUsageStorageError(LifecycleFailure):
+    """Necessary usage loading or saving failed; never substitute empty data."""
+
+    def __init__(self, session_id: str, operation: str, cause: Exception) -> None:
+        self.session_id = session_id
+        self.operation = operation
+        self.cause = cause
+        super().__init__(f"Token usage {operation} failed for session {session_id}: {cause}")
+
+
 class SessionGoalsRequestError(ValueError):
     """An explicit goal operation rejection, not a storage failure."""
 

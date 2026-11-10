@@ -1,38 +1,36 @@
+import type { AgentContextUsage } from "../types";
+import labels from "../features/usage/zh-CN.json";
+import { getAgentUsageTooltipItems, getContextUsagePercent, type AgentUsageItem } from "../features/usage/usageSnapshot";
+
 export interface ContextProgressBadgeProps {
-  contextTokens: number;
-  llmMaxContextTokens: number;
-  tokenUsage: number;
+  characterName: string;
+  usage: AgentContextUsage | null;
+  tokenUsage: number | null;
+  tooltipItems?: readonly AgentUsageItem[];
 }
 
-function clampPercent(value: number): number {
-  return Math.min(100, Math.max(0, value));
-}
-
-export default function ContextProgressBadge({
-  contextTokens,
-  llmMaxContextTokens,
-  tokenUsage,
-}: ContextProgressBadgeProps) {
-  if (llmMaxContextTokens <= 0) return null;
-
-  const percent = clampPercent((contextTokens / llmMaxContextTokens) * 100);
-  const tooltip = `累计消耗: ${tokenUsage.toLocaleString()}  |  已用上下文: ${contextTokens.toLocaleString()}  |  最大上下文: ${llmMaxContextTokens.toLocaleString()}`;
+export default function ContextProgressBadge({ characterName, usage, tokenUsage, tooltipItems }: ContextProgressBadgeProps) {
+  const percent = getContextUsagePercent(usage?.prompt_tokens ?? null, usage?.max_context_tokens ?? null);
+  const reading = percent === null ? labels.unknown : `${Math.round(percent)}%`;
 
   return (
     <span
       className="context-progress-badge"
-      data-tooltip={tooltip}
+      data-tooltip={labels.title}
       data-tooltip-variant="context-usage"
-      data-tooltip-context-tokens={contextTokens}
-      data-tooltip-max-context-tokens={llmMaxContextTokens}
-      data-tooltip-token-usage={tokenUsage}
+      data-tooltip-character-name={characterName}
+      data-tooltip-agent-usage={tooltipItems === undefined ? undefined : JSON.stringify(getAgentUsageTooltipItems(tooltipItems))}
+      data-tooltip-context-tokens={usage?.prompt_tokens}
+      data-tooltip-max-context-tokens={usage?.max_context_tokens}
+      data-tooltip-token-usage={tokenUsage ?? undefined}
       role="img"
-      aria-label={`上下文使用率 ${Math.round(percent)}%`}
+      tabIndex={0}
+      aria-label={`${labels.title}: ${characterName} ${percent === null ? labels.noMeasurement : reading}`}
     >
       <span className="context-progress-track" aria-hidden="true">
-        <span className="context-progress-value" style={{ width: `${percent}%` }} />
+        <span className="context-progress-value" style={{ width: `${percent ?? 0}%` }} />
       </span>
-      <span className="context-progress-label">{Math.round(percent)}%</span>
+      <span className="context-progress-label">{reading}</span>
     </span>
   );
 }

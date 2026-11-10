@@ -64,7 +64,7 @@ Read user_blocks 是批次末尾独立顶层 user follow-up，和嵌入输入不
 
 ## 模式切换与接续
 
-EnterMultiAgent/ExitMultiAgent 在结果保存后的 after 请求 replace_loop(continue_reply=True)，旧轮次停止，SessionManager 保留退役 Loop 与真实 handoff task。新队列接受输入但封闭消费，旧回复、工具结果、媒体、用量和资源完成后转移原 sequence 输入、交接最终累计用量，再 release_handoff。
+EnterMultiAgent/ExitMultiAgent 在结果保存后的 after 请求 replace_loop(continue_reply=True)，旧轮次停止，SessionManager 保留退役 Loop 与真实 handoff task。新队列接受输入但封闭消费，旧回复、工具结果、媒体、用量和资源完成后转移原 sequence 输入、交接最终完整用量快照，再 release_handoff。
 
 LoopContinuationState 只有 phase/activity_id，来源/目标队列共享，非持久化。consumer 优先结算 ready/cancelled 接续，再处理真实输入；正式中断取消接续但保留输入，来源 mark_stopped 只冻结。接续使用已提交 History，不追加用户、不重放工具、不重复强制工具要求。自动 Multi 先主Agent再级联，手动 resume 仍以全体初始响应。
 
@@ -73,6 +73,12 @@ LoopContinuationState 只有 phase/activity_id，来源/目标队列共享，非
 replace_loop 在发布前同步交接最新主选择及 identity_refresh_pending 的 OR 意图，不带旧预览、owner/revision，不在切换时读 meta。新 Loop 下一请求再准备身份，轮次回调沿公开接口继承并在重连时重绑。
 
 ## 流与 Sink
+
+主会话用量统一由 BaseAgentLoop 持 TokenUsageRecord 和明确 loaded 标志，get_usage_snapshot 返回深复制，get_context_tokens(character_name=None) 默认取实际主角色、未知兼容返回0。Parent 与 Multi Worker 在每次完整 consume 返回后、取消分支/下一await前，用固定角色/Profile调用 record_request_usage，再顺序推送。真实全零也登记；没有完整响应不估算。候选严格保存后发布，失败为 TokenUsageStorageError，不吞成普通模型错误；Worker结束不重复汇总。Worker局部统计仅用于结果/超限，Multi兜底分别检查每个当前角色的预算。
+
+null 表示没有有效最近请求测量；压缩、人工编辑/删除/重新生成成功改变History后失效全部角色，累计保留且revision递增，普通追加不失效。同sid清空不重置累计或修订号。主身份改名不移动旧角色记录，退出名单不删除统计。模式切换来源完全停止后交接完整快照；旋转封存来源，新sid独立空记录。get_usage_snapshot补当前名单的null仅发生在返回副本，不写盘。
+
+IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord) 传正式模型，FrontendSink在发送边界序列化SYSTEM.content.usage，HISTORY_SYNC也带usage；ParentAgentSink保持原子会话ID，不把独立子用量改投父会话。独立子/临时Agent本次不增加统计或持久化。
 
 StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。每次清空 partial 快照，不伪造未完成工具调用，缺 usage 明确失败。
 

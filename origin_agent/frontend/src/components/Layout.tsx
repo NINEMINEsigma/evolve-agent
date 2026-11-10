@@ -210,9 +210,10 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
         status={ws.status}
         sessionId={ws.sessionId}
         sessionTitle={sessionTitle}
-        tokenUsage={ws.tokenUsage}
-        contextTokens={ws.contextTokens}
-        llmMaxContextTokens={ws.llmMaxContextTokens}
+        tokenUsage={ws.usage?.token_usage ?? null}
+        agentUsage={ws.agentUsage}
+        isMultiAgent={ws.isMultiAgent}
+        primaryAgentName={ws.primaryAgentName}
         sidebarCollapsed={effectiveSidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
         agents={ws.agents}
