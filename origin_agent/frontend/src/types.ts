@@ -70,8 +70,8 @@ export interface AgentspaceEvent {
   sequence: number;
   kind: AgentspaceEventKind;
   source: "service" | "watcher" | "locks" | "system";
-  path: string | null;
-  new_path: string | null;
+  path?: string | null;
+  new_path?: string | null;
   is_directory: boolean | null;
   locks: FileLock[] | null;
   timestamp: string;

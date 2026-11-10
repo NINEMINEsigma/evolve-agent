@@ -113,7 +113,7 @@ force_read_media_as_user为必需bool，新建false/复制保留，原生checkbo
 
 媒体/变量Tab仅能力确认有内容才启用，未知/失败不伪空；同sid后台刷新保已确认能力。媒体页100个独立实例，图片lazy、视频临近视口才metadata、音频图标，详情才原生controls，均不自动播放。PUT非乐观、带expected值，失败/不确定保状态并核对；归档只读、处理中可改下一请求。聚合是全History而非当前页，独立保留并标过期；远程载荷列未知数而不算0。详情切sid/页/Tab/删除关闭，播放器释放，Modal焦点恢复不抢隐藏页。
 
-变量激活读完整池，事件1秒去抖，无新增连接/轮询；失败保同会话过期值，404清。number/bar/gauge、percent与clamp只影响展示，真实越界值保留；输入/meta/constraint问题分开，scan_complete=false明确提示。不执行字符串HTML/Markdown，卡片原始JSON复用JsonView；用户只读，修改通过Agent或编辑器。服务端预算失败不能前端静默截断。
+变量激活读完整池，事件1秒去抖，无新增连接/轮询；失败保同会话过期值，404清。Agentspace事件的path/new_path可能因发送时exclude_none而省略，前端类型声明为可选；变量事件匹配和编辑器路径失效处理只对字符串执行路径操作，缺失/null不命中，空字符串仍保留根目录语义。number/bar/gauge、percent与clamp只影响展示，真实越界值保留；输入/meta/constraint问题分开，scan_complete=false明确提示。不执行字符串HTML/Markdown，卡片原始JSON复用JsonView；用户只读，修改通过Agent或编辑器。服务端预算失败不能前端静默截断。
 
 ## 会话视觉与头像
 

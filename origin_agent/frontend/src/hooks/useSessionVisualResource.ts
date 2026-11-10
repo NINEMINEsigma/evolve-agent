@@ -16,12 +16,12 @@ function emptySnapshot(idle: boolean): VisualSnapshot {
   };
 }
 
-function matchesPath(path: string | null, root: string): boolean {
+function matchesPath(path: string | null | undefined, root: string): boolean {
   return !!path && (root === "" || path === root || path.startsWith(`${root}/`));
 }
 
-function matchesResourcePath(path: string | null, root: string): boolean {
-  if (!matchesPath(path, root) || path === null) return false;
+function matchesResourcePath(path: string | null | undefined, root: string): boolean {
+  if (typeof path !== "string" || !matchesPath(path, root)) return false;
   if (path === root) return true;
   const relative = root === "" ? path : path.slice(root.length + 1);
   return !relative.split("/").some(

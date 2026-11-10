@@ -73,7 +73,7 @@ export function variableEventRelevant(event: AgentspaceEvent, sessionId: string)
     && event.kind !== "deleted" && event.kind !== "moved")) return false;
   const root = `sessions/${sessionId}/variables`;
   return [event.path, event.new_path].some((candidate) => {
-    if (candidate === null) return false;
+    if (typeof candidate !== "string") return false;
     const path = candidate.replace(/\\/g, "/").replace(/\/+$/, "");
     return path === "" || path === root || path.startsWith(`${root}/`) || root.startsWith(`${path}/`);
   });

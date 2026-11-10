@@ -435,8 +435,8 @@ export function useAgentspace(): UseAgentspaceResult {
   const generation = useCallback((path: string) =>
     (generationRef.current[path] || 0) + globalGenerationRef.current, []);
 
-  const bumpGeneration = useCallback((path: string | null) => {
-    if (path === null) return;
+  const bumpGeneration = useCallback((path: string | null | undefined) => {
+    if (typeof path !== "string") return;
     generationRef.current[path] = (generationRef.current[path] || 0) + 1;
     const parent = parentPath(path);
     generationRef.current[parent] = (generationRef.current[parent] || 0) + 1;
