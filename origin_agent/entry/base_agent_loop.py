@@ -43,6 +43,7 @@ from entity.puretype import (
     SessionMediaListResponse,
     SessionMediaUpdateResponse,
     TokenUsageRecord,
+    AgentContextLimit,
     AgentContextUsage,
     Usage,
     MessageContent,
@@ -2409,6 +2410,16 @@ class IMainSessionLoop(ABC):
 
     def get_usage_snapshot(self) -> TokenUsageRecord:
         return self.loop.get_usage_snapshot()
+
+    def get_context_limits(self) -> dict[str, AgentContextLimit]:
+        """Project the main Agent's currently configured model and context limit."""
+        profile = self.capture_active_llm_profile()
+        return {
+            self.primary_agent_name: AgentContextLimit(
+                max_context_tokens=profile.max_context_tokens if profile is not None else None,
+                model=profile.model if profile is not None else None,
+            ),
+        }
 
     @abstractmethod
     def set_profile(self, profile: LLMProfile | None) -> None:

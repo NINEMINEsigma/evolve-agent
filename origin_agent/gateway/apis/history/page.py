@@ -14,7 +14,7 @@ class HistoryPageAPI(APIComponent):
 
     async def handler(self, session_id: str, start_index: int = Query(0, ge=0), limit: int = Query(SESSION_HISTORY_PAGE_DEFAULT_LIMIT, ge=1, le=SESSION_HISTORY_PAGE_MAX_LIMIT)) -> Any:
         """Return full frontend content rows for a History index range."""
-        loop = require_session_loop(self.get_system(ISessionManager), session_id)
+        loop = require_session_loop(self.get_system(ISessionManager), session_id, load_if_needed=True)
         return loop.loop.get_session_history_page(start_index, limit)
 
 

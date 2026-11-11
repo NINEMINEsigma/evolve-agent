@@ -21,7 +21,8 @@ def build_router_app(gateway: IGatewaySystem) -> FastAPI:
     """Build one application using its already-bound, not-yet-awake owner."""
     @asynccontextmanager
     async def lifespan(_application: FastAPI):
-        yield
+        async with gateway.interagent_mcp.lifespan():
+            yield
 
     application = FastAPI(title="Evolve Agent Gateway", lifespan=lifespan)
     application.add_exception_handler(HTTPException, handle_http_exception)

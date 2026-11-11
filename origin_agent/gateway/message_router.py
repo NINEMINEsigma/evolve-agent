@@ -59,14 +59,13 @@ from entity.puretype import (
     ClientInfo,
     QueuedMessage,
     SessionInfo,
-    SessionStatus,
     ActivityEventDraft,
     ActivityEventKind,
     ActivityEventPhase,
     ActivityEventStatus,
 )
 from entry.agent_support.multimodal import summarize_message_for_log
-from entity.error import ApplicationStoppingError, ProfileNotFoundError
+from entity.error import ApplicationStoppingError, ProfileNotFoundError, SessionAccessError
 
 if TYPE_CHECKING:
     from entry.parent_agent_loop import ParentAgentLoop
@@ -241,27 +240,21 @@ class MessageRouter:
         )
 
     def _accept_user_message(self, msg: Message) -> "tuple[_AcceptedUserMessage | None, str | None]":
-        """同步完成目标/字段/Profile 检查并登记全部输入记录。
+        """Restore the main Loop, validate targets and register input without yielding.
 
-        返回 ``(None, reason)`` 表示同步可判定的用户错误且未登记任何记录；
-        抛出的 ``ApplicationStoppingError`` 由调用方转换为关闭中拒绝。
-        本方法不 await、不做模型或文件 I/O。
+        Expected access refusals return a rejection without registering input.
+        Restoration may read session storage but never calls a model.
         """
         from datetime import datetime
         from system.application import Application
 
         sm = _get_sm()
-        session_info = sm.get(self.sid) if sm is not None else None
-        if session_info is None:
-            logger.error("User message for unknown session=%s", self.sid)
-            raise ApplicationStoppingError(f"Session does not exist: {self.sid}")
-        if session_info.status == SessionStatus.archived:
-            return None, "This session has been archived. Select a continuation session."
-
-        loop = _get_loop(self.sid)
-        if loop is None:
-            logger.error("Main session loop not configured | session=%s", self.sid)
-            raise ApplicationStoppingError(f"Main session loop not ready: {self.sid}")
+        if sm is None:
+            raise RuntimeError("SessionManager is unavailable")
+        try:
+            loop = sm.ensure_session_loop(self.sid, writable=True)
+        except SessionAccessError as error:
+            return None, str(error)
         if (
             "llm_profile_name" not in msg.model_fields_set
             or not isinstance(msg.llm_profile_name, str)

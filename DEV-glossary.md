@@ -201,6 +201,11 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 自定义LLM客户端 | custom_llm_client工厂及BaseLLMClient实现 | custom LLM client |
 | 自定义模型 | custom_models保留gguf目录，无自动运行接入 | custom model |
 | MCP桥接 | 正式MCP客户端、工具适配与component/mcp_tools管理入口 | MCP bridge |
+| 互联MCP | 同一可信内网的对外MCP服务，启动时动态发现查询与沟通端点取得工具 | interagent MCP |
+| 发送方角色名 | 动态端点调用者自述的角色名，由接收端追加观察到的IP及声明服务端口；不改变协议Role | sender_character_name |
+| 发送方会话ID | 调用者自述的来源会话ID，与投递URL中的接收方会话ID分开 | sender_session_id |
+| 发送方服务端口 | 发送方声明的服务监听端口，与HTTP连接的临时来源端口不同 | sender_port |
+| 接收方Agent | 动态端点注册三元身份中的目标Agent，不由发送方角色名决定 | agent_name |
 | 动态端点 | 会话+执行Agent+名称三元归属POST回调，202仅入队 | dynamic endpoint |
 | 动态端点调用地址 | 逐段编码的返回URL；浏览器用相对URL，通配监听产生回环地址仅供同机 | dynamic endpoint callback URL |
 

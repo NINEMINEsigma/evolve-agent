@@ -15,7 +15,7 @@ class HistorySkeletonAPI(APIComponent):
 
     async def handler(self, session_id: str, start_index: int = Query(0, ge=0)) -> Any:
         """Return the complete frontend skeleton or a suffix by History index."""
-        loop = require_session_loop(self.get_system(ISessionManager), session_id)
+        loop = require_session_loop(self.get_system(ISessionManager), session_id, load_if_needed=True)
         if start_index > loop.loop.history.count:
             raise business_http_error(400, GatewayErrorCode.HISTORY_INDEX_OUT_OF_RANGE, "History start index is out of range", details={"session_id": session_id})
         return loop.loop.get_session_history_skeleton(start_index)

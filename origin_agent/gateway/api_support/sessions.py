@@ -1,6 +1,9 @@
-"""Session preconditions shared by HTTP endpoints; never create a Loop."""
+"""Session preconditions with explicit opt-in main Loop restoration."""
+
+from typing import NoReturn
 
 from entity.constant import GatewayErrorCode
+from entity.error import LifecycleFailure, SessionAccessError
 from entity.puretype import SessionInfo, SessionStatus
 from entry.base_agent_loop import IMainSessionLoop
 from gateway.http_boundary import business_http_error
@@ -27,7 +30,27 @@ def require_writable_session(manager: ISessionManager, session_id: str) -> Sessi
     return info
 
 
-def require_session_loop(manager: ISessionManager, session_id: str) -> IMainSessionLoop:
+def _raise_session_access(error: SessionAccessError) -> NoReturn:
+    status = {
+        GatewayErrorCode.SESSION_NOT_FOUND: 404,
+        GatewayErrorCode.SESSION_ARCHIVED: 403,
+        GatewayErrorCode.SESSION_ROTATING: 409,
+    }.get(error.code)
+    if status is None:
+        raise LifecycleFailure("Unknown main-session access refusal") from error
+    raise business_http_error(
+        status, error.code, str(error), details={"session_id": error.session_id},
+    ) from error
+
+
+def require_session_loop(
+    manager: ISessionManager, session_id: str, *, load_if_needed: bool = False,
+) -> IMainSessionLoop:
+    if load_if_needed:
+        try:
+            return manager.ensure_session_loop(session_id)
+        except SessionAccessError as error:
+            _raise_session_access(error)
     require_session(manager, session_id)
     loop = manager.get_loop(session_id)
     if loop is None:
@@ -43,9 +66,15 @@ def require_session_loop(manager: ISessionManager, session_id: str) -> IMainSess
     return loop
 
 
+def require_writable_session_loop(manager: ISessionManager, session_id: str) -> IMainSessionLoop:
+    try:
+        return manager.ensure_session_loop(session_id, writable=True)
+    except SessionAccessError as error:
+        _raise_session_access(error)
+
+
 def require_idle_session_loop(manager: ISessionManager, session_id: str) -> IMainSessionLoop:
-    require_writable_session(manager, session_id)
-    loop = require_session_loop(manager, session_id)
+    loop = require_writable_session_loop(manager, session_id)
     if loop.loop.is_active():
         raise business_http_error(
             409, GatewayErrorCode.SESSION_BUSY, "Session is processing",

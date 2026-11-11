@@ -20,6 +20,8 @@ class SessionQueryRequest(BaseModel):
 class SessionQueryItem(BaseModel):
     id: str
     title: str
+    parents: list[str] = Field(default_factory=list)
+    continuations: list[str] = Field(default_factory=list)
     last_activity_at: float
     status: SessionStatus
     loop_type: Loop

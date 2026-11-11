@@ -1,5 +1,32 @@
 """Gateway-layer business exceptions."""
 
+from .system import LifecycleFailure
+
+
+class SessionAccessError(ValueError):
+    """An expected refusal to access or restore an indexed main session."""
+
+    def __init__(self, code: str, session_id: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.session_id = session_id
+
+
+class SessionArchiveEffectsError(LifecycleFailure):
+    """The archive index committed before endpoint effects failed."""
+
+    def __init__(
+        self,
+        session_id: str,
+        successor_session_id: str | None,
+        cause: BaseException,
+    ) -> None:
+        super().__init__(f"Session archive committed but endpoint effects failed: {session_id}")
+        self.session_id = session_id
+        self.successor_session_id = successor_session_id
+        self.cause = cause
+        self.__cause__ = cause
+
 
 class GatewayPortBusyError(RuntimeError):
     """启动前端口已被占用的明确业务拒绝；调用方按普通停止处理。"""

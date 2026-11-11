@@ -13,7 +13,6 @@ from __future__ import annotations
 from interface.agentspace_service import IAgentspaceService
 from interface.approval_system import IApprovalSystem
 from interface.cron_router import ICronRouter
-from interface.dynamic_endpoint_system import IDynamicEndpointSystem
 from interface.frontend_sink import IFrontendSink
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
@@ -470,7 +469,10 @@ async def terminate_and_rotate_session(
         )
 
     from system.application import Application
-    from entity.error import SessionVariableError, SessionVariableConflictError, SessionVariableCleanupFailure
+    from entity.error import (
+        SessionVariableError, SessionVariableConflictError, SessionVariableCleanupFailure,
+        SessionArchiveEffectsError,
+    )
 
     variable_service = Application.current().get_system(IAgentspaceService).session_variables
     approval_mode_store = Application.current().get_system(IApprovalSystem).mode_store
@@ -523,7 +525,13 @@ async def terminate_and_rotate_session(
         if track_goal_state:
             transfer = goals.prepare_continuation(old_sid, new_sid)
             goals.commit_continuation(transfer)
-            session_manager.archive(old_sid, strict=True)
+            try:
+                session_manager.archive(old_sid, strict=True, successor_session_id=new_sid)
+            except SessionArchiveEffectsError:
+                # 索引已提交，先发布交接所有者，外层才能关闭目标而不回滚。
+                transfer.index_committed = True
+                goals.publish_committed_continuation(transfer)
+                raise
             transfer.index_committed = True
             goals.publish_committed_continuation(transfer)
     except BaseException as failure:
@@ -557,12 +565,11 @@ async def terminate_and_rotate_session(
     if new_sid is None:
         raise RuntimeError("Continuation did not produce a target session")
     if transfer is None:
-        session_manager.archive(old_sid)
+        session_manager.archive(old_sid, successor_session_id=new_sid)
     try:
         if transfer is not None:
             goals.finish_continuation_record(transfer)
         Application.current().get_system(ICronRouter).migrate_session_cron_jobs(old_sid, new_sid)
-        Application.current().get_system(IDynamicEndpointSystem).migrate_session_endpoints(old_sid, new_sid)
         try:
             Application.current().get_system(IShellManager).migrate_session(old_sid, new_sid)
         except Exception:

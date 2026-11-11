@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 
 import uvicorn
 from fastapi import APIRouter, FastAPI
+from gateway.interagent.service import InteragentMCPService
 from gateway.lifecycle import GatewayAdmission, GatewayReadyTracker
 from system.lifecycle import TaskOwner, close_resources
 
@@ -92,6 +93,7 @@ class GatewaySystem(IGatewaySystem):
         self._serve_task: asyncio.Task[None] | None = None
         self._socket: socket.socket | None = None
         self._session_exports: SessionExportService | None = None
+        self._interagent_mcp: InteragentMCPService | None = None
         self._api_assembly_started: bool = False
 
     # -- 唤醒期入口（P22 装配前由 virtual_awake 使用）--
@@ -101,6 +103,12 @@ class GatewaySystem(IGatewaySystem):
         if self._session_exports is None:
             raise LifecycleFailure("Session export service has not been awakened")
         return self._session_exports
+
+    @property
+    def interagent_mcp(self) -> InteragentMCPService:
+        if self._interagent_mcp is None:
+            raise LifecycleFailure("Interagent MCP service has not been awakened")
+        return self._interagent_mcp
 
     @property
     def fastapi_app(self) -> FastAPI:
@@ -182,6 +190,7 @@ class GatewaySystem(IGatewaySystem):
                 runtime, self.get_system(ISessionManager), self.get_system(ISandbox),
                 self.get_system(IAgentspaceService).visual_resources,
             )
+            self._interagent_mcp = InteragentMCPService(self)
             await self._start()
         except BaseException as original:
             try:
@@ -218,6 +227,7 @@ class GatewaySystem(IGatewaySystem):
         self._socket = sock
         config = uvicorn.Config(
             app=self._app,
+            proxy_headers=False,
             log_level="warning",
             ws_max_size=100 * 1024 * 1024,  # 100MB — 容纳大视频 base64
         )
@@ -284,6 +294,7 @@ class GatewaySystem(IGatewaySystem):
                 self._session_exports = None
 
         await close_resources((stop_serve, close_socket, close_owner, close_exports))
+        self._interagent_mcp = None
 
     # -- P3 关闭阶段接口 --
 
@@ -339,3 +350,4 @@ class GatewaySystem(IGatewaySystem):
         if self._session_exports is not None:
             await self._session_exports.close()
             self._session_exports = None
+        self._interagent_mcp = None

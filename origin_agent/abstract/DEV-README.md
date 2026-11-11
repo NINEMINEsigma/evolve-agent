@@ -87,6 +87,8 @@ mod 使用独立严格协议，不复用技能的宽松路径、脚本展开或�
 
 MCP 支持 stdio、HTTP/StreamableHTTP、SSE、OAuth 2.1 PKCE、server sampling、工具列表变化和可配置并发。MCPTool 为无状态类型化工具，工具调用及四类资源/提示词辅助操作返回 ToolOutput，按原序映射 content 后附结构化数据和独立顶层元信息。外部 annotations/_meta 只是 JSON，不改变权限。
 
+工具结果同时含 structuredContent 及其JSON文本副本时，仅保留正式结构化数据块一次。去重只针对完整TextContent正文，解析后按键排序比较JSON，忽略空白和对象键顺序；布尔值与数字、字符串与数字保持区分。说明文字、不同JSON、媒体、资源内容、原content索引对应的annotations/_meta、顶层meta及isError均保留。没有structuredContent时不进行去重。
+
 Base64 非空严格验证；图片 MIME 支持 png/jpeg/webp/gif/bmp/tiff/svg+xml，音频 wav/mpeg/mp3，资源 blob 另支持 mp4。精确匹配、不转码、不抓 URI，未知二进制失败，不返回部分成功；isError 独立保留。必需 SDK 类型缺失明确失败。
 
 发 tools/call 前仅 MCP 边界剥离 TOOL_INTERNAL_ARG_KEYS，内置 handler 的内部参数保持。`normalize_mcp_input_schema` 深拷贝并按 JSON Schema 结构位置递归，不把业务参数名误作关键字；保留本地引用重写、nullable 折叠、required 清理。additionalProperties 保留 bool/schema，标准类型文本转 schema，其他无效值按既定规则降为 true 并只记录路径/类别；不修改实际调用参数。工具发现与 sampling 共用它。

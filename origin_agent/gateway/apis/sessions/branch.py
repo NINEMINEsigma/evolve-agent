@@ -21,7 +21,7 @@ class BranchSessionAPI(APIComponent):
         logger.info("Branch session | source=%s", session_id)
         manager = self.get_system(ISessionManager)
         validate_merge_sources(manager, [session_id])
-        loop = require_session_loop(manager, session_id)
+        loop = require_session_loop(manager, session_id, load_if_needed=True)
         result = await loop.loop.merge_sessions([session_id])
         if not result.merged:
             raise business_http_error(409, GatewayErrorCode.SESSION_MERGE_REJECTED, result.error or "Session merge rejected", details={"sources": [session_id]})

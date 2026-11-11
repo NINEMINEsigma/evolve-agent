@@ -2,7 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ._base import TypedMessageContent
+from entity.constant.interagent import INTERAGENT_MIN_SERVICE_PORT, INTERAGENT_MAX_SERVICE_PORT
+from ._base import MessageContent, TypedMessageContent
 
 # ---------------------------------------------------------------------------
 # Cron Types
@@ -31,6 +32,19 @@ class DynamicEndpointRequest(BaseModel):
 
     message: str = ""
     content: TypedMessageContent | None = None
+    sender_character_name: str | None = Field(default=None, min_length=1, pattern=r"\S")
+    sender_session_id: str | None = Field(default=None, min_length=1, pattern=r"\S")
+    sender_port: int | None = Field(
+        default=None, strict=True, ge=INTERAGENT_MIN_SERVICE_PORT, le=INTERAGENT_MAX_SERVICE_PORT,
+    )
+
+
+class DynamicEndpointInput(BaseModel):
+    """Prepared queue wire content, distinct from HTTP typed content blocks."""
+
+    character_name: str
+    content: MessageContent
+    used: Literal["message", "content"]
 
 
 class DynamicEndpointInfo(BaseModel):

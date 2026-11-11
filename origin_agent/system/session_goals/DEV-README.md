@@ -16,6 +16,8 @@ handle 校验并准备调用材料，after_handle 在 History 提交后复核 go
 
 ## 自动继续、等待与取消
 
+主会话冷加载成功时绑定目标服务。若 Loop 注册失败，`unbind_loop(session_id, *, expected_loop)` 仅撤销匹配实例的运行期绑定，失效当前代际和空闲检查，保留已存目标、TODO 与转移数据；归档冷加载不绑定。
+
 目标活跃且真正空闲、无待通知 Cron 时，经现有 SessionMessageQueue 登记一条 Role.USER、角色名 system、带 goal_ticket 的输入。排队、未 ready 投递、审批、工具和回复任务都不是空闲；一次只接收一个，失效 ticket 保留说明但不重执行。
 
 `InputDeliveryBuffer.accept_if_empty` 与 `CronRouter.try_when_no_agent_notification` 按 Runtime→Cron→InputBuffer 锁序进行内存准入，覆盖执行完成到结果交接窗口。模板读取在 Cron 锁外。准入被阻止即结束，等待 Cron 完成/取消/迁移、真实轮次收尾、队列 handoff 或 Loop 绑定事件重新合并检查，不用 call_soon 自旋或模型轮询。
@@ -38,7 +40,7 @@ contains 后按版本读取，未知 key、损坏、非法嵌套对象直接失�
 
 prepared 提交证据为原主索引来源归档、目标存在且 parents 含来源、两端目标根转移 ID 一致；来源仍 active 走回滚，缺失/矛盾证据失败，不从反向展示列表推断。
 
-延续依次保存 prepared、目标候选、来源只读根并严格归档；严格提交成功立即发布权威缓存，但 handoff 仍封闭。之后保存 committed 并迁移资源，Loop/Cron 真正改挂才解除。失败按 target/goal 精确结束，不回写旧来源。普通分支/合并为空目标，不自动继承。
+延续依次保存 prepared、目标候选、来源只读根并严格归档，随后迁移动态端点。索引提交后，无论端点处理成功或抛出提交后专用异常，都先发布权威缓存及交接记录，handoff 仍封闭。成功时保存 committed 并继续迁移 Cron/Shell，Loop/Cron 真正改挂才解除；端点失败时保留 prepared，按 target/goal 严格保存失败关闭，允许在 STOPPING 内完成必要收尾，不回写旧来源。启动按索引判定 prepared 是否已提交，已保存的 failed 不重开，仍运行的目标按恢复规则中断。普通分支/合并为空目标，不自动继承。
 
 合法永久删除前给相关 committed 记录写删除授权。恢复依记录、端点身份和授权识别合法删除；历史链接只读展示，不请求恢复已删除会话。
 

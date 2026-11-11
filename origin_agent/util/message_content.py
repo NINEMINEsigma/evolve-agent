@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from copy import deepcopy
 from typing import Any
 
@@ -181,6 +181,11 @@ def _block_to_plain_text(block: MessageBlock) -> str:
             source_path=block.source_path or "unknown",
         )
     raise TypeError("Unsupported formal content block")
+
+
+def content_blocks_to_plain_text(blocks: Sequence[MessageBlock]) -> str:
+    """Project stored blocks to text without serializing media payloads."""
+    return "\n".join(_block_to_plain_text(block) for block in blocks)
 
 
 def message_to_plain_text(message: BaseMessage, *, include_tool_metadata: bool = False) -> str:

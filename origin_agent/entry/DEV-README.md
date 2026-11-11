@@ -30,6 +30,8 @@ InputDeliveryBuffer 是唯一输入登记表。同步准入先保存原 payload�
 
 动态回调有三条接收路径：目标角色工具结果、既有级联中该角色执行前、空闲新轮次。预订捕获真实 character_name，不匹配的 ready 回调保留且可继续找本角色消息；同目标 sequence 顺序保持。级联先严格提交回调再构造 Worker，await 后复查取消/Runtime/目标，不重排角色、不新增步骤。入队后失效保存原消息并写正式状态，不自动改投。
 
+互联投递的发送方角色名和来源说明沿现有队列内容进入顶层消息或 EmbeddedUserMessage，受众和响应仍定向接收方。SessionManager在所属循环按需恢复主会话；归档冷加载只恢复读取能力，冻结新输入并跳过Cron、goal绑定和Multi名单写回。ReadSession式对外查询同步投影当前 History，展开嵌入输入，保留已保存后缀，媒体仅投影占位文本。
+
 run_pending_round(reservation_id=...) 的 bool 表示是否取得输入，不表示模型一定运行；空批不建立活动。consumer 先清唤醒再查记录，False 后不再次清除新事件。
 
 普通 WS 初始响应名单部分失效会报告跳过项，全部失效写正式 SystemStatusMessage，引导选择主Agent，不转交原正文。空数组/全体引用、模型后续 DSL 和动态回调使用各自规则。
@@ -80,6 +82,8 @@ null 表示没有有效最近请求测量；压缩、人工编辑/删除/重新�
 
 IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord) 传正式模型，FrontendSink在发送边界序列化SYSTEM.content.usage，HISTORY_SYNC也带usage；ParentAgentSink保持原子会话ID，不把独立子用量改投父会话。独立子/临时Agent本次不增加统计或持久化。
 
+`IMainSessionLoop.get_context_limits()` 给出当前参与者配置的上限及模型。主Agent按当前已提交 Profile 选择，非主Multi参与者按实例 Profile；查询不覆盖最近请求的持久化测量。互联工具同时返回两个口径。
+
 StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。每次清空 partial 快照，不伪造未完成工具调用，缺 usage 明确失败。
 
 读取与取消竞速，Managed 流负责真实读取结束后的唯一关闭，外部不能并发 aclose 或取消登记器关闭 task。逻辑请求 Scope 在 finally 独立尝试退役、metrics、文件锁释放，单失败原样，多失败并组。
@@ -109,6 +113,8 @@ history_media 使用正式正文/嵌入两层位置，不扫描 Markdown 或业�
 history_projection 生成轻量全历史骨架、按索引内容页、资源索引，tool_call_id 聚合请求/结果，跨页配对，孤立结果降级。History 仍整体存储。assistant 保存后在 history_sync 前发 stream_meta 的权威 live_id→history_row_id；user/tool 使用实际追加索引，不按正文/顺序猜映射。
 
 ## 终结、旋转、继承与导出
+
+旋转在归档索引严格提交后迁移动态端点。若端点处理失败，专用异常保留已提交事实；有目标转移时先发布已准备的状态和交接记录，再走失败关闭，保留后继会话和原异常。prepared记录由既有启动恢复按索引证据判定；详见[目标服务](../system/session_goals/DEV-README.md)。
 
 手动终结先停止捕获父轮次，再等子Agent、摘要/标签和归档；辅助元数据失败可带 warnings 仍归档，归档后停止 Shell。自动旋转必须先保障摘要与完整变量继承，失败保留来源/触发输入并报告，不自动重试。
 

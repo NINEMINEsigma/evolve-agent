@@ -10,6 +10,7 @@ from system.lifecycle import TaskOwner
 from .runtime_system import IDPRuntimeSystem
 
 if TYPE_CHECKING:
+    from gateway.interagent.service import InteragentMCPService
     from gateway.lifecycle import GatewayAdmission, GatewayReadyTracker
     from system.session_export import SessionExportService
 
@@ -47,6 +48,12 @@ class IGatewaySystem(IDPRuntimeSystem, ABC):
     @abstractmethod
     def session_exports(self) -> SessionExportService:
         """Return the read-only session export service owned by Gateway."""
+        ...
+
+    @property
+    @abstractmethod
+    def interagent_mcp(self) -> InteragentMCPService:
+        """Return the MCP leaf service owned by Gateway."""
         ...
 
     @abstractmethod

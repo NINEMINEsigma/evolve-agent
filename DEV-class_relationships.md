@@ -150,7 +150,7 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | Worker/ToolExecutor | IMainSessionLoop.loop的history/cancel_event/get_sink/persist_history等 | 使用公开Loop视图，不借Worker缓存复制History |
 | LoopSessionManager | session_store、history、load_history、last_prompt_tokens、handoff_token_usage等 | Parent的公开生命周期/存储接口，不读旧_llm |
 | ParentAgentSink/编排器 | 子Loop公开反馈、审批、事件、history/load_history接口 | 子Loop拥有记录及一次性交接，编排器不清裸outbox |
-| MessageRouter | get_loop、队列accept/mark_ready、bind_round_done_callback | 主Manager当前Loop与输入Owner |
+| MessageRouter | ensure_session_loop(writable=True)、get_loop、队列accept/mark_ready、bind_round_done_callback | 主Manager恢复或观察当前Loop，队列拥有输入 |
 | 用户直投 | user_direct_unavailable_reason、chat_user_direct | 编排器只查已有上下文并在注入前无await复检 |
 | Gateway握手/轮次同步 | MultiAgentLoop.get_agents及主Loop的活动/身份公开能力 | agents=[]明确普通，缺Loop不猜；await后重查 |
 | 模式工具 | replace_loop(continue_reply=True)、identity_refresh_pending/request_identity_refresh | Manager发布/退役，刷新意图OR交接，不复用旧身份快照；用量在来源完整收尾后get_usage_snapshot/adopt_token_usage深复制交接 |
@@ -160,7 +160,8 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | Cron/动态工具及API | ICronRouter/IDynamicEndpointSystem公开实例方法 | 不跨工具模块读私有任务表/Timer或注册表 |
 | 主会话终结/删除 | interrupt_for_termination、begin/is/end_session_delete、delete_session_runtime | 捕获身份停止和防并发恢复，不用取消状态冒充停妥 |
 | Frontend交互/连接 | IFrontendSink公开确认/提问/注册/关闭接口 | Sink持连接和Future，不读其内部映射 |
-| History/媒体/导出API | Loop公开投影、媒体候选提交、export guard/capture | 不读活动磁盘History，不补建Loop |
+| History/媒体/导出API | ensure_session_loop、Loop公开投影、媒体候选提交、export guard/capture | 骨架/页/资源索引可恢复已有主Loop；媒体与导出继续使用现有Loop契约 |
+| 互联MCP | SessionManager查询/加载、Loop用量和对话投影、动态端点接口 | Gateway持叶服务，单次工具上下文提供服务访问和请求origin |
 | 标题/标签/摘要 | ISessionMetadataService | 专属Profile选择、Scope、真实请求及持久提交 |
 | 目标工具/API/队列 | ISessionManager.goals | 唯一目标缓存、严格Store与自动续行准入 |
 | 视觉/变量/文件记录 | IAgentspaceService所属叶服务 | 共享业务预算/事件/版本，非新全局System |
@@ -242,6 +243,8 @@ SessionGoalService由SessionManager持有，Store/模型/日志不是新增Syste
 FileSystem不拥有返回流、锁、线程池或任务；调用方with关闭，后台真实文件工作须在服务解绑前完成。System声明依赖并get_system，非Systemhelper/Store在实际I/O内部查Application，不新增FS参数/字段。Sandbox负责授权/绑定，FileSystem负责物理操作；启动前/离线util入口显式选用，不自动回退。
 
 Gateway父System持全部APIComponent，组件字段仅配置/framework绑定，无当前请求、连接、结果、订阅。StrictDiscovery调用局部收集，Gateway局部排序后全部绑定再display，server仅工厂；一次装配失败不reload/克隆恢复。Gateway TaskOwner持路由工作，FrontendSink持WS/交互，Agentspace持订阅源，SessionExportService持真实线程容量/证明但不缓存History。
+
+Gateway另持InteragentMCPService叶对象：专用工具目录在启动时发现，Streamable HTTP manager归FastAPI lifespan，工具请求归Gateway TaskOwner。SessionManager通过公开ensure入口在所属循环恢复主会话。SessionManager依赖CronRouter并向其绑定主会话判定与加载回调；DynamicEndpointSystem依赖SessionManager并向其绑定归档效果回调。两组均不添加反向System依赖。
 
 TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步Future，SubprocessRunner持进程/消费者，Shell持PTY/reader，LSP持完整操作锁/句柄，Browser/MCP持自有连接和子进程；取消包装不解除这些Owner。资源清理登记器允许已知纯释放pending，必要业务失败仍传播。LSP状态锁不跨阻塞等待，Shell同原生对象不得并发close。
 

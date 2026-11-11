@@ -36,7 +36,7 @@ from entity.messages import (
 )
 from entity.puretype import (
     InputDelivery, LoopContinuationState, SessionStatus,
-    Role, ToolAvailability, AgentProfile, LoopMeta, Loop,
+    Role, ToolAvailability, AgentContextLimit, AgentProfile, LoopMeta, Loop,
     MessageContent, LLMProfile, QueuedMessage, SessionTerminationResult,
     MainSessionActivitySource, MainSessionActivityPhase,
 )
@@ -136,6 +136,18 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
     def get_agents(self) -> dict[str, AgentProfile]:
         """返回当前多 Agent loop 中的 agent 配置档案副本。"""
         return dict(self._agents)
+
+    def get_context_limits(self) -> dict[str, AgentContextLimit]:
+        limits = super().get_context_limits()
+        for name, agent in self._agents.items():
+            if self.is_primary_agent(name):
+                continue
+            profile = agent.llm_profile
+            limits[name] = AgentContextLimit(
+                max_context_tokens=profile.max_context_tokens if profile is not None else None,
+                model=profile.model if profile is not None else None,
+            )
+        return limits
 
     def _get_usage_character_names(self) -> tuple[str, ...]:
         return tuple(self._agents)

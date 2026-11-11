@@ -1,0 +1,1 @@
+"""Interagent MCP transport route."""

@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 import uuid
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
@@ -45,6 +46,8 @@ class CronRouter(ICronRouter):
         self._sandbox: ISandbox | None = None
         self._runner: ISubprocessRunner | None = None
         self._routes: dict[str, BaseAgentLoop] = {}
+        self._main_session_loader: Callable[[str], BaseAgentLoop | None] | None = None
+        self._is_main_session: Callable[[str], bool] | None = None
         self._tasks: dict[str, dict[str, _CronTask]] = {}
         self._lock = threading.RLock()
         # Timer 本身执行命令；取消/回调返回都不提前删除真实线程记录。
@@ -127,6 +130,102 @@ class CronRouter(ICronRouter):
         with self._lock:
             self._routes.pop(session_id, None)
 
+    def bind_main_session_loader(
+        self, loader: Callable[[str], BaseAgentLoop | None], *,
+        is_main_session: Callable[[str], bool],
+    ) -> None:
+        if asyncio.get_running_loop() is not self.runtime.loop:
+            raise LifecycleFailure("Cron loader binding requires the runtime loop")
+        with self._lock:
+            self._require_open()
+            if self._main_session_loader is not None or self._is_main_session is not None:
+                raise LifecycleFailure("Cron main-session loader is already bound")
+            self._main_session_loader = loader
+            self._is_main_session = is_main_session
+
+    def unbind_main_session_loader(self) -> None:
+        if asyncio.get_running_loop() is not self.runtime.loop:
+            raise LifecycleFailure("Cron loader removal requires the runtime loop")
+        with self._lock:
+            self._main_session_loader = None
+            self._is_main_session = None
+
+    def _call_on_runtime(self, action: Callable[[], bool]) -> bool:
+        """Keep the calling Timer alive until its runtime handoff really finishes."""
+        runtime = self.runtime
+        owner_loop = runtime.loop
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if current_loop is owner_loop:
+            return action()
+        result: Future[bool] = Future()
+
+        def invoke() -> None:
+            if not result.set_running_or_notify_cancel():
+                return
+            try:
+                value = action()
+            except BaseException as error:
+                result.set_exception(error)
+            else:
+                result.set_result(value)
+
+        try:
+            owner_loop.call_soon_threadsafe(invoke)
+        except RuntimeError as error:
+            failure = LifecycleFailure("Cannot submit Cron result to the runtime loop")
+            failure.__cause__ = error
+            self._record_failure(failure, on_failure=runtime.record_failure)
+            raise failure
+        try:
+            return result.result(timeout=SYSTEM_QUIESCE_TIMEOUT_SECONDS)
+        except FutureTimeoutError:
+            if result.done():
+                return result.result()
+            cancelled = result.cancel()
+            if not cancelled and result.done():
+                return result.result()
+            failure = LifecycleFailure("Cron result handoff exceeded its deadline")
+            self._record_failure(failure, on_failure=runtime.record_failure)
+            if cancelled:
+                raise failure
+            # 已开始的同步交接不能撤回；Timer和_running保留到实际结束。
+            return result.result()
+
+    def _resolve_dispatch_loop(self, session_id: str) -> BaseAgentLoop | None:
+        if asyncio.get_running_loop() is not self.runtime.loop:
+            raise LifecycleFailure("Cron delivery requires the runtime loop")
+        with self._lock:
+            self._require_open()
+            loader = self._main_session_loader
+            is_main_session = self._is_main_session
+        if loader is None or is_main_session is None:
+            raise LifecycleFailure("Cron main-session loader is not bound")
+        if is_main_session(session_id):
+            return loader(session_id)
+        with self._lock:
+            loop = self._routes.get(session_id)
+        # 独立子Agent仅复用已有Inbox；主会话已移出索引时不能借旧route投递。
+        if loop is not None and loop.message_queue is not None:
+            return None
+        return loop
+
+    @staticmethod
+    def _push_result(
+        loop: BaseAgentLoop, task_id: str, name: str, exit_code: int, stdout_preview: str,
+    ) -> None:
+        status = "completed" if exit_code == 0 else f"failed (exit={exit_code})"
+        text = f"[cron-result] {name} ({task_id}) — {status}\n{stdout_preview}"
+        queue = loop.message_queue
+        if queue is not None:
+            queue.push(text, character_name=SYSTEM_CHARACTER_NAME, source="cron")
+        else:
+            from entry.base_agent_loop import UserMessage
+            loop.inbox.put(UserMessage(content=text, character_name=SYSTEM_CHARACTER_NAME))
+            loop.inbox.wake()
+
     def dispatch(
         self,
         session_id: str,
@@ -135,25 +234,51 @@ class CronRouter(ICronRouter):
         exit_code: int,
         stdout_preview: str
         ) -> bool:
-        status = "completed" if exit_code == 0 else f"failed (exit={exit_code})"
-        text = f"[cron-result] {name} ({task_id}) — {status}\n{stdout_preview}"
+        return self._call_on_runtime(partial(
+            self._dispatch_on_runtime, session_id, task_id, name, exit_code, stdout_preview,
+        ))
+
+    def _dispatch_on_runtime(
+        self, session_id: str, task_id: str, name: str, exit_code: int, stdout_preview: str,
+    ) -> bool:
         try:
             with self.runtime.admission(), self._lock:
                 self._require_open()
-                loop = self._routes.get(session_id)
-                if loop is None:
+            loop = self._resolve_dispatch_loop(session_id)
+            with self.runtime.admission(), self._lock:
+                self._require_open()
+                if loop is None or self._routes.get(session_id) is not loop:
                     return False
-                # S16 将主队列改为输入投递记录；此处保留同一接收边界。
-                queue = loop.message_queue
-                if queue is not None:
-                    queue.push(text, character_name=SYSTEM_CHARACTER_NAME, source="cron")
-                else:
-                    from entry.base_agent_loop import UserMessage
-                    loop.inbox.put(UserMessage(content=text, character_name=SYSTEM_CHARACTER_NAME))
-                    loop.inbox.wake()
+                self._push_result(loop, task_id, name, exit_code, stdout_preview)
                 return True
         except ApplicationStoppingError:
             # 关闭后迟到的命令仍保存结局，但不得再投递或唤醒模型。
+            return False
+
+    def _dispatch_task_result_on_runtime(
+        self, task: _CronTask, exit_code: int, stdout_preview: str,
+    ) -> bool:
+        try:
+            while True:
+                with self.runtime.admission(), self._lock:
+                    self._require_open()
+                    if task.skip_agent_notify:
+                        return False
+                    session_id = task.session_id
+                loop = self._resolve_dispatch_loop(session_id)
+                with self.runtime.admission(), self._lock:
+                    self._require_open()
+                    if task.skip_agent_notify:
+                        return False
+                    if task.session_id != session_id:
+                        continue
+                    if loop is None:
+                        return False
+                    if self._routes.get(session_id) is not loop:
+                        continue
+                    self._push_result(loop, task.task_id, task.name, exit_code, stdout_preview)
+                    return True
+        except ApplicationStoppingError:
             return False
 
     def _store_path(self) -> Path:
@@ -352,14 +477,8 @@ class CronRouter(ICronRouter):
         preview = output if len(output) <= CRON_STDOUT_PREVIEW_MAX_LENGTH else (
             f"task output is too long, you can view the full output in the log file: {log_path}"
         )
-        try:
-            # 与取消/会话迁移同步读取最终投递目标，不使用锁外的旧session快照。
-            with self.runtime.admission(), self._lock:
-                self._require_open()
-                if not task.skip_agent_notify:
-                    self.dispatch(task.session_id, task.task_id, task.name, exit_code, preview)
-        except ApplicationStoppingError:
-            return
+        # 不能持Runtime/Cron锁等待运行时加载；交接结束前保留当前Timer。
+        self._call_on_runtime(partial(self._dispatch_task_result_on_runtime, task, exit_code, preview))
 
     def _stop_blocking(self) -> None:
         deadline = time.monotonic() + SYSTEM_QUIESCE_TIMEOUT_SECONDS

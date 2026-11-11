@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from pathlib import Path
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from entity.puretype import (
@@ -16,7 +16,6 @@ from entity.puretype import (
     ShutdownInputReport,
     SubAgentFeedbackDelivery,
 )
-from .frontend_sink import IFrontendSink
 from .runtime_system import IDPRuntimeSystem
 
 if TYPE_CHECKING:
@@ -99,8 +98,21 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def archive(self, session_id: str, *, strict: bool = False) -> None:
-        """Archive one session without maintaining reverse relationship state."""
+    def archive(
+        self, session_id: str, *, strict: bool = False,
+        successor_session_id: str | None = None,
+    ) -> None:
+        """Commit an archive and clean up or transfer its endpoint registrations."""
+        ...
+
+    @abstractmethod
+    def bind_endpoint_archiver(self, callback: Callable[[str, str | None], None]) -> None:
+        """Bind the endpoint owner's archive effects after its startup recovery."""
+        ...
+
+    @abstractmethod
+    def unbind_endpoint_archiver(self) -> None:
+        """Release the endpoint collaborator during its shutdown."""
         ...
 
     @abstractmethod
@@ -236,13 +248,10 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def create_session(
-        self,
-        session_id: str,
-        frontend_sink: IFrontendSink,
-        history_store_dir: Path | None = None
-        ) -> IMainSessionLoop:
-        """Create or restore the appropriate main session Loop."""
+    def ensure_session_loop(
+        self, session_id: str, *, writable: bool = False,
+    ) -> IMainSessionLoop:
+        """Restore an indexed main Loop on its owning runtime loop when needed."""
         ...
 
     @abstractmethod

@@ -11,8 +11,9 @@ from entity.constant import (
     DYNAMIC_ENDPOINTS_STORE_FILENAME,
     DYNAMIC_ENDPOINTS_V2_STORE_FILENAME,
     DYNAMIC_ENDPOINTS_SCHEMA_VERSION,
+    INTERAGENT_ENDPOINT_NAME,
 )
-from entity.puretype import DynamicEndpointInfo, DynamicEndpointStoreV2
+from entity.puretype import DynamicEndpointInfo, DynamicEndpointStoreV2, SessionStatus
 from util.dynamic_endpoint_urls import (
     build_dynamic_endpoint_address,
     build_dynamic_endpoint_path,
@@ -40,14 +41,24 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
         self._records: dict[tuple[str, str, str], DynamicEndpointInfo] = {}
         self._lock = threading.RLock()
         self._frozen = False
+        self._archiver_bound = False
 
     async def virtual_awake(self) -> None:
         self._session_manager = self.get_system(ISessionManager)
         self._store_path = self.runtime.context.workspace / DYNAMIC_ENDPOINTS_V2_STORE_FILENAME
         self._load_all_endpoints()
+        self._purge_inactive_endpoints()
+        self.session_manager.bind_endpoint_archiver(self._on_session_archived)
+        self._archiver_bound = True
 
     async def virtual_prepare_shutdown(self) -> None:
         self.close_admission()
+        if self._archiver_bound:
+            self.session_manager.unbind_endpoint_archiver()
+            self._archiver_bound = False
+
+    async def virtual_prepare_failed_startup(self) -> None:
+        await self.virtual_prepare_shutdown()
 
     @property
     def session_manager(self) -> ISessionManager:
@@ -69,12 +80,41 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
         if self._frozen:
             raise ApplicationStoppingError("Dynamic endpoint admission has been closed")
 
+    def _session_accepts_endpoints(self, session_id: str) -> bool:
+        info = self.session_manager.get(session_id)
+        return bool(
+            info is not None and info.status != SessionStatus.archived
+            and not self.session_manager.is_session_deleting(session_id)
+        )
+
+    def _require_active_session(self, session_id: str) -> None:
+        if not self._session_accepts_endpoints(session_id):
+            raise DynamicEndpointInputError("Endpoints require an existing, active main session")
+
+    def _purge_inactive_endpoints(self) -> None:
+        """Remove archived or absent owners before binding archive effects at startup."""
+        with self._lock:
+            candidate = {
+                identity: info for identity, info in self._records.items()
+                if self._session_accepts_endpoints(info.session_id)
+            }
+            if len(candidate) != len(self._records):
+                self._write_candidate_locked(candidate)
+
+    def _on_session_archived(self, session_id: str, successor_session_id: str | None) -> None:
+        if successor_session_id is not None:
+            self.migrate_session_endpoints(session_id, successor_session_id)
+            return
+        with self.runtime.admission(), self._lock:
+            self._require_open()
+            self.cleanup_session_endpoints(session_id)
+
     def lookup_endpoint(
         self, session_id: str, agent_name: str, name: str,
     ) -> DynamicEndpointInfo | None:
         with self._lock:
             info = self._records.get((session_id, agent_name, name))
-            if info is None or not self.session_manager.exists(session_id):
+            if info is None or not self._session_accepts_endpoints(session_id):
                 return None
             return info.model_copy(deep=True)
 
@@ -84,27 +124,52 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
         agent_name: str | None = None
         ) -> list[dict[str, str | float]]:
         ctx = self.runtime.context
+        endpoints: list[dict[str, str | float]] = []
+        for info in self.list_session_endpoint_records(session_id, agent_name):
+            address = build_dynamic_endpoint_address(
+                info, gateway_host=ctx.gateway_host, gateway_port=ctx.gateway_port,
+            )
+            endpoints.append({
+                "name": info.name,
+                "url": address.url,
+                "absolute_url": address.absolute_url,
+                "absolute_url_note": address.absolute_url_note,
+                "agent_name": info.agent_name,
+                "created_at": info.created_at,
+            })
+        return endpoints
+
+    def list_session_endpoint_records(
+        self, session_id: str, agent_name: str | None = None,
+    ) -> list[DynamicEndpointInfo]:
         with self._lock:
-            if not self.session_manager.exists(session_id):
+            if not self._session_accepts_endpoints(session_id):
                 return []
-            endpoints: list[dict[str, str | float]] = []
-            for info in self._records.values():
-                if info.session_id != session_id or (
-                    agent_name is not None and info.agent_name != agent_name
-                ):
-                    continue
-                address = build_dynamic_endpoint_address(
-                    info, gateway_host=ctx.gateway_host, gateway_port=ctx.gateway_port,
-                )
-                endpoints.append({
-                    "name": info.name,
-                    "url": address.url,
-                    "absolute_url": address.absolute_url,
-                    "absolute_url_note": address.absolute_url_note,
-                    "agent_name": info.agent_name,
-                    "created_at": info.created_at,
-                })
-            return endpoints
+            return [
+                info.model_copy(deep=True) for info in self._records.values()
+                if info.session_id == session_id
+                and (agent_name is None or info.agent_name == agent_name)
+            ]
+
+    def ensure_main_endpoint(self, session_id: str) -> tuple[DynamicEndpointInfo, bool]:
+        loop = self.session_manager.ensure_session_loop(session_id, writable=True)
+        agent_name = loop.main_agent_identity.character_name
+        with self.runtime.admission(), self._lock:
+            self._require_open()
+            self._require_active_session(session_id)
+            identity = (session_id, agent_name, INTERAGENT_ENDPOINT_NAME)
+            existing = self._records.get(identity)
+            if existing is not None:
+                return existing.model_copy(deep=True), False
+            info = DynamicEndpointInfo(
+                session_id=session_id, agent_name=agent_name,
+                name=INTERAGENT_ENDPOINT_NAME, created_at=time.time(),
+            )
+            self._validate_record(info)
+            candidate = dict(self._records)
+            candidate[identity] = info
+            self._write_candidate_locked(candidate)
+            return info.model_copy(deep=True), True
 
     def register_endpoint(
         self,
@@ -114,6 +179,7 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
         ) -> DynamicEndpointInfo:
         with self.runtime.admission(), self._lock:
             self._require_open()
+            self._require_active_session(session_id)
             if normalize_dynamic_endpoint_name(name) != name:
                 raise DynamicEndpointInputError("Endpoint name must already be normalized")
             build_dynamic_endpoint_path(session_id, agent_name, name)
@@ -159,6 +225,7 @@ class DynamicEndpointSystem(IDynamicEndpointSystem):
             self._require_open()
             if old_sid == new_sid:
                 return 0
+            self._require_active_session(new_sid)
             replacements = [
                 info.model_copy(update={"session_id": new_sid})
                 for info in self._records.values()

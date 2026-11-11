@@ -13,7 +13,7 @@ class HistoryResourcesAPI(APIComponent):
 
     async def handler(self, session_id: str) -> Any:
         """Return image and download resources from the complete in-memory History."""
-        loop = require_session_loop(self.get_system(ISessionManager), session_id)
+        loop = require_session_loop(self.get_system(ISessionManager), session_id, load_if_needed=True)
         return loop.loop.get_session_history_resources()
 
 

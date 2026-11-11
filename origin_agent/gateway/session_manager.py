@@ -32,18 +32,20 @@ from entity.puretype import (
     SessionQueryRequest, SessionQueryItem, SessionQueryPage,
     LoopContinuationState, MainSessionActivitySource, SessionStatus,
 )
-from entity.error import ApplicationStoppingError, LifecycleFailure
+from entity.error import (
+    ApplicationStoppingError, LifecycleFailure, SessionAccessError, SessionArchiveEffectsError,
+)
 from system.lifecycle import close_resources
 from system.session_goals.service import SessionGoalService
 from system.session_goals.store import SessionGoalStore
 from gateway.chat import SessionManager as ChatSessionManager
 from entity.constant import (
     SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS, SYSTEM_CHARACTER_NAME,
-    ApplicationState,
+    ApplicationState, GatewayErrorCode,
 )
 
 if TYPE_CHECKING:
-    from entry.base_agent_loop import IMainSessionLoop
+    from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
     from entry.multi_agent_loop import MultiAgentLoop
 
 logger = logging.getLogger(__name__)
@@ -57,7 +59,7 @@ class SessionManager(ISessionManager):
     - _loops: session_id → ParentAgentLoop 映射
 
     方法：
-    - create_session(session_id, frontend_sink, history_store_dir) → ParentAgentLoop
+    - ensure_session_loop(session_id, writable=False) → IMainSessionLoop
     - get_loop(session_id) → ParentAgentLoop | None
     - terminate_session(session_id)
     - archive_session(session_id)
@@ -82,6 +84,7 @@ class SessionManager(ISessionManager):
         self._retirement_tasks: set[asyncio.Task[None]] = set()
         self._stop_task: asyncio.Task[None] | None = None
         self._discarded_loops: set[IMainSessionLoop] = set()
+        self._endpoint_archiver: Callable[[str, str | None], None] | None = None
 
     async def virtual_awake(self) -> None:
         from system.application import Application
@@ -103,6 +106,9 @@ class SessionManager(ISessionManager):
         self._goals.initialize(session_ids, recovery_index=self._chat_sm.get_goal_recovery_index())
         if strict_startup:
             self.ensure_colloquy_session()
+        self.get_system(ICronRouter).bind_main_session_loader(
+            self._load_main_session_for_cron, is_main_session=self._is_indexed_main_session,
+        )
 
     @property
     def goals(self) -> SessionGoalService:
@@ -118,6 +124,7 @@ class SessionManager(ISessionManager):
         if any(loop.loop.message_queue is not None and loop.loop.message_queue.pending_deliveries()
                for loop in self._owned_loops() if loop not in self._discarded_loops):
             raise LifecycleFailure("Session inputs were not committed before system removal")
+        self.get_system(ICronRouter).unbind_main_session_loader()
         self._loops.clear()
         self._retiring_loops.clear()
         self._discarded_loops.clear()
@@ -194,6 +201,8 @@ class SessionManager(ISessionManager):
             items.append(SessionQueryItem(
                 id=info.id,
                 title=info.title,
+                parents=list(info.parents),
+                continuations=list(info.continuations),
                 last_activity_at=info.last_activity_at,
                 status=info.status,
                 loop_type=managed_loop.loop_type if managed_loop is not None else info.loop_type,
@@ -240,11 +249,58 @@ class SessionManager(ISessionManager):
                 raise BaseExceptionGroup("Session approval initialization and cleanup failed", [primary, cleanup]) from None
             raise
 
-    def archive(self, session_id: str, *, strict: bool = False) -> None:
+    def bind_endpoint_archiver(self, callback: Callable[[str, str | None], None]) -> None:
+        if asyncio.get_running_loop() is not self.runtime.loop:
+            raise LifecycleFailure("Endpoint archive binding requires the runtime loop")
+        if self._endpoint_archiver is not None:
+            raise LifecycleFailure("Endpoint archiver is already bound")
+        self._endpoint_archiver = callback
+
+    def unbind_endpoint_archiver(self) -> None:
+        if asyncio.get_running_loop() is not self.runtime.loop:
+            raise LifecycleFailure("Endpoint archive removal requires the runtime loop")
+        self._endpoint_archiver = None
+
+    def archive(
+        self, session_id: str, *, strict: bool = False,
+        successor_session_id: str | None = None,
+    ) -> None:
+        """Strictly commit the archive before deleting or transferring endpoints."""
+        runtime = self.runtime
+        if asyncio.get_running_loop() is not runtime.loop:
+            raise LifecycleFailure("Session archival requires the runtime loop")
+        runtime.require_running()
+        if self._inputs_frozen:
+            raise ApplicationStoppingError("SessionManager no longer accepts archival")
+        info = self.get(session_id)
+        if info is None or self.is_session_deleting(session_id):
+            raise SessionAccessError(GatewayErrorCode.SESSION_NOT_FOUND, session_id, "Session not found")
+        if successor_session_id is not None:
+            successor = self.get(successor_session_id)
+            if successor is None or self.is_session_deleting(successor_session_id):
+                raise SessionAccessError(
+                    GatewayErrorCode.SESSION_NOT_FOUND, successor_session_id, "Successor session not found",
+                )
+            if successor.status == SessionStatus.archived:
+                raise SessionAccessError(
+                    GatewayErrorCode.SESSION_ARCHIVED, successor_session_id,
+                    "Archived session cannot receive endpoint ownership",
+                )
+            if successor_session_id == session_id:
+                raise LifecycleFailure("Archive successor must differ from its source")
+        archiver = self._endpoint_archiver
+        if archiver is None:
+            raise LifecycleFailure("Endpoint archiver is not bound")
         if not strict:
             self.goals.end_active(session_id, status=GoalStatus.cancelled, reason="Session archived.")
         logger.info("Archive session | session=%s", session_id)
-        self._chat_sm.archive(session_id, strict=strict)
+        self._chat_sm.archive(session_id, strict=True)
+        try:
+            archiver(session_id, successor_session_id)
+        except BaseException as error:
+            failure = SessionArchiveEffectsError(session_id, successor_session_id, error)
+            runtime.record_failure(failure)
+            raise failure from error
 
     def set_session_tags(
         self,
@@ -471,52 +527,112 @@ class SessionManager(ISessionManager):
 
     # -- ParentAgentLoop 管理 --
 
-    def create_session(
-        self,
-        session_id: str,
-        frontend_sink: IFrontendSink,
-        history_store_dir: Path | None = None
-        ) -> IMainSessionLoop:
-        """为 session 创建或复用 loop 实例。
+    def _is_indexed_main_session(self, session_id: str) -> bool:
+        return self.get(session_id) is not None
 
-        若已有活跃的 loop 实例则直接返回（WebSocket 重连场景，
-        可能是 ParentAgentLoop 或 MultiAgentLoop），否则根据索引
-        中的 loop_type 创建对应的 loop 实例。
-        """
-        self.runtime.require_running()
+    def _load_main_session_for_cron(self, session_id: str) -> BaseAgentLoop | None:
+        try:
+            return self.ensure_session_loop(session_id, writable=True).loop
+        except SessionAccessError:
+            return None
+
+    def ensure_session_loop(
+        self, session_id: str, *, writable: bool = False,
+    ) -> IMainSessionLoop:
+        """Restore an indexed main session synchronously on its owning runtime loop."""
+        runtime = self.runtime
+        try:
+            owner_loop = asyncio.get_running_loop()
+        except RuntimeError as error:
+            raise LifecycleFailure("Session restoration requires the runtime loop") from error
+        if owner_loop is not runtime.loop:
+            raise LifecycleFailure("Session restoration cannot run on a foreign loop")
+        runtime.require_running()
         if self._inputs_frozen:
-            raise ApplicationStoppingError("SessionManager no longer accepts loop creation")
-        # 已有 loop 则复用（可能是 MultiAgentLoop，因 replace_loop 已替换）
+            raise ApplicationStoppingError("SessionManager no longer accepts Loop restoration")
+        info = self.get(session_id)
+        if info is None or self.is_session_deleting(session_id):
+            raise SessionAccessError(
+                GatewayErrorCode.SESSION_NOT_FOUND, session_id, "Session not found",
+            )
+        read_only = info.status == SessionStatus.archived
+        if writable and read_only:
+            raise SessionAccessError(
+                GatewayErrorCode.SESSION_ARCHIVED, session_id, "Archived session cannot be changed",
+            )
         existing = self._loops.get(session_id)
         if existing is not None:
-            logger.debug("Reusing existing loop for session=%s: %s", session_id, type(existing).__name__)
+            if existing.loop.session_id != session_id:
+                raise SessionAccessError(
+                    GatewayErrorCode.SESSION_ROTATING, session_id,
+                    "Session is rotating; refresh the current session",
+                )
             return existing
 
-        # 读取索引 loop_type，若为 multi 则创建 MultiAgentLoop
+        candidate = self._restore_session_loop(session_id, read_only=read_only)
+        cron = self.get_system(ICronRouter)
+        try:
+            if not read_only:
+                from entry.multi_agent_loop import MultiAgentLoop
+
+                if isinstance(candidate, MultiAgentLoop):
+                    self._chat_sm.update_loop_type(
+                        session_id, Loop.multi, list(candidate.get_agents()), strict=True,
+                    )
+            self._loops[session_id] = candidate
+            if not read_only:
+                cron.register(session_id, candidate.loop)
+                self.goals.bind_loop(session_id, candidate)
+        except BaseException as primary:
+            failures = [primary]
+            for cleanup in (
+                lambda: self.goals.unbind_loop(session_id, expected_loop=candidate),
+                lambda: cron.unregister(session_id),
+            ):
+                try:
+                    cleanup()
+                except BaseException as cleanup_error:
+                    failures.append(cleanup_error)
+            if self._loops.get(session_id) is candidate:
+                self._loops.pop(session_id)
+            self.track_retiring_loop(candidate)
+            try:
+                candidate.loop.stop_message_queue()
+            except BaseException as cleanup_error:
+                failures.append(cleanup_error)
+            if len(failures) > 1:
+                failure = BaseExceptionGroup("Session Loop registration and cleanup failed", failures)
+                runtime.record_failure(failure)
+                raise failure from None
+            runtime.record_failure(primary)
+            raise
+        return candidate
+
+    def _restore_session_loop(
+        self, session_id: str, *, read_only: bool,
+    ) -> IMainSessionLoop:
+        """Construct an unpublished candidate using canonical services and storage."""
         info = self._chat_sm.get(session_id)
-        if info and info.loop_type == Loop.multi:
-            return self._create_multi_loop(session_id, frontend_sink, history_store_dir)
+        if info is None:
+            raise LifecycleFailure("Session disappeared before Loop construction")
+        frontend_sink = self.get_system(IFrontendSink)
+        history_store_dir = self.runtime.context.workspace / SESSIONS_DIR_NAME
+        if info.loop_type == Loop.multi:
+            loop = self._create_multi_loop(session_id, frontend_sink, history_store_dir)
+        elif info.loop_type == Loop.colloquy:
+            loop = self._create_colloquy_loop(session_id, frontend_sink, history_store_dir)
+        else:
+            from entry.parent_agent_loop import ParentAgentLoop
 
-        # 若为 colloquy 则创建 ColloquyLoop
-        if info and info.loop_type == Loop.colloquy:
-            return self._create_colloquy_loop(session_id, frontend_sink, history_store_dir)
-
-        # 默认创建 ParentAgentLoop
-        from entry.parent_agent_loop import ParentAgentLoop
-
-        loop = ParentAgentLoop(
-            app=self._app,
-            session_id=session_id,
-            frontend_sink=frontend_sink,
-            history_store_dir=history_store_dir,
-        )
+            loop = ParentAgentLoop(
+                app=self._app,
+                session_id=session_id,
+                frontend_sink=frontend_sink,
+                history_store_dir=history_store_dir,
+            )
         loop.set_session_manager(self)
-        self._loops[session_id] = loop
-
-        # 注册到 CronRouter，使 cron 结果能投递到该 loop 的 inbox
-        self._app.get_system(ICronRouter).register(session_id, loop.loop)
-        self.goals.bind_loop(session_id, loop)
-
+        if read_only:
+            loop.loop.freeze_inputs()
         return loop
 
     def _create_multi_loop(
@@ -597,10 +713,6 @@ class SessionManager(ISessionManager):
                 frontend_sink=frontend_sink,
                 history_store_dir=history_store_dir,
             )
-            loop.set_session_manager(self)
-            self._loops[session_id] = loop
-            self._app.get_system(ICronRouter).register(session_id, loop)
-            self.goals.bind_loop(session_id, loop)
             return loop
 
         # 读取 history.es
@@ -624,11 +736,6 @@ class SessionManager(ISessionManager):
             history_store_dir=history_store_dir,
             main_identity=source_identity,
         )
-        multi_loop.set_session_manager(self)
-        self._chat_sm.update_loop_type(session_id, Loop.multi, list(agent_profiles), strict=True)
-        self._loops[session_id] = multi_loop
-        self._app.get_system(ICronRouter).register(session_id, multi_loop)
-        self.goals.bind_loop(session_id, multi_loop)
         return multi_loop
 
     def _create_colloquy_loop(
@@ -646,12 +753,6 @@ class SessionManager(ISessionManager):
             frontend_sink=frontend_sink,
             history_store_dir=history_store_dir,
         )
-        loop.set_session_manager(self)
-        self._loops[session_id] = loop
-
-        self._app.get_system(ICronRouter).register(session_id, loop.loop)
-        self.goals.bind_loop(session_id, loop)
-
         return loop
 
     def get_loop(self, session_id: str) -> IMainSessionLoop | None:

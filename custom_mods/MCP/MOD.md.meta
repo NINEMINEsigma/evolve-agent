@@ -1,11 +1,13 @@
 [description]
-Configure MCP transports and authentication, refresh connections, and load server tools.
+Connect to this Evolve Agent's own interagent MCP or other MCP servers, refresh connections, and load server tools.
 
 [related]
 Toolsets
 
 [keywords]
 MCP
+mcp
+互联
 mcp_config
 MCPRefresh
 mcpServers

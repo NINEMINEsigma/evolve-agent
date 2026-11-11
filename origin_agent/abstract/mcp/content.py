@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 from collections.abc import Sequence
 
 try:
@@ -88,14 +89,31 @@ def mcp_resource_to_blocks(
     return source_block, media
 
 
-def mcp_content_to_blocks(content: Sequence[ContentBlock]) -> tuple[MessageBlock, ...]:
+def _matches_structured_json(text: str, canonical_json: str) -> bool:
+    try:
+        parsed = json.loads(text)
+        candidate = json.dumps(parsed, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    except (ValueError, RecursionError):
+        # 非JSON说明、无效数字或过深文本仍是原始正文，不参与去重。
+        return False
+    return candidate == canonical_json
+
+
+def mcp_content_to_blocks(
+    content: Sequence[ContentBlock], *, structured_content: JSONObject | None = None,
+) -> tuple[MessageBlock, ...]:
+    canonical_json = (
+        json.dumps(structured_content, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        if structured_content is not None else None
+    )
     blocks: list[MessageBlock] = []
     for index, item in enumerate(content):
         if not isinstance(item, (TextContent, ImageContent, AudioContent, ResourceLink, EmbeddedResource)):
             raise TypeError(f"Unsupported MCP content type: {type(item).__name__}")
         try:
             if isinstance(item, TextContent):
-                blocks.append(TextBlock(text=item.text))
+                if canonical_json is None or not _matches_structured_json(item.text, canonical_json):
+                    blocks.append(TextBlock(text=item.text))
             elif isinstance(item, ImageContent):
                 blocks.append(_binary_block(item.data, item.mimeType, "image"))
             elif isinstance(item, AudioContent):
@@ -142,8 +160,9 @@ def mcp_result_meta_blocks(meta: JSONObject | None) -> tuple[MessageBlock, ...]:
 
 
 def mcp_tool_output(result: CallToolResult) -> ToolOutput:
-    blocks = list(mcp_content_to_blocks(result.content))
-    if result.structuredContent is not None:
-        blocks.append(StructuredDataBlock(data=_json_data(result.structuredContent)))
+    structured = _json_data(result.structuredContent) if result.structuredContent is not None else None
+    blocks = list(mcp_content_to_blocks(result.content, structured_content=structured))
+    if structured is not None:
+        blocks.append(StructuredDataBlock(data=structured))
     blocks.extend(mcp_result_meta_blocks(result.meta))
     return ToolOutput(blocks=tuple(blocks), is_error=result.isError)

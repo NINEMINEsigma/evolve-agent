@@ -30,6 +30,7 @@ The original puretype.py module is split by responsibility:
                   History skeleton/page/resource DTO, SessionMessageEntry, QueuedMessage
     token_usage : AgentContextUsage, TokenUsageRecord, LegacyTokenUsageRecord
     session_query : SessionQueryRequest, SessionQueryItem, SessionQueryPage
+    interagent  : Main-session MCP requests, usage, endpoint and conversation results
     subagent    : SubAgentStatus, SubAgentFeedback, SubAgentPendingApproval,
                   SubAgentLaunchResult, SubAgentChatResult, SubAgentApprovalResult,
                   SubAgentStopResult, SubAgentSnapshot, SubAgentSnapshotResponse,
@@ -45,7 +46,7 @@ The original puretype.py module is split by responsibility:
     browser     : HeadlessCleanupResult
     sandbox     : DynamicSandboxSpace, DynamicSandboxSpaceData
     extools     : CronTaskInfo, DynamicEndpointInfo, DynamicEndpointAddress,
-                  DynamicEndpointStoreV2, DynamicEndpointRequest
+                  DynamicEndpointStoreV2, DynamicEndpointRequest, DynamicEndpointInput
     agentspace  : AgentspaceEntry/Event/FileSnapshot/Lock/Trash 与 REST 请求模型
 
 Retained public pre-message types are explicitly re-exported here, preserving
@@ -226,6 +227,12 @@ from .session import (
 )
 from .session_query import SessionQueryRequest, SessionQueryItem, SessionQueryPage
 from .token_usage import AgentContextUsage, TokenUsageRecord, LegacyTokenUsageRecord
+from .interagent import (
+    SessionReferenceRequest, SessionEndpointsRequest, SessionConversationRequest,
+    AgentContextLimit, CurrentAgentContext, SessionUsageResult,
+    InteragentEndpoint, SessionEndpointsResult, EnsureEndpointResult,
+    SessionConversationItem, SessionConversationPage,
+)
 from .session_goals import (
     TodoStatus, GoalStatus, GoalJournalKind, GoalTransferState,
     SessionTodoItem, GoalTodoSnapshot, SessionGoalRecord, GoalJournalEntry,
@@ -313,6 +320,7 @@ from .extools import (
     DynamicEndpointAddress,
     DynamicEndpointStoreV2,
     DynamicEndpointRequest,
+    DynamicEndpointInput,
 )
 from .agentspace import (
     AgentspaceEntryKind,
@@ -333,6 +341,10 @@ from .agentspace import (
 )
 
 __all__ = [
+    "SessionReferenceRequest", "SessionEndpointsRequest", "SessionConversationRequest",
+    "AgentContextLimit", "CurrentAgentContext", "SessionUsageResult",
+    "InteragentEndpoint", "SessionEndpointsResult", "EnsureEndpointResult",
+    "SessionConversationItem", "SessionConversationPage",
     "MessageHookDefinition",
     "LoopContinuationState",
     "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
@@ -557,6 +569,7 @@ __all__ = [
     "DynamicEndpointAddress",
     "DynamicEndpointStoreV2",
     "DynamicEndpointRequest",
+    "DynamicEndpointInput",
     # agentspace
     "AgentspaceEntryKind",
     "AgentspaceEventKind",

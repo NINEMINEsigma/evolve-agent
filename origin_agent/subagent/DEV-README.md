@@ -44,7 +44,7 @@ Inbox 使用 InputDeliveryBuffer：初始 prompt、父消息和人类直投均�
 
 user_direct_unavailable_reason 只查询已有上下文；启动中、缺失、临时Agent、完成/终止、Inbox 冻结均拒绝。chat_user_direct 在真正注入前复检，中间无 await。accepted 只证明进入 Inbox；注入成功后的 WebSocket 不可达不改称拒绝，回执缺失也不能推断未投递。Gateway 将结果关联原 client_message_id。
 
-反馈由 append_feedback 登记并唤醒 waiter，或由待审批变化唤醒。运行期 waiter 将未交接反馈一次性作为 `[subagent-result]` 投递到父会话队列。关闭先冻结 waiter，改由 SessionManager.accept_shutdown_feedback 接入父会话关闭批次，不重新启动父模型。
+反馈由 append_feedback 登记并唤醒 waiter，或由待审批变化唤醒。运行期 waiter 用 SessionManager.ensure_session_loop(writable=True) 按需恢复父会话，将未交接反馈一次性作为 `[subagent-result]` 入队。会话缺失、删除中、归档或旋转的访问拒绝记为未投递，不改投或自动重试。关闭先冻结 waiter，改由 SessionManager.accept_shutdown_feedback 交给已持有的父Loop，只处理关闭批次，不加载会话或重新启动父模型。
 
 ## 工具权限与审批
 

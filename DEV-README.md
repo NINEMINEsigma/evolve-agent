@@ -86,7 +86,7 @@ TaskOwner区分后台任务与有等待方请求，登记预期取消/失败并�
 | buildin_tools/ | [tools/extools/multiagenttools/automation/browser五包](origin_agent/buildin_tools/DEV-README.md) |
 | component/ | [Cron与动态端点System、MCP管理工具](origin_agent/component/DEV-README.md) |
 | system/ | [应用、资源、Profile、存储、Agentspace等](origin_agent/system/DEV-README.md)；[FileSystem](origin_agent/system/filesystem/DEV-README.md)、[审批](origin_agent/system/approval/DEV-README.md)、[目标](origin_agent/system/session_goals/DEV-README.md) |
-| gateway/ | [HTTP/WS、会话索引/Loop与协议](origin_agent/gateway/DEV-README.md)；[API组件](origin_agent/gateway/apis/DEV-README.md) |
+| gateway/ | [HTTP/WS、会话索引/Loop与协议](origin_agent/gateway/DEV-README.md)；[API组件](origin_agent/gateway/apis/DEV-README.md)；[互联MCP](origin_agent/gateway/interagent/DEV-README.md) |
 | frontend/ | [React状态归属、聊天、Tab、编辑器、离线导出](origin_agent/frontend/DEV-README.md) |
 | util/ | [前置辅助、版本加载、纯转换、装配清单/筛选](origin_agent/util/DEV-README.md) |
 | evolve/、templates/、vendor/ | 进化/正式验证流程、提示词模板、固定平台工具 |
@@ -131,6 +131,14 @@ Profile根存完整对象图与实例引用；浏览器待用名称、服务端�
 主身份归主Loop，由所选SOUL完整文件名追加.meta解析，owner/revision非持久化。RefreshIdentity登记下次请求重读；改名不重写历史/建旧名别名，Multi先保存候选名单再发布。头像按实际会话身份同步，不由浏览器待用Profile驱动。
 
 主索引只保存parents，延续数组由投影生成。手动终结先停父轮次再停子Agent、摘要/标签/归档，辅助元数据失败可warnings；自动旋转先保证摘要和变量继承，严格创建新会话后归档来源。输入/文件/索引非跨文件事务，提交后资源迁移失败不反向回滚。
+
+## 可信内网互联
+
+互联MCP以 Streamable HTTP 复用网关的 `/mcp`，启动时发现五个工具：`ListSessions` 查询主会话及关系，`GetSessionUsage` 查询完整用量与当前各角色配置，`ListDynamicEndpoints` 查询端点，`EnsureCommunicationEndpoint` 取得主Agent沟通端点，`ReadSession` 读取对话及嵌入用户消息。连接时使用网关实际可达的内网地址及监听端口；默认回环监听只供本机，`0.0.0.0` 是监听配置。服务按可信内网开放，不要求令牌。
+
+部署时先按根 `requirements.txt` 更新运行环境，桌面构建的依赖锁由用户按[桌面文档](desktop/DEV-README.md)重新生成，再部署运行副本并重启。主会话列表不加载 Loop；历史、用量和输入在需要时恢复已有主会话，无需先打开前端。归档可读取，不能取得或调用端点。普通归档删除端点，旋转将端点转给后继会话。
+
+发送 Agent 向端点 POST 时填写自身角色名、会话ID与服务端口。接收网关用实际连接对端 IP 修饰角色名，将来源说明连同正文沿现有输入队列写入 History；202只确认入队。字段和分页见[互联MCP契约](origin_agent/gateway/interagent/DEV-README.md)。
 
 ## 路径、文件与长期资源
 

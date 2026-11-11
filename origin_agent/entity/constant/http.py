@@ -2,6 +2,8 @@
 
 from enum import Enum
 
+from .interagent import INTERAGENT_MCP_PATH
+
 
 class GatewayErrorCode(str, Enum):
     """网关明确业务拒绝的稳定机器码；不表示未知内部故障。"""
@@ -75,7 +77,7 @@ GATEWAY_API_DEFAULT_PRIORITY: int = 0
 GATEWAY_API_FALLBACK_PRIORITY: int = 1000
 
 # 新业务HTTP路径首段；只匹配完整首段，不匹配相似名称。
-GATEWAY_BUSINESS_HTTP_PREFIXES: tuple[str, ...] = ("/api", "/dynamic")
+GATEWAY_BUSINESS_HTTP_PREFIXES: tuple[str, ...] = ("/api", "/dynamic", INTERAGENT_MCP_PATH)
 # 前端产物和文件服务的既有禁止缓存头；调用方不得原地修改。
 HTTP_NO_CACHE_HEADERS: dict[str, str] = {
     "Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache",

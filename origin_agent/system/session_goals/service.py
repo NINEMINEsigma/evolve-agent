@@ -573,6 +573,14 @@ class SessionGoalService:
         self._loops[session_id] = loop
         self.request_idle_check(session_id)
 
+    def unbind_loop(self, session_id: str, *, expected_loop: IMainSessionLoop) -> None:
+        """Release only the expected runtime binding without changing stored goals."""
+        self._assert_owner()
+        if self._loops.get(session_id) is not expected_loop:
+            return
+        self.invalidate(session_id)
+        self._loops.pop(session_id)
+
     def is_running(self, session_id: str) -> bool:
         self._assert_owner()
         data = self._states.get(session_id)

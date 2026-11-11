@@ -6,7 +6,8 @@
 
 | 模块 | 职责 |
 |---|---|
-| system.py | 唯一 FastAPI/uvicorn/socket、路由 TaskOwner、API组件与导出叶服务 |
+| system.py | 唯一 FastAPI/uvicorn/socket、路由 TaskOwner、API组件、导出和互联MCP叶服务 |
+| interagent/、dynamic_input.py | 互联MCP工具发现与协议边界、动态端点输入准备 |
 | lifecycle.py | GatewayAdmission、真实启动 ready 跟踪 |
 | server.py | build_router_app 工厂，无全局 router、端点或通知兼容导出 |
 | apis/ | 按类型发现的 APIComponent，每个端点类独立文件 |
@@ -20,7 +21,7 @@ API实例无运行时构造副作用，启动按确定性顺序发现、绑定�
 
 ## 准入、错误与生命周期
 
-新 /api、/dynamic 完整首段请求在正文读取前经原生ASGI中间件要求 RUNNING，包括只读查询和新SSE。前置503含 request_accepted=false；在途停止503不提供未提交保证。public文件、health和WS采用各自规则，业务路径不能落入SPA返回200 HTML。
+新 /api、/dynamic、/mcp 完整首段请求在正文读取前经原生ASGI中间件要求 RUNNING，包括只读查询和新SSE。前置503含 request_accepted=false；在途停止503不提供未提交保证。public文件、health和WS采用各自规则，业务路径不能落入SPA返回200 HTML。
 
 JSON语法/编码、字段、StrictBool、Path/Query范围错误统一标准422。导出 resource/verify 先有界读正文，超量413、超时408，再安全转换校验错误；不暴露原 body/bytes/input/ctx/url。明确业务拒绝返回非2xx和 detail:{code,message,...}，保留锁、版本、路径、导出proof等专属字段。未知异常交框架，不伪空、不按错误文字猜测、不转通用成功。HTTP异常回调先显式收窄 StarletteHTTPException，不注册通用 Exception 捕获器。
 
@@ -42,7 +43,7 @@ require_tool_call 为单次 StrictBool，省略false，忙碌时固定false，�
 
 ## 聊天 WebSocket
 
-用量统一为usage正式快照（version=2、revision、token_usage、agents映射），HISTORY_SYNC直接携带，实时SYSTEM.content携带含usage的对象；不再发送旧token_usage/context_tokens标量。握手、轮次、恢复、重新生成、旋转及历史编辑/删除成功响应复用Loop.get_usage_snapshot，角色null必须保留。agents顶层数组仍只表示当前模式名单，与usage.agents不同。前端依sid/revision拒绝迟到快照；后端/前端/预览必须成组升级。现有query_sessions不新增用量字段或磁盘扫描，后续查询可复用正式Store/Loop入口。
+用量统一为usage正式快照（version=2、revision、token_usage、agents映射），HISTORY_SYNC直接携带，实时SYSTEM.content携带含usage的对象；不再发送旧token_usage/context_tokens标量。握手、轮次、恢复、重新生成、旋转及历史编辑/删除成功响应复用Loop.get_usage_snapshot，角色null必须保留。agents顶层数组仍只表示当前模式名单，与usage.agents不同。前端依sid/revision拒绝迟到快照；后端/前端/预览必须成组升级。query_sessions不增加用量字段或磁盘扫描；互联MCP的GetSessionUsage单独按需加载，返回正式快照与当前配置投影。
 
 `/ws/chat?resume=<sid>` 无resume创建新会话，有resume恢复已有会话；不存在/删除中拒绝，不创建随机替代。该resume不同于REST恢复工具链。握手本身不应用浏览器尚未提交的Profile选择。WS连接准入允许STARTING/RUNNING，STOPPING以1001拒绝；每条新输入复检。
 
@@ -92,6 +93,8 @@ System SessionManager持有当前/退役Loop和队列。关闭分freeze_inputs�
 
 query_sessions 只读主索引投影和当前Loop映射，运行循环内无await捕获，排除删除中/孤立退役Loop与独立子Agent。按last_activity_at降序、ID升序，置顶不参与；默认20、最多100，total先于分页。未加载processing=false/phase=null，已加载用公开loop_type/is_active。无固定跨页快照，不隐式加载、不读History/写索引；分页不限制全索引扫描成本。
 
+`ensure_session_loop` 在 Runtime 所属循环内同步恢复已索引主会话，统一使用正式会话目录和 FrontendSink。WS连接、历史骨架/正文/资源索引、分支上下文及互联工具显式加载；WS输入、动态投递、Cron与运行期子Agent反馈要求可写。归档的冷加载不绑定Cron和goal、不写回Multi名单，拒绝新输入；状态观察与其他既有已加载检查使用 `get_loop`。会话查询的 parents 和 continuations 来自同一索引投影。
+
 手动终结先进入goal termination_scope，第一个业务await停止捕获父轮次，再复核Loop、停止子Agent、摘要/归档。辅助元数据失败可warnings归档；轮次未停不能继续。分支/合并须先备齐摘要；自动旋转的严格目标转移见目标包。
 
 永久删除先登记deleting，封闭文件统计写入，之后关闭WS、停止子/主Loop和队列、移除索引/目录，再清资源。文件记录封闭观察5秒，未成功前不拆连接；真实线程由Owner持有，取消等待不放弃。尚存会话解封，已删forget并保持封闭以防迟到写重建。前置失败停止后续，已提交部分不自动回滚；finally释放deleting。
@@ -120,6 +123,9 @@ query_sessions 只读主索引投影和当前Loop映射，运行循环内无awai
 | `/api/agentspace/...` | 版本化编辑、垃圾桶、锁、独立编辑器SSE |
 | `/api/skills/list`、`/api/file-picker` | 技能目录、宿主选择器 |
 | `/dynamic/{session_id}/{agent_name}/{endpoint_name}` | 动态定向输入 |
+| `/mcp` | [互联MCP Streamable HTTP](interagent/DEV-README.md)，复用网关端口 |
+
+互联MCP的显式APIComponent将原始ASGI请求交给SDK，FastAPI lifespan持有SDK manager，工具请求由Gateway TaskOwner登记。uvicorn不采信转发来源头；动态投递使用连接对端IP和请求声明的服务端口，元数据随既有消息正文入队。
 
 ## History、媒体与变量视图
 

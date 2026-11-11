@@ -101,6 +101,8 @@ prepare.lock排他创建，记录schemaVersion/attemptId/pid/installRoot/started
 
 输入摘要按requirements.txt、requirements-runtime.in、release-spec.json顺序拼标签UTF8无BOM、NUL、原始字节、NUL，再SHA-256，不归一化换行。meta的inputSha256/lockSha256必须与实际匹配。固定官方GitHub Release归档先验.sha256，许可证同tag；.NET流式SHA-256，失败非零退出。
 
+互联MCP的 `mcp==1.26.0` 来自根 requirements.txt。用户须在 desktop 目录用上述 `pnpm.cmd run runtime:lock` 重新生成 Windows x64 锁及 meta，再准备运行时或打包，并验证新环境能同时使用对外 MCP 和既有 MCP 客户端。不要手改生成锁或输入摘要。
+
 发布白名单复制.runtime-staging/runtime最小资源，不分发开发Python/venv/cache/state/租约；release-spec另放asar。默认不复制check_env.py和SOUL.md。custom_mods复制到exe同级，保留结构/元数据/关联资源，只排除.git、__pycache__、pyc，不预渲染。升级/卸载/移动前退出并备份配置、会话及业务数据，不能因未列extraFiles就承诺永久保留。
 
 维护时同步配置JSON、协议、准备脚本和打包资源，围绕状态/所有权直接更新本文。运行验收由用户覆盖干净Windows、污染环境、离线复用、取消/退出竞态、锁/损坏记录、搬路径、端口占用、中文长路径和有限资源失败；文档不将源码审阅视作验收通过。

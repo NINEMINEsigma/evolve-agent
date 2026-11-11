@@ -45,6 +45,18 @@ class IDynamicEndpointSystem(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def list_session_endpoint_records(
+        self, session_id: str, agent_name: str | None = None,
+    ) -> list[DynamicEndpointInfo]:
+        """Return independent records without choosing a transport address origin."""
+        ...
+
+    @abstractmethod
+    def ensure_main_endpoint(self, session_id: str) -> tuple[DynamicEndpointInfo, bool]:
+        """Return or create the current main Agent's communication endpoint."""
+        ...
+
+    @abstractmethod
     def register_endpoint(
         self,
         session_id: str,

@@ -41,7 +41,7 @@ from entity.puretype import (
     SubAgentUpdate,
     QueuedMessage,
 )
-from entity.error import ApplicationStoppingError, LifecycleFailure
+from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError
 from entry.agent_support.multimodal import content_to_text, project_message_display_content
 from system.templates import read_template
 from interface.frontend_sink import IFrontendSink
@@ -983,8 +983,15 @@ class _OrchestratorContext:
                 parts.append(f"    tool_name: {p.tool_name}")
                 parts.append(f"    arguments: {json.dumps(p.arguments, ensure_ascii=False)}")
         full_message = read_template("subagent/result_message.txt") + "\n\n" + "\n".join(parts)
-        loop = self._get_agent_loop()
-        if loop is None or loop.loop.message_queue is None:
+        try:
+            loop = self._session_manager.ensure_session_loop(self._parent_session_id, writable=True)
+        except SessionAccessError as error:
+            logger.warning(
+                "Cannot flush subagent message: parent access refused | parent=%s session=%s code=%s",
+                self._parent_session_id, session_id, error.code,
+            )
+            return
+        if loop.loop.message_queue is None:
             logger.warning("Cannot flush subagent message: parent queue unavailable | session=%s", session_id)
             return
         loop.loop.message_queue.push(

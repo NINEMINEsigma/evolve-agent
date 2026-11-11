@@ -7,8 +7,8 @@ from urllib.parse import parse_qs
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException
 from pydantic import ValidationError
 from starlette.websockets import WebSocketState
-from entity.constant import SESSIONS_DIR_NAME, WEBSOCKET_CLOSE_SESSION_DELETED
-from entity.error import ApplicationStoppingError, LifecycleFailure, AgentspaceConnectionClosed
+from entity.constant import GatewayErrorCode, WEBSOCKET_CLOSE_SESSION_DELETED
+from entity.error import ApplicationStoppingError, LifecycleFailure, AgentspaceConnectionClosed, SessionAccessError
 from entity.puretype import AgentspaceEvent, ClientInfo
 from gateway.chat import Message, MessageType
 from gateway.message_router import MessageRouter
@@ -17,7 +17,6 @@ from interface.api_component import APIComponent
 from interface.agentspace_service import IAgentspaceService
 from interface.approval_system import IApprovalSystem
 from interface.frontend_sink import IFrontendSink
-from interface.runtime_system import IRuntimeSystem
 from interface.session_manager import ISessionManager
 
 logger = logging.getLogger(__name__)
@@ -89,10 +88,12 @@ class ChatWebSocketAPI(APIComponent):
             if client_ip:
                 existing = manager.get_client_info(sid)
                 manager.set_client_info(sid, existing.model_copy(update={"client_ip": client_ip}) if existing else ClientInfo(client_ip=client_ip))
-            manager.create_session(
-                session_id=sid, frontend_sink=sink,
-                history_store_dir=self.get_system(IRuntimeSystem).context.workspace / SESSIONS_DIR_NAME,
-            )
+            try:
+                manager.ensure_session_loop(sid)
+            except SessionAccessError as error:
+                code = WEBSOCKET_CLOSE_SESSION_DELETED if error.code == GatewayErrorCode.SESSION_NOT_FOUND else 1008
+                await ws.close(code=code, reason=error.code)
+                return
             await ws.send_text(json.dumps(Message(type=MessageType.SYSTEM, session_id=sid, content="Connected to Evolve Agent").model_dump(exclude_none=True), ensure_ascii=False))
             build_hash: str = ws.app.state.build_hash
             if build_hash:

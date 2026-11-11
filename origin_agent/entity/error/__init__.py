@@ -22,6 +22,8 @@ from .gateway import (
     AgentspaceConnectionClosed,
     AgentspaceSendTimeout,
     GatewayPortBusyError,
+    SessionAccessError,
+    SessionArchiveEffectsError,
 )
 from .session_export import (
     SessionExportBusyError,
@@ -110,6 +112,8 @@ __all__ = [
     "DynamicSandboxInputError",
     "DynamicSandboxNotFoundError",
     "GatewayPortBusyError",
+    "SessionAccessError",
+    "SessionArchiveEffectsError",
     "HistoryMediaConflictError",
     "HistoryMediaNotFoundError",
     "HistoryMediaPreviewError",

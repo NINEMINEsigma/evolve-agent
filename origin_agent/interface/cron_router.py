@@ -17,6 +17,19 @@ class ICronRouter(IDPRuntimeSystem, ABC):
     """Declare scheduled-task routing, persistence and shutdown operations."""
 
     @abstractmethod
+    def bind_main_session_loader(
+        self, loader: Callable[[str], BaseAgentLoop | None], *,
+        is_main_session: Callable[[str], bool],
+    ) -> None:
+        """Bind main-session classification and restoration without a System dependency."""
+        ...
+
+    @abstractmethod
+    def unbind_main_session_loader(self) -> None:
+        """Release both callbacks after input admission has closed."""
+        ...
+
+    @abstractmethod
     def has_pending_agent_notification(self, session_id: str) -> bool:
         """Include scheduled tasks and running result-delivery handoffs."""
         ...

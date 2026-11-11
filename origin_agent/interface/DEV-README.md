@@ -28,7 +28,9 @@ System 显式声明依赖并查询服务；非 System 运行期入口内部查�
 
 `ISessionManager.query_sessions(SessionQueryRequest) -> SessionQueryPage` 是所属 Runtime loop 上的同步只读捕获：默认含归档与随意聊聊，支持状态/loaded_only，按 last_activity_at 降序、ID 升序，默认 20/最多 100 条；不创建 Loop、不读 History。未加载时 processing=false、phase=null；loaded 包含空闲实例，processing 包含已登记活动。分页不是固定快照，也不限制全索引扫描成本。
 
-`get_session_views(include_colloquy=False)` 由子会话 parents 构造调用局部 continuations，复制可变列表，按创建时间/ID排序；不把反向投影存入索引。`archive(session_id, strict=False)` 只归档，不写关系。create/create_with_context/remove 的 strict 提供目标延续所需严格索引提交。
+`get_session_views(include_colloquy=False)` 由子会话 parents 构造调用局部 continuations，复制可变列表，按创建时间/ID排序；会话查询返回这两组关系，不把反向投影存入索引。`ensure_session_loop(session_id, *, writable=False)` 在 Runtime 所属循环恢复已有主会话；writable 拒绝归档，`get_loop` 只观察。缺失、归档写入和旋转拒绝使用 SessionAccessError。
+
+`archive(session_id, *, strict=False, successor_session_id=None)` 统一严格提交索引，再调用 `bind_endpoint_archiver(callback)` 所绑定的端点清理或迁移协作者；strict保留既有目标处理语义，关闭由端点服务解除绑定。create/create_with_context/remove 的 strict 提供目标延续所需严格索引提交。
 
 `ILLMProfileStore.snapshot_profile` 校验根身份并复制完整图。主会话 `capture_active_llm_profile()` 返回请求快照，set_profile 不创建 SDK。`replace_loops_using_profile` 同步更新所有主选择，switched/pending 表达当前请求状态，不中途改变在途快照。`IRuntimeSystem.llm_cleanup_producer` 提供唯一 LLM 清理预约者；`BaseLLMClient.aclose` 是插件必需契约。
 
@@ -56,11 +58,15 @@ System 显式声明依赖并查询服务；非 System 运行期入口内部查�
 
 `IDynamicEndpointSystem.lookup_endpoint/unregister_endpoint` 接收 session_id、agent_name、name 三元归属；lookup 返回副本，注销只操作自身归属。注册/列表复用编码地址与作用域说明，持久化由唯一服务负责。
 
+`list_session_endpoint_records(session_id, agent_name=None)` 返回记录副本，由调用者选择 URL origin。`ensure_main_endpoint(session_id)` 幂等取得当前主Agent端点，返回记录与 created。归档不能新增，查询为空。Cron 通过 `bind_main_session_loader(loader, *, is_main_session)` 绑定判定与恢复，`unbind_main_session_loader()` 配对解除；该回调在 Runtime 所属循环执行。
+
 `IMainSessionLoop.get_tool_input_injector` 必需 character_name，`run_pending_round` 必需 reservation_id 并返回 bool；`can_respond_as` 与 `report_unavailable_dynamic_target` 明确目标失效。不扩大独立子Agent权限。
 
 `ISessionManager.goals` 暴露唯一 SessionGoalService 叶对象，Application 通过 `close_active_goals_for_shutdown` 关闭目标。Cron 的无待通知检查与同步队列 action 在既定锁序内完成，不跨锁读取模板或执行 I/O。`emit_approval_mode` 复用 HANDSFREE_MODE 消息。
 
 ## APIComponent 与 Gateway 装配
+
+`IGatewaySystem.interagent_mcp` 暴露 Gateway 持有的互联MCP叶服务，由 FastAPI lifespan 成对管理 SDK transport。主Loop的 `get_context_limits()` 提供每角色当前模型与上限的安全投影，独立于 `get_usage_snapshot()` 的最近请求测量。
 
 `APIComponent(AsyncComponent, ABC)` 是非持久化组件。只读 gateway 经 framework parent_system 核对 IGatewaySystem，get_system 委托该父对象；不缓存 Application/Runtime/Logger。
 

@@ -33,7 +33,7 @@ awake 严格加载并验证 JSON，缺文件可初始化，损坏/非法任务�
 
 FileSystem 只执行物理 I/O，Cron 保有锁和业务顺序：Sandbox 授权日志路径，UTF-8 追加并关闭流，保存任务状态，再投递结果。计数/结束状态仅由真实执行提交；全局冻结不改持久 should_schedule。必要保存与内部错误报告生命周期失败；附加诊断只含 session_id/task_id/is_wait，不覆盖原错误或额外记录命令正文。
 
-结果进入主队列或子 Inbox，关闭采用只落 History。`CronTaskInfo.is_wait/wait_message` 从真实任务字段映射，不根据名称或命令猜测。REST 保持 `/api/sessions/{id}/cron-tasks/...`。
+结果持久化后，Timer 在 Runtime/Cron 锁外通过 Future 等待运行时循环交接。主会话通过 SessionManager 绑定的回调检查写入资格并按需恢复，独立子Agent只复用已有 Inbox。加载前后复查准入、取消和目标，归档不接收。等待超时可撤销未开始的回调；已开始则报告失败，仍保留 Timer 和运行记录直到实际结束。关闭后的迟到结果不加载会话。`CronTaskInfo.is_wait/wait_message` 从真实任务字段映射，不根据名称或命令猜测。REST 保持 `/api/sessions/{id}/cron-tasks/...`。
 
 内部为数值 Unix 秒，服务 next_run/last_run 为带时区 ISO，REST 与前端按原精度解析。Cron 工具在 ToolOutput 包装前复制并格式化本地秒级文本，null 保留、message 使用同一值；格式化若在创建副作用之后失败，不承诺回滚或自动重试。
 
@@ -45,13 +45,15 @@ action 在 Runtime→Cron→InputBuffer 锁序内只执行内存准入，禁止 
 
 ## 动态端点归属与提交
 
-`DynamicEndpointSystem` 经 IDynamicEndpointSystem 查询，依赖 Runtime、SessionManager、FileSystem。唯一 `_records` 以 `(session_id, agent_name, name)` 为键，保存全部合法不可变记录；缺失会话只在查询/列表过滤，清理仍覆盖这些隐藏记录。lookup 返回副本，注销必须指定完整自身归属，同名跨会话/Agent 不互相覆盖。
+`DynamicEndpointSystem` 经 IDynamicEndpointSystem 查询，依赖 Runtime、SessionManager、FileSystem。唯一 `_records` 以 `(session_id, agent_name, name)` 为键，保存合法不可变记录；lookup 和列表过滤归档、缺失及删除中会话并返回副本。普通注册要求未归档主会话，重复报冲突；取得沟通端点按当前主Agent角色和固定名称幂等取得或注册。注销必须指定完整自身归属，同名跨会话/Agent不互相覆盖。
 
 注册/迁移在写入前验证完整身份和 URL；迁移先验证全部候选并拒绝目标冲突。无变化不写盘，候选原子保存成功后才发布内存，不把旧磁盘条目重新合并回来。close_admission 阻止新注册/迁移/显式注销，不删除配置；永久删除会话使用独立清理入口。
 
+端点服务在启动时清理归档/缺失会话的残留并严格保存，再向 SessionManager 绑定归档效果；关闭时解除。归档索引先严格提交，普通归档删源记录，旋转在同一端点候选中移除源身份并迁移到后继。索引已提交后端点保存失败上报 Runtime，不能回滚后继；归档过滤立即生效。
+
 ## 动态端点 JSON 与地址
 
-`dynamic_endpoints.v2.json` 根含真正整数 `schema_version=2` 与稳定排序 endpoints 列表；拒绝未知字段、重复身份及非法记录。只有 v2 不存在才读 legacy `dynamic_endpoints.json`，逐条核对键/name与路径；启动不写迁移，首次真实变更写 v2，legacy 冻结。坏 v2 不回退、不伪空，不悄悄改旧身份。冻结文件不是最新备份，回滚需对应数据备份。
+`dynamic_endpoints.v2.json` 根含真正整数 `schema_version=2` 与稳定排序 endpoints 列表；拒绝未知字段、重复身份及非法记录。只有 v2 不存在才读 legacy `dynamic_endpoints.json`，逐条核对键/name与路径；首次真实变更（包括启动清理）写 v2，legacy 冻结。坏 v2 不回退、不伪空，不悄悄改旧身份。冻结文件不是最新备份，回滚需对应数据备份。
 
 注册/列表共用 util.dynamic_endpoint_urls，三个身份路径段分别编码，保留中文逻辑名，调用方不重复编码。相对 URL 用于浏览器；监听 0.0.0.0 时生成的绝对地址为 127.0.0.1，并注明仅同机，远端按实际部署入口调用。监听配置不因此改变。
 

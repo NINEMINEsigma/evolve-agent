@@ -1,6 +1,25 @@
 # MCP Servers
 
-MCP (Model Context Protocol) connects external servers that provide tools and related capabilities. The current configuration file is `{{mcp_config_path}}`. Read it before making a requested change and preserve unrelated server entries.
+MCP (Model Context Protocol) connects servers that provide tools and related capabilities, including the interagent MCP endpoint served by this Evolve Agent instance. The current client configuration file is `{{mcp_config_path}}`. Read it before making a requested change and preserve unrelated server entries.
+
+## Connect to this Agent's own gateway
+
+If the user asks you to connect to your own interagent MCP, use the already-running Gateway's `/mcp` Streamable HTTP endpoint. For the default loopback listener or a wildcard IPv4 listener, use `http://127.0.0.1:{{gateway_port}}/mcp`. If the Gateway binds only a specific LAN interface, use that interface's actual address instead. This endpoint requires no token on a trusted network. Do not start another server.
+
+In an ordinary main session, merge a top-level entry named `self` into `{{mcp_config_path}}`:
+
+```json
+{
+  "self": {
+    "url": "http://127.0.0.1:{{gateway_port}}/mcp",
+    "transport": "http"
+  }
+}
+```
+
+Load the `mcp` toolset and call `MCPRefresh` while the Gateway is running. Check that the `self` connection succeeded before loading the `mcp-self` toolset. Call `mcp_self_ListSessions` with no arguments as a read-only connectivity check. The local built-in `ListSessions` does not use the MCP connection. Report the actual refresh error if the connection failed. A connection attempted during application startup can fail because the local Gateway is not accepting MCP requests yet; refresh after startup in that case.
+
+The server also exposes `GetSessionUsage`, `ListDynamicEndpoints`, `EnsureCommunicationEndpoint`, and `ReadSession` through the same toolset. Connect to another Evolve Agent using that instance's reachable LAN address, with a different client entry name.
 
 ## Configuration document
 
