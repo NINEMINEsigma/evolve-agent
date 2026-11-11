@@ -1,6 +1,6 @@
 """Pre-message request and result models for interagent MCP tools."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,6 +19,23 @@ class SessionReferenceRequest(BaseModel):
 
 class SessionEndpointsRequest(SessionReferenceRequest):
     agent_name: str | None = Field(default=None, min_length=1)
+
+
+class CreateSessionRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    llm_profile_name: str | None = Field(default=None, min_length=1)
+    sources: list[Annotated[str, Field(strict=True, min_length=1)]] = Field(default_factory=list)
+
+
+class ListLLMProfilesRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class ListLLMProfilesResult(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    profile_names: list[str]
 
 
 class SessionConversationRequest(SessionReferenceRequest):
@@ -76,6 +93,16 @@ class SessionEndpointsResult(BaseModel):
     endpoints: list[InteragentEndpoint]
 
 
+class CreateSessionResult(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    session_id: str = Field(min_length=1)
+    llm_profile_name: str | None
+    approval_mode: Literal["yolo"]
+    parents: list[str]
+    endpoint: InteragentEndpoint
+
+
 class EnsureEndpointResult(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -90,8 +117,10 @@ class SessionConversationItem(BaseModel):
     index: int = Field(ge=0)
     history_index: int = Field(ge=0)
     embedded_message_index: int | None = Field(ge=0)
-    role: Literal["user", "assistant"]
-    character_name: str
+    role: Literal["user", "assistant", "system"] = Field(
+        description="Dialogue role, or system for a saved status/error; model system prompts are excluded.",
+    )
+    character_name: str | None = Field(description="Actual dialogue character, or null for a saved system status.")
     content: str
 
 
@@ -101,6 +130,8 @@ class SessionConversationPage(BaseModel):
     session_id: str
     index: int = Field(ge=0)
     length: int = Field(ge=1, le=INTERAGENT_HISTORY_MAX_LENGTH)
-    total_conversation_messages: int = Field(ge=0)
+    total_conversation_messages: int = Field(
+        ge=0, description="Total expanded dialogue, embedded inputs and saved system status messages.",
+    )
     next_index: int | None = Field(ge=0)
     messages: list[SessionConversationItem]

@@ -119,12 +119,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         )
 
         # -- 从会话级/全局名称指针恢复根对象中的 LLM Profile --
-        store = app.get_system(ILLMProfileStore)
-        with store.locked():
-            if self._session_store is not None:
-                restored_name = self._session_store.read_active_profile_name(session_id)
-                if restored_name is not None:
-                    self._active_llm_profile = store.resolve_profile_name(restored_name)
+        from system.session_profile_selection import resolve_saved_session_profile
+
+        if self._session_store is not None:
+            self._active_llm_profile = resolve_saved_session_profile(
+                self._session_store, session_id, app.get_system(ILLMProfileStore),
+            )
 
         self._init_main_agent_identity(self.active_llm_profile, identity=main_identity)
 

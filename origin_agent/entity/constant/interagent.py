@@ -10,14 +10,20 @@ INTERAGENT_MCP_SERVER_NAME: str = "evolve-agent-interagent"
 # 主Agent沟通端点在其会话和角色内使用的固定名称。
 INTERAGENT_ENDPOINT_NAME: str = "interagent"
 
-# 对外工具的稳定协议名称，新增工具无需修改此目录。
+# 对外工具的稳定协议名称集中定义，工具实例由启动发现。
 INTERAGENT_LIST_SESSIONS_TOOL: str = "ListSessions"
 INTERAGENT_SESSION_USAGE_TOOL: str = "GetSessionUsage"
 INTERAGENT_LIST_ENDPOINTS_TOOL: str = "ListDynamicEndpoints"
 INTERAGENT_ENSURE_ENDPOINT_TOOL: str = "EnsureCommunicationEndpoint"
 INTERAGENT_READ_SESSION_TOOL: str = "ReadSession"
+# 新建固定YOLO审批的普通主会话，可选择模型配置和归档来源。
+INTERAGENT_CREATE_SESSION_TOOL: str = "CreateSession"
+# 停止并终结主会话，保留归档History。
+INTERAGENT_TERMINATE_SESSION_TOOL: str = "TerminateSession"
+# 查询全部已登记模型配置名，不返回配置正文或密钥。
+INTERAGENT_LIST_LLM_PROFILES_TOOL: str = "ListLLMProfiles"
 
-# 对话历史每页默认条数与硬上限，单位为展开后的对话消息条数。
+# 历史每页默认条数与硬上限，单位为展开后的对话和系统状态条数。
 INTERAGENT_HISTORY_DEFAULT_LENGTH: int = 10
 INTERAGENT_HISTORY_MAX_LENGTH: int = 100
 # 发送方声明的服务监听端口范围，不使用临时连接来源端口。

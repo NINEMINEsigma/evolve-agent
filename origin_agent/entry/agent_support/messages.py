@@ -16,7 +16,7 @@ from typing import * # type: ignore
 
 from system.prompt import build_system_prompt
 from entity.puretype import Role, ToolAvailability, LLMProfile, MainAgentIdentity, MessageHookDefinition
-from entity.messages import History, BaseMessage, CharacterSystemMessage
+from entity.messages import History, BaseMessage, CharacterSystemMessage, CharacterConversationMessage
 
 if TYPE_CHECKING:
     from system.context import RuntimeContext
@@ -154,6 +154,20 @@ def collect_all_hooks_context(
         len(hooks_context), len(fixator_context),
     )
     return hooks_context, fixator_context
+
+
+def extend_summary_message_context(
+    message: CharacterConversationMessage, *, hooks: list[MessageHookDefinition],
+    session_id: str, workspace: str, runtime_ctx: RuntimeContext,
+) -> CharacterConversationMessage:
+    """为一个新摘要收集一次后缀，保留其正式身份与受众。"""
+    hooks_context, fixator_context = collect_all_hooks_context(
+        hooks=hooks, session_id=session_id, workspace=workspace, runtime_ctx=runtime_ctx,
+    )
+    return message.model_copy(update={
+        "message_suffix": fixator_context or None,
+        "dynamic_message_suffix": hooks_context or None,
+    })
 
 
 def collect_hook_system_prompts(

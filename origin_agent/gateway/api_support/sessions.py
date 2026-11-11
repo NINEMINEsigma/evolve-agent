@@ -2,12 +2,40 @@
 
 from typing import NoReturn
 
-from entity.constant import GatewayErrorCode
-from entity.error import LifecycleFailure, SessionAccessError
+from entity.constant import GatewayErrorCode, InteragentErrorCode
+from entity.error import LifecycleFailure, SessionAccessError, SessionOperationError
 from entity.puretype import SessionInfo, SessionStatus
 from entry.base_agent_loop import IMainSessionLoop
 from gateway.http_boundary import business_http_error
 from interface.session_manager import ISessionManager
+
+
+def raise_session_operation_http(error: SessionOperationError | SessionAccessError) -> NoReturn:
+    status = {
+        InteragentErrorCode.INVALID_ARGUMENT: 422,
+        GatewayErrorCode.PROFILE_NOT_FOUND: 404,
+        GatewayErrorCode.SESSION_NOT_FOUND: 404,
+        GatewayErrorCode.MERGE_SOURCE_NOT_ARCHIVED: 409,
+        GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN: 403,
+        GatewayErrorCode.SESSION_TERMINATING: 409,
+        GatewayErrorCode.SESSION_ROTATING: 409,
+        GatewayErrorCode.SESSION_BUSY: 409,
+        GatewayErrorCode.SESSION_ARCHIVED: 403,
+        GatewayErrorCode.SESSION_MERGE_REJECTED: 409,
+    }.get(error.code)
+    if status is None:
+        raise LifecycleFailure("Unknown session operation refusal") from error
+    details: dict[str, str | list[str]] = {}
+    if error.session_id is not None:
+        details["session_id"] = error.session_id
+        if error.code == GatewayErrorCode.MERGE_SOURCE_NOT_ARCHIVED:
+            details["source_id"] = error.session_id
+    if isinstance(error, SessionOperationError):
+        if error.sources is not None:
+            details["sources"] = error.sources
+        if error.profile_name is not None:
+            details["profile_name"] = error.profile_name
+    raise business_http_error(status, error.code, str(error), details=details) from error
 
 
 def require_session(manager: ISessionManager, session_id: str) -> SessionInfo:

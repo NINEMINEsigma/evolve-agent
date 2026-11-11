@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from entity.puretype import (
     ClientInfo,
+    ApprovalMode,
     LoopMeta,
     LLMProfile,
     Role,
@@ -92,7 +93,7 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         parents: list[str] | None = None,
         role: Role = Role.USER,
         loop_meta: LoopMeta | None = None,
-        *, strict: bool = False,
+        *, strict: bool = False, approval_mode: ApprovalMode = ApprovalMode.MANUAL,
         ) -> str:
         """Create a session with inherited context and initialized approval mode."""
         ...
@@ -154,7 +155,7 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         session_id: str | None = None,
-        *, strict: bool = False,
+        *, strict: bool = False, approval_mode: ApprovalMode = ApprovalMode.MANUAL,
         ) -> str:
         """Create and index a new session."""
         ...

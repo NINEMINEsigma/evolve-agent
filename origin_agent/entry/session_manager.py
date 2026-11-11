@@ -16,6 +16,7 @@ from interface.cron_router import ICronRouter
 from interface.frontend_sink import IFrontendSink
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
+from interface.runtime_system import IRuntimeSystem
 
 import json
 import logging
@@ -29,7 +30,11 @@ from entity.puretype import (
     SessionRuntimeResourceTransferResult,
     SessionTerminationResult,
     TokenUsageRecord,
+    SessionStatus,
 )
+from entity.constant import GatewayErrorCode
+from entity.error import LifecycleFailure, SessionAccessError, SessionMetadataError
+from system.lifecycle import requires_lifecycle_propagation
 from system.templates import read_template
 from system.session_store import SessionStore
 
@@ -37,8 +42,36 @@ if TYPE_CHECKING:
     from entry.parent_agent_loop import ParentAgentLoop
     from interface.session_manager import ISessionManager
     from entity.puretype import LoopMeta
+    from entry.base_agent_loop import IMainSessionLoop
 
 logger = logging.getLogger(__name__)
+
+
+def assert_termination_target(
+    loop: IMainSessionLoop, session_id: str, *, expected_guard: tuple[str, int] | None = None,
+) -> None:
+    """复核终结捕获对象、输入队列和跨等待的History／活动代际。"""
+    loop.loop.app.get_system(IRuntimeSystem).require_running()
+    manager = loop.loop.session_manager
+    if manager is None:
+        raise LifecycleFailure("Session termination requires a session manager")
+    info = manager.get(session_id)
+    if info is None or manager.is_session_deleting(session_id):
+        raise SessionAccessError(GatewayErrorCode.SESSION_NOT_FOUND, session_id, "Session not found")
+    if loop.loop.session_id != session_id or manager.get_loop(session_id) is not loop:
+        raise SessionAccessError(GatewayErrorCode.SESSION_ROTATING, session_id, "Session Loop changed during termination")
+    if info.status is SessionStatus.archived:
+        raise SessionAccessError(GatewayErrorCode.SESSION_ARCHIVED, session_id, "Session was archived during termination")
+    queue = loop.loop.message_queue
+    if queue is None:
+        raise LifecycleFailure("Main-session termination requires a message queue")
+    changed = expected_guard is not None and loop.loop.get_session_export_guard() != expected_guard
+    if changed or loop.has_active_round() or not queue.is_idle_for_background_input():
+        raise SessionAccessError(
+            GatewayErrorCode.SESSION_BUSY, session_id,
+            "Session changed or has pending work during termination preparation; it has not been archived. "
+            "A summary may already have been saved. Regenerate it explicitly before retrying if a current summary is required.",
+        )
 
 
 class LoopSessionManager:
@@ -172,36 +205,45 @@ class LoopSessionManager:
                 error="session manager not available",
             )
 
+        assert_termination_target(self._loop, session_id)
+        guard = self._loop.get_session_export_guard()
         warnings: list[str] = []
         metadata_service = self._loop.app.get_system(ISessionMetadataService)
         try:
             await metadata_service.ensure_summary(session_id)
-        except Exception as exc:
+        except SessionMetadataError as exc:
             logger.warning(
                 "Session summary unavailable during termination | session=%s error=%s",
                 session_id,
                 exc,
             )
             warnings.append(f"摘要生成失败：{exc}")
+        assert_termination_target(self._loop, session_id, expected_guard=guard)
 
+        tags: list[str] | None = None
         try:
             tags = await metadata_service.generate_tags(
                 session_id,
                 sm.get_all_tags(),
             )
-            sm.set_session_tags(session_id, tags)
-        except Exception as exc:
+        except SessionMetadataError as exc:
             logger.warning(
                 "Session tags unavailable during termination | session=%s error=%s",
                 session_id,
                 exc,
             )
             warnings.append(f"标签生成失败：{exc}")
+        assert_termination_target(self._loop, session_id, expected_guard=guard)
+        if tags is not None:
+            sm.set_session_tags(session_id, tags)
 
+        assert_termination_target(self._loop, session_id, expected_guard=guard)
         sm.archive(session_id)
         try:
             await self._loop.app.get_system(IShellManager).stop_session(session_id)
         except Exception as exc:
+            if requires_lifecycle_propagation(exc):
+                raise
             logger.exception(
                 "Failed to stop Shell sessions during termination | session=%s",
                 session_id,

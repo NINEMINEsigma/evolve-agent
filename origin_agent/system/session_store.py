@@ -284,15 +284,17 @@ class SessionStore:
             json.dumps({"profile_name": profile_name}, ensure_ascii=False, indent=2),
         )
 
+    def write_session_profile_name(self, session_id: str, profile_name: str) -> None:
+        """只写入会话名称指针，不改变全局最近使用配置。"""
+        self._write_profile_name_pointer(self.active_profile_name_path(session_id), profile_name)
+
     def write_active_profile_name(
         self,
         session_id: str,
         profile_name: str
         ) -> None:
         """写入会话级名称，并同步更新全局最近使用名称。"""
-        self._write_profile_name_pointer(
-            self.active_profile_name_path(session_id), profile_name,
-        )
+        self.write_session_profile_name(session_id, profile_name)
         self.write_global_profile_name(profile_name)
 
     def read_active_profile_name(self, session_id: str) -> str | None:
@@ -356,9 +358,7 @@ class SessionStore:
         profile_name = self.read_active_profile_name(old_session_id)
         if profile_name is None:
             return
-        self._write_profile_name_pointer(
-            self.active_profile_name_path(new_session_id), profile_name,
-        )
+        self.write_session_profile_name(new_session_id, profile_name)
 
     # -- 工具集加载状态 ---------------------------------------------------
 

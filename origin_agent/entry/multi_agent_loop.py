@@ -12,7 +12,7 @@ from entity.puretype.soul import (
     MainAgentIdentity,
     MainAgentRequestSnapshot,
 )
-from entity.error import MainAgentIdentityConflictError
+from entity.error import MainAgentIdentityConflictError, SessionMetadataError
 
 from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
@@ -59,6 +59,7 @@ from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
 from entry.multi_agent_worker import MultiAgentWorker
 from entity.puretype import WorkerResult
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
+from entry.session_manager import assert_termination_target
 from entry.input_routing import dynamic_endpoint_target
 from entry.stream_history_link import emit_stream_history_link
 from entry.agent_support.multimodal import content_to_text, summarize_message_for_log, blocks_from_dicts
@@ -361,53 +362,63 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         """终结多Agent会话；元数据失败只作为警告。"""
         logger.info("Terminating multi-agent session | session=%s", self.session_id)
         self.interrupt()
+        session_id = self.session_id
+        assert_termination_target(self, session_id)
+        guard = self.get_session_export_guard()
         warnings: list[str] = []
         service = self.app.get_system(ISessionMetadataService)
 
         try:
-            await service.ensure_summary(self.session_id)
-        except Exception as exc:
+            await service.ensure_summary(session_id)
+        except SessionMetadataError as exc:
             logger.warning(
                 "Multi-agent summary unavailable during termination | session=%s error=%s",
-                self.session_id,
+                session_id,
                 exc,
             )
             warnings.append(f"摘要生成失败：{exc}")
+        assert_termination_target(self, session_id, expected_guard=guard)
 
         if self.session_manager is None:
             return SessionTerminationResult(
                 terminated=False,
-                session_id=self.session_id,
+                session_id=session_id,
                 error="session manager not available",
                 metadata_warnings=warnings,
             )
 
+        tags: list[str] | None = None
         try:
             tags = await service.generate_tags(
-                self.session_id,
+                session_id,
                 self.session_manager.get_all_tags(),
             )
-            self.session_manager.set_session_tags(self.session_id, tags)
-        except Exception as exc:
+        except SessionMetadataError as exc:
             logger.warning(
                 "Multi-agent tags unavailable during termination | session=%s error=%s",
-                self.session_id,
+                session_id,
                 exc,
             )
             warnings.append(f"标签生成失败：{exc}")
+        assert_termination_target(self, session_id, expected_guard=guard)
+        if tags is not None:
+            self.session_manager.set_session_tags(session_id, tags)
 
-        self.session_manager.archive(self.session_id)
+        assert_termination_target(self, session_id, expected_guard=guard)
+        self.session_manager.archive(session_id)
         try:
-            await self.app.get_system(IShellManager).stop_session(self.session_id)
+            await self.app.get_system(IShellManager).stop_session(session_id)
         except Exception as exc:
+            if requires_lifecycle_propagation(exc):
+                raise
             logger.exception(
                 "Failed to stop Shell sessions during multi-agent termination | session=%s",
-                self.session_id,
+                session_id,
             )
             warnings.append(f"Shell会话停止失败：{exc}")
         return SessionTerminationResult(
             terminated=True,
-            session_id=self.session_id,
+            session_id=session_id,
             metadata_warnings=warnings,
         )
 

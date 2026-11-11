@@ -7,7 +7,9 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from entity.error import LifecycleFailure
-from entity.messages import CharacterConversationMessage, EmbeddedUserMessage, History, ToolResultMessage
+from entity.messages import (
+    CharacterConversationMessage, EmbeddedUserMessage, History, SystemStatusMessage, ToolResultMessage,
+)
 from entity.puretype import Role, SessionConversationItem, SessionConversationPage, SessionConversationRequest
 from interface.runtime_system import IRuntimeSystem
 from util.message_content import content_blocks_to_plain_text, message_to_plain_text
@@ -18,9 +20,11 @@ if TYPE_CHECKING:
 
 def _conversation_rows(
     history: History,
-) -> Iterator[tuple[int, int | None, CharacterConversationMessage | EmbeddedUserMessage]]:
+) -> Iterator[tuple[int, int | None, CharacterConversationMessage | EmbeddedUserMessage | SystemStatusMessage]]:
     for history_index, message in enumerate(history.iter_messages()):
         if isinstance(message, CharacterConversationMessage) and message.role in (Role.USER, Role.ASSISTANT):
+            yield history_index, None, message
+        elif isinstance(message, SystemStatusMessage):
             yield history_index, None, message
         elif isinstance(message, ToolResultMessage):
             for embedded_index, embedded in enumerate(message.embedded_messages):
@@ -39,6 +43,12 @@ def read_session_conversation(
     for index, (history_index, embedded_index, message) in enumerate(_conversation_rows(loop.loop.history)):
         total += 1
         if not request.index <= index < end:
+            continue
+        if isinstance(message, SystemStatusMessage):
+            items.append(SessionConversationItem(
+                index=index, history_index=history_index, embedded_message_index=None,
+                role="system", character_name=None, content=message_to_plain_text(message),
+            ))
             continue
         if isinstance(message, EmbeddedUserMessage):
             content = content_blocks_to_plain_text(message.content)

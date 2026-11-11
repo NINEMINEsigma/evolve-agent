@@ -15,7 +15,6 @@ from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
-from interface.session_metadata_service import ISessionMetadataService
 from interface.tool_registry import IToolRegistry
 
 import asyncio
@@ -69,7 +68,6 @@ from entity.puretype import (
     SessionMessageDeletionResult,
     SessionRegenerateResult,
     SessionToolResources,
-    SessionMergeResult,
 )
 from entity.messages import (
     History,
@@ -84,7 +82,6 @@ from entity.messages import (
 from entity.constant import (
     ApplicationState, InputDeliveryState, ShutdownReason,
     USER_CHARACTER_NAME, SYSTEM_CHARACTER_NAME,
-    INHERIT_LAST_ROUNDS,
     SYSTEM_QUIESCE_TIMEOUT_SECONDS,
     MAIN_SESSION_INTERRUPT_TIMEOUT,
     MAIN_SESSION_INTERRUPT_FORCE_CANCEL_TIMEOUT,
@@ -95,6 +92,7 @@ from entry.agent_support.messages import (
     collect_all_hooks_context,
     collect_hook_system_prompts,
     load_message_hooks,
+    extend_summary_message_context,
 )
 from entry.agent_support.multimodal import (
     content_to_text,
@@ -1755,159 +1753,6 @@ class BaseAgentLoop(ABC):
         logger.info("Terminating session (base): %s", self.session_id)
         return SessionTerminationResult(terminated=True, session_id=self.session_id)
 
-    async def merge_sessions(self, sources: list[str]) -> SessionMergeResult:
-        """基于全部父会话摘要创建延续会话；任一摘要失败则整体失败。"""
-        sm = self.session_manager
-        if sm is None:
-            raise RuntimeError("Session manager is not available for merging")
-        if not sources:
-            return SessionMergeResult(merged=False, error="sources list is empty")
-        if self._session_store is None:
-            raise RuntimeError("Session store is not available for merging")
-
-        from entry.agent_support.history_summary import (
-            messages_to_text,
-            extract_last_rounds,
-        )
-        from entity.error import SessionMetadataError
-        from system.templates import read_template
-
-        summaries: list[tuple[str, str]] = []
-        for source_id in sources:
-            try:
-                summary = await self.app.get_system(ISessionMetadataService).ensure_summary(
-                    source_id
-                )
-            except SessionMetadataError as exc:
-                logger.warning(
-                    "Session merge blocked by missing summary | source=%s error=%s",
-                    source_id,
-                    exc,
-                )
-                return SessionMergeResult(
-                    merged=False,
-                    sources=sources,
-                    error=f"无法为父会话 {source_id} 生成摘要：{exc}",
-                )
-            summaries.append((source_id, summary))
-
-        if len(summaries) == 1:
-            source_id, summary = summaries[0]
-            context = (
-                read_template("session_inherit.txt")
-                .replace("{{old_sid}}", source_id)
-                .replace("{{summary}}", summary)
-            )
-        else:
-            joined = "\n\n---\n\n".join(
-                f"[Session {source_id}]: {summary}"
-                for source_id, summary in summaries
-            )
-            threshold = self.app.get_system(IRuntimeSystem).context.merge_concat_threshold
-            if threshold > 0 and len(joined) > threshold:
-                joined = joined[-threshold:]
-            context = (
-                "This session merges multiple previous sessions. "
-                "Here are their summaries:\n\n"
-                f"{joined}"
-            )
-
-        tail_blocks: list[str] = []
-        for source_id in sources:
-            try:
-                source_history = self._session_store.read_history(source_id)
-                if source_history is None or source_history.count == 0:
-                    continue
-                tail_messages = extract_last_rounds(
-                    source_history,
-                    rounds=INHERIT_LAST_ROUNDS,
-                    include_tool_messages=False,
-                )
-                if tail_messages:
-                    tail_blocks.append(
-                        f"### Source session {source_id}\n"
-                        + messages_to_text(tail_messages)
-                    )
-            except Exception:
-                logger.exception(
-                    "Failed to append tail rounds for source=%s", source_id
-                )
-        if tail_blocks:
-            context += (
-                "\n\n## Recent conversation rounds\n"
-                + "\n\n---\n\n".join(tail_blocks)
-            )
-
-        from entity.error import SessionVariableError, SessionVariableConflictError, SessionVariableCleanupFailure
-
-        variable_service = self.app.get_system(IAgentspaceService).session_variables
-        try:
-            for source_id in sources:
-                if not sm.exists(source_id) or sm.is_session_deleting(source_id):
-                    raise SessionVariableConflictError("Source session no longer exists",
-                                                       logical_path=variable_service.source_path(source_id))
-            inheritance = variable_service.capture_inheritance(sources)
-        except SessionVariableError as exc:
-            return SessionMergeResult(
-                merged=False, sources=sources,
-                error=f"Variable inheritance rejected ({exc.code}) at {exc.logical_path or variable_service.source_path(sources[0])}: {exc}. Repair the affected files and retry.",
-            )
-        new_sid: str | None = None
-        try:
-            new_sid = sm.create_with_context(
-                context=context,
-                parent_sid=sources[0],
-                parents=sources,
-                role=Role.USER,
-            )
-            with variable_service.install_inheritance(inheritance, new_sid):
-                self._session_store.copy_active_profile_name(sources[0], new_sid)
-                summary_history = History()
-                summary_message = CharacterConversationMessage(
-                    role=Role.USER,
-                    character_name=SYSTEM_CHARACTER_NAME,
-                    content=context,
-                    visible_characters=[self.current_character_agent],
-                )
-                summary_history.add_message(
-                    self.extend_summary_message_context(summary_message, new_sid)
-                )
-                self._session_store.write_history(new_sid, summary_history)
-                for sid in [*sources, new_sid]:
-                    if not sm.exists(sid) or sm.is_session_deleting(sid):
-                        raise SessionVariableConflictError("Session changed during initialization",
-                                                           logical_path=variable_service.source_path(sid))
-        except BaseException as failure:
-            if new_sid is not None:
-                try:
-                    sm.remove(new_sid)
-                except BaseException as cleanup:
-                    cleanup_failure = SessionVariableCleanupFailure("Failed to remove incomplete merged session")
-                    cleanup_failure.__cause__ = cleanup
-                    raise BaseExceptionGroup("Merge initialization and cleanup failed",
-                                             [failure, cleanup_failure]) from None
-            if isinstance(failure, SessionVariableError):
-                return SessionMergeResult(
-                    merged=False, sources=sources,
-                    error=f"Variable inheritance rejected ({failure.code}) at {failure.logical_path}: {failure}. Repair the affected files and retry.",
-                )
-            raise
-
-        for source_id in sources:
-            sm.archive(source_id)
-
-        logger.info(
-            "Sessions merged | new=%s sources=%s summaries=%d",
-            new_sid,
-            sources,
-            len(summaries),
-        )
-        return SessionMergeResult(
-            merged=True,
-            session_id=new_sid,
-            sources=sources,
-        )
-
     # -- Hook 支持（所有 loop 共享）----------------------------------------
 
     def _load_message_hooks(self) -> list[MessageHookDefinition]:
@@ -1959,11 +1804,10 @@ class BaseAgentLoop(ABC):
         session_id: str,
     ) -> CharacterConversationMessage:
         """为新摘要收集一次扩展，保留原消息身份且不修改原对象。"""
-        hooks_context, fixator_context = self._collect_hooks_context(session_id=session_id)
-        return message.model_copy(update={
-            "message_suffix": fixator_context or None,
-            "dynamic_message_suffix": hooks_context or None,
-        })
+        return extend_summary_message_context(
+            message, hooks=self._load_message_hooks(), session_id=session_id,
+            workspace=self._get_workspace(), runtime_ctx=self.app.get_system(IRuntimeSystem).context,
+        )
 
     def build_compression_summary_message(
         self,

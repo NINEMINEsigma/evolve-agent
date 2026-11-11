@@ -163,7 +163,10 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | Frontend交互/连接 | IFrontendSink公开确认/提问/注册/关闭接口 | Sink持连接和Future，不读其内部映射 |
 | History/媒体/导出API | ensure_session_loop、Loop公开投影、媒体候选提交、export guard/capture | 骨架/页/资源索引可恢复已有主Loop；媒体与导出继续使用现有Loop契约 |
 | MCPCore刷新 | MCPServerTask.connection_finished、shutdown | 先确认旧连接任务真实结束并完成资源关闭，才替换失败服务 |
-| 互联MCP | SessionManager查询/加载、Loop用量和对话投影、动态端点接口 | Gateway持叶服务，单次工具上下文提供服务访问和请求origin |
+| HTTP/MCP会话变更 | gateway.session_lifecycle.create_main_session/merge_main_sessions/terminate_main_session | 无状态函数共用继承和终结，单次请求归Gateway TaskOwner；不新增System/叶对象或反向依赖 |
+| 互联MCP | SessionManager查询/直接模式创建/加载、Loop用量/对话/system状态投影、Profile名称列表、动态端点接口 | Gateway持MCP叶服务，单次上下文提供服务与origin，创建固定YOLO并返回端点 |
+| Parent/Multi终结 | assert_termination_target、get_session_export_guard、message_queue.is_idle_for_background_input | 固定对象/History/活动代际和队列复核，无protected访问，跨等待变化拒绝归档 |
+| 配置恢复/摘要后缀 | resolve_saved_session_profile、agent_support.messages.extend_summary_message_context | 恢复只容忍失效名称，不吞坏文件；Loop与Gateway共用一次后缀采集，目标身份决定继承受众 |
 | 标题/标签/摘要 | ISessionMetadataService | 专属Profile选择、Scope、真实请求及持久提交 |
 | 目标工具/API/队列 | ISessionManager.goals | 唯一目标缓存、严格Store与自动续行准入 |
 | 视觉/变量/文件记录 | IAgentspaceService所属叶服务 | 共享业务预算/事件/版本，非新全局System |

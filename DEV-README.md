@@ -130,11 +130,15 @@ Profile根存完整对象图与实例引用；浏览器待用名称、服务端�
 
 主身份归主Loop，由所选SOUL完整文件名追加.meta解析，owner/revision非持久化。RefreshIdentity登记下次请求重读；改名不重写历史/建旧名别名，Multi先保存候选名单再发布。头像按实际会话身份同步，不由浏览器待用Profile驱动。
 
-主索引只保存parents，延续数组由投影生成。手动终结先停父轮次再停子Agent、摘要/标签/归档，辅助元数据失败可warnings；自动旋转先保证摘要和变量继承，严格创建新会话后归档来源。输入/文件/索引非跨文件事务，提交后资源迁移失败不反向回滚。
+主索引只保存parents，延续数组由投影生成。HTTP/MCP共用无状态会话业务，终结先停父轮次再停子Agent、摘要/标签/归档，辅助元数据失败可warnings；元数据等待后按固定History/活动guard及队列空闲复核，已完成的新回复或未ready输入也拒绝归档。拒绝前摘要可能已写，需最新摘要时显式重生成再重试。人工分支/合并与MCP继承共用摘要、最近10轮文本、变量和关系，摘要受众按目标主身份。自动旋转先保证摘要和变量继承，严格创建新会话后归档来源。输入/文件/索引非跨文件事务，提交后资源迁移失败不反向回滚。
 
 ## 可信内网互联
 
-互联MCP以 Streamable HTTP 复用网关的 `/mcp`，启动时发现五个工具：`ListSessions` 查询主会话及关系，`GetSessionUsage` 查询完整用量与当前各角色配置，`ListDynamicEndpoints` 查询端点，`EnsureCommunicationEndpoint` 取得主Agent沟通端点，`ReadSession` 读取对话及嵌入用户消息。连接时使用网关实际可达的内网地址及监听端口；默认回环监听只供本机，`0.0.0.0` 是监听配置。服务按可信内网开放，不要求令牌。
+互联MCP以Streamable HTTP复用网关 `/mcp`，启动时发现八个工具：`ListSessions`查询主会话及关系，`GetSessionUsage`查询用量与当前角色配置，`ListDynamicEndpoints`查询端点，`EnsureCommunicationEndpoint`取得主Agent沟通端点，`ReadSession`读取对话、嵌入输入及已保存系统状态，`CreateSession`新建固定YOLO主会话并可选配置/归档来源，`TerminateSession`停止并归档主会话，`ListLLMProfiles`查询配置名。连接使用网关实际可达的内网地址及监听端口；默认回环只供本机，`0.0.0.0`是监听配置。可信内网开放，不要求令牌。
+
+CreateSession缺省统一取调用开始时全局最近配置名，继承也不改投首来源配置；显式选择成功后同步全局最近名称。首次审批保存直接为YOLO，人工新建/分支/合并仍默认手动。缺省配置为空或失效允许创建；保存失效指针仅按ProfileNotFoundError恢复为无配置，真正存储损坏传播。回复时报错保存在History，ReadSession以role=system、character_name=null返回，不公开模型提示词；分页总数包含状态消息。已加载Loop不自动热选后来出现的同名配置，冷加载/重启会重新解析名称。
+
+新建返回ID和沟通端点，不发送首条消息或自动回复。初始化、全局指针、端点及响应不是跨文件事务，失败/超时可能已创建；先查询真实状态，不盲目重试。源码与宿主MCP功能指导成组部署并重启，客户端重新取得工具目录和新的ReadSession分页口径；完整契约见下方互联文档。
 
 部署时先按根 `requirements.txt` 更新运行环境，桌面构建的依赖锁由用户按[桌面文档](desktop/DEV-README.md)重新生成，再部署运行副本并重启。主会话列表不加载 Loop；历史、用量和输入在需要时恢复已有主会话，无需先打开前端。归档可读取，不能取得或调用端点。普通归档删除端点，旋转将端点转给后继会话。
 

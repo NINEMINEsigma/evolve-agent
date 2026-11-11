@@ -16,7 +16,7 @@
 |---|---|
 | `abstract.py` | LLM/MCP/mod：UnsupportedModalityError、LLMEmptyResponseError、LLMAPIStatusError、InvalidMcpUrlError、OAuthNonInteractiveError，以及 ModConfiguration/Request/BudgetExceeded/SourceChanged/TemplateError |
 | `entry.py` | History 兼容、ToolInterrupted、媒体访问/冲突/预览/转发和 MainAgentIdentityConflictError |
-| `gateway.py` | GatewayPortBusyError、AgentspaceSendTimeout、AgentspaceConnectionClosed、SessionAccessError、SessionArchiveEffectsError |
+| `gateway.py` | GatewayPortBusyError、AgentspaceSendTimeout、AgentspaceConnectionClosed、SessionAccessError、SessionOperationError、SessionArchiveEffectsError |
 | `session_export.py` | 唯一 SessionExportError 及其公共子类、私有 _SourceUnavailable |
 | `subagent.py` | CharacterProfileError |
 | `system.py` | Runtime/资源清理、Shell、Sandbox、Profile、元数据、搜索、Agentspace、会话变量/视觉/文件记录、动态端点与目标异常 |
@@ -32,7 +32,8 @@ TokenUsageStorageError定义于system.py，继承LifecycleFailure并保留sessio
 |---|---|
 | 主Agent身份冲突 | `MainAgentIdentityConflictError(ValueError)` 表示候选主名称与独立参与者冲突，保留原角色表；名单必要保存失败仍是 LifecycleFailure |
 | 动态端点 | InputError/ConflictError/NotFoundError 分别表示身份地址拒绝、完整归属重复、归属缺失；不靠通用 ValueError/LookupError 猜测业务原因，不包装格式/I/O意外失败 |
-| 主会话访问 | SessionAccessError 携 code/session_id，表示已知的缺失、归档写入或旋转拒绝，由 HTTP、WS、MCP 各自转换 |
+| 主会话访问 | SessionAccessError携code/session_id，表示缺失、归档写入、旋转或终结中队列/History变更等已知拒绝；HTTP/MCP按明确code转换 |
+| 主会话业务操作 | SessionOperationError(ValueError)携code及可选session_id/sources/profile_name，供HTTP/MCP共用创建、继承、终结的明确拒绝；来源列表独立复制，不包含完整Profile或任意请求材料，不按错误文字分类 |
 | 归档提交后的端点效果 | SessionArchiveEffectsError 继承 LifecycleFailure，携来源/后继会话 ID 和原异常；索引已提交，不能回滚或删除后继 |
 | 会话目标 | `SessionGoalsRequestError` 携 code/current_revision；StorageError 表示读取/格式失败；PersistenceFailure 继承 LifecycleFailure，必要保存失败不能转换成普通拒绝 |
 | 必要数据提交 | HistoryPersistenceError、SessionFileChangesPersistenceFailure、SessionVariableCleanupFailure 等继承 LifecycleFailure，异常组中的生命周期失败也必须识别 |

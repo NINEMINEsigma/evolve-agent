@@ -69,6 +69,8 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 
 `LLMProfileStore` 唯一持有根对象及共享 RLock，通过 `locked()` 暴露同一事务边界。候选准备、磁盘保存成功、原实例内存提交依次完成；根成员与引用图身份保持。`snapshot_profile` 校验根身份后用 `util.llm_profile_graph` 复制完整图；运行副本不重新要求根身份。
 
+`session_profile_selection.resolve_saved_session_profile`在同一Profile锁下读取会话/全局名称，仅对ProfileNotFoundError返回None并记录warning，保留失效名；真正存储/类型错误传播。Parent与Multi主配置恢复复用它，显式选择仍精确拒绝不存在名称。已加载Loop不自动采用后来出现的同名配置；冷加载/重启按名称正常重解析，无自动补跑回复。
+
 `llm_profiles.es` 写 v2.1，根稳定名 `v2.1::LLMProfileData`；只有不存在新 key 才读 v2，旧缺省 `force_read_media_as_user=false`。两版严格处理未知字段，load 后和 save 前显式验证真正 bool。缺文件可初始化，已有文件缺 key 或新图损坏不降级。旧 key 保留冻结快照，加载不写盘。
 
 保存临时路径使用内部 `.agentspace.tmp` 标记，Watcher 在读内容前忽略其嵌套产物，不忽略普通 `.tmp/.bak/.es`。失败仅清理自己的临时路径，主失败和清理失败并组；不扫描备份或重放提交。Windows 共享删除读取只减少本读者阻挡替换，不解除外部独占句柄，也不保证最新路径事务快照。
@@ -92,6 +94,8 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段version/revision/token_usage/agents必须完整，角色值为最近请求的prompt_tokens/max_context_tokens/model或null。计数严格为非负JavaScript安全整数，拒绝bool/字符串/浮点，保存前重验嵌套模型；未知版本、坏文件、缺字段与混合格式为TokenUsageStorageError。缺文件只返回空记录，不创建文件；合法无版本旧格式只在内存保留累计，不猜旧占用归属，下一正式提交才写新版。写入继续原子替换并保留null，不自动恢复备份或降级为空。计数候选保存后才发布，History与用量并非跨文件事务。
 
 `SessionStore.read_history` 先共享版本化读取/内存迁移，再做未配对工具调用清理。写入先验证正式模型，再直接保存 History v3；v1/v2 冻结，不加载即写盘或自动恢复备份。辅助读取不做配对清理。
+
+`SessionStore.write_session_profile_name`只原子写会话名称；write_active_profile_name继续同时更新全局最近名称。Gateway创建/继承用前者固定本次缺省选择，无配置写空字符串；显式选择在初始化完成后更新全局。指针JSON结构、审批模式存储、History及Profile key均不变；这些分步写入无跨文件回滚保证。
 
 `SessionMetadataService` 的标题、标签、摘要、重生成摘要与确保摘要五个入口登记完整请求，覆盖读取到必要写盘；内部调用不嵌套请求包装。共享 Profile 锁与局部客户端 Scope，不另建锁/客户端池。停止后不新建模型；普通元数据失败由业务边界处理，生命周期与取消传播。首条标题任务按会话防重，明确辅助失败可用 30 字符截取回退，关闭竞态不再写标题。
 

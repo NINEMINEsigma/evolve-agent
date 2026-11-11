@@ -12,6 +12,20 @@ class SessionAccessError(ValueError):
         self.session_id = session_id
 
 
+class SessionOperationError(ValueError):
+    """An expected refusal shared by HTTP and interagent session operations."""
+
+    def __init__(
+        self, code: str, message: str, *, session_id: str | None = None,
+        sources: list[str] | None = None, profile_name: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.session_id = session_id
+        self.sources = list(sources) if sources is not None else None
+        self.profile_name = profile_name
+
+
 class SessionArchiveEffectsError(LifecycleFailure):
     """The archive index committed before endpoint effects failed."""
 

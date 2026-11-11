@@ -209,6 +209,8 @@ from .session import (
     SessionToolResources,
     SessionRuntimeResourceTransferResult,
     SessionMergeResult,
+    InitialSessionProfile,
+    CreatedMainSession,
     SessionHistoryRowKind,
     SessionHistoryToolCardStatus,
     SessionHistoryToolCard,
@@ -229,6 +231,7 @@ from .session_query import SessionQueryRequest, SessionQueryItem, SessionQueryPa
 from .token_usage import AgentContextUsage, TokenUsageRecord, LegacyTokenUsageRecord
 from .interagent import (
     SessionReferenceRequest, SessionEndpointsRequest, SessionConversationRequest,
+    CreateSessionRequest, CreateSessionResult, ListLLMProfilesRequest, ListLLMProfilesResult,
     AgentContextLimit, CurrentAgentContext, SessionUsageResult,
     InteragentEndpoint, SessionEndpointsResult, EnsureEndpointResult,
     SessionConversationItem, SessionConversationPage,
@@ -342,6 +345,7 @@ from .agentspace import (
 
 __all__ = [
     "SessionReferenceRequest", "SessionEndpointsRequest", "SessionConversationRequest",
+    "CreateSessionRequest", "CreateSessionResult", "ListLLMProfilesRequest", "ListLLMProfilesResult",
     "AgentContextLimit", "CurrentAgentContext", "SessionUsageResult",
     "InteragentEndpoint", "SessionEndpointsResult", "EnsureEndpointResult",
     "SessionConversationItem", "SessionConversationPage",
@@ -495,6 +499,8 @@ __all__ = [
     "SessionToolResources",
     "SessionRuntimeResourceTransferResult",
     "SessionMergeResult",
+    "InitialSessionProfile",
+    "CreatedMainSession",
     "SessionHistoryRowKind",
     "SessionHistoryToolCardStatus",
     "SessionHistoryToolCard",

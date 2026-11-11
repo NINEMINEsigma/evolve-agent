@@ -21,7 +21,7 @@ from abstract.discovery import StrictDiscovery
 from entity.constant import GatewayErrorCode, INTERAGENT_MCP_SERVER_NAME, InteragentErrorCode
 from entity.error import (
     ApplicationStoppingError, DynamicEndpointConflictError, DynamicEndpointInputError,
-    DynamicEndpointNotFoundError, LifecycleFailure, SessionAccessError,
+    DynamicEndpointNotFoundError, LifecycleFailure, SessionAccessError, SessionOperationError,
 )
 from gateway.interagent import tools as tool_package
 from gateway.interagent.context import InteragentToolContext
@@ -105,10 +105,17 @@ class InteragentMCPService:
             raise LifecycleFailure("Interagent MCP tool discovery result is unavailable") from error
 
     @staticmethod
-    def _error(code: str, message: str, *, session_id: str | None = None) -> types.CallToolResult:
-        payload = {"code": code, "message": message}
+    def _error(
+        code: str, message: str, *, session_id: str | None = None,
+        sources: list[str] | None = None, profile_name: str | None = None,
+    ) -> types.CallToolResult:
+        payload: dict[str, Any] = {"code": code, "message": message}
         if session_id is not None:
             payload["session_id"] = session_id
+        if sources is not None:
+            payload["sources"] = sources
+        if profile_name is not None:
+            payload["profile_name"] = profile_name
         return types.CallToolResult(
             isError=True, content=[types.TextContent(
                 type="text", text=json.dumps(payload, ensure_ascii=False, allow_nan=False),
@@ -144,6 +151,11 @@ class InteragentMCPService:
             return self._error(InteragentErrorCode.INVALID_ARGUMENT, details)
         except SessionAccessError as error:
             return self._error(error.code, str(error), session_id=error.session_id)
+        except SessionOperationError as error:
+            return self._error(
+                error.code, str(error), session_id=error.session_id,
+                sources=error.sources, profile_name=error.profile_name,
+            )
         except DynamicEndpointInputError as error:
             return self._error(InteragentErrorCode.INVALID_ARGUMENT, str(error))
         except DynamicEndpointConflictError as error:

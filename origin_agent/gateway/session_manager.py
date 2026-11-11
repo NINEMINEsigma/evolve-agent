@@ -226,22 +226,26 @@ class SessionManager(ISessionManager):
         parents: list[str] | None = None,
         role: Role = Role.USER,
         loop_meta: LoopMeta | None = None,
-        *, strict: bool = False,
+        *, strict: bool = False, approval_mode: ApprovalMode = ApprovalMode.MANUAL,
         ) -> str:
+        if not isinstance(approval_mode, ApprovalMode):
+            raise TypeError("Initial approval mode must be an ApprovalMode")
         session_id = self._chat_sm.create_with_context(
             context, parent_sid=parent_sid, parents=parents,
             role=role, loop_meta=loop_meta, strict=strict,
         )
-        self._initialize_session_approval(session_id, strict=strict)
+        self._initialize_session_approval(session_id, strict=strict, approval_mode=approval_mode)
         return session_id
 
-    def _initialize_session_approval(self, session_id: str, *, strict: bool) -> None:
+    def _initialize_session_approval(
+        self, session_id: str, *, strict: bool, approval_mode: ApprovalMode,
+    ) -> None:
         modes = self._app.get_system(IApprovalSystem).mode_store
         if not strict:
-            modes.initialize_session(session_id)
+            modes.set_mode(session_id, approval_mode)
             return
         try:
-            modes.set_mode_strict(session_id, ApprovalMode.MANUAL)
+            modes.set_mode_strict(session_id, approval_mode)
         except BaseException as primary:
             try:
                 self.remove(session_id, strict=True)
@@ -335,16 +339,18 @@ class SessionManager(ISessionManager):
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         session_id: str | None = None,
-        *, strict: bool = False,
+        *, strict: bool = False, approval_mode: ApprovalMode = ApprovalMode.MANUAL,
         ) -> str:
-        """创建新 session，并将审批模式显式初始化为手动模式。"""
+        """创建新 session，直接保存指定审批模式，缺省为手动模式。"""
+        if not isinstance(approval_mode, ApprovalMode):
+            raise TypeError("Initial approval mode must be an ApprovalMode")
         new_session_id = self._chat_sm.create(
             parent_sid=parent_sid,
             parents=parents,
             session_id=session_id,
             strict=strict,
         )
-        self._initialize_session_approval(new_session_id, strict=strict)
+        self._initialize_session_approval(new_session_id, strict=strict, approval_mode=approval_mode)
         return new_session_id
 
     def remove(self, session_id: str, *, strict: bool = False) -> None:
@@ -666,13 +672,13 @@ class SessionManager(ISessionManager):
             profiles[character_profile.name] = character_profile
 
         # 从会话级/全局名称指针恢复主 Agent 的根 Profile 实例。
+        from system.session_profile_selection import resolve_saved_session_profile
+
         main_profile = None
-        with profile_store.locked():
-            if history_store_dir is not None:
-                ss = SessionStore(history_store_dir)
-                profile_name = ss.read_active_profile_name(session_id)
-                if profile_name is not None:
-                    main_profile = profile_store.resolve_profile_name(profile_name)
+        if history_store_dir is not None:
+            main_profile = resolve_saved_session_profile(
+                SessionStore(history_store_dir), session_id, profile_store,
+            )
 
         from system.soul import read_main_agent_identity
         from entity.error import MainAgentIdentityConflictError

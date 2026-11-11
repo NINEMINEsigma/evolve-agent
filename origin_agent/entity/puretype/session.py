@@ -396,6 +396,17 @@ class SessionMergeResult(BaseModel):
     error: str | None = None
 
 
+class InitialSessionProfile(BaseModel):
+    name: str
+    explicit: bool
+
+
+class CreatedMainSession(BaseModel):
+    session_id: str
+    llm_profile_name: str | None
+    parents: list[str]
+
+
 # ---------------------------------------------------------------------------
 # Queued Message — 会话消息队列元素（SP-4）
 # ---------------------------------------------------------------------------

@@ -89,7 +89,7 @@
 | 级联 | response_characters驱动的串行响应队列 | cascade |
 | 模式切换接续 | Enter/Exit结果提交、旧Loop完整交接后，新Loop从History自动继续一次；不新增user/重放/持久化 | mode-switch continuation |
 | 归档 | status=archived，只读，可参与合并 | archive |
-| 终结 | 先停止轮次，再摘要/标签与归档；元数据警告不阻止归档 | terminate |
+| 终结 | 先停止父轮次及子Agent，再摘要/标签与归档；按固定History/活动代际及队列复核并发变更，辅助元数据警告可保留；归档后停止Shell，不永久删除 | terminate |
 | 摘要 | 会话总结文本summary.txt | session summary |
 | 旋转 | 上下文超限自动终结来源并建立延续会话 | rotation |
 | 延续 | 继承一个或多个已终结父会话建立新会话的动作 | continuation |
@@ -158,6 +158,7 @@
 | 事件出口 | IAgentSink契约，FrontendSink网络出口，ParentAgentSink父反馈出口 | sink |
 | 流式增量 | Provider到消费器的content/reasoning增量 | StreamChunk |
 | 流式事件 | 消费器到前端的正式delta/done，到WS发送才序列化 | StreamDeltaEvent / StreamDoneEvent |
+| 系统状态消息 | 已保存的错误/中断等状态，对模型不可见；互联ReadSession投影为system且角色名为null，不等同模型系统提示词 | SystemStatusMessage |
 | 思考内容 | 模型思考文本或增量 | reasoning_content / reasoning_delta |
 | 空响应 | 正常返回但正文零长度且无工具调用，思考不算完成；有界最多3次，残缺工具增量无正文不重试 | empty LLM response |
 | 主会话活动快照 | 非持久化来源/phase/activity_id/stream_id，覆盖排队准备与回复 | main session activity snapshot |
@@ -202,7 +203,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 自定义LLM客户端 | custom_llm_client工厂及BaseLLMClient实现 | custom LLM client |
 | 自定义模型 | custom_models保留gguf目录，无自动运行接入 | custom model |
 | MCP桥接 | 正式MCP客户端、工具适配与component/mcp_tools管理入口 | MCP bridge |
-| 互联MCP | 同一可信内网的对外MCP服务，启动时动态发现查询与沟通端点取得工具 | interagent MCP |
+| 互联MCP | 同一可信内网的对外MCP服务，动态发现查询、沟通端点取得、固定YOLO主会话创建/归档继承及终结工具；查询可读已保存系统状态 | interagent MCP |
 | 发送方角色名 | 动态端点调用者自述的角色名，由接收端追加观察到的IP及声明服务端口；不改变协议Role | sender_character_name |
 | 发送方会话ID | 调用者自述的来源会话ID，与投递URL中的接收方会话ID分开 | sender_session_id |
 | 发送方服务端口 | 发送方声明的服务监听端口，与HTTP连接的临时来源端口不同 | sender_port |

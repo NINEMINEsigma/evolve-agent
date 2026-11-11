@@ -15,6 +15,7 @@
 | api_support/、notifications.py、frontend_assets.py | 共享前置条件/投影、通知、静态产物路径/hash/MIME |
 | message_router.py | 聊天WS分发、同步输入登记与后台准备 |
 | session_manager.py | 已加载/退役主Loop、队列交接、删除标记、目标服务 |
+| session_lifecycle.py | HTTP/MCP共用的无状态主会话创建、归档继承和终结编排，请求归Gateway TaskOwner |
 | chat.py、session_projection.py | 主索引、严格提交/恢复、parents关系视图 |
 
 API实例无运行时构造副作用，启动按确定性顺序发现、绑定、展示，再校验路由。SPA最后，重复装配失败，不热加载。具体约束与扩展步骤见 [端点文档](apis/DEV-README.md)。
@@ -93,9 +94,11 @@ System SessionManager持有当前/退役Loop和队列。关闭分freeze_inputs�
 
 query_sessions 只读主索引投影和当前Loop映射，运行循环内无await捕获，排除删除中/孤立退役Loop与独立子Agent。按last_activity_at降序、ID升序，置顶不参与；默认20、最多100，total先于分页。未加载processing=false/phase=null，已加载用公开loop_type/is_active。无固定跨页快照，不隐式加载、不读History/写索引；分页不限制全索引扫描成本。
 
-`ensure_session_loop` 在 Runtime 所属循环内同步恢复已索引主会话，统一使用正式会话目录和 FrontendSink。WS连接、历史骨架/正文/资源索引、分支上下文及互联工具显式加载；WS输入、动态投递、Cron与运行期子Agent反馈要求可写。归档的冷加载不绑定Cron和goal、不写回Multi名单，拒绝新输入；状态观察与其他既有已加载检查使用 `get_loop`。会话查询的 parents 和 continuations 来自同一索引投影。
+`ensure_session_loop` 在 Runtime 所属循环内同步恢复已索引主会话，统一使用正式会话目录和 FrontendSink。WS连接、历史骨架/正文/资源索引及互联读取/端点工具显式加载；WS输入、动态投递、Cron、终结与运行期子Agent反馈要求可写。归档的冷加载不绑定Cron和goal、不写回Multi名单，拒绝新输入；状态观察与其他既有已加载检查使用 `get_loop`。会话查询的 parents 和 continuations 来自同一索引投影。
 
-手动终结先进入goal termination_scope，第一个业务await停止捕获父轮次，再复核Loop、停止子Agent、摘要/归档。辅助元数据失败可warnings归档；轮次未停不能继续。分支/合并须先备齐摘要；自动旋转的严格目标转移见目标包。
+HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务请求由Gateway TaskOwner管理，无需浏览器先加载Loop。终结先进入goal termination_scope，第一个业务await停止捕获父轮次，再复核Loop、停止子Agent、摘要/归档。Parent/Multi在元数据等待前捕获公开History/活动guard，每次等待后及标签保存/归档前复核同一guard和队列空闲；新回复即使已结束、输入尚未ready或模式交接未完也拒绝归档。仅辅助元数据失败可warnings，必要保存/生命周期失败传播。已归档终结直接确认，随意聊聊拒绝。
+
+终结不是普通输入排他事务。拒绝时摘要可能已经写入，已有ensure_summary会复用缓存；需要最新摘要时须显式重生成后再终结，不保证普通重试自动刷新。分支/合并备齐全部摘要、最近10轮文本和变量后，严格初始化新会话、按目标主身份限定摘要受众，再归档来源；不借用任意已加载Loop。人工合并/分支默认手动并取首来源配置，MCP创建固定YOLO且缺省统一取全局最近配置。自动旋转的严格目标转移见目标包。
 
 永久删除先登记deleting，封闭文件统计写入，之后关闭WS、停止子/主Loop和队列、移除索引/目录，再清资源。文件记录封闭观察5秒，未成功前不拆连接；真实线程由Owner持有，取消等待不放弃。尚存会话解封，已删forget并保持封闭以防迟到写重建。前置失败停止后续，已提交部分不自动回滚；finally释放deleting。
 

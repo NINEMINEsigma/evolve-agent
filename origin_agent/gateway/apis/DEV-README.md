@@ -43,6 +43,8 @@ Request、WebSocket、session_id、订阅、Future、结果均为调用局部，
 
 共用前置条件、Profile投影、专属异常映射、有界导出读取放 api_support；仅一个端点使用的删除 scope、WS初始化、SSE编码留在端点。通知从 gateway.notifications 导入，静态产物使用 frontend_assets，server 仅保留工厂。
 
+sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配器，与互联MCP调用相同业务函数，并经Gateway TaskOwner.run_request管理完整请求。合并不依赖已有浏览器Loop；终结按需加载目标。SessionOperationError与SessionAccessError经api_support的明确code表转换，保留来源/配置名称字段；未知错误不转普通业务拒绝。人工合并/分支默认手动、采用首来源配置；MCP的YOLO和全局缺省策略由其创建入口传入。
+
 新 /api、/dynamic 业务先经原生 ASGI 中间件要求 RUNNING；提交前经历 await 则按业务边界复检，不持准入锁跨 await/磁盘/模型。只有前置503带 request_accepted=false；在途失败可能已提交，不承诺回滚。格式/字段/参数错误用标准422，明确业务拒绝保留 code 和版本/路径/锁/proof 等专属信息，未知错误传播。已建流不因入口规则中断旧输出。
 
 ## 关键端点契约

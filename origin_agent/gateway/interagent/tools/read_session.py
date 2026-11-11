@@ -11,9 +11,11 @@ class ReadSession(InteragentTool[SessionConversationRequest, SessionConversation
     name = INTERAGENT_READ_SESSION_TOOL
     description = (
         "Read a page of an active or archived main session's dialogue. The zero-based index counts "
-        "top-level user and assistant messages and each embedded user input in History order, "
+        "top-level user and assistant messages, saved system status/error messages and each "
+        "embedded user input in History order. System status has role=system and character_name=null. "
+        "These all count toward pagination, "
         "so it can differ from the built-in ReadSession index. Tool bodies, call arguments and "
-        "reasoning are excluded; media is represented as text placeholders. "
+        "reasoning and model system prompts are excluded; media is represented as text placeholders. "
         "Use next_index to continue; each call reads the current History."
     )
     input_model = SessionConversationRequest

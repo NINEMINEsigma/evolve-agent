@@ -30,7 +30,7 @@ InputDeliveryBuffer 是唯一输入登记表。同步准入先保存原 payload�
 
 动态回调有三条接收路径：目标角色工具结果、既有级联中该角色执行前、空闲新轮次。预订捕获真实 character_name，不匹配的 ready 回调保留且可继续找本角色消息；同目标 sequence 顺序保持。级联先严格提交回调再构造 Worker，await 后复查取消/Runtime/目标，不重排角色、不新增步骤。入队后失效保存原消息并写正式状态，不自动改投。
 
-互联投递的发送方角色名和来源说明沿现有队列内容进入顶层消息或 EmbeddedUserMessage，受众和响应仍定向接收方。SessionManager在所属循环按需恢复主会话；归档冷加载只恢复读取能力，冻结新输入并跳过Cron、goal绑定和Multi名单写回。ReadSession式对外查询同步投影当前 History，展开嵌入输入，保留已保存后缀，媒体仅投影占位文本。
+互联投递的发送方角色名和来源说明沿现有队列内容进入顶层消息或 EmbeddedUserMessage，受众和响应仍定向接收方。SessionManager在所属循环按需恢复主会话；归档冷加载只恢复读取能力，冻结新输入并跳过Cron、goal绑定和Multi名单写回。互联ReadSession同步投影当前History，展开嵌入输入并纳入已保存SystemStatusMessage（role=system、character_name=null），保留对话适用后缀，媒体仅投影占位文本；不公开CharacterSystemMessage的模型提示词，不改变状态消息对模型不可见的规则。
 
 run_pending_round(reservation_id=...) 的 bool 表示是否取得输入，不表示模型一定运行；空批不建立活动。consumer 先清唤醒再查记录，False 后不再次清除新事件。
 
@@ -47,6 +47,8 @@ reply_scope 在等待处理锁前登记回复请求，覆盖消息、队列轮�
 ## Profile 与会话身份
 
 set_profile 只保存/发布根选择，None 是明确无配置。每个逻辑请求在 mod 准备后同步固定完整 Profile 与身份，提示词、媒体、SDK、普通工具和额度使用同一副本；await、重试/续传期间不换值。ToolContext.llm_profile 不回退全局。临时Agent启动是显式例外，在工具执行时捕获父主会话最新选择。
+
+Parent及Multi主配置恢复复用system.session_profile_selection：保存名称指向已删除配置时仅捕获ProfileNotFoundError，保留指针、以None加载，使会话仍可查询且回复报错可保存；不吞格式/读取/类型错误，也不放宽显式选择。已加载Loop不因同名配置重新出现热切换，冷加载/重启按保留名称重新解析。
 
 主身份由 IMainSessionLoop 持有，SOUL 来源沿所选 Profile，完整文件名加 `.meta`；Runtime 无全局主名称。输入开始前选 Profile/准备身份再落消息，已识别选择失败仍保存输入并报告；忙碌补充不应用新身份。RefreshIdentity 在结果提交后登记下次重读，不改变在途请求/批次。
 
@@ -96,7 +98,7 @@ StreamDeltaEvent/StreamDoneEvent 只在发送边界一次 JSON 序列化，工�
 
 合法消息钩子声明 tag 与 message/fixator，可选同步 hook_system_prompt。加载按文件顺序，Loop 缓存 MessageHookDefinition 回调声明，不缓存文本/请求/服务。调用优先关键字 session_id/workspace/runtime_ctx，仅参数绑定 TypeError 回退两位置参数，内部 TypeError 不重试；workspace 是运行时根，不是 agentspace。
 
-消息扩展只在前端顶层输入、显式重新生成、新建压缩/旋转/继承 user 摘要收集，固定后缀保存，动态后缀按最后用户消息发送。Cron/动态端点/恢复/工具续轮/嵌入输入不因此采集。新摘要通过 extend_summary_message_context 收集一次，只复制后缀，保留正文/角色/可见性；新会话用 new_sid，不按父数量重复，链摘要不收集。
+消息扩展只在前端顶层输入、显式重新生成、新建压缩/旋转/继承 user 摘要收集，固定后缀保存，动态后缀按最后用户消息发送。Cron/动态端点/恢复/工具续轮/嵌入输入不因此采集。公共agent_support.messages.extend_summary_message_context复用一次collect_all_hooks_context，只复制后缀、保留正文/角色/可见性；Base同名方法传入Loop缓存的声明，Gateway继承按本次新会话取得声明，不借任意Loop；新会话用new_sid，不按父数量重复，链摘要不收集。
 
 hook_system_prompt 每次适用 Loop 组装时独立调用，不调用 tag/message/fixator，不落 History、不更新首次/计时状态；None/空白略过，非空 str 独立注入。不可调用/异步声明在加载边界 ERROR 后跳过模块，非法返回/执行异常真实失败；旧消息收集保持 WARNING 后跳过策略。只读历史组装也可能调用说明，SDK 重试复用请求，说明函数必须无副作用。普通/随意聊聊、Multi全体、普通子Agent支持，Task 无 system。
 
@@ -116,9 +118,11 @@ history_projection 生成轻量全历史骨架、按索引内容页、资源索�
 
 旋转在归档索引严格提交后迁移动态端点。若端点处理失败，专用异常保留已提交事实；有目标转移时先发布已准备的状态和交接记录，再走失败关闭，保留后继会话和原异常。prepared记录由既有启动恢复按索引证据判定；详见[目标服务](../system/session_goals/DEV-README.md)。
 
-手动终结先停止捕获父轮次，再等子Agent、摘要/标签和归档；辅助元数据失败可带 warnings 仍归档，归档后停止 Shell。自动旋转必须先保障摘要与完整变量继承，失败保留来源/触发输入并报告，不自动重试。
+HTTP/MCP共用Gateway终结编排，先停止捕获父轮次，再等子Agent、摘要/标签和归档。Parent/Multi在内层中断完成后捕获固定session_id和get_session_export_guard；assert_termination_target在每次元数据等待后及标签保存/归档前复核同一guard、对象/索引和队列空闲。等待中已结束的新活动、History保存或尚未ready输入也拒绝归档；无当前task自终结豁免。仅SessionMetadataError作为辅助warnings，必要持久化/生命周期失败传播；归档后停止Shell。并发拒绝不回滚已写摘要，缓存可能仍被ensure_summary复用，需要最新摘要须显式重生成后重试。自动旋转必须先保障摘要与完整变量继承，失败保留来源/触发输入并报告，不自动重试。
 
 新会话创建、变量独占安装、Profile/摘要 History 初始化成功后才归档来源；关系只在新会话 parents 保存，archive 不写 continuation。单源变量保留路径，多源分组 sources/<父ID>，原字节含无效 JSON/meta 不修正。提交后资源迁移失败不回滚已提交新会话。旧子Agent保持旧父 ID，晚写不自动复制，重新生成不回滚变量。
+
+手动合并/分支与MCP继承主体统一在gateway.session_lifecycle，Base不再持merge_sessions。上下文格式、阈值、最近10轮和变量流程共用；目标摘要受众按目标Profile身份解析。人工取首来源配置并初始化手动，MCP缺省取全局最近配置且直接YOLO；后续均不隐式启动回复。
 
 handoff_token_usage 先保存来源原值，再给目标独立记录，禁止原记录就地清零。旋转先改挂 Loop/连接，发一次 session_rotated 和 history_sync，轮次后使用新 ID；目标延续另遵守严格转移记录协议。
 
