@@ -3,10 +3,12 @@
 import json
 import logging
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
 from entity.puretype import Message, MessageType, SubAgentUpdate
+from gateway.connection_errors import is_peer_disconnection
+from system.expected_errors import split_expected_errors
 from interface.frontend_sink import IFrontendSink
 
 logger = logging.getLogger(__name__)
@@ -18,8 +20,12 @@ async def send_optional_ws_message(ws: WebSocket, message: Message) -> None:
         return
     try:
         await ws.send_text(payload)
-    except WebSocketDisconnect:
-        logger.info("WebSocket disconnected during notification | session=%s", message.session_id)
+    except BaseException as error:
+        expected, unexpected = split_expected_errors(error, is_peer_disconnection)
+        if expected is not None:
+            logger.info("WebSocket disconnected during notification | session=%s", message.session_id)
+        if unexpected is not None:
+            raise unexpected
 
 
 async def push_subagent_update(parent_session_id: str, update: SubAgentUpdate) -> None:

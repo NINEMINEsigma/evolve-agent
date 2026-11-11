@@ -72,7 +72,7 @@ Logger为根；FileSystem只依赖Logger，Runtime依赖FileSystem和Logger。�
 
 失败启动在准备期间保持STOPPING，collect_failed_awake_systems只筛同槽位仍绑定、未awake的IDPRuntimeSystem，不接管生命周期。全部必要准备成功后进入FAILED；准备失败保留依赖/主循环直到硬截止。公共基类在解绑前完成依赖型释放，解绑后钩子只核对。Runtime watchdog硬截止5秒，超时os._exit(1)，成功路径在asyncio.run及默认线程池结束后解除。
 
-TaskOwner区分后台任务与有等待方请求，登记预期取消/失败并等待结果交接。ResourceCleanupRegistry跟踪真实资源，已知纯释放超过观察窗口可返回pending并继续持有，不单独触发应用失败；持久化、内部逻辑和必要交接错误仍失败。详情见[system](origin_agent/system/DEV-README.md)。
+TaskOwner区分后台任务与有等待方请求，登记预期取消/失败并等待结果交接到真实结束。Owner用expected_error按类型声明预期错误边界；停止准入拒绝、已知外部传输/协议错误在其边界处理，不因后台执行或取消后迟到而自动升级为全局失败；混合异常组逐叶保留未知成员，LifecycleFailure始终传播。Windows连接关闭回调仅在标准库对应位置完成被断连打断的实际释放后才局部处理。ResourceCleanupRegistry跟踪真实资源，已知纯释放超过观察窗口可返回pending并继续持有，不单独触发应用失败；持久化、内部逻辑和必要交接错误仍失败。详情见[system](origin_agent/system/DEV-README.md)。
 
 ## 模块地图
 

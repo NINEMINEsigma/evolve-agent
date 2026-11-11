@@ -134,6 +134,7 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | SessionManager System | _goals、_client_infos、_deleting_sessions、_deleting_sessions_lock、_inputs_frozen | 目标叶服务、客户端信息、删除准入和关闭冻结 |
 | ToolRegistry | _tools、_toolsets、_tool_names_by_toolset、_preheated_toolsets | BaseTool/BaseToolSet本体，无ToolsetEntry镜像 |
 | ToolRegistry | _executor、_sync_calls、_task_owner、_executor_shutdown_task、_dispatch_closed | 真实同步Future/异步task/线程池，不因等待取消删登记 |
+| TaskOwner | _records、_failures、_expected_error | 真实任务与结果交接；按Owner明确声明的预期类型逐叶分类，不豁免LifecycleFailure |
 | ToolContext | _evolution_requested | 仅本次调用意图，结果保存后消费一次 |
 
 字段表不授权新增外部protected访问；客户端请求、Profile副本、媒体TaskGroup、工具状态、请求/响应DTO必须按实际作用域保存，不因可访问而提升为全局字段。
@@ -161,6 +162,7 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | 主会话终结/删除 | interrupt_for_termination、begin/is/end_session_delete、delete_session_runtime | 捕获身份停止和防并发恢复，不用取消状态冒充停妥 |
 | Frontend交互/连接 | IFrontendSink公开确认/提问/注册/关闭接口 | Sink持连接和Future，不读其内部映射 |
 | History/媒体/导出API | ensure_session_loop、Loop公开投影、媒体候选提交、export guard/capture | 骨架/页/资源索引可恢复已有主Loop；媒体与导出继续使用现有Loop契约 |
+| MCPCore刷新 | MCPServerTask.connection_finished、shutdown | 先确认旧连接任务真实结束并完成资源关闭，才替换失败服务 |
 | 互联MCP | SessionManager查询/加载、Loop用量和对话投影、动态端点接口 | Gateway持叶服务，单次工具上下文提供服务访问和请求origin |
 | 标题/标签/摘要 | ISessionMetadataService | 专属Profile选择、Scope、真实请求及持久提交 |
 | 目标工具/API/队列 | ISessionManager.goals | 唯一目标缓存、严格Store与自动续行准入 |
@@ -246,7 +248,7 @@ Gateway父System持全部APIComponent，组件字段仅配置/framework绑定，
 
 Gateway另持InteragentMCPService叶对象：专用工具目录在启动时发现，Streamable HTTP manager归FastAPI lifespan，工具请求归Gateway TaskOwner。SessionManager通过公开ensure入口在所属循环恢复主会话。SessionManager依赖CronRouter并向其绑定主会话判定与加载回调；DynamicEndpointSystem依赖SessionManager并向其绑定归档效果回调。两组均不添加反向System依赖。
 
-TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步Future，SubprocessRunner持进程/消费者，Shell持PTY/reader，LSP持完整操作锁/句柄，Browser/MCP持自有连接和子进程；取消包装不解除这些Owner。资源清理登记器允许已知纯释放pending，必要业务失败仍传播。LSP状态锁不跨阻塞等待，Shell同原生对象不得并发close。
+TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步Future，SubprocessRunner持进程/消费者，Shell持PTY/reader，LSP持完整操作锁/句柄，Browser/MCP持自有连接和子进程；取消包装不解除这些Owner。资源清理登记器允许已知纯释放pending，必要业务失败仍传播。TaskOwner可按Owner注入expected_error，默认仅准入停止拒绝；请求仍交回原异常，后台与取消后结果按逐叶分类隔离，未知与LifecycleFailure不能通过预期标记豁免。ManagedTaskRecord.terminal_observed只控制非持久化终局结算，不改存储key。MCP连接重试耗尽保留该服务的失败状态，由refresh清理真实旧资源后恢复，不再把外部服务不可用本身上报全应用失败。CPython Proactor私有Handle/transport/server访问仅system.asyncio_connections标准库兼容边界使用，核对真实回调与栈帧后完成释放，不扩展项目protected访问权限。LSP状态锁不跨阻塞等待，Shell同原生对象不得并发close。
 
 ## 前端状态所有权
 

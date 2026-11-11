@@ -16,4 +16,4 @@
 
 扩展工具在 `tools/` 的独立模块中声明无连接的 `InteragentTool` 实例及输入/输出模型。输入拒绝额外字段；各工具的 typed handle 仅通过单次上下文访问服务。Gateway 启动时以 StrictDiscovery 收集，按名称排序，重复名称、错误声明或导入失败阻止启动；改动重启生效。
 
-服务及目录归 GatewaySystem，SDK manager 的进入和退出由同一 FastAPI lifespan 任务负责。显式路由传递原始 ASGI 请求，SDK负责协议协商和传输响应。Gateway TaskOwner 管理工具业务任务，停机关闭准入并等待真实工作交接，再结束服务及其依赖。
+服务及目录归 GatewaySystem，SDK manager 的进入和退出由同一 FastAPI lifespan 任务负责。显式路由传递原始 ASGI 请求，SDK负责协议协商和传输响应。请求适配器仅对明确ClientDisconnect或实际receive/send观察到断线后的连接错误做局部结束处理，按异常组逐叶保留未知/生命周期失败，不把SDK内部流故障一律当断线。Gateway TaskOwner 管理工具业务任务，停机关闭准入并等待真实工作交接，再结束服务及其依赖。

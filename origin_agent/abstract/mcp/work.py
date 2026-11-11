@@ -14,6 +14,7 @@ from entity.puretype.lifecycle import SyncToolCallRecord
 from system.cleanup_errors import split_cleanup_timeouts
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import contains_lifecycle_failure
+from system.expected_errors import split_expected_errors
 
 T = TypeVar("T")
 
@@ -30,10 +31,13 @@ class MCPThreadWork:
     def __init__(
         self,
         name: str,
-        on_failure: Callable[[BaseException], None]
+        on_failure: Callable[[BaseException], None],
+        *,
+        expected_error: Callable[[BaseException], bool] | None = None,
         ) -> None:
         self._name = name
         self._on_failure = on_failure
+        self._expected_error = expected_error
         self._executor: concurrent.futures.ThreadPoolExecutor | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._records: dict[concurrent.futures.Future[Any], SyncToolCallRecord] = {}
@@ -69,6 +73,8 @@ class MCPThreadWork:
             if error is not None:
                 _timeouts, remaining = split_cleanup_timeouts(error)
                 error = remaining
+            if error is not None and self._expected_error is not None:
+                _expected, error = split_expected_errors(error, self._expected_error)
             if error is not None and not record.failure_reported:
                 if record.cancelled_while_running and not _only_stopping(error):
                     record.failure_reported = True

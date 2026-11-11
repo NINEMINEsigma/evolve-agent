@@ -47,6 +47,9 @@ from fastapi import WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
 from .chat import Message, MessageType
+from gateway.connection_errors import is_peer_disconnection
+from gateway.notifications import send_optional_ws_message
+from system.expected_errors import split_expected_errors
 from entity.constant import (
     SYSTEM_CHARACTER_NAME,
     UPLOAD_FILENAME_TIME_FORMAT,
@@ -228,16 +231,9 @@ class MessageRouter:
     # -- 消息处理方法 ------------------------------------------------------
 
     async def _send_router_error(self, message: str) -> None:
-        await self.ws.send_text(
-            json.dumps(
-                Message(
-                    type=MessageType.ERROR,
-                    session_id=self.sid,
-                    message=message,
-                ).model_dump(exclude_none=True),
-                ensure_ascii=False,
-            )
-        )
+        await send_optional_ws_message(self.ws, Message(
+            type=MessageType.ERROR, session_id=self.sid, message=message,
+        ))
 
     def _accept_user_message(self, msg: Message) -> "tuple[_AcceptedUserMessage | None, str | None]":
         """Restore the main Loop, validate targets and register input without yielding.
@@ -369,7 +365,12 @@ class MessageRouter:
             return
         try:
             await self.ws.send_text(payload)
-        except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
+        except BaseExceptionGroup as error:
+            _expected, unexpected = split_expected_errors(error, is_peer_disconnection)
+            if unexpected is not None:
+                raise unexpected
+            logger.info("Delivery receipt connection closed | session=%s", self.sid)
+        except (WebSocketDisconnect, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
             logger.info("Delivery receipt connection closed | session=%s", self.sid)
         except RuntimeError:
             if self.ws.application_state is not WebSocketState.DISCONNECTED:

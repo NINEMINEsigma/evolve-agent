@@ -34,6 +34,10 @@ Runtime 的 daemon watchdog 硬截止为 5 秒，超时 `os._exit(1)`。App 持�
 
 `TaskOwner` 只管理所属 System 显式登记的 task，不扫描 `asyncio.all_tasks()`。后台意外异常/无来源取消上报 System；`run_request(factory, admission=...)` 将普通请求异常交还等待方，`LifecycleFailure` 及含它的异常组始终上报。启动屏障保证工厂执行前完成登记并复查准入。
 
+预期错误边界由 Owner 构造时的 `expected_error` 谓词声明；`ApplicationStoppingError` 是默认的准入拒绝。`system.expected_errors.split_expected_errors` 逐叶拆分异常组，保留未知成员的 traceback/结构，不跟随 cause 推断，不接受 `LifecycleFailure`。请求等待方仍收到原结果/异常；后台及取消后迟到结果先按预期类型分类，再执行取消清理失败升级。`ManagedTaskRecord.terminal_observed` 保证一次终局分类，属于非持久化字段，不变更存储 key。Runtime 的最后上报入口也仅拆除明确 `ApplicationStoppingError`，不全局豁免网络错误、`OSError` 或业务异常。
+
+`system.asyncio_connections` 是 CPython Windows Proactor 的窄兼容边界，主循环与 MCP 循环共用：仅匹配真实 `_call_connection_lost` 方法、最内层标准库栈帧及明确断连类型；完成被 `shutdown()` 异常打断的 socket close/server detach/终局标记后才结束处理。协议回调内部异常、未知回调与恢复失败保持原失败策略。访问标准库私有字段与版本化 `_detach` 签名只限此模块，不 monkey patch 标准库。
+
 `cancel(task)` 先标记预期取消，再取消一次；重复取消不能打断必要 finally。调用方可退出等待，Owner 仍持有真实任务和结果交接。`pending` 是活任务，`is_idle` 还要求结果交接完成。`mark_expected_failure` 只豁免已知后台连接失败，须在首次结算前登记，不豁免生命周期失败。
 
 `close_resources()` 尝试各独立必要释放动作并用异常组保留失败，不是继续业务的通用降级器。
@@ -59,7 +63,7 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 | `LSPManager` | pyright 按需启动；启动、替换和最终清理共用 `_operation_lock`，状态 `_lock` 不跨 Event/进程/线程等待。先验证根和 pyright，再释放旧实例；释放 False 返回 cleanup_pending，异常不创建新进程。stdout reader 统一完成握手和响应。初始化与清理双失败保留异常组，未释放引用保留；全部进程/线程/管道确认终局才移除句柄。 |
 | `BrowserSystem` | 实现在 `buildin_tools/browser/system.py`；持有 CDP、Playwright 和应用自有无头进程。按需启动，仅停止已登记自有进程；连接用户浏览器时只断开。原生回收独立持有到实际结束。 |
 
-取消异步包装不等于原生线程或进程结束。清理线程不得临时重新查询已解绑 System；在创建回调时绑定必要登记/失败能力。工具线程池软观察 pending 由原 task/线程退出阶段持有，不宣称 Runtime drain 覆盖所有线程。
+取消异步包装不等于原生线程或进程结束。LSP reader 的明确连接重置/中止/断管只结束该 reader，沿原路径把 pending 请求唤醒为进程退出；其他 reader 内部错误仍上报。清理线程不得临时重新查询已解绑 System；在创建回调时绑定必要登记/失败能力。工具线程池软观察 pending 由原 task/线程退出阶段持有，不宣称 Runtime drain 覆盖所有线程。
 
 ## Profile、客户端与媒体
 
@@ -69,7 +73,7 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 
 保存临时路径使用内部 `.agentspace.tmp` 标记，Watcher 在读内容前忽略其嵌套产物，不忽略普通 `.tmp/.bak/.es`。失败仅清理自己的临时路径，主失败和清理失败并组；不扫描备份或重放提交。Windows 共享删除读取只减少本读者阻挡替换，不解除外部独占句柄，也不保证最新路径事务快照。
 
-`LLMClientScope` 按执行作用域复用完整配置对应的 `ManagedLLMClient/ManagedLLMStream`，不建立进程级客户端池。真实 chat/stream 操作受跟踪并 shield；退役同步封闭新读取，等读操作结束、迭代器关闭和活动操作清空后调用 SDK `aclose`。Runtime 唯一 `llm_cleanup_producer` 提供资源预约，退役不等于物理释放；普通模型错误与关闭失败分开，必要收尾相互不能跳过。
+`LLMClientScope` 按执行作用域复用完整配置对应的 `ManagedLLMClient/ManagedLLMStream`，不建立进程级客户端池。真实 chat/stream 操作受跟踪并 shield；退役同步封闭新读取，等读操作结束、迭代器关闭和活动操作清空后调用 SDK `aclose`。Runtime 唯一 `llm_cleanup_producer` 提供资源预约，退役不等于物理释放；普通模型错误与关闭失败分开，必要收尾相互不能跳过。SDK的aclose若真实抛出异常且无法证明资源释放完成，继续保持清理失败，不以重复调用可能空操作的aclose返回值伪造成功；底层Windows关闭回调的窄恢复与此独立。
 
 主会话每逻辑请求固定完整配置；普通子Agent和非主参与者固定实例配置；临时Agent在工具执行时捕获父主会话最新配置。显式多模态引用随快照固定且失败不回退全局；未显式引用时每次转发读取当前全局回退。
 

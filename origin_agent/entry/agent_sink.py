@@ -47,6 +47,7 @@ from entity.puretype import (
 from framework import AsyncSystem
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import TaskOwner
+from system.expected_errors import is_connection_loss, split_expected_errors
 from interface.agent_sink import IAgentSink
 from interface.frontend_sink import IFrontendSink
 from interface.tool_registry import IToolRegistry
@@ -56,6 +57,10 @@ if TYPE_CHECKING:
     from subagent.loop import SubAgentLoop
 
 logger = logging.getLogger(__name__)
+
+
+def _is_frontend_disconnection(error: BaseException) -> bool:
+    return is_connection_loss(error) or isinstance(error, WebSocketDisconnect)
 
 
 @dataclass
@@ -99,7 +104,9 @@ class FrontendSink(IFrontendSink):
         self._send_deadlines: set[asyncio.Timeout] = set()
 
     async def virtual_awake(self) -> None:
-        self._requests = TaskOwner("FrontendSink", self.runtime.record_failure)
+        self._requests = TaskOwner(
+            "FrontendSink", self.runtime.record_failure, expected_error=_is_frontend_disconnection,
+        )
 
     # -- 接收边界 --
 
@@ -148,7 +155,13 @@ class FrontendSink(IFrontendSink):
                 self._send_deadlines.add(scope)
                 await ws.send_text(payload)
             return True
-        except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
+        except BaseExceptionGroup as error:
+            _expected, unexpected = split_expected_errors(error, _is_frontend_disconnection)
+            if unexpected is not None:
+                raise unexpected
+            logger.info("Frontend disconnected during send | session=%s", session_id)
+            return False
+        except (WebSocketDisconnect, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
             logger.info("Frontend disconnected during send | session=%s", session_id)
             return False
         except TimeoutError:
@@ -221,7 +234,12 @@ class FrontendSink(IFrontendSink):
             try:
                 async with asyncio.timeout(SYSTEM_QUIESCE_TIMEOUT_SECONDS):
                     await entry.ws.close(code=code, reason=reason)
-            except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
+            except BaseExceptionGroup as error:
+                _expected, unexpected = split_expected_errors(error, _is_frontend_disconnection)
+                if unexpected is not None:
+                    raise unexpected
+                logger.info("WebSocket already disconnected | session=%s", session_id)
+            except (WebSocketDisconnect, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                 logger.info("WebSocket already disconnected | session=%s", session_id)
         return True
 
@@ -242,8 +260,10 @@ class FrontendSink(IFrontendSink):
             on_failure(LifecycleFailure("Frontend connection close was cancelled"))
             return
         error = task.exception()
-        if error is not None and not isinstance(error, (WebSocketDisconnect, ConnectionResetError, BrokenPipeError)):
-            on_failure(error)
+        if error is not None:
+            _expected, unexpected = split_expected_errors(error, _is_frontend_disconnection)
+            if unexpected is not None:
+                on_failure(unexpected)
 
     async def _close_connections(self) -> None:
         failures: list[BaseException] = []
@@ -272,11 +292,11 @@ class FrontendSink(IFrontendSink):
                     if not done:
                         logger.warning("Frontend WebSocket cleanup is still pending | session=%s", session_id)
                     await asyncio.shield(task)
-            except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
-                pass
             except BaseException as exc:
-                failures.append(exc)
-                continue
+                _expected, unexpected = split_expected_errors(exc, _is_frontend_disconnection)
+                if unexpected is not None:
+                    failures.append(unexpected)
+                    continue
             if self._ws_sinks.get(session_id) is entry:
                 self._ws_sinks.pop(session_id)
             self._connection_close_tasks.pop(key, None)

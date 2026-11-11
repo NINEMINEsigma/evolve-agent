@@ -14,6 +14,7 @@ import signal
 from typing import TYPE_CHECKING
 
 from system.application import Application
+from system.asyncio_connections import install_connection_loss_handler
 from interface.runtime_system import IRuntimeSystem
 from util.error_utils import contains_port_busy
 
@@ -79,6 +80,7 @@ class App:
             self._ctx.fork_path,
         )
 
+        install_connection_loss_handler(asyncio.get_running_loop())
         application = Application(self._ctx)
         
         application_start_exit_code = await self.application_start()

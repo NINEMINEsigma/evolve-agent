@@ -26,6 +26,7 @@ from entity.constant import (
 from entity.puretype.agent_settings import AgentLoopSettingsState
 from system.agent_loop_settings import AgentLoopSettingsStore
 from system.cleanup_errors import split_cleanup_timeouts
+from system.expected_errors import split_expected_errors
 from system.context import RuntimeContext
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.resource_cleanup import CleanupProducer, ResourceCleanupRegistry
@@ -210,10 +211,17 @@ class RuntimeSystem(IRuntimeSystem):
                 return
             self._reported_failure_objects.append(error)
             timeouts, remaining = split_cleanup_timeouts(error)
+            stopping = None
+            if remaining is not None:
+                stopping, remaining = split_expected_errors(
+                    remaining, lambda item: isinstance(item, ApplicationStoppingError),
+                )
             changed = False
             if remaining is not None:
                 self._failures.append(remaining)
                 changed = self._request_shutdown_locked(ShutdownReason.FAILURE)
+        if stopping is not None:
+            self._log_diagnostic(logging.INFO, "Work rejected by application shutdown admission")
         if remaining is not None:
             self._log_diagnostic(
                 logging.CRITICAL, "Application failure reported | thread=%s",

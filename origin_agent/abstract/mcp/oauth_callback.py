@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 import sys
 import threading
@@ -11,6 +12,9 @@ from typing import Any
 
 from entity.constant import OAUTH_CALLBACK_THREAD_JOIN_TIMEOUT
 from entity.error import LifecycleFailure
+from system.expected_errors import is_connection_loss, split_expected_errors
+
+logger = logging.getLogger(__name__)
 
 
 class CallbackHTTPServer(HTTPServer):
@@ -28,7 +32,13 @@ class CallbackHTTPServer(HTTPServer):
         error = sys.exception()
         if error is None:
             raise LifecycleFailure("OAuth callback request failed without an exception")
-        raise error
+        expected, unexpected = split_expected_errors(
+            error, lambda item: is_connection_loss(item) or isinstance(item, TimeoutError),
+        )
+        if expected is not None:
+            logger.info("OAuth callback peer disconnected or exceeded its read deadline")
+        if unexpected is not None:
+            raise unexpected
 
 
 class OAuthCallbackServer:

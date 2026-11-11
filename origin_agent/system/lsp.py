@@ -659,6 +659,10 @@ class LSPManager(ILSPManager):
                 # 跳过无法解析的消息，不终止 reader 线程
                 logger.debug("LSP: skipped unparseable message", exc_info=True)
                 continue
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as error:
+                # pyright的管道断开只结束本reader并唤醒下面的pending请求。
+                logger.warning("LSP connection closed: %s", type(error).__name__)
+                break
             except Exception as error:
                 self.runtime.record_failure(error)
                 break

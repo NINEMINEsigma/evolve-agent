@@ -90,6 +90,7 @@ import sys
 import threading
 import time
 from datetime import datetime
+from pydantic import ValidationError
 from typing import IO, Any, Callable, Coroutine, TYPE_CHECKING
 
 from urllib.parse import urlparse
@@ -105,6 +106,8 @@ from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import (
     TaskOwner, close_resources, requires_lifecycle_propagation,
 )
+from system.asyncio_connections import finish_expected_connection_loss
+from system.expected_errors import split_expected_errors
 from entity.constant import (
     ApplicationState, SYSTEM_QUIESCE_TIMEOUT_SECONDS,
     MCP_CIRCUIT_BREAKER_THRESHOLD, MCP_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
@@ -243,10 +246,16 @@ class MCPCore:
 
         def initialize() -> None:
             try:
-                self._owner = TaskOwner("mcp-management", self.runtime.record_failure)
+                self._owner = TaskOwner(
+                    "mcp-management", self.runtime.record_failure,
+                    expected_error=_is_expected_mcp_error,
+                )
                 self._management_lock = asyncio.Lock()
                 self._oauth_manager = MCPOAuthManager(self.context.agentspace / "mcp-tokens")
-                self._native = MCPThreadWork("mcp-sampling", self.runtime.record_failure)
+                self._native = MCPThreadWork(
+                    "mcp-sampling", self.runtime.record_failure,
+                    expected_error=_is_expected_mcp_error,
+                )
                 self._native.start()
             except BaseException as error:
                 self._thread_error = error
@@ -269,6 +278,17 @@ class MCPCore:
         loop: asyncio.AbstractEventLoop,
         context: dict[str, Any]
         ) -> None:
+        try:
+            if finish_expected_connection_loss(context):
+                return
+        except Exception as cleanup:
+            original = context.get("exception")
+            failure = cleanup if original is None else BaseExceptionGroup(
+                "Windows connection cleanup failed", [original, cleanup],
+            )
+            self.runtime.record_failure(failure)
+            loop.default_exception_handler(context)
+            return
         error = context.get("exception")
         if error is None:
             error = LifecycleFailure(context.get("message", "MCP event loop failure"))
@@ -380,10 +400,10 @@ class MCPCore:
                 record.result.set_exception(error)
             if record.request_released:
                 self._calls.pop(record.result, None)
-        if abandoned and error is not None and not isinstance(
-            error, (concurrent.futures.CancelledError, ApplicationStoppingError)
-        ):
-            self.runtime.record_failure(error)
+        if abandoned and error is not None:
+            _expected, unexpected = split_expected_errors(error, _is_expected_mcp_error)
+            if unexpected is not None:
+                self.runtime.record_failure(unexpected)
 
     def register(self, servers: dict[str, dict]) -> list[str]:
         self.ensure_loop()
@@ -436,8 +456,17 @@ class MCPCore:
                 with self.admission():
                     pass
                 if name in self.servers:
-                    _reset_server_error(self, name)
-                    continue
+                    server = self.servers[name]
+                    if server.connection_finished:
+                        await server.shutdown()
+                        with self.lock:
+                            del self.servers[name]
+                    else:
+                        if server.session is None:
+                            failed.append(name)
+                        else:
+                            _reset_server_error(self, name)
+                        continue
                 if await _start_server_isolated(name, value, self):
                     added.append(name)
                     _reset_server_error(self, name)
@@ -1450,9 +1479,18 @@ class MCPServerTask:
         # client-initiated RPCs per server. The lock is also applied to HTTP
         # transports for conservative per-server ordering.
         self._rpc_lock = asyncio.Lock()
-        self._background = TaskOwner(f"mcp-notifications-{name}", core.runtime.record_failure)
-        self._requests = TaskOwner(f"mcp-requests-{name}", core.runtime.record_failure)
-        self._connection_owner = TaskOwner(f"mcp-connection-{name}", core.runtime.record_failure)
+        self._background = TaskOwner(
+            f"mcp-notifications-{name}", core.runtime.record_failure,
+            expected_error=_is_expected_mcp_error,
+        )
+        self._requests = TaskOwner(
+            f"mcp-requests-{name}", core.runtime.record_failure,
+            expected_error=_is_expected_mcp_error,
+        )
+        self._connection_owner = TaskOwner(
+            f"mcp-connection-{name}", core.runtime.record_failure,
+            expected_error=_is_expected_mcp_error,
+        )
         self._close_task: asyncio.Task[None] | None = None
         self._stop_task: asyncio.Task[None] | None = None
         self._transports: list[MCPStdioTransport] = []
@@ -1479,8 +1517,14 @@ class MCPServerTask:
             return
         try:
             await self._refresh_tools()
-        except ApplicationStoppingError:
-            return
+        except Exception as error:
+            expected, unexpected = split_expected_errors(error, _is_expected_mcp_error)
+            if expected is not None:
+                with self.core.lock:
+                    self.core.server_failures[self.name] = _failure_summary(expected)
+                logger.warning("MCP '%s' tool refresh failed: %s", self.name, _failure_summary(expected))
+            if unexpected is not None:
+                raise unexpected
 
     def _schedule_tools_refresh(self) -> None:
         if self._shutdown_event.is_set() or self.core.closed:
@@ -1490,8 +1534,16 @@ class MCPServerTask:
     def _make_message_handler(self):
         async def handler(message) -> None:
             if isinstance(message, Exception):
-                # 协议解析失败属于该连接的后台故障，不仅打印后消失。
-                self.core.runtime.record_failure(message)
+                expected, unexpected = split_expected_errors(
+                    message, lambda error: isinstance(error, ValidationError) or _is_expected_mcp_error(error),
+                )
+                if expected is not None:
+                    with self.core.lock:
+                        self.core.server_failures[self.name] = _failure_summary(expected)
+                    logger.warning("MCP '%s' received an invalid or failed protocol message: %s", self.name, type(expected).__name__)
+                    self._reconnect_event.set()
+                if unexpected is not None:
+                    self.core.runtime.record_failure(unexpected)
                 return
             if _MCP_NOTIFICATION_TYPES and isinstance(message, ServerNotification):
                 if isinstance(message.root, ToolListChangedNotification):
@@ -1554,6 +1606,8 @@ class MCPServerTask:
                 tools_result = await session.list_tools()
             with self.core.setup_admission():
                 pass
+            with self.core.lock:
+                self.core.server_failures.pop(self.name, None)
             new_mcp_tools = tools_result.tools
 
             # 同名工具在 Registry 锁内原子替换；资源/提示词辅助工具也参与新旧集合比较。
@@ -1607,7 +1661,12 @@ class MCPServerTask:
                         with self.core.setup_admission():
                             pass
                         async with asyncio.timeout(30):
-                            await self.session.list_tools()
+                            session = self.session
+                            if session is None:
+                                # reconnect()会先撤销旧session再唤醒事件；不把正常交接
+                                # 期间的空引用变成AttributeError并升级为内部故障。
+                                continue
+                            await session.list_tools()
             except ApplicationStoppingError:
                 await shutdown
             finally:
@@ -1822,6 +1881,9 @@ class MCPServerTask:
             return
         async with self._rpc_lock:
             tools_result = await self.session.list_tools()
+        with self.core.lock:
+            self.core.server_failures.pop(self.name, None)
+        self._error = None
         self._tools = tools_result.tools
         if self._serving:
             with self.core.setup_admission():
@@ -1856,10 +1918,11 @@ class MCPServerTask:
                     backoff = 1.0
                 except Exception as error:
                     if self._shutdown_event.is_set() or self.core.closed:
-                        if isinstance(error, ApplicationStoppingError):
-                            return
-                        # 关闭中的真实传输释放错误不再吞掉。
-                        raise
+                        _expected, unexpected = split_expected_errors(error, _is_expected_mcp_error)
+                        if unexpected is not None:
+                            raise unexpected
+                        logger.info("MCP '%s' connection ended during shutdown", self.name)
+                        return
                     if requires_lifecycle_propagation(error) or not _is_retryable_transport_error(error):
                         raise
                     attempts += 1
@@ -1880,9 +1943,14 @@ class MCPServerTask:
                 raise
         except BaseException as error:
             self._error = error
-            if self._serving or requires_lifecycle_propagation(error):
-                raise
-            # 初始连接错误交由明确等待的start请求负责；不把运行期refresh业务失败升格。
+            expected, unexpected = split_expected_errors(error, _is_expected_mcp_error)
+            if expected is not None:
+                with self.core.lock:
+                    self.core.server_failures[self.name] = _failure_summary(expected)
+                logger.warning("MCP '%s' connection unavailable: %s", self.name, _failure_summary(expected))
+            if unexpected is not None and (self._serving or requires_lifecycle_propagation(unexpected)):
+                raise unexpected
+            # 初始连接错误交由start请求处理；已知运行期外部失败只终止本连接。
         finally:
             self._ready.set()
 
@@ -1915,6 +1983,11 @@ class MCPServerTask:
         if not task.cancelled() and task.exception() is not None:
             self._error = task.exception()
         self._ready.set()
+
+    @property
+    def connection_finished(self) -> bool:
+        """A replacement may start only after the previous task really ended."""
+        return self._task is not None and self._task.done()
 
     @property
     def is_idle(self) -> bool:
@@ -2065,6 +2138,19 @@ def _is_retryable_transport_error(error: BaseException) -> bool:
         ConnectionError, TimeoutError, httpx.TransportError,
         anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError,
     ))
+
+
+def _is_expected_mcp_error(error: BaseException) -> bool:
+    """External RPC failures remain local even after cancellation or retries."""
+    if isinstance(error, (ApplicationStoppingError, concurrent.futures.CancelledError)):
+        return True
+    if _is_retryable_transport_error(error) or _is_auth_error(error):
+        return True
+    if not _MCP_AVAILABLE:
+        return False
+    from mcp.shared.exceptions import McpError
+    import httpx
+    return isinstance(error, (McpError, httpx.HTTPStatusError))
 
 
 def _require_rpc_error(error: BaseException) -> None:
@@ -3168,6 +3254,7 @@ def get_mcp_status(core) -> list[dict]:
 
     with core.lock:
         active_servers = dict(core.servers)
+        failures = dict(core.server_failures)
 
     for name, server in active_servers.items():
         transport = "http" if server._is_http() else "stdio"
@@ -3188,6 +3275,8 @@ def get_mcp_status(core) -> list[dict]:
                 "tools": 0,
                 "connected": False,
             })
+        if name in failures:
+            result[-1]["error"] = failures[name]
 
     return result
 

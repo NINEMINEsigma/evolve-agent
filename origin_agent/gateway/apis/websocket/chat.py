@@ -11,6 +11,7 @@ from entity.constant import GatewayErrorCode, WEBSOCKET_CLOSE_SESSION_DELETED
 from entity.error import ApplicationStoppingError, LifecycleFailure, AgentspaceConnectionClosed, SessionAccessError
 from entity.puretype import AgentspaceEvent, ClientInfo
 from gateway.chat import Message, MessageType
+from gateway.connection_errors import close_optional_websocket
 from gateway.message_router import MessageRouter
 from gateway.agentspace_event_bridge import attach_agentspace_events, detach_agentspace_events, is_connection_termination, requires_connection_eviction
 from interface.api_component import APIComponent
@@ -131,7 +132,7 @@ class ChatWebSocketAPI(APIComponent):
                     raise AgentspaceConnectionClosed(f"agentspace connection closed | session={sid}")
                 try:
                     await _send_agentspace_ws_event(ws, sid, event)
-                except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError) as exc:
+                except (WebSocketDisconnect, ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as exc:
                     raise AgentspaceConnectionClosed(f"agentspace send failed on closed connection | session={sid}") from exc
                 except RuntimeError:
                     # 仅明确已断开时归为连接结束，其他内部错误保持传播。
@@ -167,7 +168,7 @@ class ChatWebSocketAPI(APIComponent):
                 if ws.application_state is WebSocketState.DISCONNECTED:
                     return
                 try:
-                    gateway.spawn_work(ws.close(code=1011, reason="agentspace_event_forward_failed"), name=f"agentspace-ws-close-{sid[:8]}")
+                    gateway.spawn_work(close_optional_websocket(ws, code=1011, reason="agentspace_event_forward_failed"), name=f"agentspace-ws-close-{sid[:8]}")
                 except LifecycleFailure:
                     logger.info("Gateway closing; skip agentspace failure close | session=%s", sid)
 
@@ -192,7 +193,7 @@ class ChatWebSocketAPI(APIComponent):
                 if not ok:
                     return
                 sid = message_router.sid
-        except (WebSocketDisconnect, AgentspaceConnectionClosed):
+        except (WebSocketDisconnect, ConnectionResetError, ConnectionAbortedError, BrokenPipeError, AgentspaceConnectionClosed):
             logger.info("WebSocket disconnected | session=%s", sid)
         except asyncio.CancelledError:
             logger.debug("WebSocket handler cancelled for session=%s (server shutting down)", sid)

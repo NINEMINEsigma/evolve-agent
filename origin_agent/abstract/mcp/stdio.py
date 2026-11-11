@@ -32,6 +32,7 @@ from entity.constant import (
     MCP_STDIO_STDIN_CLOSE_TIMEOUT,
     SYSTEM_QUIESCE_TIMEOUT_SECONDS,
 )
+from system.expected_errors import is_connection_loss, split_expected_errors
 from entity.error import LifecycleFailure
 
 
@@ -284,6 +285,18 @@ class MCPStdioTransport:
                 errors.append(error)
             else:
                 self._streams.remove(stream)
+        if self._process is None and not self._streams and self._job is None:
+            # 只有真实进程/句柄/流均已释放，才能将关闭期间的断管视为预期。
+            remaining: list[BaseException] = []
+            for error in errors:
+                _expected, unexpected = split_expected_errors(
+                    error, lambda item: is_connection_loss(item) or isinstance(
+                        item, (anyio.ClosedResourceError, anyio.BrokenResourceError),
+                    ),
+                )
+                if unexpected is not None:
+                    remaining.append(unexpected)
+            errors = remaining
         if errors:
             failure = LifecycleFailure("MCP stdio resource release failed")
             failure.__cause__ = BaseExceptionGroup("MCP stdio cleanup errors", errors)

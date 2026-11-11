@@ -11,6 +11,7 @@ from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS, TaskOwnership
 from entity.puretype.lifecycle import ManagedTaskRecord
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.cleanup_errors import split_cleanup_timeouts
+from system.expected_errors import split_expected_errors
 
 if TYPE_CHECKING:
     from system.resource_cleanup import ResourceCleanupHandle
@@ -55,9 +56,11 @@ class TaskOwner:
         on_failure: Callable[[BaseException], None],
         *,
         allow_cleanup_handoff: bool = False,
+        expected_error: Callable[[BaseException], bool] | None = None,
     ) -> None:
         self._owner_name = owner_name
         self._on_failure = on_failure
+        self._expected_error = expected_error
         self._allow_cleanup_handoff = allow_cleanup_handoff
         self._records: dict[asyncio.Task[Any], ManagedTaskRecord] = {}
         self._cleanup_handles: dict[asyncio.Task[Any], ResourceCleanupHandle] = {}
@@ -136,6 +139,11 @@ class TaskOwner:
             return
         self._failures.append(remaining)
         self._on_failure(remaining)
+
+    def _is_expected_error(self, error: BaseException) -> bool:
+        return isinstance(error, ApplicationStoppingError) or (
+            self._expected_error is not None and self._expected_error(error)
+        )
 
     def _register(self, record: ManagedTaskRecord) -> None:
         self._records[record.task] = record
@@ -223,14 +231,18 @@ class TaskOwner:
                 record.terminal_error = LifecycleFailure(
                     f"Task {task.get_name()} owned by {self._owner_name} cancelled without an owner request"
                 )
-        elif record.terminal_error is None:
+        elif not record.terminal_observed:
+            record.terminal_observed = True
             error = task.exception()
             if error is not None:
-                _timeouts, remaining = split_cleanup_timeouts(error)
-                if remaining is None:
-                    error = None
-                else:
-                    error = remaining
+                _timeouts, error = split_cleanup_timeouts(error)
+            if error is not None:
+                expected, error = split_expected_errors(error, self._is_expected_error)
+                if expected is not None:
+                    logger.warning(
+                        "Expected task failure | owner=%s task=%s error=%s",
+                        self._owner_name, task.get_name(), type(expected).__name__,
+                    )
             if error is not None:
                 if record.cleanup_handle_id is not None:
                     error = None
@@ -240,7 +252,7 @@ class TaskOwner:
                             f"Task {task.get_name()} ended with an unexpected cancellation group"
                         )
                         record.terminal_error.__cause__ = error
-                elif record.expected_cancel and not contains_lifecycle_failure(error):
+                elif record.expected_cancel and not record.expected_failure and not contains_lifecycle_failure(error):
                     record.terminal_error = LifecycleFailure(
                         f"Task {task.get_name()} failed during cancellation cleanup"
                     )

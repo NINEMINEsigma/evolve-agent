@@ -15,7 +15,7 @@ from typing import Any, Callable
 from framework import AsyncSystem
 
 from abstract.mcp.client import (
-    MCPCore, _MCP_AVAILABLE, _failure_summary, _validate_remote_mcp_url,
+    MCPCore, _MCP_AVAILABLE, _failure_summary, _is_expected_mcp_error, _validate_remote_mcp_url,
 )
 from abstract.mcp.work import MCPThreadWork
 from interface.mcp_system import IMCPSystem
@@ -170,8 +170,12 @@ class MCPSystem(IMCPSystem):
         try:
             runtime = self.runtime
             self._core = MCPCore(runtime.context, self.get_system(IToolRegistry), runtime)
-            self._requests = TaskOwner("mcp-system", runtime.record_failure)
-            self._work = MCPThreadWork("mcp-core-work", runtime.record_failure)
+            self._requests = TaskOwner(
+                "mcp-system", runtime.record_failure, expected_error=_is_expected_mcp_error,
+            )
+            self._work = MCPThreadWork(
+                "mcp-core-work", runtime.record_failure, expected_error=_is_expected_mcp_error,
+            )
             self._work.start()
             config, self._rejected = await self.work.run(self._load_config)
             enabled = {name: value for name, value in config.items() if value.get("enabled", True)}

@@ -29,7 +29,7 @@ JSON语法/编码、字段、StrictBool、Path/Query范围错误统一标准422�
 
 Gateway在自身awake内创建 FastAPI、socket 和唯一 serve task，禁用uvicorn信号安装，竞争真实ready、serve提前结束与30秒超时。纯端口占用为普通拒绝，混合清理失败不能报正常退出。System继承动态 runtime 查询，不缓存 Runtime。
 
-关闭先 stop_accepting，保留旧输出；取消路由后台准备；History与反馈刷新后关闭连接，再停止服务。virtual_prepare_shutdown 在架构仍绑定时等待 Owner idle、真实 serve 终结和导出线程池close，真正framework钩子只核对准备结果。软窗口超时保留真实任务/句柄，不伪完成；必要准备失败保留依赖直至应用硬截止。失败awake也独立清理叶服务、socket、serve和Owner，原错误与清理错误并组。
+关闭先 stop_accepting，保留旧输出；取消路由后台准备；History与反馈刷新后关闭连接，再停止服务。`connection_errors` 共享明确对端断连分类与可选WebSocket关闭：后台驱逐关闭和通知发送只处理连接类错误，未知异常/生命周期失败及混合异常组的未知成员继续传播，不把普通RuntimeError当断线。virtual_prepare_shutdown 在架构仍绑定时等待 Owner idle、真实 serve 终结和导出线程池close，真正framework钩子只核对准备结果。软窗口超时保留真实任务/句柄，不伪完成；必要准备失败保留依赖直至应用硬截止。失败awake也独立清理叶服务、socket、serve和Owner，原错误与清理错误并组。
 
 ## 输入登记与回执
 
@@ -125,7 +125,7 @@ query_sessions 只读主索引投影和当前Loop映射，运行循环内无awai
 | `/dynamic/{session_id}/{agent_name}/{endpoint_name}` | 动态定向输入 |
 | `/mcp` | [互联MCP Streamable HTTP](interagent/DEV-README.md)，复用网关端口 |
 
-互联MCP的显式APIComponent将原始ASGI请求交给SDK，FastAPI lifespan持有SDK manager，工具请求由Gateway TaskOwner登记。uvicorn不采信转发来源头；动态投递使用连接对端IP和请求声明的服务端口，元数据随既有消息正文入队。
+互联MCP的显式APIComponent将原始ASGI请求交给SDK，FastAPI lifespan持有SDK manager，工具请求由Gateway TaskOwner登记。HTTP适配在请求局部观察receive/send的断连证据，仅将ClientDisconnect或已证对端断连的连接异常限制在请求内；SDK内部内存流错误不能单独作为对端断线证据。未知错误与生命周期失败仍上报。uvicorn不采信转发来源头；动态投递使用连接对端IP和请求声明的服务端口，元数据随既有消息正文入队。
 
 ## History、媒体与变量视图
 

@@ -54,6 +54,7 @@
 | 日志终止边界 | Logger自身注销后不通过缓存/备用出口延长该能力；不代表全部标准日志已迁移 | logger shutdown boundary |
 | 关闭准备 | 解绑前完成依赖型工作与必要释放/纯资源交接，成功不等于允许pending资源均已释放 | shutdown preparation |
 | 只落历史关闭 | 停止模型/新业务，按顺序提交已接受输入；重启不自动补跑，Task不新增持久化 | history-only shutdown |
+| 预期错误边界 | 业务Owner按明确异常类型声明已知拒绝/断连；请求仍获原异常，后台/取消交接不因此触发全局失败；未知错误及LifecycleFailure保持传播 | expected error boundary / expected_error |
 | 资源清理待完成 | 观察期限到但真实资源未证释放，继续持有并跟踪；不降级内部/持久化/必要交接失败，最终硬截止5秒 | resource cleanup pending |
 | 原生PTY访问串行化 | 同ConPTY写、中断、关闭和查询共用生命周期同步边界 | native PTY access serialization |
 | 物理文件系统 | 同步通用物理I/O System，只依赖Logger，不解释逻辑路径或拥有返回流 | FileSystem / IFileSystem |
