@@ -144,7 +144,7 @@ History REST是整体History的读取投影，不改变存储方式。tool_call_
 
 ## Profile、审批与目标
 
-Profile写v2.1，v2仅在新key缺失时兼容。HTTP扁平DTO必含真实bool force_read_media_as_user；旧持久数据默认false不等于允许旧写请求省略。Profile完整图、引用与客户端作用域见 [system](../system/DEV-README.md)。
+Profile写v2.2，缺新key才依次兼容v2.1/v2。HTTP扁平DTO必含真实bool force_read_media_as_user、default_headers字符串字典与client_kwargs JSON对象；旧持久数据默认值不等于允许旧写请求省略。POST/PUT在任何Store写入前复核选项结构/有限数字，不创建SDK或校验关键字名称。专用ProfileConfigurationRoute继承GatewayAPIRoute，在handler外捕获框架字段校验失败，仅投影loc/type/固定msg，不回显input/ctx/url/body；此保护仅覆盖这两个配置写接口，不宣称全网关统一脱敏。重名或未知SDK参数可以保存，初始化时正常报错。Profile完整图、引用与客户端作用域见 [system](../system/DEV-README.md)。
 
 USER_MESSAGE/重新生成只传llm_profile_name；空字符串明确无配置。持久指针GET的null表示无会话/全局指针，available只表示注册存在，不保证连接。浏览器待用选择仅发送主目标或重生成时提交，resume不更新选择。
 

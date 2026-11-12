@@ -1,10 +1,11 @@
-"""LLM Profile v2.1 根对象存储，兼容只读 v2。"""
+"""LLM Profile v2.2 根对象存储，兼容只读 v2.1/v2。"""
 
 from __future__ import annotations
 
 import json
 import logging
 import threading
+from copy import deepcopy
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,6 +19,7 @@ from entity.constant import (
     LLM_PROFILES_ES_FILENAME,
     LLM_PROFILES_ES_KEY,
     LEGACY_LLM_PROFILES_ES_KEY,
+    LEGACY_LLM_PROFILES_V2_1_ES_KEY,
 )
 from entity.puretype.llm import (
     LLMProfile,
@@ -25,6 +27,7 @@ from entity.puretype.llm import (
     LLMProfilePayload,
 )
 from util.llm_profile_graph import clone_profile_graph
+from util.llm_client_options import validate_llm_default_headers, validate_llm_client_kwargs
 from system.context import RuntimeContext
 from entity.error import LifecycleFailure, ProfileConflictError, ProfileNotFoundError
 from interface.llm_profile_store import ILLMProfileStore
@@ -265,6 +268,8 @@ class LLMProfileStore(ILLMProfileStore):
                 base_url=profile.base_url,
                 model=profile.model,
                 api_key=profile.api_key,
+                default_headers=dict(profile.default_headers),
+                client_kwargs=deepcopy(profile.client_kwargs),
                 temperature=profile.temperature,
                 max_output_tokens=profile.max_output_tokens,
                 reasoning_effort=profile.reasoning_effort,
@@ -294,12 +299,15 @@ class LLMProfileStore(ILLMProfileStore):
                 raise ProfileConflictError(
                     f"Duplicate LLM profile name: {payload.name!r}"
                 )
+            create_payload = payload.model_copy(deep=True)
             profile = LLMProfile(
                 name=payload.name,
                 llm_client_name=payload.llm_client_name,
                 base_url=payload.base_url,
                 model=payload.model,
                 api_key=payload.api_key,
+                default_headers=create_payload.default_headers,
+                client_kwargs=create_payload.client_kwargs,
                 temperature=payload.temperature,
                 max_output_tokens=payload.max_output_tokens,
                 reasoning_effort=payload.reasoning_effort,
@@ -350,21 +358,22 @@ class LLMProfileStore(ILLMProfileStore):
                 payload,
                 candidate.profiles,
             )
-            # 保存前在原图预解析引用，使提交阶段只剩纯赋值，避免保存后查找再失败。
+            # 保存前隔离最终提交材料，提交阶段不再深复制或查找引用。
+            commit_payload = payload.model_copy(deep=True)
             orig_vision_image = self._resolve_profile_reference_in(
-                payload.vision_image_profile, self.data.profiles,
+                commit_payload.vision_image_profile, self.data.profiles,
             )
             orig_audio = self._resolve_profile_reference_in(
-                payload.audio_profile, self.data.profiles,
+                commit_payload.audio_profile, self.data.profiles,
             )
             orig_vision_video = self._resolve_profile_reference_in(
-                payload.vision_video_profile, self.data.profiles,
+                commit_payload.vision_video_profile, self.data.profiles,
             )
             self._save_unlocked(candidate)
             # 提交到原实例：用原图已解析的引用，绝不把副本引用放进原图。
             self._apply_profile_fields(
                 profile,
-                payload,
+                commit_payload,
                 vision_image_profile=orig_vision_image,
                 audio_profile=orig_audio,
                 vision_video_profile=orig_vision_video,
@@ -473,10 +482,11 @@ class LLMProfileStore(ILLMProfileStore):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _validate_read_media_flags(data: LLMProfileData) -> None:
-        """easysave 重建不校验字段赋值，显式确认新增策略为真正 bool。"""
+    def _validate_profiles(data: LLMProfileData, *, stored_key: str | None = None) -> None:
+        """Recheck reconstructed values and root ownership without rebuilding the graph."""
         if not isinstance(data.profiles, list):
             raise TypeError("LLMProfileData.profiles must be a list")
+        identities = {id(profile) for profile in data.profiles}
         for index, profile in enumerate(data.profiles):
             if not isinstance(profile, LLMProfile):
                 raise TypeError(f"LLMProfileData.profiles[{index}] must be an LLMProfile")
@@ -484,6 +494,27 @@ class LLMProfileStore(ILLMProfileStore):
                 raise TypeError(
                     f"LLMProfileData.profiles[{index}].force_read_media_as_user must be a boolean"
                 )
+            if stored_key == LLM_PROFILES_ES_KEY and not {
+                "default_headers", "client_kwargs",
+            }.issubset(profile.model_fields_set):
+                raise ValueError(f"LLMProfileData.profiles[{index}] is missing client options")
+            validate_llm_default_headers(profile.default_headers)
+            validate_llm_client_kwargs(profile.client_kwargs)
+            for reference in (
+                profile.vision_image_profile, profile.audio_profile, profile.vision_video_profile,
+            ):
+                if reference is not None and (
+                    not isinstance(reference, LLMProfile) or id(reference) not in identities
+                ):
+                    raise ValueError("LLM Profile references must belong to the root profiles list")
+        for reference in (
+            data.approval_profile, data.metadata_profile, data.toolchain_summary_profile,
+            data.global_vision_image_profile, data.global_audio_profile, data.global_vision_video_profile,
+        ):
+            if reference is not None and (
+                not isinstance(reference, LLMProfile) or id(reference) not in identities
+            ):
+                raise ValueError("Global Profile references must belong to the root profiles list")
 
     def _load_unlocked(self) -> LLMProfileData:
         # 缺文件才初始化；新 key 存在时的任何读取错误都不得降级到旧快照。
@@ -495,15 +526,18 @@ class LLMProfileStore(ILLMProfileStore):
         config = make_config(path)
         if filesystem.contains(LLM_PROFILES_ES_KEY, config):
             key = LLM_PROFILES_ES_KEY
+        elif filesystem.contains(LEGACY_LLM_PROFILES_V2_1_ES_KEY, config):
+            key = LEGACY_LLM_PROFILES_V2_1_ES_KEY
         elif filesystem.contains(LEGACY_LLM_PROFILES_ES_KEY, config):
             key = LEGACY_LLM_PROFILES_ES_KEY
         else:
             raise ValueError(
                 "LLM profile storage has no supported version key "
-                f"({LLM_PROFILES_ES_KEY!r} or {LEGACY_LLM_PROFILES_ES_KEY!r})"
+                f"({LLM_PROFILES_ES_KEY!r}, {LEGACY_LLM_PROFILES_V2_1_ES_KEY!r}, "
+                f"or {LEGACY_LLM_PROFILES_ES_KEY!r})"
             )
         data = filesystem.load(key, config, LLMProfileData, ignore_missing_fields=False)
-        self._validate_read_media_flags(data)
+        self._validate_profiles(data, stored_key=key)
         return data
 
     def _copy_root_graph(self) -> LLMProfileData:
@@ -561,17 +595,18 @@ class LLMProfileStore(ILLMProfileStore):
         profiles: list[LLMProfile]
         ) -> None:
         # 在指定列表内解析引用并立即赋值；用于候选图的验证性赋值。
+        candidate_payload = payload.model_copy(deep=True)
         LLMProfileStore._apply_profile_fields(
             profile,
-            payload,
+            candidate_payload,
             vision_image_profile=LLMProfileStore._resolve_profile_reference_in(
-                payload.vision_image_profile, profiles,
+                candidate_payload.vision_image_profile, profiles,
             ),
             audio_profile=LLMProfileStore._resolve_profile_reference_in(
-                payload.audio_profile, profiles,
+                candidate_payload.audio_profile, profiles,
             ),
             vision_video_profile=LLMProfileStore._resolve_profile_reference_in(
-                payload.vision_video_profile, profiles,
+                candidate_payload.vision_video_profile, profiles,
             ),
         )
 
@@ -593,6 +628,8 @@ class LLMProfileStore(ILLMProfileStore):
         profile.base_url = payload.base_url
         profile.model = payload.model
         profile.api_key = payload.api_key
+        profile.default_headers = payload.default_headers
+        profile.client_kwargs = payload.client_kwargs
         profile.temperature = payload.temperature
         profile.max_output_tokens = payload.max_output_tokens
         profile.reasoning_effort = payload.reasoning_effort
@@ -604,11 +641,11 @@ class LLMProfileStore(ILLMProfileStore):
         profile.soul_file = payload.soul_file
 
     # ------------------------------------------------------------------
-    # v2.1 写入（保留已有 v2 key 为冻结快照）
+    # v2.2 写入（保留已有 v2.1/v2 key 为冻结快照）
     # ------------------------------------------------------------------
 
     def _save_unlocked(self, target: LLMProfileData) -> None:
-        self._validate_read_media_flags(target)
+        self._validate_profiles(target)
         agentspace_dir = self.agentspace_dir
         path = self.path
         filesystem = self.get_system(IFileSystem)

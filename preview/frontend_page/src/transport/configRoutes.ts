@@ -1,4 +1,5 @@
 import type { LlmProfile, ModalityType, DynamicSandboxSpaceWithAvailability } from "@origin/types";
+import { isJsonObject, isStringMap } from "@origin/utils/jsonValue";
 import type { PreviewRuntime } from "../types";
 import { createCharacterProfiles, createCharacterAvatars, ACTIVITY_OVERVIEW } from "../data/catalog";
 import { PREVIEW } from "../constants";
@@ -9,10 +10,17 @@ function profileInput(value: unknown, location: readonly (string | number)[] = [
   const body = objectBody(value, location);
   const field = (name: string) => text(body[name], [...location, name]);
   const nullable = (name: string) => body[name] === null ? null : field(name);
+  if (!isStringMap(body.default_headers)) throw new PreviewValidationError([
+    { loc: [...location, "default_headers"], msg: "Expected string header values", type: "value_error" },
+  ]);
+  if (!isJsonObject(body.client_kwargs)) throw new PreviewValidationError([
+    { loc: [...location, "client_kwargs"], msg: "Expected a JSON object", type: "value_error" },
+  ]);
   if (typeof body.temperature !== "number" || !Number.isFinite(body.temperature)) throw new PreviewValidationError([{ loc: [...location, "temperature"], msg: "Invalid temperature", type: "float_type" }]);
   return {
     name: field("name"), llm_client_name: field("llm_client_name"), base_url: field("base_url"),
     model: field("model"), api_key: field("api_key"), temperature: body.temperature,
+    default_headers: structuredClone(body.default_headers), client_kwargs: structuredClone(body.client_kwargs),
     max_output_tokens: integer(body.max_output_tokens, 1, [...location, "max_output_tokens"]), max_context_tokens: integer(body.max_context_tokens, 1, [...location, "max_context_tokens"]),
     reasoning_effort: field("reasoning_effort"), soul_file: field("soul_file"),
     force_read_media_as_user: flag(body.force_read_media_as_user, [...location, "force_read_media_as_user"]),

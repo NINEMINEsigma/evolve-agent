@@ -16,6 +16,7 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator
+from copy import deepcopy
 from typing import* # type: ignore
 
 import httpcore
@@ -27,7 +28,7 @@ from entity.error import LLMAPIStatusError
 from abstract.llm.formats import messages_to_openai_list, to_openai_message
 from system.templates import read_template
 from entity.messages import BaseMessage, CharacterConversationMessage
-from entity.puretype import LLMProfile, LLMResponse, StreamChunk, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
+from entity.puretype import JSONObject, LLMProfile, LLMResponse, StreamChunk, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
 from entity.constant import TOOL_RESULT_PREVIEW_CHARS, LLM_RETRY_COUNT, BACKOFF_BASE, LLM_DEFAULT_REASONING_EFFORT
 from system.context import RuntimeContext
 
@@ -57,6 +58,9 @@ class OpenAILLMClient(BaseLLMClient):
         temperature: float,
         max_output_tokens: int,
         reasoning_effort: str = LLM_DEFAULT_REASONING_EFFORT,
+        *,
+        default_headers: dict[str, str] | None = None,
+        client_kwargs: JSONObject | None = None,
     ) -> None:
         if not api_key:
             logger.warning(
@@ -64,9 +68,13 @@ class OpenAILLMClient(BaseLLMClient):
                 "or pass it via constructor"
             )
 
+        # SDK边界接受动态关键字，保持JSON值不变，不预判名称或重名。
+        sdk_kwargs: dict[str, Any] = deepcopy(client_kwargs) if client_kwargs is not None else {}
         self._client: openai.AsyncOpenAI = openai.AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
+            default_headers=deepcopy(default_headers) if default_headers is not None else {},
+            **sdk_kwargs,
         )
         self._model: str = model
         self._temperature: float = temperature
@@ -724,4 +732,6 @@ def create_llm_client(
         temperature=profile.temperature,
         max_output_tokens=profile.max_output_tokens,
         reasoning_effort=profile.reasoning_effort,
+        default_headers=profile.default_headers,
+        client_kwargs=profile.client_kwargs,
     )

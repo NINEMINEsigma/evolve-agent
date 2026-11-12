@@ -1,5 +1,9 @@
 # Evolve Agent 独立前端预览
 
+## 模型配置JSON选项
+
+模型种子和模拟POST/PUT必含default_headers字符串字典及client_kwargs JSON对象。模型配置Tab复用正式两个JSON文本框、空白视为空对象的解析和内容比较；非法结构按PreviewValidationError标准422定位到字段，不回显输入。保存、复制、刷新仅在页面内存中往返，不初始化SDK、不校验SDK关键字或重名、不请求端点。只读详情仅显示设置状态，编辑JSON可见原值；不要在预览填写真实密钥。新字段协议与正式前端必须配套，具体待验收场景见COVERAGE。
+
 ## 按Agent的上下文用量
 
 预览PreviewSession持有与正式协议同构的usage快照（version/revision/token_usage/agents），握手与轮次同步复用它。multi场景展示main-agent与Design的不同占用/模型上限，Research为null；普通/随意聊聊/归档各有独立测量，空会话没有伪造请求数据。回复仅更新实际模拟响应者，历史编辑/删除/重生成使各角色测量为空并递增revision，累计保留；新会话独立初始记录。顶部使用28px原布局、主Agent长条/百分比；多Agent tooltip保留标题/主百分比/已用/剩余/会话累计，仅在进度区域逐行列出名称/进度条，不展示模型信息，最多五行后内部纵向滚动。未知与已测零分开，待用Profile不改变已测比例。

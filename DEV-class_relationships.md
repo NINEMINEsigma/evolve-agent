@@ -229,6 +229,8 @@ flowchart LR
 
 Scope不是System或全局池，Provider必须aclose。Managed持真实请求/流/关闭，外部不能在读取并发时另行aclose；退出只登记退役不丢真实任务。EmptyResponseRetryClient只有底层_client，尝试计数/输出判定是单调用局部；纯思考不算有效完成，空响应最多初次+两次，残缺工具调用不重试。
 
+Profile根存储为v2.2，缺该key才兼容v2.1/v2。default_headers与client_kwargs作为完整Profile值参与快照，候选/最终提交材料在写盘前深隔离，保存后仅对原根实例赋值。SDK收到独立选项副本；same_profile_graph对client_kwargs执行JSON内容比较，区分bool与number、忽略对象键顺序，保留Profile图的循环与共享身份。前端JSON文本草稿归useLlmProfileEditor，类型/内容比较不替代SDK实际初始化。
+
 主LoopProfile根选择可被更新/删除替代，当前请求副本不变，下一请求重捕获；非主实例不热跟随。主身份在请求准备应用，Multi主槽位由_main_agent_name定位，不能按改名字符串猜旧主。入口initial_main_request局部快照仅首主请求消费一次，即使非主先await；未运行主槽位不带到下次级联。
 
 媒体显式引用随完整图固定，全局回退每转发读取。请求级TaskGroup持并发描述任务，正典身份/可信描述保存与隔离模型视图分离，已完成保存不因兄弟失败回滚。

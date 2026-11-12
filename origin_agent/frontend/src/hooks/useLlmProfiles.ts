@@ -6,6 +6,7 @@ import type {
   LlmProfileChangeEvent, LlmProfileDeleteResult,
 } from "../types";
 
+import { isJsonObject, isStringMap } from "../utils/jsonValue";
 import { decodeHttpErrorBody, HttpResponseError, isPreExecutionRejection } from "../services/httpErrors";
 
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
@@ -34,6 +35,7 @@ function isLlmProfile(value: unknown): value is LlmProfile {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const data = value as Record<string, unknown>;
   return ["name", "llm_client_name", "base_url", "model", "api_key", "reasoning_effort", "soul_file"].every((key) => typeof data[key] === "string")
+    && isStringMap(data.default_headers) && isJsonObject(data.client_kwargs)
     && typeof data.force_read_media_as_user === "boolean"
     && typeof data.temperature === "number" && Number.isFinite(data.temperature)
     && ["max_output_tokens", "max_context_tokens"].every((key) => Number.isSafeInteger(data[key]))

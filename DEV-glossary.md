@@ -103,7 +103,9 @@
 
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
-| LLM Profile根对象 | llm_profiles.es的v2.1::LLMProfileData，持全部配置及实例引用；缺新key才读v2冻结快照 | LLM Profile root |
+| LLM Profile根对象 | llm_profiles.es的v2.2::LLMProfileData，持全部配置及实例引用；缺新key才依次读v2.1/v2冻结快照 | LLM Profile root |
+| 自定义 Header | 每个Profile的SDK初始化default_headers字符串字典，不是模型请求正文 | default_headers |
+| SDK 初始化额外参数 | 每个Profile的client_kwargs JSON对象，直接作为SDK构造关键字，不是每次模型请求参数 | client_kwargs |
 | Profile名称指针 | 会话或全局最近使用名称，不复制配置/密钥 | Profile name pointer |
 | Profile实例引用 | 指向根列表中另一Profile对象，保存保留身份 | Profile object reference |
 | 会话待用Profile选择 | 浏览器每主会话待发送名称，本身不更新后端 | pending session Profile selection |

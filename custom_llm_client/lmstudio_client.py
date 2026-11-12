@@ -106,4 +106,6 @@ def create_llm_client(
         temperature=profile.temperature,
         max_output_tokens=profile.max_output_tokens,
         reasoning_effort=profile.reasoning_effort,
+        default_headers=profile.default_headers,
+        client_kwargs=profile.client_kwargs,
     )

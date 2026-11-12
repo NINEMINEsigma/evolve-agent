@@ -19,18 +19,18 @@
 .llm-page-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 24px; scrollbar-gutter: stable; }
 .llm-list-toolbar { display: flex; gap: 10px; align-items: center; padding: 4px 0 8px; }
 .llm-search { flex: 1; min-width: 0; }
-.llm-search input, .llm-field input, .llm-field select {
+.llm-search input, .llm-field input, .llm-field select, .llm-field textarea {
   width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--border-strong);
   border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font: inherit; font-size: 13px;
 }
-.llm-search input::placeholder, .llm-field input::placeholder { color: var(--text-secondary); }
-.llm-field input[aria-invalid="true"], .llm-field select[aria-invalid="true"] { border-color: var(--danger); }
+.llm-search input::placeholder, .llm-field input::placeholder, .llm-field textarea::placeholder { color: var(--text-secondary); }
+.llm-field input[aria-invalid="true"], .llm-field select[aria-invalid="true"], .llm-field textarea[aria-invalid="true"] { border-color: var(--danger); }
 .llm-field select { text-overflow: ellipsis; }
-.llm-tab button:focus-visible, .llm-tab input:focus-visible, .llm-tab select:focus-visible,
+.llm-tab button:focus-visible, .llm-tab input:focus-visible, .llm-tab select:focus-visible, .llm-tab textarea:focus-visible,
 .llm-tab summary:focus-visible, .llm-confirmation button:focus-visible, .llm-confirmation select:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 3px;
 }
-.llm-tab button:disabled, .llm-tab input:disabled, .llm-tab select:disabled { opacity: .55; cursor: default; }
+.llm-tab button:disabled, .llm-tab input:disabled, .llm-tab select:disabled, .llm-tab textarea:disabled { opacity: .55; cursor: default; }
 .llm-button {
   display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 44px; padding: 9px 14px;
   border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-tertiary); color: var(--text-primary);
@@ -87,6 +87,8 @@
   width: 18px; height: 18px; min-width: 18px; min-height: 18px; padding: 0;
   flex: 0 0 18px; accent-color: var(--accent);
 }
+.llm-field .llm-json-input { min-height: 120px; resize: vertical; font-family: ui-monospace, Consolas, monospace; line-height: 1.5; }
+.llm-field-help { font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .llm-field-error { font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
 .llm-value-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; margin: 0; }
 .llm-value { min-width: 0; }
@@ -138,7 +140,7 @@
   .llm-details { padding: 14px 12px 8px; }
   .llm-edit-footer { padding-left: 12px; padding-right: 12px; }
   .llm-reference-card { padding: 16px; }
-  .llm-search input, .llm-field input, .llm-field select { font-size: 16px; }
+  .llm-search input, .llm-field input, .llm-field select, .llm-field textarea { font-size: 16px; }
   .llm-tags { max-width: 90px; }
 }
 @media (prefers-reduced-motion: reduce) {

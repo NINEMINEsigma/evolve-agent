@@ -1,3 +1,5 @@
+import type { JsonObject } from "./types/jsonValue";
+
 export type AgentspaceEntryKind = "file" | "dir";
 
 export interface AgentContextUsage {
@@ -748,6 +750,8 @@ export interface LlmProfile {
   base_url: string;
   model: string;
   api_key: string;
+  default_headers: Record<string, string>;
+  client_kwargs: JsonObject;
   temperature: number;
   max_output_tokens: number;
   reasoning_effort: string;

@@ -21,6 +21,7 @@ from entity.constant import (
     EmbeddedUserMessage_Type_Version, ToolCallMeta_Type_Version,
     LLMProfileData_Type_Version,
     LEGACY_LLM_PROFILE_DATA_TYPE_VERSION,
+    LEGACY_LLM_PROFILE_DATA_V2_1_TYPE_VERSION,
     SessionApprovalModeState_Type_Version,
     SessionFileChanges_Type_Version,
     AgentLoopSettings_Type_Version,
@@ -94,6 +95,7 @@ namespace: dict[str, Type] = {
     f"{ToolCallMeta_Type_Version}::ToolCallMeta": ToolCallMeta,
     f"{LLMProfileData_Type_Version}::{LLMProfileData.__name__}": LLMProfileData,
     f"{LEGACY_LLM_PROFILE_DATA_TYPE_VERSION}::LLMProfileData": LLMProfileData,
+    f"{LEGACY_LLM_PROFILE_DATA_V2_1_TYPE_VERSION}::LLMProfileData": LLMProfileData,
     f"{SessionApprovalModeState_Type_Version}::{SessionApprovalModeState.__name__}": (
         SessionApprovalModeState
     ),

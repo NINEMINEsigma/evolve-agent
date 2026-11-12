@@ -4,6 +4,7 @@ import type { LlmProfile } from "../types";
 export const EMPTY_LLM_PROFILE: Readonly<LlmProfile> = {
   name: "", llm_client_name: "openai_client", base_url: "", model: "", api_key: "",
   temperature: 0.7, max_output_tokens: 4096, reasoning_effort: "none", max_context_tokens: 128000,
+  default_headers: {}, client_kwargs: {},
   force_read_media_as_user: false,
   vision_image_profile: null, audio_profile: null, vision_video_profile: null, soul_file: "SOUL.md",
 };
@@ -13,6 +14,8 @@ export const LLM_REASONING_EFFORT_OPTIONS = ["none", "minimal", "low", "medium",
 
 /** 数字草稿字段，编辑期间保留原始字符串。 */
 export const LLM_NUMERIC_FIELDS = ["temperature", "max_output_tokens", "max_context_tokens"] as const;
+/** JSON fields remain text while editing. */
+export const LLM_JSON_FIELDS = ["default_headers", "client_kwargs"] as const;
 /** 完整字段清单，用于无密钥输出的内存比较。 */
 export const LLM_PROFILE_FIELDS = Object.keys(EMPTY_LLM_PROFILE) as (keyof LlmProfile)[];
 /** 顶部模型菜单尺寸，单位 px。 */

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from enum import Enum
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
+from .json_value import JSONObject
 from entity.constant import DEFAULT_SOUL_FILE, LLM_DEFAULT_REASONING_EFFORT
 from typing import Any
 
@@ -148,6 +149,8 @@ class LLMProfile(BaseModel):
     base_url: str = ""
     model: str = ""
     api_key: str = ""
+    default_headers: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    client_kwargs: JSONObject = Field(default_factory=dict)
     temperature: float = 0.7
     max_output_tokens: int = 4096
     reasoning_effort: str = LLM_DEFAULT_REASONING_EFFORT
@@ -187,6 +190,8 @@ class LLMProfilePayload(BaseModel):
     base_url: str
     model: str
     api_key: str
+    default_headers: dict[StrictStr, StrictStr]
+    client_kwargs: JSONObject
     temperature: float
     max_output_tokens: int
     reasoning_effort: str

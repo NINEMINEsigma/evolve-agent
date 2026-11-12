@@ -1,5 +1,4 @@
 import json
-import math
 import re
 from typing import * # type: ignore
 import logging
@@ -19,35 +18,10 @@ from entity.constant import (
 )
 from util.templates import read_template
 from util.tool_result_metadata import project_tool_result_time_metadata
+from util.json_value import validate_json_value
 from threading import Lock
 
 logger = logging.getLogger(__name__)
-
-
-def _validate_json_value(value: object, active_containers: set[int]) -> None:
-    if value is None or type(value) in (str, bool, int):
-        return
-    if type(value) is float:
-        if not math.isfinite(value):
-            raise ValueError("JSON numbers must be finite")
-        return
-    if not isinstance(value, (list, dict)):
-        raise TypeError("Structured data must contain only JSON values")
-    identity = id(value)
-    if identity in active_containers:
-        raise ValueError("Structured data must not contain cycles")
-    active_containers.add(identity)
-    try:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if not isinstance(key, str):
-                    raise TypeError("JSON object keys must be strings")
-                _validate_json_value(item, active_containers)
-        else:
-            for item in value:
-                _validate_json_value(item, active_containers)
-    finally:
-        active_containers.remove(identity)
 
 
 class MessageBlock(BaseModel):
@@ -80,7 +54,7 @@ class StructuredDataBlock(MessageBlock):
     def _validate_data(cls, value: object) -> object:
         if not isinstance(value, dict):
             raise TypeError("Structured data must be a JSON object")
-        _validate_json_value(value, set())
+        validate_json_value(value)
         return value
 
     def to_text(self) -> str:

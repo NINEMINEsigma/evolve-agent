@@ -348,7 +348,18 @@ export function useChatScrollController(
       if (event.target === scroller) markIntent();
     };
     const onWheel = (event: WheelEvent) => {
-      if (event.deltaY !== 0 && !nestedScrollConsumes(event)) markIntent();
+      if (!isCurrent() || event.deltaY === 0 || nestedScrollConsumes(event)) return;
+      const metrics = readChatScrollMetrics(scroller);
+      if (event.deltaY > 0 && metrics && isChatAtBottom(metrics)) {
+        // 底部继续下滚可能不触发scroll，直接恢复追底并释放旧用户意图窗口。
+        interruptAutomaticScroll();
+        userIntentUntilRef.current = 0;
+        sampleScrollMetrics();
+        transition({ type: "USER_REACHED_BOTTOM" });
+        schedulePhysicalBottomFollow();
+        return;
+      }
+      markIntent();
     };
     const onTouch = (event: TouchEvent) => {
       if (!nestedTouchConsumes(event)) markIntent();
@@ -381,7 +392,7 @@ export function useChatScrollController(
       metricsFromScrollRef.current = false;
       cancelScheduledFollow();
     };
-  }, [cancelScheduledFollow, interruptAutomaticScroll, isCurrent, scheduleScrollMetrics, scrollerElement, transition]);
+  }, [cancelScheduledFollow, interruptAutomaticScroll, isCurrent, sampleScrollMetrics, schedulePhysicalBottomFollow, scheduleScrollMetrics, scrollerElement, transition]);
 
   return {
     followMode,

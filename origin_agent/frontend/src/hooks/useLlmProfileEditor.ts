@@ -4,8 +4,8 @@ import { LlmProfileMutationError } from "./useLlmProfiles";
 import type { LlmProfile } from "../types";
 import type { LlmEditorState, LlmProfileDraft, LlmProfileDraftValidation } from "../types/llmProfileUi";
 import llmProfileMessages from "../constants/llmProfileMessages.json";
-import { EMPTY_LLM_PROFILE, LLM_PROFILE_FIELDS } from "../constants/llmProfile";
-import { createLlmProfileDraft, generateDuplicateName, sameLlmProfile, validateLlmProfileDraft } from "../utils/llmProfile";
+import { EMPTY_LLM_PROFILE } from "../constants/llmProfile";
+import { cloneLlmProfile, createLlmProfileDraft, generateDuplicateName, sameLlmProfile, sameLlmProfileDraft, validateLlmProfileDraft } from "../utils/llmProfile";
 
 const viewState = (name = ""): LlmEditorState => ({
   kind: "view", selectedName: name, originalName: null, baseline: null, draft: null,
@@ -14,8 +14,7 @@ const viewState = (name = ""): LlmEditorState => ({
 const isDirty = (state: LlmEditorState): boolean => {
   if (state.kind === "create") return true;
   if (!state.draft || !state.baseline) return false;
-  const baseline = createLlmProfileDraft(state.baseline);
-  return LLM_PROFILE_FIELDS.some((field) => state.draft?.[field] !== baseline[field]);
+  return !sameLlmProfileDraft(state.draft, state.baseline);
 };
 interface SubmittedEdit { originalName: string | null; profile: LlmProfile; baseline: LlmProfile | null }
 
@@ -58,11 +57,11 @@ export function useLlmProfileEditor(manager: LlmProfileManager) {
     const profile = currentManager.current.profiles.find((item) => item.name === current.selectedName);
     if (!profile) return;
     setNotice(null);
-    publish({ ...viewState(profile.name), kind: "edit", originalName: profile.name, baseline: { ...profile }, draft: createLlmProfileDraft(profile) });
+    publish({ ...viewState(profile.name), kind: "edit", originalName: profile.name, baseline: cloneLlmProfile(profile), draft: createLlmProfileDraft(profile) });
   }, [publish]);
   const startCreate = useCallback((source: LlmProfile, duplicate: boolean) => {
-    const profile = duplicate ? { ...source, name: generateDuplicateName(source.name, currentManager.current.profiles.map((item) => item.name)) }
-      : { ...EMPTY_LLM_PROFILE, llm_client_name: source.llm_client_name, base_url: source.base_url };
+    const profile = duplicate ? { ...cloneLlmProfile(source), name: generateDuplicateName(source.name, currentManager.current.profiles.map((item) => item.name)) }
+      : { ...cloneLlmProfile(EMPTY_LLM_PROFILE), llm_client_name: source.llm_client_name, base_url: source.base_url };
     setNotice(null);
     submitted.current = null;
     publish({ ...viewState(), kind: "create", draft: createLlmProfileDraft(profile) });
@@ -86,7 +85,10 @@ export function useLlmProfileEditor(manager: LlmProfileManager) {
     const validation = validateLlmProfileDraft(current.draft, currentManager.current.profiles, current.originalName);
     if (!validation.profile) { publish({ ...current, error: "请修正标记的字段后再保存。" }); return false; }
     const payload = validation.profile;
-    submitted.current = { originalName: current.originalName, profile: payload, baseline: current.baseline };
+    submitted.current = {
+      originalName: current.originalName, profile: cloneLlmProfile(payload),
+      baseline: current.baseline ? cloneLlmProfile(current.baseline) : null,
+    };
     publish({ ...current, busy: true, error: null, saveOutcome: "saving" });
     try {
       const saved = current.kind === "create" ? await currentManager.current.createProfile(payload)

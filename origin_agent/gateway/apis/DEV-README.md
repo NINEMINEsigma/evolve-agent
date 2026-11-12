@@ -47,6 +47,8 @@ sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配
 
 新 /api、/dynamic 业务先经原生 ASGI 中间件要求 RUNNING；提交前经历 await 则按业务边界复检，不持准入锁跨 await/磁盘/模型。只有前置503带 request_accepted=false；在途失败可能已提交，不承诺回滚。格式/字段/参数错误用标准422，明确业务拒绝保留 code 和版本/路径/锁/proof 等专属信息，未知错误传播。已建流不因入口规则中断旧输出。
 
+模型配置POST/PUT在display中通过route_class_override选择api_support/profile_routes.py的ProfileConfigurationRoute（继承GatewayAPIRoute），不改全局路由类或handler真实签名。它在Pydantic调用handler之前的验证边界投影RequestValidationError，仅保留loc/type及固定无值msg，不附带input/ctx/url/body。handler内再经api_support/profiles.validate_profile_client_options检查必需default_headers/client_kwargs的结构与有限JSON值，失败标准422且不写Store。该边界不验证SDK参数名称、重名或连通性，不吞SDK异常，不扩展到其他端点。
+
 ## 关键端点契约
 
 用量载荷统一为usage: TokenUsageRecord，不保留旧双标量。握手仍在身份通知await后重查当前Loop并捕获；轮次/恢复/重新生成/旋转同步发送完整快照，角色null保持。历史编辑、整轮删除、单条删除成功返回usage；重新生成截断通知携带失效后的快照，最终同步携最新revision。历史变更与必要用量保存不是跨文件事务，存储失败不能伪装空统计或成功。该协议未增加公开查询端点，部署须同步正式前端与预览。

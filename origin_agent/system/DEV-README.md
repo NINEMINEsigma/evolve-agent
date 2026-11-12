@@ -71,7 +71,9 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 
 `session_profile_selection.resolve_saved_session_profile`在同一Profile锁下读取会话/全局名称，仅对ProfileNotFoundError返回None并记录warning，保留失效名；真正存储/类型错误传播。Parent与Multi主配置恢复复用它，显式选择仍精确拒绝不存在名称。已加载Loop不自动采用后来出现的同名配置；冷加载/重启按名称正常重解析，无自动补跑回复。
 
-`llm_profiles.es` 写 v2.1，根稳定名 `v2.1::LLMProfileData`；只有不存在新 key 才读 v2，旧缺省 `force_read_media_as_user=false`。两版严格处理未知字段，load 后和 save 前显式验证真正 bool。缺文件可初始化，已有文件缺 key 或新图损坏不降级。旧 key 保留冻结快照，加载不写盘。
+`llm_profiles.es` 写 v2.2，根稳定名 `v2.2::LLMProfileData`；按 contains 依次选择 v2.2、v2.1、v2，所选版本损坏不回退。旧缺省 `force_read_media_as_user=false`，新字段 default_headers/client_kwargs 各自默认为独立空对象。load 后和 save 前检查真正 bool、JSON结构/有限数字及所有引用必须属于根列表；旧异常根外引用也明确失败，不自动修复。新v2.2加载还逐Profile检查model_fields_set，防止缺失新字段被默认值掩盖。缺文件可初始化，已有文件无支持key不伪空。保存直接写模型、仅更新v2.2，旧key保留冻结快照，加载不写盘；旧程序回滚读取旧快照不会获得新版本修改。
+
+Store在投影、创建和候选/最终提交前隔离可变选项；update在写盘前准备commit_payload及全部原根引用，成功后仅赋值，不再深复制或查找。default_headers是字符串字典，client_kwargs是SDK初始化JSON对象；只校验结构，不校验SDK关键字或重名。工厂向SDK传独立深副本，图比较使用严格JSON语义，bool不同于number。Scope及请求/实例生命周期不变；模态缓存仍按model+base_url，不随选项另建缓存。
 
 保存临时路径使用内部 `.agentspace.tmp` 标记，Watcher 在读内容前忽略其嵌套产物，不忽略普通 `.tmp/.bak/.es`。失败仅清理自己的临时路径，主失败和清理失败并组；不扫描备份或重放提交。Windows 共享删除读取只减少本读者阻挡替换，不解除外部独占句柄，也不保证最新路径事务快照。
 

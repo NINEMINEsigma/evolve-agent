@@ -27,6 +27,10 @@
 
 `create_llm_client(name, runtime_context, profile)` 加载宿主同名模块，调用其工厂，校验 BaseLLMClient 后包一层 EmptyResponseRetryClient。插件负责返回前部分构造失败；加载器不持有返回实例生命周期，调用方用 system.llm_clients 受控 Scope。缺 aclose 明确失败，不用反射/空实现兼容。Provider 流必须支持 aclose，外层由消费侧关闭，装饰器关闭自己持有的内层流。
 
+宿主OpenAI、Anthropic与LMStudio工厂读取Profile.default_headers和client_kwargs，构造器仅在初始化SDK时传入独立深副本；不进入每次请求的_build_kwargs。api_key/base_url/default_headers为明确关键字，其余client_kwargs直接展开；重复或未知参数自然报错，不做白名单、预检查、合并覆盖或连接验证。仅None代表缺省，参数结构由正式配置边界校验；SDK参数取值、认证Header组合和HTTP合法性由SDK处理。max_retries只控制SDK自身重试，不代表包装器总次数。
+
+KSCC专用客户端已移除，不保留别名、固定Header、beta查询、环境变量兜底或Kimi温度特判。动态发现不再列出该模块；旧Profile名称不自动改写，用户自行编辑并删除部署宿主目录中的旧文件后重启。未调整的旧名称沿原模块缺失错误失败。
+
 ## 空响应重试
 
 正式加载器统一装饰 Agent、元数据、审批与媒体请求。最多 3 次底层调用（初次+两次），退避 1 秒、2 秒；原参数不变，不追加空 assistant、续传提示，不重放工具或消耗额外工具循环轮次。

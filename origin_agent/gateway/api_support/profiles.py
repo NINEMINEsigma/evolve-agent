@@ -1,7 +1,28 @@
 """Explicit Profile projections shared by HTTP configuration endpoints."""
 
-from entity.puretype import LLMProfile, ModalityProfileState, ModalityProfileStates
+from entity.puretype import LLMProfile, LLMProfilePayload, ModalityProfileState, ModalityProfileStates
+from gateway.http_boundary import raise_request_validation
+from util.llm_client_options import validate_llm_default_headers, validate_llm_client_kwargs
 from interface.llm_profile_store import ILLMProfileStore
+
+
+def validate_profile_client_options(
+    payload: LLMProfilePayload, *, location_prefix: tuple[str | int, ...],
+) -> None:
+    try:
+        validate_llm_default_headers(payload.default_headers)
+    except (TypeError, ValueError):
+        raise_request_validation(
+            "Expected an object with string header names and values",
+            location=(*location_prefix, "default_headers"),
+        )
+    try:
+        validate_llm_client_kwargs(payload.client_kwargs)
+    except (TypeError, ValueError):
+        raise_request_validation(
+            "Expected an object containing finite JSON values",
+            location=(*location_prefix, "client_kwargs"),
+        )
 
 
 def missing_profile_connection_fields(profile: LLMProfile) -> list[str]:

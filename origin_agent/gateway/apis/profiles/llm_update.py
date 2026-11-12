@@ -4,7 +4,8 @@ from fastapi import APIRouter
 from entity.constant import GatewayErrorCode, SESSIONS_DIR_NAME
 from entity.error import ProfileNotFoundError, ProfileConflictError
 from entity.puretype import LLMProfileUpdateRequest, LLMProfileMutationResponse
-from gateway.api_support.profiles import get_modality_profile_states
+from gateway.api_support.profiles import get_modality_profile_states, validate_profile_client_options
+from gateway.api_support.profile_routes import ProfileConfigurationRoute
 from gateway.http_boundary import business_http_error
 from interface.api_component import APIComponent
 from interface.approval_system import IApprovalSystem
@@ -17,10 +18,11 @@ from system.session_store import SessionStore
 
 class UpdateLlmProfileAPI(APIComponent):
     def display(self, router: APIRouter) -> None:
-        router.add_api_route("/api/llm/profiles", self.handler, methods=["PUT"], name="update_llm_profile", response_model=LLMProfileMutationResponse)
+        router.add_api_route("/api/llm/profiles", self.handler, methods=["PUT"], name="update_llm_profile", response_model=LLMProfileMutationResponse, route_class_override=ProfileConfigurationRoute)
 
     async def handler(self, payload: LLMProfileUpdateRequest) -> LLMProfileMutationResponse:
         """Update one LLM Profile in place and broadcast any rename."""
+        validate_profile_client_options(payload.profile, location_prefix=("body", "profile"))
         store = self.get_system(ILLMProfileStore)
         metadata_service = self.get_system(ISessionMetadataService)
         old_name = payload.profile_name

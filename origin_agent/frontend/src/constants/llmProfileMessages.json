@@ -1,4 +1,12 @@
 {
+  "defaultHeadersLabel": "自定义 Header（JSON）",
+  "defaultHeadersHelp": "传给 SDK 初始化的 default_headers，名称和值均须为字符串。留空表示空对象；编辑态会显示原值，请勿在公共截图中暴露凭据。",
+  "clientKwargsLabel": "SDK 初始化额外参数（JSON）",
+  "clientKwargsHelp": "仅传给 SDK 构造函数，不是模型请求参数。留空表示空对象；保存不会验证连接或参数是否被 SDK 接受。内容可能含凭据，请勿公开截图。",
+  "jsonObjectError": "请输入有效的 JSON 对象。",
+  "headersObjectError": "请输入有效的 JSON 对象，Header 名称和值均须为字符串。",
+  "configured": "已设置",
+  "notConfigured": "未设置",
   "deletedPendingReplacement": "配置已删除。当前模型请求及其工具批次保持原配置；下一次模型请求使用替换配置。",
   "deletedPendingClear": "配置已删除。当前模型请求及其工具批次保持原配置；下一次生成将因未选择模型配置而停止。"
 }

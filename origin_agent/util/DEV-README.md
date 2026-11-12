@@ -31,6 +31,8 @@
 | `message_content.py` | 正式内容转换、位置遍历、隔离复制和纯文本投影 |
 | `tool_results.py` | 正式工具输出、错误、验证和工具消息构造 |
 | `history_storage.py` | History 版本选择、读取、内存迁移与当前格式验证 |
+| `json_value.py` | 有限、无环JSON校验与类型敏感值比较；类型别名仍归entity/puretype/json_value.py |
+| `llm_client_options.py` | Header字符串字典与SDK初始化JSON对象结构校验，不解释参数名称或SDK语义 |
 | `llm_profile_graph.py` | 保留环、共享节点与根顺序的完整 Profile 图复制和比较 |
 
 ## 装配与生命周期辅助
@@ -73,7 +75,9 @@ History 读取流程：
 
 `clone_profile_graph(Sequence[LLMProfile])` 先为可达节点建立清空三个引用的独立副本，深复制普通字段，再按身份重连 image/audio/video 引用。保持顺序、重复根、自引用、互引用和共享节点，不改变源图。
 
-`same_profile_graph(left, right)` 使用双向身份配对及清空引用后的模型值比较，禁止直接比较带环根或 dump/JSON 降级。Store 独立负责根成员约束；未来新增 Profile 引用字段必须同步图协议。模块不持有缓存或运行期服务。
+`same_profile_graph(left, right)` 使用双向身份配对及清空引用后的模型值比较，client_kwargs另用same_json_value明确区分布尔与数字，忽略对象键顺序、保留数组顺序；禁止直接比较带环根或dump/JSON降级。default_headers/client_kwargs随普通字段深复制，不共享请求、候选或SDK可变材料。Store独立负责根成员约束；未来新增Profile引用字段必须同步图协议。模块不持有缓存或运行期服务。
+
+`validate_json_value`从消息层迁出，StructuredDataBlock复用它且保留原TypeError/ValueError与接受范围；允许共享非环容器，拒绝非有限数字和非JSON值，不引入额度或超深数据的特殊降级。`same_json_value`只比较已验证JSON，将int/float作为number但bool独立。类型模块只定义JSONValue/JSONObject，不反向导入这些方法。
 
 ## 媒体与动态端点
 

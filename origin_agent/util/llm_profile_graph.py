@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 from entity.puretype.llm import LLMProfile
+from util.json_value import same_json_value
 
 
 def _without_references(profile: LLMProfile) -> LLMProfile:
@@ -62,6 +63,8 @@ def same_profile_graph(left: LLMProfile, right: LLMProfile) -> bool:
         if second_id in right_to_left:
             return False
         if type(first) is not type(second):
+            return False
+        if not same_json_value(first.client_kwargs, second.client_kwargs):
             return False
         if _without_references(first) != _without_references(second):
             return False

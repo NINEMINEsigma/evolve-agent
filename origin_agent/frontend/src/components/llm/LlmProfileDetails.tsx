@@ -1,7 +1,8 @@
 import { useId } from "react";
 import type { ReactNode } from "react";
 import type { LlmProfile } from "../../types";
-import type { LlmProfileDraft } from "../../types/llmProfileUi";
+import type { LlmProfileDraft, LlmProfileJsonField } from "../../types/llmProfileUi";
+import profileLabels from "../../constants/llmProfileMessages.json";
 import type { LlmProfileManager } from "../../hooks/useLlmProfiles";
 import type { LlmProfileEditorController } from "../../hooks/useLlmProfileEditor";
 import { LLM_REASONING_EFFORT_OPTIONS } from "../../constants/llmProfile";
@@ -23,7 +24,7 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
   const editing = state.kind !== "view";
   const draft = state.draft;
   const disabled = state.busy || state.saveOutcome === "uncertain";
-  const field = (key: Exclude<keyof LlmProfileDraft, "force_read_media_as_user">, label: string, options?: {
+  const field = (key: Exclude<keyof LlmProfileDraft, "force_read_media_as_user" | LlmProfileJsonField>, label: string, options?: {
     type?: string; full?: boolean; placeholder?: string; choices?: { value: string; label: string }[];
   }) => {
     if (!draft) return null;
@@ -40,6 +41,20 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
         inputMode={key === "temperature" ? "decimal" : key.endsWith("_tokens") ? "numeric" : undefined}
         aria-invalid={!!error} aria-describedby={error ? `${id}-${key}-error` : undefined}
         onChange={(event) => editor.updateField(key, event.target.value)} />}
+      {error && <small className="llm-field-error" id={`${id}-${key}-error`}>{error}</small>}
+    </div>;
+  };
+  const jsonField = (key: LlmProfileJsonField, label: string, help: string): ReactNode => {
+    if (!draft) return null;
+    const error = validation.errors[key];
+    const describedBy = [`${id}-${key}-help`, ...(error ? [`${id}-${key}-error`] : [])].join(" ");
+    return <div className="llm-field llm-field--full" key={key}>
+      <label htmlFor={`${id}-${key}`}>{label}</label>
+      <textarea id={`${id}-${key}`} className="llm-json-input" value={draft[key]}
+        disabled={disabled} spellCheck={false} autoComplete="off" rows={5}
+        aria-invalid={!!error} aria-describedby={describedBy}
+        onChange={(event) => editor.updateField(key, event.target.value)} />
+      <small className="llm-field-help" id={`${id}-${key}-help`}>{help}</small>
       {error && <small className="llm-field-error" id={`${id}-${key}-error`}>{error}</small>}
     </div>;
   };
@@ -86,6 +101,8 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
           {field("base_url", "API 端点", { full: true, placeholder: "https://api.example.com/v1" })}
           {field("model", "模型名称", { full: true })}
           {field("api_key", "API 密钥", { type: "password", full: true })}
+          {jsonField("default_headers", profileLabels.defaultHeadersLabel, profileLabels.defaultHeadersHelp)}
+          {jsonField("client_kwargs", profileLabels.clientKwargsLabel, profileLabels.clientKwargsHelp)}
         </div>
       </section>
       <section className="llm-section"><h4>生成参数</h4><div className="llm-field-grid">
@@ -116,6 +133,12 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
         <ReadValue label="模型">{profile.model}</ReadValue>
         <ReadValue label="API 端点">{profile.base_url}</ReadValue>
         <ReadValue label="API 密钥">{profile.api_key ? "已设置" : "未设置"}</ReadValue>
+        <ReadValue label={profileLabels.defaultHeadersLabel}>
+          {Object.keys(profile.default_headers).length ? profileLabels.configured : profileLabels.notConfigured}
+        </ReadValue>
+        <ReadValue label={profileLabels.clientKwargsLabel}>
+          {Object.keys(profile.client_kwargs).length ? profileLabels.configured : profileLabels.notConfigured}
+        </ReadValue>
       </dl></section>
       <section className="llm-section"><h4>生成参数</h4>
         <dl className="llm-value-grid"><ReadValue label="采样温度">{String(profile.temperature)}</ReadValue>

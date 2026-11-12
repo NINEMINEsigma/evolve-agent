@@ -81,7 +81,7 @@ history_updated先flush/cancel旧帧，generation提高并失效历史视图，�
 
 regenerate_trim是局部已确认截断：严格校验会话、safe integer、keep_count关系及suffix，收到确认才失效旧请求/帧并保留前缀，不能按钮点击即删。工具结果索引须可证明，否则失效重取。保留草稿/新活动，不回滚文件/变量/Shell/Cron。请求失败不恢复旧回复或清实际活动，只能清本请求仍provisional且语义空占位；缺目标user才补全初始化。
 
-useChatScrollController统一initializing/following/detached/returning，按帧合并读取scroller物理底部，包括live和留白；用户滚动/高度操作取消旧追底，布局变化不解除离底。回底按钮常驻，近距平滑、远距先载尾页后定位，带会话/动作代际。快速滚动占位保持Virtuoso给定原height，不能替换为估计骨架高度。
+useChatScrollController统一initializing/following/detached/returning，按帧合并读取scroller物理底部，包括live和留白；用户滚动/高度操作取消旧追底，布局变化不解除离底。滚轮先排除由嵌套内容消费的事件；已满足底部阈值时继续向下滚动，直接保持或恢复following并清除旧用户意图窗口，不依赖位置变化产生scroll事件，输入栏保持底部展开状态；向上滚动仍解除追底。回底按钮常驻，近距平滑、远距先载尾页后定位，带会话/动作代际。快速滚动占位保持Virtuoso给定原height，不能替换为估计骨架高度。
 
 普通长回复结束时仅视口有正面积交集者保留展开，用户收起优先，滚出不自动折叠；工具卡默认折叠，与普通长消息入口互斥。RoundNavRail使用过滤后user行、骨架摘要、同一视口参考线判当前轮与跳转，远距先载页；条杠坐标固定，文字以覆盖层展开。历史/live水平内边距保持同起点。
 
@@ -104,6 +104,8 @@ SessionInfo必含continuations:string[]，严格拒绝缺失/非法，保留旧�
 模型配置三页为模型配置、全局配置引用、全局运行配置，保持挂载与草稿；模型按客户端/端点/Profile分组，单详情展开，连接/生成/多模态/人格常显分区。推理深度值原样提交，Provider拒绝沿错误链；不由前端按客户端猜过滤。密钥不进只读详情或浏览器存储。
 
 待用Profile只由顶部主徽章选择，每sid键evolve_session_llm_profile:<encoded id>，本地明确选择优先，无值才读服务端指针。空sid不继承，读取失败不写空，不读旧全局键；新会话按新ID恢复。发送主目标/重生成才提交，resume不使用待用值。外部变更不覆盖编辑草稿，网络不确定先确认，成功后刷新失败不再创建。
+
+连接分区提供default_headers与client_kwargs两个独立JSON文本框：Header仅字符串键值，额外参数仅SDK初始化而非每次模型请求。草稿保留原文，空白按空对象解析；非法JSON或顶层非对象显示字段错误，保存/uncertain均禁用。新建不继承选项，复制深隔离并保留值；响应缺任一字段明确失败，不补空掩盖部署混用。只读详情仅显示设置状态，编辑态可见原JSON，帮助文案提醒凭据截图风险，不新增日志或浏览器持久化。sameLlmProfile/sameLlmProfileDraft按JSON内容比较，对象键顺序/缩进不算变化，数组顺序与bool/number差异保留；非法草稿算脏。SDK重名和未知参数不在前端预判，保存不证明连接可用。旧KSCC名称可能在原配置的编辑选项中保留，但不表示服务端还能加载，用户自行改选。
 
 force_read_media_as_user为必需bool，新建false/复制保留，原生checkbox仅名称+控件，保存/uncertain禁用；严格拒绝响应缺字段。它约束新Read交付，不替代History媒体发送开关。Profile删除提示当前请求及其工具批次保留副本，下一请求用替代或因无配置停止，不说整个长回复继续旧模型。
 

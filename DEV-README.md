@@ -181,9 +181,9 @@ SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭
 
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
-easysave直接保存BaseModel并保留类型/引用，不先model_dump。持久结构或语义变化升级key，load前contains；未知格式不能伪空。History当前v3，缺新key才依次读v2/v1冻结类型并内存转换；Profile当前v2.1，缺才读v2，保旧冻结快照。损坏新格式不回退，旧备份冲突按明确策略处理。原子替换不保证多文件事务，Windows共享删除读取不解决其他独占句柄。
+easysave直接保存BaseModel并保留类型/引用，不先model_dump。持久结构或语义变化升级key，load前contains；未知格式不能伪空。History当前v3，缺新key才依次读v2/v1冻结类型并内存转换；Profile当前v2.2，缺才依次读v2.1/v2，保旧冻结快照。损坏新格式不回退，旧备份冲突按明确策略处理。原子替换不保证多文件事务，Windows共享删除读取不解决其他独占句柄。
 
-工具模块导出固定TOOLSET对象，导入只建无连接实例，AST发现后注册/preheat；自定义工具同协议，不用register_tools/全局注册副作用。API组件按类型发现、确定优先级绑定/display；单次请求状态不放组件。自定义LLM客户端导出create_llm_client并实现正式BaseLLMClient（包括aclose）；模型专属错误在适配边界归一化。
+工具模块导出固定TOOLSET对象，导入只建无连接实例，AST发现后注册/preheat；自定义工具同协议，不用register_tools/全局注册副作用。API组件按类型发现、确定优先级绑定/display；单次请求状态不放组件。自定义LLM客户端导出create_llm_client并实现正式BaseLLMClient（包括aclose）；模型专属错误在适配边界归一化。现存OpenAI、Anthropic、LMStudio客户端读取Profile的default_headers和client_kwargs，分别作为SDK初始化Header及额外关键字参数；重复或未知关键字正常报错，不做覆盖合并。模型配置Tab用两个JSON文本框编辑，非每次请求参数。KSCC专用模块已移除，旧配置名称不自动迁移；用户须手动调整配置并在部署宿主文件时实际删除旧模块、完整重启。Header与额外参数可能含凭据，不新增整配置日志或浏览器存储。
 
 ## 开发与部署边界
 
