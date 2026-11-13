@@ -54,6 +54,8 @@ Sandbox 在唤醒时取得 RuntimeContext、SubprocessRunner 并加载 fast 模�
 
 Move 要求源、目标均可写，工具在创建目标父目录前检查源权限；Copy 要求源可读、目标可写。静态 `custom_mods:` 在两模式均只读，普通读取不执行正式 mod 加载。动态空间名称/根重叠冲突严格拒绝；目录暂时不可用不删除配置。逻辑路径规则与映射见根文档，标准 API 权限不是 OS ACL。
 
+`Sandbox.write_bytes_atomic` 在同次写授权内通过 FileSystem 创建唯一同级 `.agentspace.tmp`，完整写入、flush/fsync 并关闭借用流和唯一 fd 后发布；默认复用 `move_file_no_replace` 拒绝覆盖，显式 overwrite 才 `replace_atomic`。临时文件在失败时清理，父目录不回滚。方法同步执行，不拥有后台任务；工具调用方负责预算、中断与路径接触登记，不能直接拿 real 写入。
+
 ## 子进程、Shell、LSP 与浏览器
 
 | 服务 | 资源与关键约束 |

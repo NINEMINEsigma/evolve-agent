@@ -288,6 +288,13 @@ class ISandbox(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def write_bytes_atomic(
+        self, logical: str, content: bytes, *, overwrite: bool = False,
+    ) -> None:
+        """Publish complete bytes via a sibling temporary file; default to no overwrite."""
+        ...
+
+    @abstractmethod
     def append(
         self,
         logical: str,

@@ -22,6 +22,8 @@
 
 System 显式声明依赖并查询服务；非 System 运行期入口内部查询 Application，不传递或缓存 FileSystem。文件工具使用 `ISandbox.bind_read/stat/read_bytes/open_read`。跨动作保留同一 `ISandboxReadAccess`，避免动态映射重解析；目录项只有元信息，没有正文或写入能力。公开 real 路径不授权绕过 Sandbox。详见 [FileSystem](../system/filesystem/DEV-README.md)。
 
+`ISandbox.write_bytes_atomic(logical, content: bytes, *, overwrite=False)` 提供同步二进制发布：先解析写权限，再创建父目录和唯一同级临时文件，完整写入、flush/fsync、关闭句柄后发布。默认通过 FileSystem 的无覆盖发布拒绝既有目标；显式 overwrite 才替换。失败清理本次临时文件，不回滚已创建父目录；不提供跨操作事务或 OS 级沙盒隔离。调用方负责内存预算、中断检查和工作空间接触登记。
+
 ## 主会话与 Profile
 
 `IMainSessionLoop` 定义在 `entry/base_agent_loop.py`，提供实际 `loop_type`、活动快照、请求准备、身份和回复生命周期契约。查询方不从索引类型或连接状态猜测正在运行的 Loop。

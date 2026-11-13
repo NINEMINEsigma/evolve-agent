@@ -159,6 +159,8 @@ CreateSession缺省统一取调用开始时全局最近配置名，继承也不�
 
 Sandbox负责逻辑授权，FileSystem负责同步物理I/O；工具不得借real绕开授权，bind_read固定同一授权目标。System显式依赖查询FS，非System运行helper/Store在I/O入口内部查询，不传递/缓存FS。返回流/线程等归调用方。运行期paths/templates/pkgmgr在system，启动前/离线版本在util，不能按Application是否可用动态回退。
 
+Sandbox的write_bytes_atomic提供二进制完整发布，默认拒绝覆盖；写权限检查、临时文件、flush/fsync和关闭后发布均由公开接口完成。调用方负责中断、预算与工作空间接触登记，不直接操作物理路径。详见[System文件边界](origin_agent/system/DEV-README.md)。
+
 Agentspace提供版本化编辑、垃圾桶、回复轮次文件锁、事件、变量与文件修改记录；工具Delete仍永久删除。Shell由父主会话ID+角色持有，回复/断线不自动停止，旋转迁移、终结/删除/退出停止。LSP按需启动并串行化完整替换操作；Browser只回收自有进程；Cron冻结保留任务，动态端点以会话+Agent+名称归属，202只入队。
 
 ## 上下文、媒体与目标

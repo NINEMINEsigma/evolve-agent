@@ -147,7 +147,7 @@ LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数�
 | 工具/Loop/API | Application.current().get_system(I...) | framework注册表唯一实例，不用Application旧服务属性 |
 | ToolExecutor/Registry/ShowTool | is_toolset_loaded、get_effective_visible_tool_names、get_tool_availability_scope | Loop统一加载/范围/可用性，Task叠safe |
 | LoadToolset与prompt | load_toolsets、get_loaded_toolsets | Loop保存加载意图并动态计算目录 |
-| 文件工具 | ToolContext.agentspace_access、Sandbox文件接口 | 明确路径round锁与逻辑授权；实际FS由业务层查询 |
+| 文件工具 | ToolContext.agentspace_access、Sandbox文件接口（含write_bytes_atomic） | 明确路径round锁与逻辑授权；二进制默认不覆盖、完整写入后发布，实际FS由业务层查询 |
 | Worker/ToolExecutor | IMainSessionLoop.loop的history/cancel_event/get_sink/persist_history等 | 使用公开Loop视图，不借Worker缓存复制History |
 | LoopSessionManager | session_store、history、load_history、last_prompt_tokens、handoff_token_usage等 | Parent的公开生命周期/存储接口，不读旧_llm |
 | ParentAgentSink/编排器 | 子Loop公开反馈、审批、事件、history/load_history接口 | 子Loop拥有记录及一次性交接，编排器不清裸outbox |

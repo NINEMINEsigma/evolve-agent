@@ -24,6 +24,7 @@ import os
 import re
 import subprocess  # nosec
 import threading
+from contextlib import ExitStack
 from enum import Enum
 from pathlib import Path
 from typing import BinaryIO, Callable
@@ -37,6 +38,7 @@ from entity.constant import (
     DYNAMIC_SANDBOX_SPACES_ES_FILENAME,
     DYNAMIC_SANDBOX_SPACES_ES_KEY,
     FILESYSTEM_ATOMIC_TMP_SUFFIX,
+    FILESYSTEM_INTERNAL_ATOMIC_TMP_SUFFIX,
     NAMESPACE_PREFIXES,
     Namespace,
     SEARCH_PROCESS_STDERR_MAX_BYTES,
@@ -840,6 +842,39 @@ class Sandbox(ISandbox):
         r: ResolvedPath = self.resolve_write(logical)
         self._filesystem.mkdir(r.real.parent, parents=True, exist_ok=True)
         self._filesystem.write_text(r.real, content, encoding="utf-8", newline="")
+
+    def write_bytes_atomic(
+        self, logical: str, content: bytes, *, overwrite: bool = False,
+    ) -> None:
+        """Authorize once and publish complete bytes without exposing a partial file."""
+        if not isinstance(content, bytes):
+            raise TypeError("content must be bytes")
+        if type(overwrite) is not bool:
+            raise TypeError("overwrite must be a boolean")
+        resolved = self.resolve_write(logical)
+        filesystem = self._filesystem
+        if not overwrite and filesystem.exists(resolved.real):
+            raise FileExistsError(f"Destination already exists: {logical}")
+        filesystem.mkdir(resolved.real.parent, parents=True, exist_ok=True)
+        fd, temporary = filesystem.mkstemp(
+            directory=resolved.real.parent,
+            prefix=resolved.real.name + ".",
+            suffix=FILESYSTEM_INTERNAL_ATOMIC_TMP_SUFFIX,
+        )
+        with ExitStack() as cleanup:
+            cleanup.callback(filesystem.unlink, temporary, missing_ok=True)
+            # fd 由本层唯一持有；流借用 fd，发布前先关闭，兼容 Windows。
+            with ExitStack() as handles:
+                handles.callback(filesystem.close_fd, fd)
+                with filesystem.fdopen_binary(fd, "wb", closefd=False) as stream:
+                    if stream.write(content) != len(content):
+                        raise OSError("Incomplete binary file write")
+                    stream.flush()
+                    filesystem.fsync(fd)
+            if overwrite:
+                filesystem.replace_atomic(temporary, resolved.real)
+            else:
+                filesystem.move_file_no_replace(temporary, resolved.real)
 
     def append(
         self,
