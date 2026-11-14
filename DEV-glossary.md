@@ -153,7 +153,7 @@
 | 消息前纯类型 | 不依赖正式消息或后期包，含TYPE_CHECKING也不得反向依赖 | pre-message pure types / entity.puretype |
 | 消息后纯类型 | 可依赖messages及前期类型，独立导出，不由前期或messages反向引入 | post-message pure types / entity.puretype_after |
 | 结构化数据块 | 保存JSON对象，到模型/传输边界编码，不猜媒体或重复存字符串 | StructuredDataBlock |
-| 嵌入用户消息 | 工具期间输入的正式正文/媒体与来源，由结果承载，不形成顶层user轮次 | EmbeddedUserMessage |
+| 嵌入用户消息 | 工具期间输入的正式正文/媒体与来源，由结果承载；前端以详情外的小型气泡展示完整有序多模态内容，不形成顶层user轮次 | EmbeddedUserMessage |
 | 入站缓冲 / 出站缓冲 | 异步输入与输出/反馈缓冲概念，具体实现使用正式登记表 | inbox / outbox |
 | 输入投递记录 | 进程内sequence、原payload、准备/提交状态，不是可重启执行的持久队列 | InputDelivery |
 | 输入投递回执 | client_message_id逐目标accepted/rejected；主仅队列登记，子仅Inbox注入，不保证持久化/回复 | user message delivery receipt |
@@ -266,7 +266,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
 | 消息项 / 消息体 / 消息编辑器 / 消息附件 | 单行容器、正文、内联历史编辑、媒体/附件 | MessageItem / MessageBody / MessageEditor / MessageAttachments |
-| 工具调用卡片 | 按tool_call_id聚合请求/状态/结果，不改变History顺序 | ToolCallCard |
+| 工具调用卡片 | 按tool_call_id聚合请求/状态/结果；嵌入消息在可折叠详情之外直接展示，每条最大240px、整组最大640px分别滚动，不改变History顺序 | ToolCallCard |
 | 代码块 / Mermaid渲染器 / 安全HTML | 高亮与复制 / 图表 / iframe隔离HTML | CodeBlock / MermaidRenderer / SafeHtml |
 | 等高线背景 | 聊天Canvas背景 | ContourBackground |
 | 轮次导航条 | user展示行导航，参考线高亮/跳转，非旧小地图 | RoundNavRail |
@@ -301,7 +301,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 会话视觉资源状态 | 入口/源/有效目录/重定向/错误非持久状态，不表示浏览器已渲染 | session visual resource state |
 | 会话视觉入口与更新检测 | entry签名先就绪，site/style目录版本独立；目录失败保有效入口，stage只看入口 | visual entry / update detection |
 | 聊天区样式暂停开关 / 舞台层暂停开关 | 按会话独立控制视觉加载 | chat style / stage pause toggle |
-| 公开样式选择器契约 | data-chat-scope、data-message-role等稳定选择器 | public style selector contract |
+| 公开样式选择器契约 | data-chat-scope、data-message-role等稳定选择器；embedded-messages/embedded-message分别标识嵌入组/局部气泡，不是新的顶层message | public style selector contract |
 | 会话离线导出 | 空闲主会话现存完整History与受支持媒体/style/stage的有界离线只读包；非Site/备份，不恢复已删原文 | offline session export |
 | 结构化活动事件 | 消息接收/响应流/工具安全元数据，不含正文/参数/结果/密钥 | structured activity event |
 | 活动事件SSE | 唯一全局连接，仅建立后的增量，无历史/断线补发 | activity event SSE |

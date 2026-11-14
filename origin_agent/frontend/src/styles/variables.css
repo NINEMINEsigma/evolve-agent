@@ -92,6 +92,8 @@
   --header-height: 28px; /* 顶栏高度 */
   --tab-rail-width: 44px; /* 桌面端右侧 Tab 栏宽度 */
   --sidebar-width: 320px;/* 侧边栏宽度 */
+  --tool-embedded-message-max-height: 240px; /* 单条嵌入消息气泡最大盒高（px） */
+  --tool-embedded-group-max-height: 640px; /* 嵌入消息整组含标题的最大盒高（px） */
 
   /* Text */
   --text-white: #fff;       /* 高对比白色文本 */

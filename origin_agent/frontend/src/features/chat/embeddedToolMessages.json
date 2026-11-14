@@ -1,0 +1,6 @@
+{
+  "title": "工具执行期间收到的消息",
+  "fallbackSender": "用户",
+  "groupLabel": "工具执行期间收到的消息列表",
+  "messageLabel": "{name}的嵌入消息"
+}

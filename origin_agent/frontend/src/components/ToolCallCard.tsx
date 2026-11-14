@@ -87,14 +87,6 @@ export default function ToolCallCard({
             {resultMessage && card.result ? (
               <>
                 <MessageBody message={resultMessage} rawToolJson={rawToolJson} onImageClick={onImageClick} onUserHeightMutation={onUserHeightMutation} />
-                {card.result.embeddedMessages && (
-                  <EmbeddedToolMessages
-                    messages={card.result.embeddedMessages}
-                    onImageClick={onImageClick}
-                    onUserHeightMutation={onUserHeightMutation}
-                    showSystemUserMessages={showSystemUserMessages}
-                  />
-                )}
                 <MessageAttachments message={resultMessage} onImageClick={onImageClick} resolveResource={environment.resolveResource} />
                 {card.result.toolCallMeta && (
                   <div className="tool-call-meta">
@@ -111,6 +103,14 @@ export default function ToolCallCard({
             )}
           </section>
         </div>
+      )}
+      {card.result?.embeddedMessages && (
+        <EmbeddedToolMessages
+          messages={card.result.embeddedMessages}
+          onImageClick={onImageClick}
+          onUserHeightMutation={onUserHeightMutation}
+          showSystemUserMessages={showSystemUserMessages}
+        />
       )}
     </div>
   );

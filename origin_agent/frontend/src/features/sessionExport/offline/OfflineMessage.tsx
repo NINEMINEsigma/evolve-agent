@@ -11,6 +11,7 @@ import type { ChatMessage } from "../../../types";
 import MessageBody from "../../../components/MessageBody";
 import MessageAttachments from "../../../components/MessageAttachments";
 import ToolCallCard from "../../../components/ToolCallCard";
+import EmbeddedToolMessages from "../../../components/EmbeddedToolMessages";
 import { contentToText, isLongChatMessage, toolCallSummary } from "../../chat/messageCollapse";
 import { useMessageRenderEnvironment } from "../../../components/primitives/MessageRenderEnvironment";
 import { hueFromString } from "../../../utils/color";
@@ -98,6 +99,13 @@ const OfflineMessage = memo(function OfflineMessage({ message, onImageClick }: {
                   </div>
                 )}
               </div>
+            )}
+            {m.embeddedMessages && (
+              <EmbeddedToolMessages
+                messages={m.embeddedMessages}
+                onImageClick={onImageClick}
+                showSystemUserMessages
+              />
             )}
           </div>
         ) : (

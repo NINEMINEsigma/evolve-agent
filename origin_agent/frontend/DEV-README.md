@@ -81,7 +81,7 @@ history_updated先flush/cancel旧帧，generation提高并失效历史视图，�
 
 regenerate_trim是局部已确认截断：严格校验会话、safe integer、keep_count关系及suffix，收到确认才失效旧请求/帧并保留前缀，不能按钮点击即删。工具结果索引须可证明，否则失效重取。保留草稿/新活动，不回滚文件/变量/Shell/Cron。请求失败不恢复旧回复或清实际活动，只能清本请求仍provisional且语义空占位；缺目标user才补全初始化。
 
-useChatScrollController统一initializing/following/detached/returning，按帧合并读取scroller物理底部，包括live和留白；用户滚动/高度操作取消旧追底，布局变化不解除离底。滚轮先排除由嵌套内容消费的事件；已满足底部阈值时继续向下滚动，直接保持或恢复following并清除旧用户意图窗口，不依赖位置变化产生scroll事件，输入栏保持底部展开状态；向上滚动仍解除追底。回底按钮常驻，近距平滑、远距先载尾页后定位，带会话/动作代际。快速滚动占位保持Virtuoso给定原height，不能替换为估计骨架高度。
+useChatScrollController统一initializing/following/detached/returning，按帧合并读取scroller物理底部，包括live和留白；用户滚动/高度操作取消旧追底，布局变化不解除离底。nestedScroll以当前scroller为边界逐层查询工具详情、收起内容、思考、扩展及嵌入小气泡/整组的方向消费能力，内层到边界后继续查外层，由浏览器原生滚动链交接，不人工改新气泡的scrollTop。有内部消费者的滚轮/滚动键不改变主聊天追底；原生表单、链接、音视频及组合键保持自身操作。嵌入组内touchstart无论是否溢出都只登记单指触点，非零实际位移后才判断消费者，轻触短气泡不解除追底；其他区域保留原起点准入。单指跟踪只归当前effect，结束/取消/多指/切代际清理。已满足主聊天底部阈值时继续向下滚动，直接保持或恢复following并清除旧用户意图窗口，不依赖位置变化产生scroll事件，输入栏保持底部展开状态；向上滚动仍解除追底。回底按钮常驻，近距平滑、远距先载尾页后定位，带会话/动作代际。快速滚动占位保持Virtuoso给定原height，不能替换为估计骨架高度。
 
 普通长回复结束时仅视口有正面积交集者保留展开，用户收起优先，滚出不自动折叠；工具卡默认折叠，与普通长消息入口互斥。RoundNavRail使用过滤后user行、骨架摘要、同一视口参考线判当前轮与跳转，远距先载页；条杠坐标固定，文字以覆盖层展开。历史/live水平内边距保持同起点。
 
@@ -90,6 +90,10 @@ system角色用户消息显示偏好仅过滤Role=user且角色名system，主/�
 ## 工具内容、子会话与渲染
 
 tool_result必含is_error:boolean，正文原生块保序，parseToolResult显式接收错误标志；embedded_messages只取独立字段，不从正文_queued_messages或尾JSON恢复。耗时来自call_meta，媒体/ModTextBlock/嵌入独立展示。JSON模式仅切请求/结果预览，不隐藏嵌入、附件、耗时，不额外取内部字段。工具本地日期文本不作为REST日期解析源：Shell/端点REST仍Unix秒，Cron仍带时区ISO，调用元信息数值仍number。
+
+嵌入用户消息由EmbeddedToolMessages在工具详情之外唯一展示为小型气泡；ToolCallCard及普通孤立工具结果共用该组件，成功/失败均保留有效输入。每条气泡最大240px、含标题的整组最大640px，变量集中在variables.css；标题不收缩，整组列表和每条气泡分别滚动并可键盘聚焦，短内容不占满高度。每条完整content按原顺序交MessageBody，文字保持现有纯文本能力，图片/音频/视频随所属消息进入同一气泡，保留灯箱和原生控件，不自动播放。单条音频宽320px且不超过气泡宽度。发送者/source/timestamp保留并可折行，system用户消息沿现有偏好筛选，全隐藏时不留空组。
+
+嵌入气泡不形成新History行、messageIndex或user轮次，不带独立编辑/删除/重新生成操作。组件顶层useId与过滤前原索引派生内部key/媒体消息ID，避免同一renderId从live交接到历史时因message.id变化重建媒体；工具详情折叠及原始JSON切换也不卸载嵌入组。真实离屏卸载、切会话或整体历史失效仍按既有生命周期，不持久化内部滚动/播放状态。独立子会话反馈当前没有携带嵌入数组，组件复用不等于扩展该传输协议。
 
 子快照/实时按(role,tool_call_id)合并，重复结果更新媒体/错误；无ID及普通实时反馈顺序追加。仅过滤精确role=status且content字符串started的旧启动通知，不trim/折大小写或影响其他正文；先清反馈再建索引。启动状态为running+空反馈，不造气泡；状态仅running/completed/terminated，无排队上限。
 
@@ -147,13 +151,15 @@ sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_sty
 
 离线导出捕获已恢复空闲主History，不依赖在线DOM/过滤/折叠，含思考/扩展/工具/嵌入；不含独立子会话、变量、Site或普通下载附件。确认敏感内容后有界收资源、ZIP准备、服务端verify成功才下载。切sid/锁定/活动取消；明确不可用资源占位，未知故障/整体超限全失败，不截历史冒成功。
 
+离线聚合工具卡片及普通孤立工具结果均复用同一嵌入小气泡组件和240px/640px样式，默认展示全部嵌入消息。媒体继续通过MessageRenderEnvironment解析归档资源和缺失占位，不导入在线store、不增加在线回源或新导出格式。已生成的离线归档不会追溯变化，用户重新构建阅读器并导出后取得新展示。
+
 只收内联及允许同源文件/字体，不代理跨源或自动回源；CSS/HTML/经典脚本有限静态依赖，不执行脚本发现。chat style即使在线暂停也收，stage重新运行不恢复内存。offline阅读器独立Vite固定viewer.js/css，复用渲染/公开样式，不导App/Router/chat store/Monaco；归档含index.html/manifest/README，file://可开，无CDN/Gateway依赖。受支持脚本无allow-same-origin隔离，CSP不宣称完整恶意代码沙盒。
 
 预算：原History64MiB、响应96MiB、20,000消息/40,000行、单资源32MiB、资源128MiB/1,024项/16层、归档输入192MiB；单请求30秒、全程180秒。取消释放请求/队列/ZIP worker/Blob URL，专项source/proof验证后才做缺失占位。
 
 Activity Tab只读，唯一activityEventBus按订阅建/关EventSource，代际隔离；overview3秒、事件只观察窗口。Canvas缓存静态层，rAF/ResizeObserver成对释放，减少动画时静止低亮。性能遥测默认关闭，最多5000条结构/耗时事件，不记录正文/附件/参数/密钥，关闭释放observer/timer。
 
-公开CSS根.chat-area，稳定data-chat-scope为message/bubble/content/reasoning/tool-call/tool-detail/code/attachments/toolbar/meta/waiting；data-message-role与data-character-hovered表达角色/联动。内部类名不承诺兼容。功能CSS限所属作用域，主题变量集中，不将界面实现细节塞入产品流程。
+公开CSS根.chat-area，稳定data-chat-scope为message/bubble/content/reasoning/tool-call/tool-detail/embedded-messages/embedded-message/code/attachments/toolbar/meta/waiting；embedded-messages表示工具结果的嵌入消息组，embedded-message表示局部单条气泡，不作为顶层message枚举。单条嵌入气泡的data-message-role=user、data-character-name为实际发送者；顶层data-character-hovered沿原联动，不将局部气泡混入顶层角色悬停。内部类名不承诺兼容。功能CSS限所属作用域，主题变量集中，不将界面实现细节塞入产品流程。
 
 tooltip通过document捕获覆盖Portal，先instanceof Element/Node检查再closest；max-content宽≤320px与视口，布局尺寸测量后避让，Context变体252px，安全距10px、触发/箭头距16px。不承诺打开期间动态观察或超高滚动。命令菜单共享button.context-menu-item，窄屏完整折行、短视口滚动，桌面36px/触摸44px，按钮重置不改div菜单项。
 

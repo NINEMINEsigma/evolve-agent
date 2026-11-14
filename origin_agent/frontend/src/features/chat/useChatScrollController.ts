@@ -4,6 +4,7 @@ import { CHAT_SCROLL_USER_INTENT_MS, HISTORY_NEAR_BOTTOM_ROWS } from "../../cons
 import { DIMENSIONS } from "../../constants/dimensions";
 import { ROUND_NAV_JUMP_OFFSET_RATIO, ROUND_NAV_NEAR_JUMP_ROWS } from "../../constants/roundNav";
 import { normalizeScrollMetrics } from "./scrollGeometry";
+import { findNestedScrollConsumer, hasNestedScrollable } from "./nestedScroll";
 import { chatRuntimeController } from "./chatRuntimeController";
 import { useChatRuntimeStore, selectChatRenderRows } from "./chatRuntimeStore";
 import { chatTelemetry } from "./chatTelemetry";
@@ -18,23 +19,6 @@ function readChatScrollMetrics(scroller: HTMLElement | null): ChatScrollMetrics 
 
 function isChatAtBottom(metrics: ChatScrollMetrics): boolean {
   return metrics.scrollHeight - metrics.viewportHeight - metrics.scrollTop <= DIMENSIONS.SCROLL_BOTTOM_THRESHOLD;
-}
-
-const NESTED_SCROLL_SELECTOR = ".tool-call-detail, .message-content-collapsed, .reasoning-content, .context-extension-content";
-
-function nestedScrollConsumes(event: WheelEvent): boolean {
-  if (!(event.target instanceof Element)) return false;
-  const nested = event.target.closest<HTMLElement>(NESTED_SCROLL_SELECTOR);
-  if (!nested || nested.scrollHeight <= nested.clientHeight || event.deltaY === 0) return false;
-  const atTop = nested.scrollTop <= 0;
-  const atBottom = nested.scrollTop + nested.clientHeight >= nested.scrollHeight - 1;
-  return event.deltaY < 0 ? !atTop : !atBottom;
-}
-
-function nestedTouchConsumes(event: TouchEvent): boolean {
-  if (!(event.target instanceof Element)) return false;
-  const nested = event.target.closest<HTMLElement>(NESTED_SCROLL_SELECTOR);
-  return Boolean(nested && nested.scrollHeight > nested.clientHeight);
 }
 
 export type ScrollEvent =
@@ -348,7 +332,8 @@ export function useChatScrollController(
       if (event.target === scroller) markIntent();
     };
     const onWheel = (event: WheelEvent) => {
-      if (!isCurrent() || event.deltaY === 0 || nestedScrollConsumes(event)) return;
+      if (!isCurrent() || event.defaultPrevented || event.deltaY === 0
+        || findNestedScrollConsumer(event.target, scroller, event.deltaY)) return;
       const metrics = readChatScrollMetrics(scroller);
       if (event.deltaY > 0 && metrics && isChatAtBottom(metrics)) {
         // 底部继续下滚可能不触发scroll，直接恢复追底并释放旧用户意图窗口。
@@ -361,20 +346,69 @@ export function useChatScrollController(
       }
       markIntent();
     };
-    const onTouch = (event: TouchEvent) => {
-      if (!nestedTouchConsumes(event)) markIntent();
+    let activeTouch: { identifier: number; clientY: number } | null = null;
+    const onTouchStart = (event: TouchEvent) => {
+      if (!isCurrent()) return;
+      const touch = event.touches.length === 1 ? event.touches.item(0) : null;
+      if (!touch) {
+        activeTouch = null;
+        return;
+      }
+      activeTouch = { identifier: touch.identifier, clientY: touch.clientY };
+      const target = event.target;
+      if (target instanceof Element && scroller.contains(target)) {
+        const embeddedGroup = target.closest('[data-chat-scope="embedded-messages"]');
+        if (embeddedGroup && scroller.contains(embeddedGroup)) return;
+      }
+      if (!hasNestedScrollable(target, scroller)) markIntent();
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (!isCurrent()) return;
+      const touch = event.touches.length === 1 ? event.touches.item(0) : null;
+      if (!activeTouch || !touch || touch.identifier !== activeTouch.identifier) {
+        activeTouch = null;
+        return;
+      }
+      const deltaY = activeTouch.clientY - touch.clientY;
+      activeTouch.clientY = touch.clientY;
+      if (deltaY === 0 || findNestedScrollConsumer(event.target, scroller, deltaY)) return;
+      markIntent();
+    };
+    const onTouchEnd = () => {
+      activeTouch = null;
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isCurrent() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("input, textarea, button, [contenteditable=\"true\"]")) return;
-      if (["ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp", " "].includes(event.key)) markIntent();
+      if (target?.closest('input, textarea, select, button, a, audio, video, [contenteditable="true"]')) return;
+      let direction: number;
+      switch (event.key) {
+        case "ArrowUp":
+        case "PageUp":
+        case "Home":
+          direction = -1;
+          break;
+        case "ArrowDown":
+        case "PageDown":
+        case "End":
+          direction = 1;
+          break;
+        case " ":
+          direction = event.shiftKey ? -1 : 1;
+          break;
+        default:
+          return;
+      }
+      if (!findNestedScrollConsumer(target, scroller, direction)) markIntent();
     };
     const onScroll = () => scheduleScrollMetrics(true);
     scroller.addEventListener("scroll", onScroll, { passive: true });
     scroller.addEventListener("wheel", onWheel, { passive: true });
     scroller.addEventListener("pointerdown", onPointerDown, { passive: true });
-    scroller.addEventListener("touchstart", onTouch, { passive: true });
-    scroller.addEventListener("touchmove", onTouch, { passive: true });
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller.addEventListener("touchmove", onTouchMove, { passive: true });
+    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
+    scroller.addEventListener("touchcancel", onTouchEnd, { passive: true });
     scroller.addEventListener("keydown", onKeyDown);
     const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => scheduleScrollMetrics());
     resizeObserver?.observe(scroller);
@@ -383,8 +417,11 @@ export function useChatScrollController(
       scroller.removeEventListener("scroll", onScroll);
       scroller.removeEventListener("wheel", onWheel);
       scroller.removeEventListener("pointerdown", onPointerDown);
-      scroller.removeEventListener("touchstart", onTouch);
-      scroller.removeEventListener("touchmove", onTouch);
+      scroller.removeEventListener("touchstart", onTouchStart);
+      scroller.removeEventListener("touchmove", onTouchMove);
+      scroller.removeEventListener("touchend", onTouchEnd);
+      scroller.removeEventListener("touchcancel", onTouchEnd);
+      activeTouch = null;
       scroller.removeEventListener("keydown", onKeyDown);
       resizeObserver?.disconnect();
       if (metricsFrameRef.current !== null) cancelAnimationFrame(metricsFrameRef.current);

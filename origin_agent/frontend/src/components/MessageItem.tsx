@@ -5,6 +5,7 @@ import { contentToText, isLongChatMessage, toolCallSummary } from "../features/c
 import MessageEditor from "./MessageEditor";
 import MessageAttachments from "./MessageAttachments";
 import ToolCallCard from "./ToolCallCard";
+import EmbeddedToolMessages from "./EmbeddedToolMessages";
 import { useCharacterAvatarUrl } from "../features/characterAvatars/characterAvatarStore";
 import { useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
 import { useMessageRenderEnvironment } from "./primitives/MessageRenderEnvironment";
@@ -178,6 +179,14 @@ const MessageItem = memo(function MessageItem({
                   </div>
                 )}
               </div>
+            )}
+            {m.embeddedMessages && (
+              <EmbeddedToolMessages
+                messages={m.embeddedMessages}
+                onImageClick={onImageClick}
+                onUserHeightMutation={onUserHeightMutation}
+                showSystemUserMessages={showSystemUserMessages}
+              />
             )}
           </div>
         ) : (
