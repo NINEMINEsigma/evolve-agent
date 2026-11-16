@@ -74,7 +74,7 @@
 | 已加载主会话Loop | SessionManager当前映射中的实例，含空闲/已加载归档，不等于连接或活动；排除退役/独立子Agent | loaded main-session Loop |
 | 普通模式主会话 | 一对一主循环 | ParentAgentLoop / Loop.parent |
 | 多Agent模式主会话 | 多参与者共享History，串行级联 | MultiAgentLoop / Loop.multi |
-| 随意聊聊会话 | 内置固定主会话 | ColloquyLoop / COLLOQUY_SESSION_ID |
+| 随意聊聊会话 | 内置固定 ID 主会话，超限原地滑窗压缩，不旋转、不归档 | ColloquyLoop / COLLOQUY_SESSION_ID |
 | 子会话 / 子Agent | 独立SubAgentLoop与History；“子Agent”在Multi语境也可指非主参与者 | sub-session / subagent |
 | 临时子会话 / 临时Agent | 一次任务，无system/持久化，纯文本完成即结束 | TaskAgentLoop / taskagent |
 | 子Agent编排器 | 按父会话组织独立子/临时Agent启动、停止、反馈与资源 | SubAgentOrchestrator |
@@ -169,7 +169,7 @@
 | 客户端传输诊断 | 关键REST超时的脱敏诊断，仅本地通知与Gateway warning，无正文/History | client transport diagnostic |
 | Agentspace事件 | 文件/锁/resync元数据，聊天走已有WS，独立编辑器走SSE | AgentspaceEvent |
 | 媒体实例 | History每次进入的独立媒体身份/开关，关闭仅影响后续请求视图，不删载荷或禁止转发原媒体 | History media instance |
-| 压缩 | 摘要替换早期上下文保当前会话；Colloquy沿自身滑窗 | compression |
+| 压缩 | 摘要替换早期上下文并保留当前会话；Colloquy沿完整轮次边界滑窗，保持固定 ID | compression |
 | Agent上下文用量快照 | 按会话和实际角色名保存最近请求的占用、模型及上限；null表示尚无有效测量，0表示已测零；会话累计消耗独立保留 | Agent context usage snapshot |
 | 用量修订号 | 同一会话用量提交/失效时递增，用于拒绝迟到快照；新会话独立计数 | usage revision |
 | 工具链 | 连续带调用assistant与工具结果段，user/纯文本assistant/system终止链 | tool chain |

@@ -1202,13 +1202,18 @@ class BaseAgentLoop(ABC):
         """主会话子类构造消息；不执行模型或在构造时追加History。"""
         raise NotImplementedError("Only main session loops construct queued input messages")
 
-    async def _commit_input_deliveries(self, items: list[InputDelivery[QueuedMessage]]) -> None:
+    def _persist_input_deliveries(
+        self,
+        items: list[InputDelivery[QueuedMessage]],
+    ) -> list[tuple[InputDelivery[QueuedMessage], CharacterConversationMessage, int]]:
+        """Persist the entire reserved batch before any cancellable notification."""
         queue = self._message_queue
         if queue is None or self._session_store is None:
             raise LifecycleFailure("Main session input requires a queue and History store")
         if self._history_failure is not None:
             raise self._history_failure
-        for delivery in items:
+        persisted: list[tuple[InputDelivery[QueuedMessage], CharacterConversationMessage, int]] = []
+        for delivery in sorted(items, key=lambda item: item.sequence):
             if delivery.state is InputDeliveryState.PERSISTED:
                 continue
             if delivery.state is InputDeliveryState.APPENDED:
@@ -1219,7 +1224,15 @@ class BaseAgentLoop(ABC):
             queue.mark_appended(delivery, index)
             self.save_history(self.session_id)
             queue.mark_persisted([delivery])
-            # 保存确认先于任何网络await；取消回显不会重放输入。
+            persisted.append((delivery, message, index))
+        return persisted
+
+    async def _emit_persisted_input_deliveries(
+        self,
+        persisted: list[tuple[InputDelivery[QueuedMessage], CharacterConversationMessage, int]],
+    ) -> None:
+        """Echo already persisted inputs without repeating their History commits."""
+        for delivery, message, index in persisted:
             await self.get_sink().emit_user_message(
                 self.session_id, delivery.payload.content, message.character_name, index,
                 visible_characters=message.visible_characters,
@@ -1228,6 +1241,10 @@ class BaseAgentLoop(ABC):
                 message_suffix=message.message_suffix,
                 dynamic_message_suffix=message.dynamic_message_suffix,
             )
+
+    async def _commit_input_deliveries(self, items: list[InputDelivery[QueuedMessage]]) -> None:
+        persisted = self._persist_input_deliveries(items)
+        await self._emit_persisted_input_deliveries(persisted)
 
     async def flush_shutdown_inputs(
         self, items: list[InputDelivery[QueuedMessage]],

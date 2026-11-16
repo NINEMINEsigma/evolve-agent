@@ -168,6 +168,8 @@ SessionExportService为Gateway叶服务，无History缓存，只读已恢复空�
 
 默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json；history.es当前v3；summary.txt、token_usage.json及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略，不能混用。
 
+固定随意聊聊 ID 或实际/索引类型为 colloquy 的会话不能归档、参与自动旋转。SessionManager.archive 在目标、索引与端点效果前拒绝；rotate_session 在移除来源 Loop、改 ID 和资源交接前同时检查来源/目的；chat.SessionManager.archive 在 strict/non-strict 的任何写入前再次保护。使用既有 COLLOQUY_OPERATION_FORBIDDEN/SessionAccessError，不新增协议。ensure_colloquy_session 不自动解归档、拼接历史或迁回资源；已错误归档的固定会话与随机后继须在另行核实后恢复，源码升级本身不代表已解锁。
+
 自动延续继承审批模式，手工分支/合并默认手动；Shell断线不停止，旋转迁移，终结/删除/应用退出停止。活动SSE只发连接后事件，不补历史、不带正文/参数。全局循环配置保存后各Loop下一检查生效，不中断当前批次，不广播；超时不能证明PUT未提交。
 
 新增/修改协议须同步DTO、组件、前端与预览，更新所属主题而非追加覆盖记录。合并复制保留目标独有文件，移动端点需用户保护进化内容后处理残留并完整重启。开发助手AI不操作运行时副本，不运行测试、校验、构建或应用。

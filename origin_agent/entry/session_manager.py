@@ -31,8 +31,9 @@ from entity.puretype import (
     SessionTerminationResult,
     TokenUsageRecord,
     SessionStatus,
+    Loop,
 )
-from entity.constant import GatewayErrorCode
+from entity.constant import COLLOQUY_SESSION_ID, GatewayErrorCode
 from entity.error import LifecycleFailure, SessionAccessError, SessionMetadataError
 from system.lifecycle import requires_lifecycle_propagation
 from system.templates import read_template
@@ -130,7 +131,7 @@ class LoopSessionManager:
             return False
         limits = profile if profile is not None else LLMProfile()
         max_context = limits.max_context_tokens or LLMProfile().max_context_tokens
-        max_output = min((limits.max_output_tokens or LLMProfile().max_output_tokens)*0.1, 50000)
+        max_output = min((limits.max_output_tokens or LLMProfile().max_output_tokens)*0.1, 200000)
         return (
             current_tokens + max_output + safety_margin
         ) > max_context
@@ -270,6 +271,13 @@ class LoopSessionManager:
         sm = self._loop.session_manager
         if sm is None:
             raise RuntimeError("session manager not available")
+        info = sm.get(session_id)
+        if (session_id == COLLOQUY_SESSION_ID or self._loop.loop_type == Loop.colloquy
+                or (info is not None and info.loop_type == Loop.colloquy)):
+            raise SessionAccessError(
+                GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
+                "Colloquy sessions cannot rotate",
+            )
 
         moved_message: CharacterConversationMessage | None = None
         if move_last_user_message and self._loop.history.count > 0:
@@ -285,7 +293,6 @@ class LoopSessionManager:
                     moved_message = removed
                     self._loop.save_history(session_id)
 
-        info = sm.get(session_id)
         loop_meta = None
         if info is not None:
             from entity.puretype import LoopMeta as _LoopMeta
@@ -480,6 +487,16 @@ async def terminate_and_rotate_session(
     from entity.messages import History, CharacterConversationMessage
     from entity.error import MetadataGenerationError
 
+    info = session_manager.get(session_id)
+    current_loop = session_manager.get_loop(session_id)
+    if (session_id == COLLOQUY_SESSION_ID
+            or (info is not None and info.loop_type == Loop.colloquy)
+            or (loop_meta is not None and loop_meta.loopType == Loop.colloquy)
+            or (current_loop is not None and current_loop.loop_type == Loop.colloquy)):
+        raise SessionAccessError(
+            GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
+            "Colloquy sessions cannot rotate",
+        )
     if session_store is None:
         raise MetadataGenerationError("session store not available")
 

@@ -42,6 +42,7 @@ from entity.gentype import RefWrapper
 from system.session_store import SessionStore
 from entity.constant import (
     ApplicationState,
+    InputDeliveryState,
     LOG_PREVIEW_CHARS,
     USER_CHARACTER_NAME,
 )
@@ -275,6 +276,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         self.session_id = new_sid
         return new_sid
 
+    async def _check_over_limit_after_response(self, sid: str, *, profile: LLMProfile) -> None:
+        """Allow fixed-session loops to handle a newly measured completed response."""
+
     # ========================================================================
     # 公共 API
     # ========================================================================
@@ -497,9 +501,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         turn: RefWrapper[int] = RefWrapper(value=0)
         self._tool_executor.set_turn_counter(turn)
 
-        # 计时数据累积器（三元组：session_id, msg_index, metrics）
-        collected_metrics: list[tuple[str, int, MessageMetrics]] = []
-
         # 预初始化：有效上限始终为正整数，但动态边界也可能直接结束已有计数。
         # 循环退出后的超限路径仍需引用最后一个流的状态。
         stream_id: str = ""
@@ -622,8 +623,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             character_name=request_character_name,
                             reasoning_content=partial.reasoning_content if partial else None,
                         )
-                        if partial_metrics:
-                            collected_metrics.append((sid, msg_index, partial_metrics))
+                        if partial_metrics and self._session_store is not None:
+                            self._session_store.merge_message_metrics([(sid, msg_index, partial_metrics)])
                         self.append_system_status("已中断", session_id=sid)
                         await emit_stream_history_link(self._frontend_sink, sid, stream_id, msg_index)
                     else:
@@ -669,8 +670,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             sid, Role.ASSISTANT, resp.content,
                             reasoning_content=resp.reasoning_content,
                         )
-                        if resp.metrics:
-                            collected_metrics.append((sid, msg_index, resp.metrics))
+                        if resp.metrics and self._session_store is not None:
+                            self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
                         await emit_stream_history_link(self._frontend_sink, sid, stream_id, msg_index)
                         return resp.content
                     self.append_system_status("已中断", session_id=sid)
@@ -708,9 +709,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         character_name=request_character_name,
                         reasoning_content=resp.reasoning_content,
                     )
-                    if resp.metrics:
-                        collected_metrics.append((sid, msg_index, resp.metrics))
+                    if resp.metrics and self._session_store is not None:
+                        self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
                     await emit_stream_history_link(self._frontend_sink, sid, stream_id, msg_index)
+                    await self._check_over_limit_after_response(sid, profile=request_profile)
                     return assistant_text
 
                 self.set_main_session_activity_phase(
@@ -728,6 +730,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
                 # 存储 assistant 消息（含已接受 tool_calls）
                 msg_index = self._store_assistant_with_tools(sid, resp)
+                if resp.metrics and self._session_store is not None:
+                    self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
                 tool_card_targets = {
                     tc.id: history_row_id(msg_index, SessionHistoryRowKind.tool_card, tool_index)
                     for tool_index, tc in enumerate(resp.tool_calls)
@@ -771,9 +775,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             history_row_id=target,
                         )],
                     )
-                if resp.metrics:
-                    collected_metrics.append((sid, msg_index, resp.metrics))
-
                 # 委托给 ToolExecutor 执行工具调用
                 postprocessing = False
                 committed_tool_ids: set[str] = set()
@@ -884,12 +885,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 scope.close()
             except BaseException as error:
                 failures.append(error)
-            try:
-                if collected_metrics and self._session_store is not None:
-                    self._session_store.merge_message_metrics(collected_metrics)
-            except BaseException as error:
-                if all(error is not item for item in failures):
-                    failures.append(error)
             try:
                 if round_id is not None:
                     self.end_agentspace_round(request_character_name, round_id)
@@ -1008,6 +1003,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         current_task = asyncio.current_task()
         registered = False
         reply: str | None = None
+        items: list[InputDelivery[QueuedMessage]] = []
+        notify_completed = False
+        primary_error: BaseException | None = None
         try:
             async with self.reply_scope():
                 items = self._message_queue.reserve_round_inputs(reservation_id=reservation_id)
@@ -1036,30 +1034,35 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         return True
                     sid = self.session_id
                     queue = self._message_queue
-                    if self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
-                        try:
-                            sid = await self._lifecycle.rotate_session_for_continuation(
-                                sid,
-                                move_last_user_message=False,
-                            )
-                            self.session_id = sid
-                        except Exception as exc:
-                            from entity.error import SessionMetadataError
-
-                            if not isinstance(exc, SessionMetadataError):
-                                raise
-                            await self._commit_input_deliveries(items)
-                            await self.report_context_limit_rotation_blocked(
-                                sid,
-                                exc,
-                            )
-                            queue.last_known_sid = sid
-                            return True
+                    try:
+                        checked_sid = await self._check_over_limit_before_process(
+                            sid, move_last_user_message=False,
+                        )
+                    except asyncio.CancelledError as cancellation:
+                        # 入轮摘要等待被取消时，先同步消费本批输入，防止队列自动重跑。
+                        runtime = self.app.get_system(IRuntimeSystem)
+                        if (runtime.state is ApplicationState.RUNNING
+                                and self.session_id == sid and self.is_current_session_loop()):
+                            try:
+                                persisted = self._persist_input_deliveries(items)
+                                await self._emit_persisted_input_deliveries(persisted)
+                            except asyncio.CancelledError:
+                                raise cancellation
+                            except BaseException as handoff_error:
+                                raise BaseExceptionGroup(
+                                    "Input cancellation and persistence handoff failed",
+                                    [cancellation, handoff_error],
+                                ) from None
+                        raise
+                    context_ready = checked_sid is not None
+                    if checked_sid is not None:
+                        sid = checked_sid
+                        self.session_id = sid
                     rotated: bool = queue.last_known_sid != sid
                     interrupted: bool = self._cancel_event.is_set()
                     self._cancel_event.clear()
                     self._disgust_event.clear()
-                    goal_input_valid = self.prepare_goal_inputs(items)
+                    goal_input_valid = self.prepare_goal_inputs(items) if context_ready else False
                     should_run = (
                         goal_input_valid and not rotated and not interrupted
                         and self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING
@@ -1097,7 +1100,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     if selection_error is not None:
                         self.fail_active_goal(selection_error)
                         await self._emit_persisted_system_status(sid, selection_error)
-                    if target is not None and not self.can_respond_as(target):
+                    if context_ready and target is not None and not self.can_respond_as(target):
                         await self.report_unavailable_dynamic_target(target)
                         should_run = False
                     if should_run:
@@ -1114,19 +1117,48 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         await self._frontend_sink.emit_assistant_message(
                             sid, reply, reply_character,
                         )
-                    queue.last_known_sid = sid
+                    queue.last_known_sid = self.session_id
+                    notify_completed = True
                 finally:
                     self._processing = False
                     self._cancel_event.clear()
 
-            if self._on_round_done is not None:
-                await self._on_round_done(self)
             return True
+        except BaseException as error:
+            primary_error = error
+            notify_completed = (
+                isinstance(error, asyncio.CancelledError) and registered
+                and all(item.state is InputDeliveryState.PERSISTED for item in items)
+            )
+            raise
         finally:
+            failures: list[BaseException] = []
             if activity_id is not None:
-                self.finish_main_session_activity(activity_id)
+                try:
+                    self.finish_main_session_activity(activity_id)
+                except BaseException as error:
+                    failures.append(error)
             if registered:
-                self.unregister_round_task(current_task)
+                try:
+                    self.unregister_round_task(current_task)
+                except BaseException as error:
+                    failures.append(error)
+            if notify_completed and not failures:
+                try:
+                    if (self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING
+                            and self.is_current_session_loop()):
+                        await self.notify_round_done()
+                except asyncio.CancelledError as error:
+                    if not isinstance(primary_error, asyncio.CancelledError):
+                        failures.append(error)
+                except BaseException as error:
+                    failures.append(error)
+            if failures:
+                if primary_error is not None and all(primary_error is not item for item in failures):
+                    failures.insert(0, primary_error)
+                if len(failures) == 1:
+                    raise failures[0]
+                raise BaseExceptionGroup("Main input round and final notification failed", failures) from None
 
     def _append(
         self,

@@ -42,6 +42,7 @@ from gateway.chat import SessionManager as ChatSessionManager
 from entity.constant import (
     SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS, SYSTEM_CHARACTER_NAME,
     ApplicationState, GatewayErrorCode,
+    COLLOQUY_SESSION_ID,
 )
 
 if TYPE_CHECKING:
@@ -279,6 +280,13 @@ class SessionManager(ISessionManager):
         info = self.get(session_id)
         if info is None or self.is_session_deleting(session_id):
             raise SessionAccessError(GatewayErrorCode.SESSION_NOT_FOUND, session_id, "Session not found")
+        current_loop = self.get_loop(session_id)
+        if (session_id == COLLOQUY_SESSION_ID or info.loop_type == Loop.colloquy
+                or (current_loop is not None and current_loop.loop_type == Loop.colloquy)):
+            raise SessionAccessError(
+                GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
+                "Colloquy sessions cannot be archived",
+            )
         if successor_session_id is not None:
             successor = self.get(successor_session_id)
             if successor is None or self.is_session_deleting(successor_session_id):
@@ -1009,6 +1017,16 @@ class SessionManager(ISessionManager):
         new_sid: str
         ) -> None:
         """旋转 session：将 loop 从旧 ID 迁移到新 ID。"""
+        for session_id in (old_sid, new_sid):
+            info = self.get(session_id)
+            current_loop = self.get_loop(session_id)
+            if (session_id == COLLOQUY_SESSION_ID
+                    or (info is not None and info.loop_type == Loop.colloquy)
+                    or (current_loop is not None and current_loop.loop_type == Loop.colloquy)):
+                raise SessionAccessError(
+                    GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
+                    "Colloquy sessions cannot participate in rotation",
+                )
         loop = self._loops.pop(old_sid, None)
         if loop is not None:
             self._app.get_system(ICronRouter).unregister(old_sid)

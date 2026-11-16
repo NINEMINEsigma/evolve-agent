@@ -34,6 +34,8 @@ System 显式声明依赖并查询服务；非 System 运行期入口内部查�
 
 `archive(session_id, *, strict=False, successor_session_id=None)` 统一严格提交索引，再调用 `bind_endpoint_archiver(callback)` 所绑定的端点清理或迁移协作者；strict保留既有目标处理语义，关闭由端点服务解除绑定。create/create_with_context/remove 的 strict 提供目标延续所需严格索引提交。
 
+archive 对固定随意聊聊 ID、实际或索引 colloquy 类型返回 SessionAccessError（COLLOQUY_OPERATION_FORBIDDEN），在目标/索引/端点效果前拒绝；rotate_session 对来源和目的实行同一保护，拒绝先于 Loop/ID/Cron 等交接。签名不变，不为旧错误归档或随机后继执行自动恢复。
+
 create/create_with_context新增keyword-only `approval_mode: ApprovalMode=ApprovalMode.MANUAL`，入口在创建索引前校验实际枚举类型，直接保存该模式。MCP使用YOLO，人工默认保持手动；strict失败仍由创建接口处理本次未完成会话。HTTP/MCP共享gateway.session_lifecycle的无状态函数，沿现有Gateway请求Owner管理，不新增System槽位或反向依赖。
 
 Parent/Multi终结通过entry.session_manager.assert_termination_target复核公开get_session_export_guard及message_queue.is_idle_for_background_input；无跨类protected访问。保存配置恢复只对不存在名称返回None，真正文件损坏传播。互联ReadSession的role可为system、character_name可null，分页包含已保存系统状态，模型系统提示词仍不公开。

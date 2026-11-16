@@ -21,7 +21,8 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel
 
 from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, SessionView, Loop, GoalRecoveryIndex
-from entity.error import LifecycleFailure, SessionGoalsStorageError
+from entity.error import LifecycleFailure, SessionAccessError, SessionGoalsStorageError
+from entity.constant import COLLOQUY_SESSION_ID, GatewayErrorCode
 from gateway.session_projection import project_session_views
 from system.session_goals.validation import validate_session_id
 
@@ -349,6 +350,12 @@ class SessionManager:
 
     def archive(self, sid: str, *, strict: bool = False) -> None:
         """将会话标记为已归档；延续关系只从子会话 parents 派生。"""
+        current = self._sessions.get(sid)
+        if sid == COLLOQUY_SESSION_ID or (current is not None and current.loop_type == Loop.colloquy):
+            raise SessionAccessError(
+                GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, sid,
+                "Colloquy sessions cannot be archived",
+            )
         if strict:
             with self._index_lock:
                 entries = self._read_primary_index_strict()

@@ -26,6 +26,8 @@
 
 InputDeliveryBuffer 是唯一输入登记表。同步准入先保存原 payload、sequence，再安排唤醒/准备；消费者在取得回复锁后预订 ready 输入，不提前承诺等锁批次。原始消息追加即标 APPENDED，严格保存后标 PERSISTED，再回显；APPENDED 失败不能退回重放。关闭按全局 sequence 串行只落 History，不执行模型或新钩子采集。
 
+Base._persist_input_deliveries 在回复锁内按 sequence 同步保存整批并返回局部回显材料，_emit_persisted_input_deliveries 只发送已保存消息；_commit_input_deliveries 先完成整批保存再 await 通知。回显被取消不会将批次重新入队，必要保存失败不承诺整批回滚。入轮超限处理被用户取消时，仍运行且未退役的 Parent 同步保存本批再传播取消；关闭时由原关闭刷新处理，不重复写入。
+
 普通输入可合批，批次最后非 None 的 Profile/响应字段按各自规则使用。require_tool_call=true、goal ticket、动态定向回调有独立批次/屏障，不能被普通工具注入越过。reserve_pending 先无副作用选择全部候选再统一改状态，谓词异常不留部分预订；未 ready 停止，硬屏障在跳过 RESERVED 前检查。
 
 动态回调有三条接收路径：目标角色工具结果、既有级联中该角色执行前、空闲新轮次。预订捕获真实 character_name，不匹配的 ready 回调保留且可继续找本角色消息；同目标 sequence 顺序保持。级联先严格提交回调再构造 Worker，await 后复查取消/Runtime/目标，不重排角色、不新增步骤。入队后失效保存原消息并写正式状态，不自动改投。
@@ -33,6 +35,8 @@ InputDeliveryBuffer 是唯一输入登记表。同步准入先保存原 payload�
 互联投递的发送方角色名和来源说明沿现有队列内容进入顶层消息或 EmbeddedUserMessage，受众和响应仍定向接收方。SessionManager在所属循环按需恢复主会话；归档冷加载只恢复读取能力，冻结新输入并跳过Cron、goal绑定和Multi名单写回。互联ReadSession同步投影当前History，展开嵌入输入并纳入已保存SystemStatusMessage（role=system、character_name=null），保留对话适用后缀，媒体仅投影占位文本；不公开CharacterSystemMessage的模型提示词，不改变状态消息对模型不可见的规则。
 
 run_pending_round(reservation_id=...) 的 bool 表示是否取得输入，不表示模型一定运行；空批不建立活动。consumer 先清唤醒再查记录，False 后不再次清除新事件。
+
+Parent 队列通过 _check_over_limit_before_process 多态入口处理超限，不直接调用旋转。业务阻断仍提交本批输入，进入公共收尾。处理状态、回复锁、活动与轮次登记结束后，当前 Loop 且 Runtime RUNNING 才从唯一出口通知完成；用户取消且本批全部 PERSISTED 也尽力通知后传播取消，停止、退役和必要失败不伪发正常完成。
 
 普通 WS 初始响应名单部分失效会报告跳过项，全部失效写正式 SystemStatusMessage，引导选择主Agent，不转交原正文。空数组/全体引用、模型后续 DSL 和动态回调使用各自规则。
 
@@ -88,6 +92,8 @@ IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord) 传正式模�
 
 StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。每次清空 partial 快照，不伪造未完成工具调用，缺 usage 明确失败。
 
+Parent 在每条带 metrics 的 assistant 消息保存后、下一次 await 前立即向 SessionStore 交付计时，不延后到工具循环 finally；普通合并保存仍为 best-effort。自动滑窗在保存新 History 后按保留消息的新索引重映射现存 metrics，随后才通知重载，避免旧索引迟到写回；重映射保存失败属于必要失败。Multi Worker 的计时收集保持自身边界。
+
 读取与取消竞速，Managed 流负责真实读取结束后的唯一关闭，外部不能并发 aclose 或取消登记器关闭 task。逻辑请求 Scope 在 finally 独立尝试退役、metrics、文件锁释放，单失败原样，多失败并组。
 
 FrontendSink 是 IFrontendSink System，持 WS、确认/提问 Future 和 TaskOwner；ParentAgentSink 是普通 IAgentSink 实现，转发子反馈/审批。新交互仅 RUNNING，STOPPING 保留旧输出直到关闭发送，关闭发送观察限1秒。网络断线/明确超时可放弃网络输出，不回滚 History；明确断线包括ConnectionResetError、ConnectionAbortedError、BrokenPipeError及框架WebSocketDisconnect；发送/关闭和终局观察按异常组逐叶拆分，FrontendSink的请求Owner声明相同预期类型，避免取消交接后再次升级。构造/序列化错误传播。
@@ -116,6 +122,12 @@ history_projection 生成轻量全历史骨架、按索引内容页、资源索�
 
 ## 终结、旋转、继承与导出
 
+Colloquy 固定 ID 永不自动旋转或归档。入口、完整工具批次后和正常纯文本回复保存/关联后共用公式：最近请求 prompt_tokens + min(max_output_tokens×0.1, 200000) + 5000 > max_context_tokens；未知测量不触发，默认值回退保持。Parent 的 _check_over_limit_after_response 默认无操作，只有 Colloquy 在纯文本完成时原地压缩，普通会话不因此提前旋转。
+
+自动滑窗以最早约30%为目标，选取完整顶层 user 边界，保护最后 user 及其后所有消息，不切开工具配对、不摘要未完成调用、不清洗保留区。无净减少的安全前缀时明确阻断。摘要准备使用隔离前缀和 generate_summary，不复用全会话 summary.txt；等待后核对取消、停止、当前 Loop、History 对象/guard/消息身份，变化则放弃候选。新摘要收集一次钩子，候选严格保存后才在原 History 容器发布，尾部对象身份不变；随后保存 metrics 映射、失效上下文测量并保留累计，发 history_updated、usage 和真实成功提示。
+
+摘要业务失败保留原历史与测量，保存正式失败状态、结束活跃目标并停止自动模型请求；已有回复不撤销，用户后续操作可重试。取消/停止及必要持久化失败传播。History、metrics、usage 不是跨文件事务，后续失败不回滚已保存 History，运行时仍可发送时尽力通知历史失效；通知错误保留主错误。实例及模块级旋转在任何副作用前拒绝固定 ID、实际或索引 colloquy 类型，Gateway/索引另有保护。既有错误归档、后继及已迁移资源不自动恢复。
+
 旋转在归档索引严格提交后迁移动态端点。若端点处理失败，专用异常保留已提交事实；有目标转移时先发布已准备的状态和交接记录，再走失败关闭，保留后继会话和原异常。prepared记录由既有启动恢复按索引证据判定；详见[目标服务](../system/session_goals/DEV-README.md)。
 
 HTTP/MCP共用Gateway终结编排，先停止捕获父轮次，再等子Agent、摘要/标签和归档。Parent/Multi在内层中断完成后捕获固定session_id和get_session_export_guard；assert_termination_target在每次元数据等待后及标签保存/归档前复核同一guard、对象/索引和队列空闲。等待中已结束的新活动、History保存或尚未ready输入也拒绝归档；无当前task自终结豁免。仅SessionMetadataError作为辅助warnings，必要持久化/生命周期失败传播；归档后停止Shell。并发拒绝不回滚已写摘要，缓存可能仍被ensure_summary复用，需要最新摘要须显式重生成后重试。自动旋转必须先保障摘要与完整变量继承，失败保留来源/触发输入并报告，不自动重试。
@@ -132,4 +144,4 @@ handoff_token_usage 先保存来源原值，再给目标独立记录，禁止原
 
 运行期文件/模板经 FileSystem 和 system 辅助入口，纯消息/摘要投影保持独立；跨类访问优先公开契约。History 当前写 v3，旧格式只在版本化加载边界转换。
 
-动态后缀仍遵守各 Loop 的实际最后用户消息路径，Multi 的既有发送缺口不能宣称已补齐。自动滑窗使用现有 truncate_to 方向且不直接发布 history_updated，文档不把它描述为额外修复。输入接收、钩子外部状态、History 与其他文件不是跨文件事务。开发助手AI不运行测试、校验、构建或应用。
+动态后缀仍遵守各 Loop 的实际最后用户消息路径，Multi 的既有发送缺口不能宣称已补齐。输入接收、钩子外部状态、History 与其他文件不是跨文件事务。开发助手AI不运行测试、校验、构建或应用。

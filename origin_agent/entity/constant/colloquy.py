@@ -10,6 +10,11 @@ COLLOQUY_SESSION_ID: str = "____buildin_colloquy__"
 # 滑动窗口压缩比例：将最早 N% 的消息压缩为一条摘要
 COLLOQUY_COMPRESS_RATIO: float = 0.3
 
+# 随意聊聊自动压缩开始、成功及业务阻断的用户提示模板路径。
+COLLOQUY_COMPRESSION_STARTED_TEMPLATE: str = "messages/colloquy_compression_started.txt"
+COLLOQUY_COMPRESSION_DONE_TEMPLATE: str = "messages/colloquy_compression_done.txt"
+COLLOQUY_COMPRESSION_BLOCKED_TEMPLATE: str = "messages/colloquy_compression_blocked.txt"
+
 # 工具集白名单 — colloquy loop 仅允许这些 toolset 的工具。
 # sandbox 管理工具集有意排除：随意聊聊会话可使用已有动态空间，但不可修改全局配置。
 COLLOQUY_TOOLSET_WHITELIST: frozenset[str] = frozenset({

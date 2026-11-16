@@ -9,18 +9,31 @@
 from __future__ import annotations
 
 from interface.session_metadata_service import ISessionMetadataService
+from interface.runtime_system import IRuntimeSystem
 from interface.tool_registry import IToolRegistry
 
+import asyncio
 import logging
-from typing import Any
+from copy import deepcopy
 
-from entity.puretype import LLMProfile, Loop, ToolAvailability, SessionTerminationResult
+from entity.puretype import LLMProfile, Loop, SessionTerminationResult
 from entity.constant import (
+    ApplicationState,
     COLLOQUY_COMPRESS_RATIO,
+    COLLOQUY_COMPRESSION_STARTED_TEMPLATE,
+    COLLOQUY_COMPRESSION_DONE_TEMPLATE,
+    COLLOQUY_COMPRESSION_BLOCKED_TEMPLATE,
+    COLLOQUY_SESSION_ID,
     COLLOQUY_TOOLSET_WHITELIST,
 )
+from entity.error import LifecycleFailure, SessionMetadataError
 from entity.messages import History
+from entry.agent_support.history_compression import (
+    remap_prefix_message_metrics,
+    select_sliding_window_cutoff,
+)
 from entry.parent_agent_loop import ParentAgentLoop
+from system.templates import read_template
 
 logger = logging.getLogger(__name__)
 
@@ -63,89 +76,140 @@ class ColloquyLoop(ParentAgentLoop):
     # 超限处理 — 滑动窗口压缩
     # ========================================================================
 
+    async def _report_compression_blocked(self, sid: str, *, reason: str) -> None:
+        """Persist an actionable failure without exposing model request details."""
+        self.fail_active_goal(f"Context compression blocked: {reason}")
+        status = read_template(COLLOQUY_COMPRESSION_BLOCKED_TEMPLATE).replace("{{reason}}", reason)
+        index = self.append_system_status(status, session_id=sid)
+        await self._frontend_sink.emit_system_message(
+            sid, status, history_index=index, is_system_status=True,
+        )
+
+    async def _handle_context_limit(self, sid: str, *, profile: LLMProfile | None) -> str | None:
+        """Keep the fixed session, or stop this reply after a reported failure."""
+        if not self._lifecycle.is_context_over_limit(profile):
+            return sid
+        return sid if await self._compress_sliding_window(sid) else None
+
     async def _check_over_limit_before_process(
         self,
         sid: str,
         move_last_user_message: bool
-        ) -> str:
-        """process_message 入口处的超限检查：超限时滑动窗口压缩，返回原 sid。
+        ) -> str | None:
+        """The sliding window never moves the current user message to another session."""
+        return await self._handle_context_limit(sid, profile=self.capture_active_llm_profile())
 
-        滑窗路径不使用 move_last_user_message；它只影响父类旋转路径。
-        """
-        if self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
-            await self._compress_sliding_window(sid)
-        return sid
+    async def _check_over_limit_in_tool_loop(self, sid: str, *, profile: LLMProfile) -> str | None:
+        return await self._handle_context_limit(sid, profile=profile)
 
-    async def _check_over_limit_in_tool_loop(self, sid: str, *, profile: LLMProfile) -> str:
-        """_run_tool_loop 内每轮工具调用后的超限检查：超限时滑动窗口压缩，返回原 sid。"""
-        if self._lifecycle.is_context_over_limit(profile):
-            await self._compress_sliding_window(sid)
-        return sid
+    async def _check_over_limit_after_response(self, sid: str, *, profile: LLMProfile) -> None:
+        await self._handle_context_limit(sid, profile=profile)
 
-    async def _compress_sliding_window(self, sid: str) -> None:
-        """滑动窗口压缩：将最早 30% 的消息压缩为一条摘要消息。
+    async def _on_context_over_limit(self) -> None:
+        await self._handle_context_limit(self.session_id, profile=self.capture_active_llm_profile())
 
-        保证不压缩本轮对话（最后一条 user 消息及之后的内容）。
-        """
-        # 1. 通知前端
-        await self._frontend_sink.emit_system_message(sid, "正在压缩历史...")
+    async def _compress_sliding_window(self, sid: str) -> bool:
+        """Prepare a safe prefix summary, then publish its strictly saved candidate."""
+        runtime = self.app.get_system(IRuntimeSystem)
 
-        # 2. 计算压缩范围
-        compress_count: int = int(self._history.count * COLLOQUY_COMPRESS_RATIO)
+        def require_active() -> None:
+            runtime.require_running()
+            if self.is_interrupted():
+                raise asyncio.CancelledError
+            if (self.session_id != sid or not self.is_current_session_loop()):
+                raise asyncio.CancelledError
+            if sid != COLLOQUY_SESSION_ID:
+                raise LifecycleFailure("Colloquy compression requires the fixed session identity")
 
-        # 3. 边界保护：无用户消息或压缩量不足时跳过
-        last_user_idx = self._history.find_last_user_message_index(count=1)
-        if last_user_idx is None:
-            logger.info("Colloquy compress skipped: no user message found | session=%s", sid)
-            await self._frontend_sink.emit_system_message(sid, "压缩完成（无需压缩）")
-            return
+        require_active()
+        await self._frontend_sink.emit_system_message(sid, read_template(COLLOQUY_COMPRESSION_STARTED_TEMPLATE))
+        require_active()
+        original_history = self._history
+        guard = self.get_session_export_guard()
+        snapshot = list(original_history.iter_messages())
+        cutoff = select_sliding_window_cutoff(snapshot, ratio=COLLOQUY_COMPRESS_RATIO)
+        if cutoff is None:
+            await self._report_compression_blocked(
+                sid, reason="No safe earlier conversation rounds can be compressed. Shorten the current round or compress history explicitly.",
+            )
+            return False
 
-        if compress_count >= last_user_idx:
-            compress_count = max(last_user_idx - 1, 0)
+        def history_unchanged() -> bool:
+            require_active()
+            current = list(self._history.iter_messages())
+            return (
+                self._history is original_history
+                and self.get_session_export_guard() == guard
+                and len(current) == len(snapshot)
+                and all(message is previous for message, previous in zip(current, snapshot))
+            )
 
-        if compress_count < 1:
-            logger.info("Colloquy compress skipped: compress_count < 1 | session=%s", sid)
-            await self._frontend_sink.emit_system_message(sid, "压缩完成（无需压缩）")
-            return
-
-        # 4. 构建临时 History（绕过 add_message 校验，避免 ToolResultMessage 配对问题）
-        messages_to_compress = list(self._history.messages[:compress_count])
-        temp_history = History(messages=messages_to_compress)
-
-        # 5. 全局元数据服务生成摘要
+        temp_history = History(messages=deepcopy(snapshot[:cutoff]))
         try:
             summary = await self.app.get_system(ISessionMetadataService).generate_summary(
-                sid,
-                temp_history,
+                sid, temp_history,
             )
-        except Exception as exc:
-            logger.warning(
-                "Colloquy compress: summary generation failed | session=%s error=%s",
-                sid,
-                exc,
+        except SessionMetadataError:
+            require_active()
+            logger.warning("Colloquy summary generation failed | session=%s", sid, exc_info=True)
+            await self._report_compression_blocked(
+                sid, reason="Summary generation failed. Check the metadata model configuration and retry.",
             )
-            await self._frontend_sink.emit_system_message(
-                sid,
-                "压缩完成（摘要生成失败）",
+            return False
+        if not history_unchanged():
+            await self._report_compression_blocked(
+                sid, reason="History changed while preparing the summary. Retry after pending changes finish.",
             )
-            return
+            return False
+        if not summary.strip():
+            await self._report_compression_blocked(
+                sid, reason="The metadata model returned an empty summary. Check its configuration and retry.",
+            )
+            return False
 
-        # 摘要生成成功后、变更历史前收集一次扩展；不落入摘要模型的异常处理。
         summary_message = self.build_compression_summary_message(summary, session_id=sid)
-
-        # 6. 替换：truncate → remove_unpaired → insert 摘要
-        self._history.truncate_to(compress_count)
-        self._history.remove_unpaired_tool_calls()
-        self._history.insert_message(summary_message, 0)
-        self.save_history(sid)
-        self.reset_context_tokens()
-
-        # 7. 通知前端
-        await self._frontend_sink.emit_system_message(sid, "压缩完成")
+        candidate = History(messages=[summary_message, *snapshot[cutoff:]])
+        candidate.update_last_user_message()
+        if not history_unchanged():
+            await self._report_compression_blocked(
+                sid, reason="History changed before the summary could be committed. Retry after pending changes finish.",
+            )
+            return False
+        store = self.session_store
+        remapped_metrics = remap_prefix_message_metrics(
+            store.read_message_metrics(sid) if store is not None else {},
+            cutoff=cutoff, message_count=len(snapshot),
+        )
+        self._persist_history_value(sid, candidate)
+        original_history.replace_range(0, len(snapshot), list(candidate.iter_messages()))
+        history_notification_attempted = False
+        try:
+            if store is not None:
+                try:
+                    store.write_message_metrics(sid, remapped_metrics)
+                except Exception as error:
+                    raise LifecycleFailure("Failed to remap compressed History message metrics") from error
+            self.reset_context_tokens()
+            history_notification_attempted = True
+            await self._frontend_sink.emit_history_updated(sid)
+            await self._push_usage_update(sid)
+            await self._frontend_sink.emit_system_message(sid, read_template(COLLOQUY_COMPRESSION_DONE_TEMPLATE))
+        except BaseException as error:
+            # 已提交的历史不回滚；后续必要保存失败时仍尝试让前端失效旧索引。
+            if not history_notification_attempted and runtime.state is ApplicationState.RUNNING:
+                try:
+                    await self._frontend_sink.emit_history_updated(sid)
+                except BaseException as notification_error:
+                    if notification_error is not error:
+                        raise BaseExceptionGroup(
+                            "Compression commit and History notification failed", [error, notification_error],
+                        ) from None
+            raise
         logger.info(
             "Colloquy compress done | session=%s compressed=%d remaining=%d",
-            sid, compress_count, self._history.count,
+            sid, cutoff, self._history.count,
         )
+        return True
 
     # ========================================================================
     # Session 保护

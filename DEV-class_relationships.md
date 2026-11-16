@@ -95,6 +95,10 @@ IMainSessionLoop是独立ABC与共享实现，不继承BaseAgentLoop；通过loo
 
 LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数。Gateway SessionManager是全局System，chat.SessionManager是它持有的索引对象，entry.LoopSessionManager是单Parent生命周期协作者，三者不得混称。
 
+Parent 的入口/工具批次超限检查为 protected 多态扩展点；_check_over_limit_after_response(sid, *, profile) 默认无操作，Colloquy 在正常纯文本保存/关联后复用原地压缩策略。队列不直接调用生命周期协作者旋转。Colloquy 候选准备归单次调用，保存后在原 History 容器发布，保留尾部消息身份，不新增共享候选字段或 System。
+
+Base._persist_input_deliveries 同步持久化整批，局部 tuple 保存投递/正式消息/索引；_emit_persisted_input_deliveries 仅回显，取消后不退回已保存输入。Parent 入轮取消与关闭交接、唯一完成通知均由本次 run_pending_round 局部状态负责。Parent assistant 计时在消息保存后下一 await 前交付，不保存延后索引列表；Colloquy 发布时重映射存储计时，再通知历史重载。Multi Worker 的 _collected_metrics 仍归自身结果/收尾，不扩展为全局缓存。
+
 ## protected字段归属
 
 以下列出影响跨类协作的当前字段，不把每个局部实现细节复制成接口。子类self._x是继承内访问；其他对象访问必须在后文说明。新增调用方优先公开方法，不能用反射或字典化绕过字段契约。
