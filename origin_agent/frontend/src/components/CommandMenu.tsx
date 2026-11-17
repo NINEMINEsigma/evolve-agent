@@ -3,6 +3,8 @@ import PopupLayer from "./primitives/PopupLayer";
 import { useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
 import { exportLabels } from "../features/sessionExport/labels";
 import { onboardingLabels } from "../features/onboarding/labels";
+import { sessionContextLimitLabels as contextLabels } from "../features/sessionContextLimit/labels";
+import type { UseSessionContextLimitState } from "../features/sessionContextLimit/types";
 
 export interface CommandMenuProps {
   open: boolean;
@@ -19,6 +21,8 @@ export interface CommandMenuProps {
   chatStylePaused: boolean;
   onToggleChatStylePaused: () => void;
   chatStyleStatusText: string;
+  contextLimit: UseSessionContextLimitState;
+  contextLimitFixed: boolean;
 }
 
 type CloseReason = "toggle" | "escape" | "menu-item" | "outside" | "scope-change";
@@ -38,12 +42,20 @@ export default function CommandMenu({
   chatStylePaused,
   onToggleChatStylePaused,
   chatStyleStatusText,
+  contextLimit,
+  contextLimitFixed,
 }: CommandMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const excludeRefs = useMemo(() => [triggerRef], []);
   const showSystemUserMessages = useChatRuntimeStore((state) => state.showSystemUserMessages);
   const setShowSystemUserMessages = useChatRuntimeStore((state) => state.setShowSystemUserMessages);
+  const contextLimitText = contextLimit.loading ? contextLabels.loading
+    : contextLimit.saving ? contextLabels.saving
+      : contextLimit.uncertain ? contextLabels.uncertain
+        : contextLimit.readFailed ? contextLabels.readError
+          : !contextLimit.state ? contextLabels.unknown
+            : contextLimitFixed ? contextLabels.fixed : contextLabels[contextLimit.state.mode];
 
   const updatePosition = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
@@ -152,6 +164,29 @@ export default function CommandMenu({
           >
             性能遥测
           </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={contextLimit.state?.mode === "compress"}
+            aria-label={contextLabels.title}
+            className="context-menu-item context-menu-toggle"
+            disabled={!contextLimit.canToggle}
+            onClick={() => { void contextLimit.toggle(); }}
+            data-tooltip={contextLimitFixed ? contextLabels.fixedHint
+              : contextLimit.state?.editable === false ? contextLabels.readonly : contextLabels.hint}
+          >
+            {contextLabels.title}：{contextLimitText}
+          </button>
+          {(contextLimit.readFailed || contextLimit.uncertain) && (
+            <button
+              type="button"
+              className="context-menu-item"
+              disabled={!contextLimit.canRefresh}
+              onClick={() => { void contextLimit.refresh(); }}
+            >
+              {contextLabels.refresh}
+            </button>
+          )}
           <button
             type="button"
             role="switch"

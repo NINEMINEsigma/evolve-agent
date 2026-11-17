@@ -31,18 +31,22 @@ from entity.puretype import (
     QueuedMessage, SubAgentFeedbackDelivery, LLMProfile, ApprovalMode, GoalStatus, GoalTransferState,
     SessionQueryRequest, SessionQueryItem, SessionQueryPage,
     LoopContinuationState, MainSessionActivitySource, SessionStatus,
+    ContextLimitMode, SessionContextLimitData, SessionContextLimitState,
 )
 from entity.error import (
     ApplicationStoppingError, LifecycleFailure, SessionAccessError, SessionArchiveEffectsError,
+    SessionContextLimitStorageError,
 )
 from system.lifecycle import close_resources
 from system.session_goals.service import SessionGoalService
 from system.session_goals.store import SessionGoalStore
+from system.session_store import SessionStore
 from gateway.chat import SessionManager as ChatSessionManager
 from entity.constant import (
     SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS, SYSTEM_CHARACTER_NAME,
     ApplicationState, GatewayErrorCode,
     COLLOQUY_SESSION_ID,
+    MAX_CONTEXT_LIMIT_REVISION,
 )
 
 if TYPE_CHECKING:
@@ -218,6 +222,81 @@ class SessionManager(ISessionManager):
             offset=request.offset,
             limit=request.limit,
             next_offset=page_end if page_end < total else None,
+        )
+
+    def _require_context_limit_session(self, session_id: str) -> SessionInfo:
+        runtime = self.runtime
+        runtime.require_running()
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError as error:
+            raise LifecycleFailure("Context-limit settings require the runtime loop") from error
+        if current_loop is not runtime.loop:
+            raise LifecycleFailure("Context-limit settings cannot run on a foreign loop")
+        info = self.get(session_id)
+        if info is None or self.is_session_deleting(session_id):
+            raise SessionAccessError(GatewayErrorCode.SESSION_NOT_FOUND, session_id, "Session not found")
+        return info
+
+    def _is_fixed_context_limit_session(self, session_id: str, info: SessionInfo) -> bool:
+        current = self.get_loop(session_id)
+        return (
+            session_id == COLLOQUY_SESSION_ID
+            or info.loop_type == Loop.colloquy
+            or (current is not None and current.loop_type == Loop.colloquy)
+        )
+
+    def get_context_limit_state(self, session_id: str) -> SessionContextLimitState:
+        """Read a persisted setting without creating a Loop or default file."""
+        info = self._require_context_limit_session(session_id)
+        if self._is_fixed_context_limit_session(session_id, info):
+            return SessionContextLimitState(
+                session_id=session_id, mode=ContextLimitMode.COMPRESS, revision=0, editable=False,
+            )
+        store = SessionStore(self.runtime.context.workspace / SESSIONS_DIR_NAME)
+        data = store.read_context_limit(session_id)
+        return SessionContextLimitState(
+            session_id=session_id, mode=data.mode, revision=data.revision,
+            editable=info.status != SessionStatus.archived,
+        )
+
+    def set_context_limit_mode(
+        self,
+        session_id: str,
+        mode: ContextLimitMode,
+        *,
+        expected_revision: int,
+    ) -> SessionContextLimitState:
+        """Synchronously compare, persist, and publish the requested main-session mode."""
+        info = self._require_context_limit_session(session_id)
+        if self._is_fixed_context_limit_session(session_id, info):
+            raise SessionAccessError(
+                GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
+                "Colloquy context-limit mode is fixed",
+            )
+        if info.status == SessionStatus.archived:
+            raise SessionAccessError(
+                GatewayErrorCode.SESSION_ARCHIVED, session_id,
+                "Archived session cannot be changed",
+            )
+        if not isinstance(mode, ContextLimitMode):
+            raise TypeError("Context-limit mode must be a ContextLimitMode")
+        if type(expected_revision) is not int or not 0 <= expected_revision <= MAX_CONTEXT_LIMIT_REVISION:
+            raise ValueError("Expected context-limit revision must be a nonnegative safe integer")
+        store = SessionStore(self.runtime.context.workspace / SESSIONS_DIR_NAME)
+        current = store.read_context_limit(session_id)
+        if current.revision != expected_revision:
+            raise SessionAccessError(
+                GatewayErrorCode.CONTEXT_LIMIT_REVISION_CONFLICT, session_id,
+                "Context-limit settings changed; read the current setting before retrying",
+            )
+        if current.revision == MAX_CONTEXT_LIMIT_REVISION:
+            cause = OverflowError("Context-limit settings revision cannot be incremented")
+            raise SessionContextLimitStorageError(session_id, "write", cause) from cause
+        candidate = SessionContextLimitData(mode=mode, revision=current.revision + 1)
+        store.write_context_limit(session_id, candidate)
+        return SessionContextLimitState(
+            session_id=session_id, mode=candidate.mode, revision=candidate.revision, editable=True,
         )
 
     def create_with_context(

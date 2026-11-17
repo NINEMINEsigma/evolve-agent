@@ -17,6 +17,7 @@ class GatewayErrorCode(str, Enum):
     COLLOQUY_OPERATION_FORBIDDEN = "colloquy_operation_forbidden"
     SESSION_DELETING = "session_deleting"
     SESSION_TERMINATING = "session_terminating"
+    CONTEXT_LIMIT_REVISION_CONFLICT = "context_limit_revision_conflict"
     GOAL_NOT_FOUND = "goal_not_found"
     GOAL_NOT_RUNNING = "goal_not_running"
     GOAL_ALREADY_RUNNING = "goal_already_running"

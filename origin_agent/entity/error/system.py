@@ -104,6 +104,17 @@ class TokenUsageStorageError(LifecycleFailure):
         super().__init__(f"Token usage {operation} failed for session {session_id}: {cause}")
 
 
+class SessionContextLimitStorageError(LifecycleFailure):
+    """Required context-limit settings could not be read or saved."""
+
+    def __init__(self, session_id: str, operation: str, cause: BaseException) -> None:
+        self.session_id = session_id
+        self.operation = operation
+        self.cause = cause
+        self.__cause__ = cause
+        super().__init__(f"Context-limit settings {operation} failed for session {session_id}: {cause}")
+
+
 class SessionGoalsRequestError(ValueError):
     """An explicit goal operation rejection, not a storage failure."""
 

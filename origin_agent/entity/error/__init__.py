@@ -59,6 +59,7 @@ from .system import (
     HistoryPersistenceError,
     LifecycleFailure,
     TokenUsageStorageError,
+    SessionContextLimitStorageError,
     MetadataGenerationError,
     MetadataProfileUnavailableError,
     ModalityDescriptionError,
@@ -90,6 +91,7 @@ from .system import (
 from .util import LocalFontAccessError, MetaFormatError
 
 __all__ = [
+    "SessionContextLimitStorageError",
     "TokenUsageStorageError",
     "ModConfigurationError", "ModRequestError", "ModBudgetExceededError",
     "ModSourceChangedError", "ModTemplateError",

@@ -95,9 +95,11 @@ IMainSessionLoop是独立ABC与共享实现，不继承BaseAgentLoop；通过loo
 
 LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数。Gateway SessionManager是全局System，chat.SessionManager是它持有的索引对象，entry.LoopSessionManager是单Parent生命周期协作者，三者不得混称。
 
-Parent 的入口/工具批次超限检查为 protected 多态扩展点；_check_over_limit_after_response(sid, *, profile) 默认无操作，Colloquy 在正常纯文本保存/关联后复用原地压缩策略。队列不直接调用生命周期协作者旋转。Colloquy 候选准备归单次调用，保存后在原 History 容器发布，保留尾部消息身份，不新增共享候选字段或 System。
+Parent 的入口/工具批次超限检查读取会话处理方式；_check_over_limit_after_response(sid, *, profile) 仅在compress时处理，默认rotate不增加纯文本结束旋转。Colloquy由会话服务固定compress并复用Parent路径。队列不直接调用生命周期协作者旋转。entry/context_compression候选归单次调用，Base.commit_prefix_compression同步保存并在原History容器发布，保留尾部消息身份，不新增共享候选字段或System。
 
-Base._persist_input_deliveries 同步持久化整批，局部 tuple 保存投递/正式消息/索引；_emit_persisted_input_deliveries 仅回显，取消后不退回已保存输入。Parent 入轮取消与关闭交接、唯一完成通知均由本次 run_pending_round 局部状态负责。Parent assistant 计时在消息保存后下一 await 前交付，不保存延后索引列表；Colloquy 发布时重映射存储计时，再通知历史重载。Multi Worker 的 _collected_metrics 仍归自身结果/收尾，不扩展为全局缓存。
+Base._persist_input_deliveries 同步持久化整批，局部tuple保存投递/正式消息/索引；_emit_persisted_input_deliveries仅回显，取消后不退回已保存输入。Parent入轮取消与关闭交接、唯一完成通知由本次run_pending_round局部状态负责。Parent和Multi工具assistant保存后、下一await前立即交付计时；Multi最终文本由级联保存后交付last_metrics，不保留延后索引列表。共享压缩重映射已存计时，再失效用量并通知历史重载。
+
+MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile)在完整工具批次后复核当前正式测量，沿该请求固定Profile判定；null/缺失不消费旧超限事实。MultiAgentLoop._cascade返回CONTINUE/ROTATE/STOP，真实文本先提交再处理；ROTATE回到外层、Worker收尾后执行，STOP不落入旋转兜底。设置由SessionManager公开接口查询，SessionStore无缓存，按会话文件与修订号同步保存，不放Loop/Profile镜像。
 
 ## protected字段归属
 
@@ -122,7 +124,7 @@ Base._persist_input_deliveries 同步持久化整批，局部 tuple 保存投递
 | MultiAgentLoop | _agents、_agent_names、_main_agent_name、_sink、_session_rotated_notify | 参与档案/主槽位、串行路由与旋转通知 |
 | MultiAgentWorker | _request_provider、_required_character_name、_tools、_sink、_loop | 每请求材料提供者、目标校验与工具定义，不保存旧_system_prompts/_messages/_llm |
 | MultiAgentWorker | _round_id、_activity_id、_input_sequences、_stream_consumer、_tool_executor、_turn_counter | 单参与者本轮协作材料 |
-| MultiAgentWorker | _total_token_usage、_last_prompt_tokens、_collected_metrics | 本Worker结果/超限材料和消息metrics；真实请求逐次交Base登记，不在Worker结束重复累计 |
+| MultiAgentWorker | _total_token_usage、_last_prompt_tokens、_on_context_limit | 本Worker结果/测量及工具后处理回调；真实请求逐次交Base登记，metrics及时提交，不保留延后索引列表 |
 | StreamConsumer | _sink、_cancel_event、_last_partial | 流发送/取消/当前部分结果；客户端与角色是consume实参 |
 | ToolExecutor | _loop、_tool_stats、_turn_counter、_cancel_cleanup_tasks、_runtime | 单Loop分发与清理等待；它非System，可持显式Runtime引用，无SDK字段 |
 | SessionMessageQueue | _loop、_runtime、_event_loop、_input_buffer、_wakeup | 输入唯一登记与所属循环，不是旧_pending裸deque |
@@ -171,6 +173,8 @@ Base._persist_input_deliveries 同步持久化整批，局部 tuple 保存投递
 | 互联MCP | SessionManager查询/直接模式创建/加载、Loop用量/对话/system状态投影、Profile名称列表、动态端点接口 | Gateway持MCP叶服务，单次上下文提供服务与origin，创建固定YOLO并返回端点 |
 | Parent/Multi终结 | assert_termination_target、get_session_export_guard、message_queue.is_idle_for_background_input | 固定对象/History/活动代际和队列复核，无protected访问，跨等待变化拒绝归档 |
 | 配置恢复/摘要后缀 | resolve_saved_session_profile、agent_support.messages.extend_summary_message_context | 恢复只容忍失效名称，不吞坏文件；Loop与Gateway共用一次后缀采集，目标身份决定继承受众 |
+| 主Loop/设置API | ISessionManager.get_context_limit_state/set_context_limit_mode | Runtime循环同步读写独立会话设置，比较revision后保存；固定Colloquy不可修改，不恢复Loop |
+| 自动压缩共享函数 | BaseAgentLoop.commit_prefix_compression、history/session_store/get_session_export_guard/get_sink/get_usage_snapshot | 候选局部准备，严格保存、原容器发布、计时重映射与用量失效；无外部protected访问 |
 | 标题/标签/摘要 | ISessionMetadataService | 专属Profile选择、Scope、真实请求及持久提交 |
 | 目标工具/API/队列 | ISessionManager.goals | 唯一目标缓存、严格Store与自动续行准入 |
 | 视觉/变量/文件记录 | IAgentspaceService所属叶服务 | 共享业务预算/事件/版本，非新全局System |
@@ -180,7 +184,6 @@ Base._persist_input_deliveries 同步持久化整批，局部 tuple 保存投递
 
 | 访问方 | 内部入口 | 用途与限制 |
 |---|---|---|
-| MultiAgentLoop | MultiAgentWorker._collected_metrics | 单Worker结束后合并消息metrics；用量已逐请求登记，不能扩展为任意字段访问 |
 | MultiAgentWorker | BaseAgentLoop._push_usage_update | 每次完整响应登记后顺序await推送；记录通过公开record_request_usage/get_usage_snapshot访问，不创建后台统计任务 |
 | TaskAgentLoop | entry.tool_executor._interrupted_result | 中断/异常时正式工具配对占位；私有模块函数复用，不代表普通工具错误可吞生命周期失败 |
 
@@ -276,6 +279,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | useSessionVisualResource/ChatStyle | HEAD链、CSS请求、timer/controller | entry与目录独立，旧finally不改新代际 |
 | useAgentspace/MediaFilePreview | 文本/媒体标签、SSE、HEAD/player来源租约 | kind/id/path/epoch，播放器按effect释放 |
 | useLlmProfileEditor / useAgentLoopSettings | 内存草稿与写入不确定状态 | 不由读取覆盖脏值，不重放未知写入 |
+| useSessionContextLimit | 当前会话权威选择、读取/保存/不确定状态及唯一请求 | Layout唯一持有，sid/generation隔离；不乐观翻转或重发未知写入，重读后以revision比较写入 |
 | useOnboardingTour | 临时布局、准备租约与观察器 | 不写业务/持久偏好，迟到准备先失效 |
 | SessionExport controller | 捕获、资源队列、ZIP worker/Blob | sid/generation，verify后下载，取消释放 |
 

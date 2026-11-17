@@ -146,6 +146,8 @@ export class PreviewStore {
     if (!Array.isArray(sources) || sources.some((id) => typeof id !== "string")) throw new PreviewValidationError([{ loc: ["body", "sources"], msg: "Expected source session identifiers", type: "list_type" }]);
     for (const id of sources) if (this.session(id).info.status !== "archived") throw new PreviewHttpError(409, "merge_source_not_archived", "Only archived sources can be continued", { source_id: id });
     const empty = structuredClone(this.emptyTemplate);
+    empty.contextLimitMode = "rotate";
+    empty.contextLimitRevision = 0;
     empty.usage = { version: 2, revision: 0, token_usage: 0, agents: { "main-agent": null } };
     const id = this.nextId("preview-session");
     empty.info = { id, title: sources.length ? labels.script.title : "", status: "active", created_at: PREVIEW.epochMs / 1000, parents: sources };

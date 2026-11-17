@@ -16,10 +16,10 @@ import logging
 import time
 import re
 import uuid
-from typing import Any, Callable, TYPE_CHECKING
+from typing import Any, Awaitable, Callable, TYPE_CHECKING
 from system.llm_clients import LLMClientScope
 
-from entity.puretype import AgentResponse, WorkerResult
+from entity.puretype import AgentResponse, WorkerResult, ContextLimitAction
 from entity.puretype.soul import AgentRequestSnapshot
 from entity.error import MainAgentIdentityConflictError
 from interface.session_manager import ISessionManager
@@ -92,6 +92,7 @@ class MultiAgentWorker:
         round_id: str,
         activity_id: str,
         input_sequences: list[int],
+        on_context_limit: Callable[[str, LLMProfile], Awaitable[ContextLimitAction]],
         required_character_name: str | None = None,
         ) -> None:
         self.character_name: str = character_name
@@ -103,6 +104,7 @@ class MultiAgentWorker:
         self._round_id: str = round_id
         self._activity_id: str = activity_id
         self._input_sequences: list[int] = list(input_sequences)
+        self._on_context_limit = on_context_limit
         # 流式消费器：每轮 LLM 调用会生成独立 stream_id，避免多轮文本互相覆盖
         self._stream_consumer = StreamConsumer(
             sink=self._sink,
@@ -115,8 +117,6 @@ class MultiAgentWorker:
         # 累计 token 消耗与最近一次上下文 token 数
         self._total_token_usage: int = 0
         self._last_prompt_tokens: int = 0
-        # 已配对的 (session_id, msg_index, metrics) 列表，run() 开头重置
-        self._collected_metrics: list[tuple[str, int, MessageMetrics]] = []
 
     @property
     def total_token_usage(self) -> int:
@@ -260,7 +260,6 @@ class MultiAgentWorker:
         stream_id = ""  # 兜底初值：若循环体未执行，_error_result 会自动生成
         stream_started_at = time.monotonic()
         self._turn_counter.value = 0
-        self._collected_metrics = []
         first_request_pending = require_tool_call
         while True:
             max_tool_turns = self._loop.loop.max_tool_turns
@@ -270,7 +269,7 @@ class MultiAgentWorker:
             try:
                 request_snapshot = self._request_provider()
             except MainAgentIdentityConflictError as error:
-                return await self._error_result(str(error), collected_metrics=self._collected_metrics)
+                return await self._error_result(str(error))
             await self._loop.publish_main_agent_identity()
             if self._required_character_name is not None and request_snapshot.character_name != self._required_character_name:
                 await self._loop.report_unavailable_dynamic_target(self._required_character_name)
@@ -307,7 +306,6 @@ class MultiAgentWorker:
                     "Interrupted",
                     stream_id=stream_id,
                     started_at=stream_started_at,
-                    collected_metrics=self._collected_metrics,
                 )
 
             self._loop.loop.set_main_session_activity_phase(
@@ -330,7 +328,7 @@ class MultiAgentWorker:
                 if request_profile is None:
                     return await self._error_result(
                         "No LLM Profile is selected.", stream_id=stream_id,
-                        started_at=stream_started_at, collected_metrics=self._collected_metrics,
+                        started_at=stream_started_at,
                     )
                 client = scope.get_client(request_profile)
                 from system.mods import load_mod_catalog_block
@@ -371,7 +369,6 @@ class MultiAgentWorker:
                     f"Multimodal preprocessing failed: {exc}",
                     stream_id=stream_id,
                     started_at=stream_started_at,
-                    collected_metrics=self._collected_metrics,
                 )
 
             async def _mark_streaming(started_stream_id: str) -> None:
@@ -421,7 +418,6 @@ class MultiAgentWorker:
                     f"LLM error: {exc}",
                     stream_id=stream_id,
                     started_at=stream_started_at,
-                    collected_metrics=self._collected_metrics,
                 )
 
             self._loop.loop.record_request_usage(
@@ -442,32 +438,12 @@ class MultiAgentWorker:
                 started_at=stream_started_at,
             )
 
-            # ── 超限检测 ──
-            # 每次LLM响应后检查，与普通模式主会话一致
-            if self._last_prompt_tokens > 0 and request_profile.max_context_tokens > 0:
-                max_output = request_profile.max_output_tokens if request_profile.max_output_tokens > 0 else 4096
-                if (self._last_prompt_tokens + max_output + 5000) > request_profile.max_context_tokens:
-                    logger.warning(
-                        "Context over limit | session=%s character=%s turn=%d "
-                        "prompt_tokens=%d max_context=%d",
-                        self._loop.loop.session_id, self.character_name, turn,
-                        self._last_prompt_tokens, request_profile.max_context_tokens,
-                    )
-                    return WorkerResult(
-                        character_name=self.character_name,
-                        parsed_json=AgentResponse(
-                            content=f"[{self.character_name} 上下文超限，会话将被旋转]",
-                        ),
-                        raw_json="",
-                        stream_buffer=[],
-                        stream_id=stream_id,
-                        total_token_usage=self._total_token_usage,
-                        last_prompt_tokens=self._last_prompt_tokens,
-                        reasoning=resp.reasoning_content,
-                        context_over_limit=True,
-                        collected_metrics=self._collected_metrics,
-                        last_metrics=resp.metrics,
-                    )
+            # 文本结果把测量事实交给级联；工具批次结束后必须重新检查有效测量。
+            max_output = request_profile.max_output_tokens if request_profile.max_output_tokens > 0 else 4096
+            over_limit = (
+                self._last_prompt_tokens > 0 and request_profile.max_context_tokens > 0
+                and self._last_prompt_tokens + max_output + 5000 > request_profile.max_context_tokens
+            )
 
             # 有 tool_calls → 写入共享 History → 发送标准事件 → 执行工具 → 继续循环
             if resp.tool_calls:
@@ -503,6 +479,15 @@ class MultiAgentWorker:
                 )
                 msg_index = self._loop.loop.history.add_message(assistant_msg)
                 self._loop.loop.save_history(self._loop.loop.session_id)
+                store = self._loop.loop.session_store
+                if resp.metrics is not None and store is not None:
+                    try:
+                        store.merge_message_metrics([(self._loop.loop.session_id, msg_index, resp.metrics)])
+                    except Exception:
+                        logger.warning(
+                            "Failed to persist message metrics for session=%s",
+                            self._loop.loop.session_id, exc_info=True,
+                        )
                 tool_card_targets = {
                     tc.id: history_row_id(msg_index, SessionHistoryRowKind.tool_card, tool_index)
                     for tool_index, tc in enumerate(resp.tool_calls)
@@ -543,9 +528,6 @@ class MultiAgentWorker:
                             history_row_id=target,
                         )],
                     )
-                if resp.metrics:
-                    self._collected_metrics.append((self._loop.loop.session_id, msg_index, resp.metrics))
-
                 full_messages.append(assistant_msg)
 
                 # 3. 执行工具，写入结果到 History
@@ -639,6 +621,8 @@ class MultiAgentWorker:
                         self._loop.loop.save_history(self._loop.loop.session_id)
                         await emit_tool_card_result_link(tool_msg)
                     return WorkerResult(
+                        stop_cascade=True,
+                        context_limit_action=ContextLimitAction.STOP,
                         character_name=self.character_name,
                         parsed_json=AgentResponse(content=""),
                         raw_json="",
@@ -647,17 +631,18 @@ class MultiAgentWorker:
                         total_token_usage=self._total_token_usage,
                         last_prompt_tokens=self._last_prompt_tokens,
                         reasoning=resp.reasoning_content,
-                        collected_metrics=self._collected_metrics,
                         last_metrics=resp.metrics,
                     )
                 # 立即停止 worker，不再进入下一轮 LLM 调用
-                if stop_current_round or self._loop.loop.is_interrupted():
+                if (stop_current_round or self._loop.loop.is_interrupted()
+                        or not self._loop.is_current_session_loop()):
                     logger.info(
                         "Worker interrupted after tool execution | session=%s character=%s turn=%d",
                         self._loop.loop.session_id, self.character_name, turn,
                     )
                     return WorkerResult(
                         stop_cascade=True,
+                        context_limit_action=ContextLimitAction.STOP,
                         character_name=self.character_name,
                         parsed_json=AgentResponse(content=""),
                         raw_json="",
@@ -666,10 +651,20 @@ class MultiAgentWorker:
                         total_token_usage=self._total_token_usage,
                         last_prompt_tokens=self._last_prompt_tokens,
                         reasoning=resp.reasoning_content,
-                        collected_metrics=self._collected_metrics,
                         last_metrics=resp.metrics,
                     )
 
+                action = await self._on_context_limit(self.character_name, request_profile)
+                if action is not ContextLimitAction.CONTINUE:
+                    return WorkerResult(
+                        character_name=self.character_name,
+                        parsed_json=AgentResponse(),
+                        stream_id=stream_id,
+                        total_token_usage=self._total_token_usage,
+                        last_prompt_tokens=self._last_prompt_tokens,
+                        context_limit_action=action,
+                        stop_cascade=action is ContextLimitAction.STOP,
+                    )
                 self._turn_counter.value += 1
                 continue
 
@@ -687,7 +682,6 @@ class MultiAgentWorker:
                     raw_text=text,
                     reasoning=resp.reasoning_content,
                     started_at=stream_started_at,
-                    collected_metrics=self._collected_metrics,
                 )
 
             parsed = self._parse_routing_tags(text)
@@ -706,7 +700,7 @@ class MultiAgentWorker:
                 total_token_usage=self._total_token_usage,
                 last_prompt_tokens=self._last_prompt_tokens,
                 reasoning=resp.reasoning_content,
-                collected_metrics=self._collected_metrics,
+                context_over_limit=over_limit,
                 last_metrics=resp.metrics,
             )
 
@@ -715,7 +709,6 @@ class MultiAgentWorker:
             f"Max tool turns ({max_tool_turns}) exceeded",
             stream_id=stream_id,
             started_at=stream_started_at,
-            collected_metrics=self._collected_metrics,
         )
 
     # -- 辅助方法 ---------------------------------------------------------
@@ -727,7 +720,6 @@ class MultiAgentWorker:
         reasoning: str | None = None,
         stream_id: str = "",
         started_at: float | None = None,
-        collected_metrics: list[tuple[str, int, MessageMetrics]] | None = None
         ) -> WorkerResult:
         """构造错误占位结果，同时推送错误文本到前端。"""
         had_goal = self._loop.loop.app.get_system(ISessionManager).goals.is_running(self._loop.loop.session_id)
@@ -758,7 +750,6 @@ class MultiAgentWorker:
             total_token_usage=self._total_token_usage,
             last_prompt_tokens=self._last_prompt_tokens,
             reasoning=reasoning,
-            collected_metrics=collected_metrics or self._collected_metrics,
         )
 
     async def _emit_text(

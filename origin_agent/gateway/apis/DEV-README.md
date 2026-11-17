@@ -51,6 +51,8 @@ sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配
 
 ## 关键端点契约
 
+sessions/context_limit_get与context_limit_update分别提供GET/PUT `/api/sessions/{session_id}/context-limit`，由自动发现绑定，不设手动路由清单。真实async handler只调用ISessionManager同步设置接口，不创建Loop、模型或后台任务。响应四字段session_id/mode/revision/editable，no-store；PUT必需mode和expected_revision并拒绝额外字段。回复期间可写，归档/固定Colloquy写入403、缺失404、版本冲突409、字段422，存储失败不伪默认或成功。错误映射复用api_support.sessions的明确机器码表。
+
 用量载荷统一为usage: TokenUsageRecord，不保留旧双标量。握手仍在身份通知await后重查当前Loop并捕获；轮次/恢复/重新生成/旋转同步发送完整快照，角色null保持。历史编辑、整轮删除、单条删除成功返回usage；重新生成截断通知携带失效后的快照，最终同步携最新revision。历史变更与必要用量保存不是跨文件事务，存储失败不能伪装空统计或成功。该协议未增加公开查询端点，部署须同步正式前端与预览。
 
 - websocket/chat 在 receive 前 bind_round_done_callback，重连可直接收到模式接续结束同步。Agentspace事件转发结束后的后台关闭使用共享可选关闭边界，明确断线不会通过新关闭task再升级为应用失败，未知关闭错误仍传播。握手先发当前主身份，await 后重新查询注册 Loop，再同步捕获并序列化名单、活动、History数与用量。普通/随意聊聊 agents=[]，Multi为实际名单；当前 Loop 缺失不捏造名单，历史材料可沿首次捕获值。身份通知省略 agents 不清除已确认名单。

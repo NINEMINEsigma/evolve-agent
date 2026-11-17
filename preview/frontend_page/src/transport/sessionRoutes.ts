@@ -1,5 +1,6 @@
 import type { MessageContent } from "@origin/types";
 import type { SessionMediaListResponseDto } from "@origin/features/sessionMedia/types";
+import type { SessionContextLimitState } from "@origin/features/sessionContextLimit/types";
 import type { GoalDetailResponse, GoalJournalPage, GoalTodosPage, SessionGoalsPage, SessionTodosPage } from "@origin/features/sessionGoals/types";
 import type { PreviewRuntime } from "../types";
 import { COLLOQUY_SID } from "@origin/constants/session";
@@ -87,6 +88,34 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
     return jsonResponse({ session_id: id, exists: !!session, occupied: false, processing: !!session?.activity, activity: session?.activity ?? null });
   }
   const session = store.session(id);
+  if (suffix === "context-limit" && (method === "GET" || method === "PUT")) {
+    if (method === "PUT") {
+      const body = await readBody(request);
+      const extra = Object.keys(body).filter((key) => key !== "mode" && key !== "expected_revision");
+      if (extra.length) throw new PreviewValidationError(extra.map((key) => ({ loc: ["body", key], msg: "Extra inputs are not permitted", type: "extra_forbidden" })));
+      if (body.mode === undefined || body.expected_revision === undefined) {
+        throw new PreviewValidationError(["mode", "expected_revision"].filter((key) => body[key] === undefined)
+          .map((key) => ({ loc: ["body", key], msg: "Field required", type: "missing" })));
+      }
+      if (body.mode !== "rotate" && body.mode !== "compress") throw new PreviewValidationError([{ loc: ["body", "mode"], msg: "Expected rotate or compress", type: "enum" }]);
+      const expected = integer(body.expected_revision, 0, ["body", "expected_revision"]);
+      const current = store.session(id);
+      if (id === COLLOQUY_SID || current.info.loop_type === "colloquy") throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Colloquy context-limit mode is fixed", { session_id: id });
+      if (current.info.status === "archived") throw new PreviewHttpError(403, "session_archived", "Archived session cannot be changed", { session_id: id });
+      if (current.contextLimitRevision !== expected) throw new PreviewHttpError(409, "context_limit_revision_conflict", "Context-limit settings changed; read the current setting before retrying", { session_id: id });
+      if (current.contextLimitRevision === Number.MAX_SAFE_INTEGER) throw new Error("Context-limit settings revision cannot be incremented");
+      current.contextLimitMode = body.mode;
+      current.contextLimitRevision++;
+    }
+    const current = store.session(id);
+    const fixed = id === COLLOQUY_SID || current.info.loop_type === "colloquy";
+    const response = jsonResponse({
+      session_id: id, mode: fixed ? "compress" : current.contextLimitMode,
+      revision: fixed ? 0 : current.contextLimitRevision, editable: !fixed && current.info.status !== "archived",
+    } satisfies SessionContextLimitState);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
   if (!suffix && method === "DELETE") {
     if (id === COLLOQUY_SID) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Built-in session cannot be deleted", { session_id: id });
     runtime.events.closeSession(id, 4004); store.drafts.delete(id); store.sessions.delete(id);

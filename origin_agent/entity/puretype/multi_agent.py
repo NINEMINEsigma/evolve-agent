@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field
 
 from .llm import MessageMetrics
+from .context_limit import ContextLimitAction
 
 
 class AgentResponse(BaseModel):
@@ -22,6 +23,6 @@ class WorkerResult(BaseModel):
     last_prompt_tokens: int = 0
     reasoning: str | None = None
     context_over_limit: bool = False
-    collected_metrics: list[tuple[str, int, MessageMetrics]] = Field(default_factory=list)
+    context_limit_action: ContextLimitAction = ContextLimitAction.CONTINUE
     last_metrics: MessageMetrics | None = None
     stop_cascade: bool = False

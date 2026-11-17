@@ -12,13 +12,18 @@ from pathlib import Path
 from typing import Any
 
 from entity.messages import History
-from entity.puretype import TokenUsageRecord, LegacyTokenUsageRecord, MessageMetrics
+from entity.puretype import (
+    TokenUsageRecord, LegacyTokenUsageRecord, MessageMetrics,
+    ContextLimitMode, SessionContextLimitData,
+)
 from entity.constant import (
     History_Version as __SessionStore_Version__,
     SESSION_LLM_PROFILE_FILENAME,
     GLOBAL_LLM_PROFILE_FILENAME,
     LOADED_TOOLSETS_FILENAME,
     TOKEN_USAGE_JSON_FILENAME, TOKEN_USAGE_JSON_VERSION,
+    SESSION_CONTEXT_LIMIT_FILENAME, SESSION_CONTEXT_LIMIT_ES_KEY,
+    MAX_CONTEXT_LIMIT_REVISION,
 )
 from entity.typeref import make_config
 
@@ -28,7 +33,9 @@ from entity.error import (
     HistoryPersistenceError,
     LifecycleFailure,
     TokenUsageStorageError,
+    SessionContextLimitStorageError,
 )
+from system.lifecycle import requires_lifecycle_propagation
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +58,62 @@ class SessionStore:
 
     def session_dir(self, session_id: str) -> Path:
         return self.base_dir / session_id
+
+    def context_limit_path(self, session_id: str) -> Path:
+        if (
+            not session_id or session_id in {".", ".."}
+            or "/" in session_id or "\\" in session_id
+            or Path(session_id).name != session_id
+        ):
+            raise ValueError("Invalid session ID for context-limit settings")
+        return self.session_dir(session_id) / SESSION_CONTEXT_LIMIT_FILENAME
+
+    @staticmethod
+    def _validate_context_limit_data(data: SessionContextLimitData) -> None:
+        if not isinstance(data, SessionContextLimitData):
+            raise TypeError("Context-limit settings root must be SessionContextLimitData")
+        if data.model_fields_set != {"mode", "revision"}:
+            raise ValueError("Context-limit settings must contain mode and revision")
+        if not isinstance(data.mode, ContextLimitMode):
+            raise TypeError("Context-limit settings must contain a ContextLimitMode")
+        if type(data.revision) is not int or not 0 <= data.revision <= MAX_CONTEXT_LIMIT_REVISION:
+            raise ValueError("Context-limit settings revision must be a nonnegative safe integer")
+
+    def read_context_limit(self, session_id: str) -> SessionContextLimitData:
+        try:
+            path = self.context_limit_path(session_id)
+            filesystem = self._filesystem
+            backup = path.with_name(f"{path.name}.bak")
+            if filesystem.exists(backup):
+                raise FileExistsError(f"Context-limit settings backup requires manual inspection: {backup}")
+            if not filesystem.exists(path):
+                return SessionContextLimitData(mode=ContextLimitMode.ROTATE, revision=0)
+            config = make_config(path)
+            if not filesystem.contains(SESSION_CONTEXT_LIMIT_ES_KEY, config):
+                raise ValueError("Context-limit settings have no supported version key")
+            data = filesystem.load(SESSION_CONTEXT_LIMIT_ES_KEY, config, SessionContextLimitData)
+            self._validate_context_limit_data(data)
+            return data
+        except Exception as error:
+            if requires_lifecycle_propagation(error):
+                raise
+            raise SessionContextLimitStorageError(session_id, "read", error) from error
+
+    def write_context_limit(self, session_id: str, data: SessionContextLimitData) -> None:
+        try:
+            path = self.context_limit_path(session_id)
+            self._validate_context_limit_data(data)
+            filesystem = self._filesystem
+            if not filesystem.is_dir(path.parent):
+                raise FileNotFoundError("Context-limit settings require an existing session directory")
+            backup = path.with_name(f"{path.name}.bak")
+            if filesystem.exists(backup):
+                raise FileExistsError(f"Context-limit settings backup requires manual inspection: {backup}")
+            filesystem.save_model_atomic(SESSION_CONTEXT_LIMIT_ES_KEY, make_config(path), data)
+        except Exception as error:
+            if requires_lifecycle_propagation(error):
+                raise
+            raise SessionContextLimitStorageError(session_id, "write", error) from error
 
     def summary_path(self, session_id: str) -> Path:
         return self.session_dir(session_id) / "summary.txt"

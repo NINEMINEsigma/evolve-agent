@@ -14,6 +14,8 @@ from entity.puretype import (
     SessionView,
     SessionQueryRequest,
     SessionQueryPage,
+    ContextLimitMode,
+    SessionContextLimitState,
     ShutdownInputReport,
     SubAgentFeedbackDelivery,
 )
@@ -83,6 +85,22 @@ class ISessionManager(IDPRuntimeSystem, ABC):
     @abstractmethod
     def query_sessions(self, request: SessionQueryRequest) -> SessionQueryPage:
         """Capture a read-only session page synchronously on the runtime loop."""
+        ...
+
+    @abstractmethod
+    def get_context_limit_state(self, session_id: str) -> SessionContextLimitState:
+        """Read the authoritative main-session setting without loading a Loop."""
+        ...
+
+    @abstractmethod
+    def set_context_limit_mode(
+        self,
+        session_id: str,
+        mode: ContextLimitMode,
+        *,
+        expected_revision: int,
+    ) -> SessionContextLimitState:
+        """Save a setting on the runtime loop if its revision still matches."""
         ...
 
     @abstractmethod

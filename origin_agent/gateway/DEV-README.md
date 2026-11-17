@@ -122,6 +122,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | `/api/llm/{profiles,clients}`、`/api/sessions/{id}/llm-profile` | Profile CRUD、客户端、持久化选择指针 |
 | `/api/approval/profile`、`/api/metadata/profile`、`/api/modality/profiles` | 全局用途引用 |
 | `/api/agent-loop/settings` | 全局max_tool_turns，null默认90，严格正安全整数 |
+| `/api/sessions/{id}/context-limit` | GET/PUT主会话超限处理方式，revision比较保存，回复中可修改 |
 | `/api/activity/{overview,events}` | 只读全局数量与连接后安全增量SSE |
 | `/api/agentspace/...` | 版本化编辑、垃圾桶、锁、独立编辑器SSE |
 | `/api/skills/list`、`/api/file-picker` | 技能目录、宿主选择器 |
@@ -143,6 +144,10 @@ History REST是整体History的读取投影，不改变存储方式。tool_call_
 文件修改统计在聊天存储目录file_changes.es，非ws资源目录；缺文件空，损坏/缺key/残留备份失败。新增后删除隐藏、原有删除红色、删除重建modified，operation_count包含隐藏操作；前端合成父目录不计摘要。分页默认100、最多200，返回前再查存在性，归档/无Loop可读。
 
 ## Profile、审批与目标
+
+会话超限设置独立于Profile和审批：GET/PUT context-limit返回SessionContextLimitState四字段session_id/mode/revision/editable，mode仅rotate/compress；PUT必须提交mode及严格非负安全整数expected_revision，禁止额外字段。两接口no-store，不恢复Loop。缺失/删除中404；归档写入和固定Colloquy写入403；修订冲突409；参数422；未知存储/生命周期错误传播。每次成功写入（含同值）revision递增。会话服务的同步准入/比较/写入无await，不因正在回复而拒绝，不改变History或活动guard。
+
+缺文件默认rotate，随意聊聊固定compress；新建、继续/合并、MCP创建和自动后继不继承，同sid模式切换保留。动作在超限处理开始前固定，终结期间对来源保存新选择不能撤销本次旋转或带到后继。设置无WS广播，前端菜单打开/重连读取最新值，未知写入不自动重试，重读后依revision防止迟到写覆盖。持久化细则见[system](../system/DEV-README.md)。
 
 Profile写v2.2，缺新key才依次兼容v2.1/v2。HTTP扁平DTO必含真实bool force_read_media_as_user、default_headers字符串字典与client_kwargs JSON对象；旧持久数据默认值不等于允许旧写请求省略。POST/PUT在任何Store写入前复核选项结构/有限数字，不创建SDK或校验关键字名称。专用ProfileConfigurationRoute继承GatewayAPIRoute，在handler外捕获框架字段校验失败，仅投影loc/type/固定msg，不回显input/ctx/url/body；此保护仅覆盖这两个配置写接口，不宣称全网关统一脱敏。重名或未知SDK参数可以保存，初始化时正常报错。Profile完整图、引用与客户端作用域见 [system](../system/DEV-README.md)。
 
@@ -166,7 +171,7 @@ SessionExportService为Gateway叶服务，无History缓存，只读已恢复空�
 
 ## 持久化与维护
 
-默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json；history.es当前v3；summary.txt、token_usage.json及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略，不能混用。
+默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json；history.es当前v3；summary.txt、token_usage.json、context_limit.es及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。context_limit.es使用独立v1 key，缺文件默认rotate/0，坏key/字段/备份失败；不复制到新会话。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略，不能混用。
 
 固定随意聊聊 ID 或实际/索引类型为 colloquy 的会话不能归档、参与自动旋转。SessionManager.archive 在目标、索引与端点效果前拒绝；rotate_session 在移除来源 Loop、改 ID 和资源交接前同时检查来源/目的；chat.SessionManager.archive 在 strict/non-strict 的任何写入前再次保护。使用既有 COLLOQUY_OPERATION_FORBIDDEN/SessionAccessError，不新增协议。ensure_colloquy_session 不自动解归档、拼接历史或迁回资源；已错误归档的固定会话与随机后继须在另行核实后恢复，源码升级本身不代表已解锁。
 

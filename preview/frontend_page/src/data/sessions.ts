@@ -17,6 +17,7 @@ function createSession(id: string, title: string): PreviewSession {
     },
     rows: [], historyCount: 0, profileName: PREVIEW.defaultProfile,
     approvalMode: "manual", agents: [], activity: null,
+    contextLimitMode: id === COLLOQUY_SID ? "compress" : "rotate", contextLimitRevision: 0,
     usage: { version: 2, revision: 0, token_usage: 0, agents: { "main-agent": null } },
     media: [], changes: [], revision: 0,
     variables: {
@@ -238,6 +239,7 @@ function createShowcase(): PreviewSession {
 
 function createMulti(): PreviewSession {
   const session = createSession(PREVIEW.multiSession, content.sessions.multiTitle);
+  session.contextLimitMode = "compress";
   session.info.loop_type = "multi";
   session.agents = ["main-agent", "Design", "Research"];
   addMessage(session, "user", content.sessions.multiUser);

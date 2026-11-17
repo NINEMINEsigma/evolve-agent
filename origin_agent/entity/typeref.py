@@ -26,11 +26,13 @@ from entity.constant import (
     SessionFileChanges_Type_Version,
     AgentLoopSettings_Type_Version,
     SESSION_GOALS_TYPE_VERSION, SESSION_GOAL_TRANSFER_TYPE_VERSION,
+    SESSION_CONTEXT_LIMIT_TYPE_VERSION,
 )
 from entity.messages import EmbeddedUserMessage, History, ModTextBlock, StructuredDataBlock, ToolResultMessage
 from entity.puretype_after import LegacyHistoryV1, LegacyHistoryV2, LegacyToolResultV1, LegacyToolResultV2
 from entity.puretype.llm import LLMProfileData
 from entity.puretype.agent_settings import AgentLoopSettingsData
+from entity.puretype.context_limit import ContextLimitMode, SessionContextLimitData
 from entity.puretype.approval import SessionApprovalModeState, ToolCallMeta
 from entity.puretype.session_goals import (
     TodoStatus, GoalStatus, GoalJournalKind, GoalTransferState,
@@ -43,6 +45,8 @@ from entity.puretype.session_file_changes import (
 
 # Type → 稳定名（保存时使用）
 typespace: dict[Type, str] = {
+    ContextLimitMode: f"{SESSION_CONTEXT_LIMIT_TYPE_VERSION}::ContextLimitMode",
+    SessionContextLimitData: f"{SESSION_CONTEXT_LIMIT_TYPE_VERSION}::SessionContextLimitData",
     TodoStatus: f"{SESSION_GOALS_TYPE_VERSION}::TodoStatus",
     GoalStatus: f"{SESSION_GOALS_TYPE_VERSION}::GoalStatus",
     GoalJournalKind: f"{SESSION_GOALS_TYPE_VERSION}::GoalJournalKind",
@@ -72,6 +76,8 @@ typespace: dict[Type, str] = {
 
 # 稳定名 → Type（加载时使用）
 namespace: dict[str, Type] = {
+    f"{SESSION_CONTEXT_LIMIT_TYPE_VERSION}::ContextLimitMode": ContextLimitMode,
+    f"{SESSION_CONTEXT_LIMIT_TYPE_VERSION}::SessionContextLimitData": SessionContextLimitData,
     f"{SESSION_GOALS_TYPE_VERSION}::TodoStatus": TodoStatus,
     f"{SESSION_GOALS_TYPE_VERSION}::GoalStatus": GoalStatus,
     f"{SESSION_GOALS_TYPE_VERSION}::GoalJournalKind": GoalJournalKind,

@@ -39,6 +39,7 @@ from entity.puretype import (
     Role, ToolAvailability, AgentContextLimit, AgentProfile, LoopMeta, Loop,
     MessageContent, LLMProfile, QueuedMessage, SessionTerminationResult,
     MainSessionActivitySource, MainSessionActivityPhase,
+    ContextLimitMode, ContextLimitAction,
 )
 from entity.constant import (
     ApplicationState,
@@ -63,6 +64,7 @@ from entry.session_manager import assert_termination_target
 from entry.input_routing import dynamic_endpoint_target
 from entry.stream_history_link import emit_stream_history_link
 from entry.agent_support.multimodal import content_to_text, summarize_message_for_log, blocks_from_dicts
+from entry.context_compression import compress_main_session_history
 
 if TYPE_CHECKING:
     from system.application import Application
@@ -230,8 +232,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     # -- 公开接口 ----------------------------------------------------------
 
-    # 上下文超限检测已在 MultiAgentWorker tool loop 内 per-agent 实现（见 _cascade 中的 context_over_limit 检查）。
-    # 以下 _is_context_over_limit 仅为 process_message 级别的兜底检测。
+    # 级联入口与响应正式提交后检查参与者，工具批次后以请求固定配置复核。
 
     def _is_context_over_limit(self, safety_margin: int = 5000) -> bool:
         """Check each current participant against its own next-request budget."""
@@ -247,6 +248,32 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             if current_tokens + max_output + safety_margin > max_context:
                 return True
         return False
+
+    async def _handle_context_limit(self) -> ContextLimitAction:
+        """Choose once; compression stays here and rotation waits for Worker cleanup."""
+        self.app.get_system(IRuntimeSystem).require_running()
+        if self.is_interrupted() or not self.is_current_session_loop():
+            return ContextLimitAction.STOP
+        mode = self.app.get_system(ISessionManager).get_context_limit_state(self.session_id).mode
+        if mode is ContextLimitMode.ROTATE:
+            return ContextLimitAction.ROTATE
+        compressed = await compress_main_session_history(self, session_id=self.session_id)
+        return ContextLimitAction.CONTINUE if compressed else ContextLimitAction.STOP
+
+    async def _check_worker_context_limit(
+        self, character_name: str, profile: LLMProfile,
+    ) -> ContextLimitAction:
+        """Ignore invalidated measurements after tools have changed History."""
+        self.app.get_system(IRuntimeSystem).require_running()
+        if self.is_interrupted() or not self.is_current_session_loop():
+            return ContextLimitAction.STOP
+        measurement = self.get_usage_snapshot().agents.get(character_name)
+        if measurement is None or measurement.prompt_tokens == 0 or profile.max_context_tokens <= 0:
+            return ContextLimitAction.CONTINUE
+        max_output = profile.max_output_tokens if profile.max_output_tokens > 0 else 4096
+        if measurement.prompt_tokens + max_output + 5000 <= profile.max_context_tokens:
+            return ContextLimitAction.CONTINUE
+        return await self._handle_context_limit()
 
     async def _rotate_session_for_context_limit(self) -> str:
         """摘要成功后创建并切换到多Agent延续会话。"""
@@ -488,7 +515,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             self.session_id, _visible,
                         )
 
-                    await self._cascade(
+                    action = await self._cascade(
                         _response, activity_id=active_id,
                         input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
@@ -497,11 +524,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
                     if not self.is_current_session_loop():
                         return ""
-                    if self._is_context_over_limit():
-                        logger.warning(
-                            "Context limit reached after cascade, rotating | session=%s",
-                            self.session_id,
-                        )
+                    if action is ContextLimitAction.STOP:
+                        return ""
+                    if action is ContextLimitAction.ROTATE:
                         if not await self._try_rotate_session_for_context_limit():
                             return ""
 
@@ -648,7 +673,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         )
                         if cascade_chars == [ALL_AGENTS_CHARACTER_REF_NAME]:
                             cascade_chars = list(self._agent_names)
-                        await self._cascade(
+                        action = await self._cascade(
                             cascade_chars, activity_id=activity_id,
                             input_sequences=input_sequences,
                             require_tool_call=require_tool_call,
@@ -659,19 +684,17 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                                 else items[-1].payload.source == "ws"
                             )),
                         )
-                        if (
-                            self.is_current_session_loop()
-                            and self._is_context_over_limit()
-                        ):
-                            if not await self._try_rotate_session_for_context_limit():
-                                return True
+                        should_run = action is not ContextLimitAction.STOP
+                        if action is ContextLimitAction.ROTATE and self.is_current_session_loop():
+                            should_run = await self._try_rotate_session_for_context_limit()
                     queue.last_known_sid = self.session_id
                 finally:
                     self._processing = False
                     self._cancel_event.clear()
 
-            if self._on_round_done is not None:
-                await self._on_round_done(self)
+            if (self.is_current_session_loop()
+                    and self.app.get_system(IRuntimeSystem).state is ApplicationState.RUNNING):
+                await self.notify_round_done()
             return True
         finally:
             if activity_id is not None:
@@ -746,7 +769,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         await self._sink.emit_system_message(self.session_id, error_text)
                         return ""
                     await self.publish_main_agent_identity()
-                    await self._cascade(
+                    action = await self._cascade(
                         [self.primary_agent_name] if continuation is not None else list(self._agent_names),
                         activity_id=activity_id,
                         input_sequences=[],
@@ -754,7 +777,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     )
                     if not self.is_current_session_loop():
                         return ""
-                    if self._is_context_over_limit():
+                    if action is ContextLimitAction.STOP:
+                        return ""
+                    if action is ContextLimitAction.ROTATE:
                         if not await self._try_rotate_session_for_context_limit():
                             return ""
                     return ""
@@ -820,7 +845,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         required_initial_character: str | None = None,
         initial_main_request: MainAgentRequestSnapshot | None = None,
         report_unavailable_initial: bool = False,
-        ) -> None:
+        ) -> ContextLimitAction:
         """串行动态队列级联调度。
 
         按原始 response_characters 顺序初始化动态队列，严格串行执行：
@@ -864,9 +889,17 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 await self._sink.emit_system_message(self.session_id, text)
         if required_initial_character is not None and required_initial_character not in valid_chars:
             await self.report_unavailable_dynamic_target(required_initial_character)
-            return
+            return ContextLimitAction.STOP
         if not valid_chars:
-            return
+            return ContextLimitAction.CONTINUE
+
+        if (self.is_interrupted() or not self.is_current_session_loop()
+                or self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING):
+            return ContextLimitAction.STOP
+        if self._is_context_over_limit():
+            action = await self._handle_context_limit()
+            if action is not ContextLimitAction.CONTINUE:
+                return action
 
         queue: deque[str] = deque(valid_chars)
         pending_required_characters = set(valid_chars) if require_tool_call else set()
@@ -885,7 +918,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
         while queue and step < max_steps:
             if self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING:
-                return
+                return ContextLimitAction.STOP
             char = queue.popleft()
 
             # 中断检查：用户请求停止时立即退出级联
@@ -894,7 +927,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     "Cascade interrupted by user | session=%s step=%d character=%s",
                     self.session_id, step, char,
                 )
-                return
+                return ContextLimitAction.STOP
 
             # 跳过无效 Agent
             if char not in self._agents:
@@ -913,10 +946,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 if self.is_interrupted() or (
                     self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING
                 ):
-                    return
+                    return ContextLimitAction.STOP
                 if (received_sequences or char == required_initial_character) and not self.can_respond_as(char):
                     await self.report_unavailable_dynamic_target(char)
-                    return
+                    return ContextLimitAction.STOP
                 step_input_sequences = list(dict.fromkeys([*input_sequences, *received_sequences]))
                 agent_requires_tool = char in pending_required_characters
                 pending_required_characters.discard(char)
@@ -942,7 +975,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 )
                 raise
             except ApplicationStoppingError:
-                return
+                return ContextLimitAction.STOP
             except Exception:
                 # Worker 已将正常工具业务失败转成结果；到达级联边界的错误，
                 # 包括 History 提交后处理失败，必须终止并传播。
@@ -951,6 +984,11 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     self.session_id, char, step,
                 )
                 raise
+
+            if self.is_interrupted() or not self.is_current_session_loop() or result.stop_cascade:
+                return ContextLimitAction.STOP
+            if result.context_limit_action is not ContextLimitAction.CONTINUE:
+                return result.context_limit_action
 
             queue = deque(name for name in queue if name in self._agents)
             pending_required_characters.intersection_update(self._agents)
@@ -962,26 +1000,15 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     for retired_name in retired:
                         await self.report_unavailable_dynamic_target(retired_name)
             char = result.character_name
-            if result.stop_cascade:
-                return
-
-            # ── 超限检查：任一 Agent 超限则立即中断级联 ──
-            if result.context_over_limit:
-                logger.warning(
-                    "Context over limit detected, cascade interrupted | "
-                    "session=%s character=%s step=%d",
-                    self.session_id, char, step,
-                )
-                break
 
             # ── 中断检查：loop 被替换（如 exit_multi_agent）后立即退出 ──
-            if self.is_interrupted():
+            if self.is_interrupted() or not self.is_current_session_loop():
                 logger.info(
                     "Cascade interrupted after agent run, skipping history write | "
                     "session=%s character=%s step=%d",
                     self.session_id, char, step,
                 )
-                return
+                return ContextLimitAction.STOP
 
             # ── 解析结果并写入 History ──
             parsed = result.parsed_json
@@ -1014,11 +1041,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             self.save_history(self.session_id)
 
             # 配对最终回复 metrics 并持久化
-            if result.last_metrics is not None:
-                result.collected_metrics.append((self.session_id, msg_index, result.last_metrics))
-            if result.collected_metrics and self._session_store is not None:
+            if result.last_metrics is not None and self._session_store is not None:
                 try:
-                    self._session_store.merge_message_metrics(result.collected_metrics)
+                    self._session_store.merge_message_metrics([(self.session_id, msg_index, result.last_metrics)])
                 except Exception:
                     logger.warning(
                         "Failed to persist message metrics for session=%s", self.session_id, exc_info=True,
@@ -1030,6 +1055,15 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     self._sink, self.session_id, result.stream_id, msg_index,
                     visible_characters=visible, response_characters=response,
                 )
+
+            measurement = self.get_usage_snapshot().agents.get(result.character_name)
+            response_over_limit = (
+                result.context_over_limit and measurement is not None and measurement.prompt_tokens > 0
+            )
+            if response_over_limit or self._is_context_over_limit():
+                action = await self._handle_context_limit()
+                if action is not ContextLimitAction.CONTINUE:
+                    return action
 
             # ── 动态调整队列 + 发起者 pending 回调 ──
             if not is_final:
@@ -1087,6 +1121,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             "Cascade completed (serial) | session=%s steps=%d",
             self.session_id, step,
         )
+        return ContextLimitAction.CONTINUE
 
     # -- 单 Agent 执行 -----------------------------------------------------
 
@@ -1160,6 +1195,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 round_id=round_id,
                 activity_id=activity_id,
                 input_sequences=input_sequences,
+                on_context_limit=self._check_worker_context_limit,
                 required_character_name=required_character_name,
             )
 
@@ -1173,14 +1209,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     "Agent worker run failed | session=%s character=%s final=%s",
                     self.session_id, character_name, is_final_round,
                 )
-                # 持久化 worker 已收集的 metrics
-                if worker._collected_metrics and self._session_store is not None:
-                    try:
-                        self._session_store.merge_message_metrics(worker._collected_metrics)
-                    except Exception:
-                        logger.warning(
-                            "Failed to persist message metrics for session=%s", self.session_id, exc_info=True,
-                        )
                 raise
 
             logger.info(

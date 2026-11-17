@@ -19,6 +19,7 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 | features/tabs/useTabSystem.ts | Tab状态、唯一site/能力/文件修改/目标数据Hook |
 | features/tabs/TabDataContext.tsx | characters/sandbox/media/variables各一份Hook，供Tab和预览共享 |
 | features/characterAvatars/ | 当前会话头像映射、身份owner/revision与同步 |
+| features/sessionContextLimit/ | Layout唯一持有当前会话超限选择及GET/PUT请求、不确定状态，供命令菜单展示 |
 | hooks/useAgentspace.ts | 独立编辑器文件树、文本/媒体标签、锁/冲突、SSE |
 | services/ | HTTP错误/截止、API、页面内事件总线、Monaco环境 |
 | constants/、各功能JSON资源 | 共享尺寸/时间/键名、正式中文文案 |
@@ -100,6 +101,10 @@ tool_result必含is_error:boolean，正文原生块保序，parseToolResult显�
 MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式规范化不改行内/围栏代码，未闭合公式保留文字，未知命令降级，长块公式局部横滚。HTML走既有SafeHtml隔离边界；目标报告等安全Markdown不启用raw HTML。
 
 ## 会话列表、终结与Profile
+
+命令菜单提供“超限处理：旋转/原地压缩”，随意聊聊显示固定原地压缩且禁用，归档只读；活动回复期间可切换。useSessionContextLimit只在Layout持有一份，首次ready、重连ready上升沿和菜单打开读取GET /api/sessions/{id}/context-limit；不轮询、不落浏览器存储、不依赖聊天高频store。切sid当次render隐藏旧状态，异步成功/失败/finally按sid/generation/token复核；StrictMode清理成对，菜单关闭不取消在途保存，写入中重开在结算后补一次读取。
+
+PUT携显式目标mode及expected_revision，成功回执校验sid/mode/基线revision+1后才更新显示，快速连点只发一个请求，读取不跨写覆盖。专属403/404/409或明确校验拒绝保留旧值并允许重读；超时、断连、坏成功或未知5xx标记uncertain、禁写、通过NoticeBanner通知，用户可显式重读。GET只证明当前事实，不证明旧PUT结束；下一次写入使用新读revision，服务端比较保证迟到旧写和新写不能同时覆盖同一版本。取消/切会话不宣称撤销已提交写入，不自动重发；新会话默认旋转，同sid普通/多Agent模式切换保留。读取失败和未读状态不伪装默认选择。
 
 SessionInfo必含continuations:string[]，严格拒绝缺失/非法，保留旧列表。会话簇仅按parents建边，getRelatedSessions按响应顺序解析/去重/过滤缺失，展示全部延续；不额外存反向权威图。置顶/活跃排序与关系顺序独立。
 

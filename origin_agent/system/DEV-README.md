@@ -95,6 +95,10 @@ Store在投影、创建和候选/最终提交前隔离可变选项；update在�
 
 ## History、元数据与目标
 
+SessionStore的read_context_limit/write_context_limit管理每会话context_limit.es，key为v1，正式根SessionContextLimitData含必需mode/revision，模式枚举与根均登记v1类型稳定名。缺文件返回rotate/0且不写盘；正式.bak、未知key、损坏、缺字段、非法枚举或非安全整数revision均失败。load前contains，恢复后显式检查字段与真实类型；保存直接传BaseModel给save_model_atomic，不降级dict、不建已删除会话目录。SessionContextLimitStorageError继承LifecycleFailure，保留read/write及cause，不自动恢复备份或伪默认。原History/Profile key不变。
+
+主会话设置服务归既有SessionManager；通过公开接口在Runtime所属循环内无await完成索引准入、读取、修订比较和保存，不建立缓存/Loop字段/新System。GET归档只读，Colloquy固定compress/0且不可修改；活动普通会话可修改，每次成功PUT包括同值写均递增revision。新会话不复制设置，同sid重启/模式替换保留；已有clear_session内部接口删除全目录，不作为新增的保设置清空功能。传输与默认行为见[gateway](../gateway/DEV-README.md)。
+
 SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段version/revision/token_usage/agents必须完整，角色值为最近请求的prompt_tokens/max_context_tokens/model或null。计数严格为非负JavaScript安全整数，拒绝bool/字符串/浮点，保存前重验嵌套模型；未知版本、坏文件、缺字段与混合格式为TokenUsageStorageError。缺文件只返回空记录，不创建文件；合法无版本旧格式只在内存保留累计，不猜旧占用归属，下一正式提交才写新版。写入继续原子替换并保留null，不自动恢复备份或降级为空。计数候选保存后才发布，History与用量并非跨文件事务。
 
 `SessionStore.read_history` 先共享版本化读取/内存迁移，再做未配对工具调用清理。写入先验证正式模型，再直接保存 History v3；v1/v2 冻结，不加载即写盘或自动恢复备份。辅助读取不做配对清理。

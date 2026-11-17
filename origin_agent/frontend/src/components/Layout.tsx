@@ -28,6 +28,7 @@ import { TabDataProvider } from "../features/tabs/TabDataContext";
 import type { TabRenderContext } from "../features/tabs/registry";
 import { useOnboardingTour } from "../features/onboarding/useOnboardingTour";
 import visualMessages from "../constants/sessionVisualMessages.json";
+import { useSessionContextLimit } from "../features/sessionContextLimit/useSessionContextLimit";
 
 const onboardingTabs = TAB_REGISTRY.map(({ id, title }) => ({ id, title }));
 
@@ -136,6 +137,9 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
 
   const currentSession = ws.sessions.find((session) => session.id === ws.sessionId);
   const currentSessionArchived = currentSession?.status === "archived";
+  const contextLimit = useSessionContextLimit({
+    sessionId: ws.sessionId, ready: ws.isReady, menuOpen: commandMenuOpen, archived: currentSessionArchived,
+  });
   const sessionTitle = ws.sessionId === COLLOQUY_SID
     ? "随意聊聊"
     : currentSession?.title || "未命名会话";
@@ -194,6 +198,8 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
       chatStylePaused={chatStylePaused}
       onToggleChatStylePaused={() => setChatStylePaused((v) => !v)}
       chatStyleStatusText={chatStyleStatusText}
+      contextLimit={contextLimit}
+      contextLimitFixed={ws.sessionId === COLLOQUY_SID || currentSession?.loop_type === "colloquy"}
     />
   );
   const tabRailFooter = (
@@ -312,6 +318,14 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
       {onboardingNotice && (
         <div className="onboarding-notice">
           <NoticeBanner notice={{ kind: "error", message: onboardingNotice }} onDismiss={() => setOnboardingNotice(null)} />
+        </div>
+      )}
+      {contextLimit.error && (
+        <div className="session-export-notice">
+          <NoticeBanner
+            notice={{ kind: "error", message: contextLimit.error }}
+            onDismiss={contextLimit.dismissError}
+          />
         </div>
       )}
       <OnboardingTour

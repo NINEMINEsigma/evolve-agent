@@ -1,5 +1,11 @@
 # Evolve Agent 独立前端预览
 
+## 会话超限处理方式
+
+正式命令菜单复用useSessionContextLimit，预览以每个PreviewSession的contextLimitMode/contextLimitRevision模拟GET/PUT `/api/sessions/{id}/context-limit`。普通种子默认旋转，multi种子展示原地压缩，随意聊聊固定原地压缩且不可修改；归档只读。新建/继续/合并显式重置rotate/0，不复制来源或模板的已改设置。同一页面内修改保留，刷新预览恢复种子；不将此演示当作正式持久化。
+
+模拟端点同步必需字段、枚举/安全整数、额外字段拒绝、revision比较与no-store；同值写也递增，旧revision返回409。只改变页面内存，不执行实际摘要、工具或旋转，不访问真实会话/工作空间。命令菜单未知写入、切会话与键盘/窄屏交互仍须用户验收，见COVERAGE；实际压缩失败中断与多Agent历史/计时需要在正式应用另行验收。
+
 ## 模型配置JSON选项
 
 模型种子和模拟POST/PUT必含default_headers字符串字典及client_kwargs JSON对象。模型配置Tab复用正式两个JSON文本框、空白视为空对象的解析和内容比较；非法结构按PreviewValidationError标准422定位到字段，不回显输入。保存、复制、刷新仅在页面内存中往返，不初始化SDK、不校验SDK关键字或重名、不请求端点。只读详情仅显示设置状态，编辑JSON可见原值；不要在预览填写真实密钥。新字段协议与正式前端必须配套，具体待验收场景见COVERAGE。

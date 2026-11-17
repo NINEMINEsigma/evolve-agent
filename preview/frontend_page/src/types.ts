@@ -8,6 +8,7 @@ import type { GoalDetailInfo, GoalJournalEntry, GoalTodoSnapshot, SessionTodoIte
 import type { SessionMediaItemDto } from "@origin/features/sessionMedia/types";
 import type { SessionFileChangeEntryDto } from "@origin/features/sessionFileChanges/types";
 import type { SessionVariablePoolResponseDto } from "@origin/features/sessionVariables/types";
+import type { ContextLimitMode } from "@origin/features/sessionContextLimit/types";
 import type { TabId } from "@origin/features/tabs/registry";
 import type { PreviewStore } from "./runtime/store";
 import type { PreviewEvents } from "./runtime/events";
@@ -44,6 +45,8 @@ export interface PreviewSession {
   historyCount: number;
   profileName: string;
   approvalMode: ApprovalMode;
+  contextLimitMode: ContextLimitMode;
+  contextLimitRevision: number;
   agents: string[];
   activity: MainSessionActivitySnapshot | null;
   usage: TokenUsageRecord;

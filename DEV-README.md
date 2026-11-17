@@ -124,7 +124,11 @@ flowchart LR
 
 Parent为普通主会话，Colloquy为固定随意聊聊，Multi共享主History按response_characters串行级联，每个Worker完成独立工具循环。普通子Agent有独立History/Inbox、实例Profile和父反馈；TaskAgent一次任务、无system/持久化、仅已加载∩TASKAGENT∩safe工具。角色目录动态解析profile.md/meta，无效列表条目保错误并拒绝启动。
 
-随意聊聊保持固定 ID，超限沿原预算公式原地压缩，不旋转、不归档。队列入口、工具批次后及正常纯文本完成后检查，滑窗在完整轮次边界摘要最早约30%，保护近期消息与工具配对。候选严格保存、计时索引重映射和用量失效后才通知历史重载；业务失败保留历史并停止自动请求，取消不重放已保存输入。旋转和归档各层在业务副作用前保护固定/colloquy 会话。源码和三个压缩提示模板须成组部署；既有错误归档、随机后继及已迁移资源不自动恢复，不能将源码修复视为现存会话已解锁。
+主会话在命令菜单独立选择超限旋转或原地压缩，默认旋转；随意聊聊保持固定ID、固定原地压缩，不旋转、不归档。选择按会话持久化，刷新/重启及普通/多Agent模式切换保留；新建、人工继续/合并、MCP创建与自动后继不继承。回复期间可修改，下一次超限检查采用新选择；已经选定并开始的处理不撤销，终结期间修改来源不会改变后继默认值。
+
+自动压缩由entry/context_compression共享，在完整轮次边界摘要最早约30%，保护近期消息与工具配对。多Agent摘要全体可见，未压缩尾部保留受众。候选严格保存、计时索引重映射和全部角色测量失效后才通知历史重载；业务失败保留历史并停止本轮/活跃目标，不自动旋转。Multi完整响应先正式提交，工具批次及after/follow-up后复核有效测量，工具已压缩而测量失效时不重复处理；旋转等Worker资源收尾后执行。预算公式和详细提交边界见[entry](origin_agent/entry/DEV-README.md)。旋转和归档各层仍在业务副作用前保护固定/colloquy会话，旧错误归档及资源不自动恢复。
+
+设置存于每会话context_limit.es的v1，缺文件只读返回rotate/0；损坏、未知key或备份冲突失败，不伪默认。GET/PUT `/api/sessions/{id}/context-limit` 返回权威值，PUT通过修订号比较后保存，坏成功/超时不自动重发。后端类型、接口、Loop、正式前端与三个context_compression提示模板须成组部署并重启，预览另行同步；合并复制残留的colloquy_compression模板由用户定向清理。旧程序回滚仍可能旋转，不保证尊重新设置；原History/Profile key不变。
 
 EnterMultiAgent/ExitMultiAgent可逆，结果提交后的after发布新Loop并封闭其消费，旧回复/工具/用量/资源完整收尾后交接输入和释放。一次模式切换接续使用已提交History，不追加user/重放工具，不持久化；自动进入先主Agent，手动resume仍全体初始响应。
 

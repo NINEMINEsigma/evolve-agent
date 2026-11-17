@@ -22,6 +22,7 @@ def raise_session_operation_http(error: SessionOperationError | SessionAccessErr
         GatewayErrorCode.SESSION_BUSY: 409,
         GatewayErrorCode.SESSION_ARCHIVED: 403,
         GatewayErrorCode.SESSION_MERGE_REJECTED: 409,
+        GatewayErrorCode.CONTEXT_LIMIT_REVISION_CONFLICT: 409,
     }.get(error.code)
     if status is None:
         raise LifecycleFailure("Unknown session operation refusal") from error

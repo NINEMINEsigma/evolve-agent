@@ -34,6 +34,8 @@ System 显式声明依赖并查询服务；非 System 运行期入口内部查�
 
 `archive(session_id, *, strict=False, successor_session_id=None)` 统一严格提交索引，再调用 `bind_endpoint_archiver(callback)` 所绑定的端点清理或迁移协作者；strict保留既有目标处理语义，关闭由端点服务解除绑定。create/create_with_context/remove 的 strict 提供目标延续所需严格索引提交。
 
+`ISessionManager.get_context_limit_state(session_id) -> SessionContextLimitState`读取主会话权威选择，不恢复Loop、不写默认文件；`set_context_limit_mode(session_id, mode: ContextLimitMode, *, expected_revision: int) -> SessionContextLimitState`在所属Runtime循环无await比较revision并严格保存。状态含session_id/mode/revision/editable；活动会话允许修改，归档只读，固定ID/索引/实际Colloquy固定compress/0且拒绝PUT。缺失/删除中明确拒绝；修订冲突为CONTEXT_LIMIT_REVISION_CONFLICT。新会话不继承，同sid模式替换保留。
+
 archive 对固定随意聊聊 ID、实际或索引 colloquy 类型返回 SessionAccessError（COLLOQUY_OPERATION_FORBIDDEN），在目标/索引/端点效果前拒绝；rotate_session 对来源和目的实行同一保护，拒绝先于 Loop/ID/Cron 等交接。签名不变，不为旧错误归档或随机后继执行自动恢复。
 
 create/create_with_context新增keyword-only `approval_mode: ApprovalMode=ApprovalMode.MANUAL`，入口在创建索引前校验实际枚举类型，直接保存该模式。MCP使用YOLO，人工默认保持手动；strict失败仍由创建接口处理本次未完成会话。HTTP/MCP共享gateway.session_lifecycle的无状态函数，沿现有Gateway请求Owner管理，不新增System槽位或反向依赖。

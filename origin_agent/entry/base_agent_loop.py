@@ -927,6 +927,29 @@ class BaseAgentLoop(ABC):
             self.app.get_system(IRuntimeSystem).record_failure(error)
             raise
 
+    def commit_prefix_compression(self, session_id: str, candidate: History, *, cutoff: int) -> None:
+        """Strictly publish a prefix replacement, its metrics, and invalidated usage."""
+        from entry.agent_support.history_compression import remap_prefix_message_metrics
+
+        if session_id != self.session_id or self._session_store is None:
+            raise LifecycleFailure("Prefix compression requires the current session and its store")
+        message_count = self._history.count
+        if type(cutoff) is not int or not 2 <= cutoff < message_count:
+            raise ValueError("Prefix compression requires a safe, reducing cutoff")
+        if candidate.count != message_count - cutoff + 1:
+            raise ValueError("Prefix compression candidate does not match the selected cutoff")
+        remapped_metrics = remap_prefix_message_metrics(
+            self._session_store.read_message_metrics(session_id),
+            cutoff=cutoff, message_count=message_count,
+        )
+        self._persist_history_value(session_id, candidate)
+        self._history.replace_range(0, message_count, list(candidate.iter_messages()))
+        try:
+            self._session_store.write_message_metrics(session_id, remapped_metrics)
+        except Exception as error:
+            raise LifecycleFailure("Failed to remap compressed History message metrics") from error
+        self.reset_context_tokens()
+
     def get_session_export_guard(self) -> tuple[str, int]:
         """导出请求只通过公开接口取得进程内身份与提交代际。"""
         return self._session_export_instance_id, self._session_export_epoch

@@ -37,6 +37,7 @@ from entity.puretype import (
     MainAgentIdentity, MainAgentRequestSnapshot,
     SessionHistoryRowKind, MainSessionActivitySource, MainSessionActivityPhase,
     ActivityEventKind, ActivityEventPhase, ActivityEventStatus,
+    ContextLimitMode,
 )
 from entity.gentype import RefWrapper
 from system.session_store import SessionStore
@@ -65,7 +66,7 @@ from entry.agent_support.messages import (
     build_full_history_messages,
 )
 from system.prompt import build_dynamic_sandbox_spaces_block
-from entity.error import IncompatibleHistoryError, ModalityForwardUnavailableError
+from entity.error import IncompatibleHistoryError, ModalityForwardUnavailableError, SessionMetadataError
 from entry.agent_support.multimodal import (
     blocks_from_dicts,
     content_to_text,
@@ -83,6 +84,7 @@ from entry.stream_history_link import emit_history_links, emit_stream_history_li
 from system.templates import read_template
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
 from entry.input_routing import dynamic_endpoint_target
+from entry.context_compression import compress_main_session_history
 
 if TYPE_CHECKING:
     from system.application import Application
@@ -183,21 +185,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         return definitions if definitions else []
 
     async def _on_context_over_limit(self) -> None:
-        """上下文超限：摘要成功后旋转；失败时中断并写系统状态。"""
-        old_sid = self.session_id
-        try:
-            new_sid = await self._lifecycle.rotate_session_for_continuation(
-                self.session_id,
-            )
-        except Exception as exc:
-            from entity.error import SessionMetadataError
-
-            if isinstance(exc, SessionMetadataError):
-                await self.report_context_limit_rotation_blocked(old_sid, exc)
-                return
-            raise
-        # Loop 已经在旋转提交时改挂到延续会话，这里只同步本对象的会话 ID。
-        self.session_id = new_sid
+        """Handle a confirmed context limit using the current session setting."""
+        new_sid = await self._handle_context_limit(self.session_id)
+        if new_sid is not None:
+            self.session_id = new_sid
 
     def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
         prompts = build_agent_system_prompt(
@@ -239,6 +230,24 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
     # -- 超限检查步骤（可被子类覆写）-------------------------------------------
 
+    def _get_context_limit_mode(self) -> ContextLimitMode:
+        return self.app.get_system(ISessionManager).get_context_limit_state(self.session_id).mode
+
+    async def _handle_context_limit(
+        self, sid: str, *, move_last_user_message: bool = False,
+    ) -> str | None:
+        """Fix the selected action before its first asynchronous operation."""
+        mode = self._get_context_limit_mode()
+        if mode is ContextLimitMode.COMPRESS:
+            return sid if await compress_main_session_history(self, session_id=sid) else None
+        try:
+            return await self._lifecycle.rotate_session_for_continuation(
+                sid, move_last_user_message=move_last_user_message,
+            )
+        except SessionMetadataError as error:
+            await self.report_context_limit_rotation_blocked(sid, error)
+            return None
+
     async def _check_over_limit_before_process(
         self,
         sid: str,
@@ -247,37 +256,21 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         """入口超限检查；元数据失败时报告并返回 None 终止本轮。"""
         if not self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
             return sid
-        try:
-            return await self._lifecycle.rotate_session_for_continuation(
-                sid,
-                move_last_user_message=move_last_user_message,
-            )
-        except Exception as exc:
-            from entity.error import SessionMetadataError
-
-            if not isinstance(exc, SessionMetadataError):
-                raise
-            await self.report_context_limit_rotation_blocked(sid, exc)
-            return None
+        return await self._handle_context_limit(sid, move_last_user_message=move_last_user_message)
 
     async def _check_over_limit_in_tool_loop(self, sid: str, *, profile: LLMProfile) -> str | None:
         """工具循环超限检查；元数据失败时报告并返回 None 终止循环。"""
         if not self._lifecycle.is_context_over_limit(profile):
             return sid
-        try:
-            new_sid = await self._lifecycle.rotate_session_for_continuation(sid)
-        except Exception as exc:
-            from entity.error import SessionMetadataError
-
-            if not isinstance(exc, SessionMetadataError):
-                raise
-            await self.report_context_limit_rotation_blocked(sid, exc)
-            return None
-        self.session_id = new_sid
+        new_sid = await self._handle_context_limit(sid)
+        if new_sid is not None:
+            self.session_id = new_sid
         return new_sid
 
     async def _check_over_limit_after_response(self, sid: str, *, profile: LLMProfile) -> None:
-        """Allow fixed-session loops to handle a newly measured completed response."""
+        """Compress completed text when selected; rotation keeps its existing timing."""
+        if self._get_context_limit_mode() is ContextLimitMode.COMPRESS and self._lifecycle.is_context_over_limit(profile):
+            await self._handle_context_limit(sid)
 
     # ========================================================================
     # 公共 API

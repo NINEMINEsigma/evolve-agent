@@ -92,6 +92,7 @@
 | 终结 | 先停止父轮次及子Agent，再摘要/标签与归档；按固定History/活动代际及队列复核并发变更，辅助元数据警告可保留；归档后停止Shell，不永久删除 | terminate |
 | 摘要 | 会话总结文本summary.txt | session summary |
 | 旋转 | 上下文超限自动终结来源并建立延续会话 | rotation |
+| 会话超限处理方式 | 主会话超限时采用旋转或原地压缩的持久选择，与审批模式、普通/多Agent模式独立；新会话默认旋转，随意聊聊固定原地压缩 | session context-limit mode / ContextLimitMode |
 | 延续 | 继承一个或多个已终结父会话建立新会话的动作 | continuation |
 | 延续会话 | 延续产生的主会话，不与独立子Agent会话混称 | continuation session |
 | 父会话 | parents记录的来源会话，允许多父；子Agent语境另指资源所属主会话 | parent session |

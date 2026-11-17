@@ -17,6 +17,7 @@
 | `tool_executor.py` / 工具提交与后处理模块 | 审批、Registry 调用、正式结果、预订和 after 协调 |
 | `stream_consumer.py` / `stream_history_link.py` | 流聚合/取消/计时和实时到正典行关联 |
 | `session_manager.py` | Parent 持有的 LoopSessionManager，恢复、终结、旋转和用量交接 |
+| `context_compression.py` | 主会话共享自动滑窗压缩，局部候选准备、guard复核和提交后通知 |
 | `agent_sink.py` | FrontendSink 与 ParentAgentSink 实现；抽象契约在 interface |
 | `agent_support/`、`mod_context.py`、`input_routing.py`、`session_export.py` | 消息、媒体、摘要、投影、mod、定向输入和只读导出捕获 |
 
@@ -92,7 +93,7 @@ IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord) 传正式模�
 
 StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。每次清空 partial 快照，不伪造未完成工具调用，缺 usage 明确失败。
 
-Parent 在每条带 metrics 的 assistant 消息保存后、下一次 await 前立即向 SessionStore 交付计时，不延后到工具循环 finally；普通合并保存仍为 best-effort。自动滑窗在保存新 History 后按保留消息的新索引重映射现存 metrics，随后才通知重载，避免旧索引迟到写回；重映射保存失败属于必要失败。Multi Worker 的计时收集保持自身边界。
+Parent在每条带metrics的assistant保存后、下一await前立即交付计时；Multi工具assistant同样即时提交，最终纯文本由级联正式保存后提交last_metrics，不保留collected_metrics或在异常收尾回写旧索引。普通merge_message_metrics仍为best-effort。Base.commit_prefix_compression保存新History并在原容器发布后，按保留消息新索引严格重映射现存metrics、失效用量，再由共享函数通知重载；重映射失败属于必要失败。
 
 读取与取消竞速，Managed 流负责真实读取结束后的唯一关闭，外部不能并发 aclose 或取消登记器关闭 task。逻辑请求 Scope 在 finally 独立尝试退役、metrics、文件锁释放，单失败原样，多失败并组。
 
@@ -122,9 +123,13 @@ history_projection 生成轻量全历史骨架、按索引内容页、资源索�
 
 ## 终结、旋转、继承与导出
 
-Colloquy 固定 ID 永不自动旋转或归档。入口、完整工具批次后和正常纯文本回复保存/关联后共用公式：最近请求 prompt_tokens + min(max_output_tokens×0.1, 200000) + 5000 > max_context_tokens；未知测量不触发，默认值回退保持。Parent 的 _check_over_limit_after_response 默认无操作，只有 Colloquy 在纯文本完成时原地压缩，普通会话不因此提前旋转。
+普通和多Agent主会话从ISessionManager读取独立的ContextLimitMode，默认rotate；Colloquy固定compress，固定ID永不旋转或归档。同sid模式切换保留设置，新会话不继承。回复期间可保存新选择，一次超限处理在首次await前固定动作，已开始的旋转/压缩不改道。
 
-自动滑窗以最早约30%为目标，选取完整顶层 user 边界，保护最后 user 及其后所有消息，不切开工具配对、不摘要未完成调用、不清洗保留区。无净减少的安全前缀时明确阻断。摘要准备使用隔离前缀和 generate_summary，不复用全会话 summary.txt；等待后核对取消、停止、当前 Loop、History 对象/guard/消息身份，变化则放弃候选。新摘要收集一次钩子，候选严格保存后才在原 History 容器发布，尾部对象身份不变；随后保存 metrics 映射、失效上下文测量并保留累计，发 history_updated、usage 和真实成功提示。
+Parent入口、完整工具批次后使用最近请求prompt_tokens + min(max_output_tokens×0.1, 200000) + 5000 > max_context_tokens；未知测量不触发。_check_over_limit_after_response只在compress时于纯文本保存/计时/关联后处理；默认rotate仍不增加该触发时机。Colloquy继承此统一路径。
+
+Multi保留prompt_tokens + max_output_tokens + 5000的预算口径。级联入口检查当前参与者；Worker完整工具批次与after/follow-up后，经on_context_limit(actual_character, request_profile)复核当前正式有效测量，缺失/null不使用旧prompt_tokens。纯文本真实响应先保存/计时/关联再处理仍有效的超限事实。共享历史被工具压缩而测量失效后，不重复自动压缩/旋转；在途Profile沿请求固定，处理方式在判定时取最新设置。_cascade返回CONTINUE/ROTATE/STOP：压缩成功继续原Worker或DSL响应队列，ROTATE在Worker Scope/round收尾后由外层一次执行，STOP不触发末尾旋转兜底。已提交输入与工具不重放，业务阻断仍完成公共收尾通知。
+
+entry/context_compression自动滑窗以最早约30%为目标，选取完整顶层user边界，保护最后user及其后消息，不切工具配对、不摘要未完成调用、不清洗保留区。无净减少安全前缀时阻断。隔离前缀经generate_summary生成摘要，不复用summary.txt；等待后复核取消、停止、当前Loop、History对象/guard/消息身份。摘要收集一次钩子，普通/随意聊聊仅主Agent可见，Multi使用all-agents标记全体可见；保留尾部受众不改。Base.commit_prefix_compression严格保存候选后在原History容器发布、保留尾部身份，严格重映射metrics并失效全部角色测量、保留累计，再通知history_updated/usage/成功提示。公共build_compression_summary_message的既有工具受众契约不变。
 
 摘要业务失败保留原历史与测量，保存正式失败状态、结束活跃目标并停止自动模型请求；已有回复不撤销，用户后续操作可重试。取消/停止及必要持久化失败传播。History、metrics、usage 不是跨文件事务，后续失败不回滚已保存 History，运行时仍可发送时尽力通知历史失效；通知错误保留主错误。实例及模块级旋转在任何副作用前拒绝固定 ID、实际或索引 colloquy 类型，Gateway/索引另有保护。既有错误归档、后继及已迁移资源不自动恢复。
 
