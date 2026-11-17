@@ -47,8 +47,13 @@ _COMPRESS_HISTORY_SCHEMA = {
     # 调用效果：截断旧消息并插入摘要，不可逆。
     # 返回格式：{ success, compressed, remaining, tool_chains_compressed }
     # 典型场景：用户要求压缩历史；agent 感知上下文丢失或响应质量下降时主动压缩。
-    # 注意：此操作为 critical 级别，始终需要用户亲自审批，即使在脱手模式下也不走审批模型。
-    "description": f"""Compress conversation history: replace older rounds with a summary you write, and repack complete tool call chains inside the kept rounds into single compressed placeholder calls carrying LLM-generated chain summaries.
+    # critical 在手动/脱手模式由用户审批，YOLO 模式免审批。
+    "description": f"""Compress the current conversation: replace older conversation rounds with a summary you write and keep the most recent rounds in the same session.
+
+## Tool Selection
+- Use CompressHistory when the user asks to compress the conversation, session, or conversation history without specifying tool chains.
+- Use CompressToolChains when the user asks to compress tool chains, including tool chains in the current session. That request does not authorize replacing conversation rounds.
+- These are separate operations. Do not substitute CompressHistory for CompressToolChains or call both to satisfy a request for only one.
 
 ## Prerequisites
 - The session must have at least {COMPRESS_HISTORY_MIN_MESSAGES} messages in history.
@@ -60,8 +65,9 @@ _COMPRESS_HISTORY_SCHEMA = {
 
 ## Effect
 1. Rounds older than the kept rounds are replaced by your summary.
-2. Inside the kept rounds, every complete tool call chain (all calls already have results) above a small size threshold is repacked into one placeholder tool call `CompressedToolChain` (not callable) whose paired tool result carries a model-generated chain summary. Chains from the current, still-running round are never touched.
-3. This is irreversible. If any chain summary cannot be generated, the whole operation fails and the history is left unchanged.
+2. The current round (the last user message and the subsequent response and tool calls) is preserved.
+3. As an internal step, eligible complete tool chains in other kept rounds are summarized. For a request to compress tool chains, use the separate CompressToolChains tool.
+4. Compression is irreversible. All required chain summaries are prepared before modifying history; a summary failure applies no compression changes.
 
 ## Returns
 ```json
@@ -69,13 +75,12 @@ _COMPRESS_HISTORY_SCHEMA = {
 ```
 
 ## When to Use
-- When the user asks you to compress/summarize the conversation.
-- When responses are getting slow due to long context.
-- When you notice you are losing track of earlier conversation details.
-- When context length is degrading your response quality.
+- When the user asks to compress the conversation or session history.
+- When older conversation rounds need to be replaced by a summary to reduce context.
+- A request to write or display a summary alone does not request history compression.
 
 ## Important
-- This is a `critical` level operation: it always requires explicit user approval, even in handsfree mode.
+- This is a critical operation: manual and handsfree modes require user approval; YOLO mode bypasses approval.
 - This tool has no execution timeout: generating one summary per compressed tool chain may take a while.
 - Do NOT compress the current round (the last user message and your response).
 

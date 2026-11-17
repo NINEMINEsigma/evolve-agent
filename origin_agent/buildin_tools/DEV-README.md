@@ -83,6 +83,8 @@ ReadForward 是 filesystem 的 safe/EVERY、async/no_timeout 无状态工具，�
 
 ## 压缩与 History 更新
 
+工具选择提示词将用户意图明确映射：压缩会话/会话历史使用 CompressHistory；压缩工具链/会话中的工具链使用 CompressToolChains，不要求用户额外强调“仅”。两者不得互相替代，也不因用户只请求其中一种而连续调用两者；单纯要求输出摘要不代表修改 History。该规则同步于两个工具 schema、core 目录说明和 tools 提示模板。
+
 两种压缩工具均 core/MAIN/critical/no_timeout，不向多Agent、子/临时Agent扩展。handle 仅准备调用材料，after 在自己的结果提交后重新扫描完整工具链。共享 `_history_compression.py` 准备非持久化 ToolChainReplacement，阈值4000字符，摘要 Profile 未设置则回退目标会话配置。
 
 CompressHistory 保留轮次、排除当前调用整链，预生成链摘要后构造唯一会话 user 摘要，并收集一次消息钩子；CompressToolChains 不截断轮次、不插会话摘要，可压缩自身已经完整的链，未完成和纯占位链跳过，不收集摘要钩子。

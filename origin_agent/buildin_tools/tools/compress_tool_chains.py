@@ -38,7 +38,12 @@ _COMPRESS_TOOL_CHAINS_SCHEMA = {
     # 纯压缩占位链跳过，模型摘要全部准备成功后才替换并保存。
     # 本次调用自身所在链在结果提交后已经完整，可一并被压缩（D11）。
     # critical 在手动/脱手模式由用户审批，YOLO 模式免审批。
-    "description": f"""Compress complete tool chains across the current conversation history without removing conversation rounds or replacing ordinary dialogue with a session summary.
+    "description": f"""Compress tool chains in the current session: replace complete tool-call and tool-result chains with chain summaries while retaining conversation rounds and ordinary dialogue.
+
+## Tool Selection
+- Use CompressToolChains when the user asks to compress tool chains, including tool chains in the current conversation or session. The user does not need to say "only".
+- Use CompressHistory when the user asks to compress the conversation, session, or conversation history without specifying tool chains.
+- These are separate operations. Do not substitute CompressHistory for a tool-chain compression request, and do not call both to satisfy a request for only one.
 
 ## Prerequisites
 - A complete tool chain must contain real tool calls, have results for every call, and reach {TOOL_CHAIN_COMPRESS_MIN_CHARS} characters of original content and arguments.
@@ -58,8 +63,8 @@ _COMPRESS_TOOL_CHAINS_SCHEMA = {
 
 ## When to Use
 - When tool output occupies too much context but the user wants the conversation itself retained.
-- When the user asks to compress only tool chains.
-- Use CompressHistory instead when older conversation rounds should also be replaced by a session summary.
+- When the user asks to compress tool chains or the session's tool chains.
+- To replace older conversation rounds with a session summary, use CompressHistory instead.
 
 ## Side Effects
 - Compression is irreversible: original tool requests and results, including media in those chains, are replaced by summaries.
