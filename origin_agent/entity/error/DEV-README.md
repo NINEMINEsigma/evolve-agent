@@ -40,7 +40,7 @@ SessionContextLimitStorageError同样定义于system.py并继承LifecycleFailure
 | 会话目标 | `SessionGoalsRequestError` 携 code/current_revision；StorageError 表示读取/格式失败；PersistenceFailure 继承 LifecycleFailure，必要保存失败不能转换成普通拒绝 |
 | 必要数据提交 | HistoryPersistenceError、SessionFileChangesPersistenceFailure、SessionVariableCleanupFailure 等继承 LifecycleFailure，异常组中的生命周期失败也必须识别 |
 | 纯资源清理观察 | ResourceCleanupTimeout 携 warning，表示明确观察超时；不代表所有清理错误可降级或实际释放完成 |
-| 内部控制信号 | ToolInterrupted 用于配对中断；AgentspaceSendTimeout/ConnectionClosed 用于连接级处理，TaskOwner 的预期失败标记仍由业务登记 |
+| 内部控制信号 | ToolInterrupted 用于配对中断；AgentspaceSendTimeout 表示单事件发送期限到期，AgentspaceConnectionClosed 表示已明确断连。已登记的聊天转发任务在返回前处理两者，初始事件断连由端点处理 |
 
 mod 配置/模板异常携 mod_name，I/O 和内部错误不一律包装为配置拒绝。动态端点入队前目标不可用由 HTTP 结构化 409 表达；入队后失效用正式系统状态报告。
 

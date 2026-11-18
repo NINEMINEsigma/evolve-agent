@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timezone
+from typing import Any
 
 from entity.constant import (
     AGENTSPACE_WS_COALESCE_LOG_WINDOW_SECONDS,
@@ -25,24 +26,6 @@ from entity.error import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def is_connection_termination(error: BaseException) -> bool:
-    """返回 True 表示该异常属于连接级例常结束，应标记预期失败。
-
-    `AgentspaceSendTimeout` 与 `AgentspaceConnectionClosed` 均只终止当前
-    连接，不代表应用不变式破裂，因此不进入应用失败关闭流程。
-    """
-    return isinstance(error, (AgentspaceSendTimeout, AgentspaceConnectionClosed))
-
-
-def requires_connection_eviction(error: BaseException) -> bool:
-    """返回 True 表示需主动驱逐该连接（对端仍可能存活但接收不过来）。
-
-    仅 `AgentspaceSendTimeout` 返回 True；对端已断开时没有可关闭的连接，
-    调用方必须先判定本函数再判定 `is_connection_termination`。
-    """
-    return isinstance(error, AgentspaceSendTimeout)
 
 
 def build_initial_agentspace_events(
@@ -110,21 +93,25 @@ async def attach_agentspace_events(
     service: IAgentspaceService,
     send_event: Callable[[AgentspaceEvent], Awaitable[None]],
     *,
-    connection_label: str
+    connection_label: str,
+    on_send_timeout: Callable[[], None],
+    start_forwarder: Callable[[Callable[[], Coroutine[Any, Any, None]], str], asyncio.Task[None]],
     ) -> tuple[str, asyncio.Task[None]]:
-    """订阅 EventHub、发送初始状态并启动转发；失败时回滚订阅。"""
+    """Send the initial state and start an owned forwarder, or roll back the subscription."""
     subscription_id, queue = service.subscribe_events()
+
+    async def run_forwarder() -> None:
+        try:
+            await forward_agentspace_events(queue, send_event, connection_label=connection_label)
+        except AgentspaceConnectionClosed:
+            return
+        except AgentspaceSendTimeout:
+            on_send_timeout()
+
     try:
         for event in build_initial_agentspace_events(service):
             await send_event(event)
-        task = asyncio.create_task(
-            forward_agentspace_events(
-                queue,
-                send_event,
-                connection_label=connection_label,
-            ),
-            name=f"agentspace-ws-{connection_label[:8]}",
-        )
+        task = start_forwarder(run_forwarder, f"agentspace-ws-{connection_label[:8]}")
         return subscription_id, task
     except BaseException:
         service.unsubscribe_events(subscription_id)
@@ -172,15 +159,11 @@ async def forward_agentspace_events(
     *,
     connection_label: str
     ) -> None:
-    """低优先级转发事件；突发积压只发送一个 resync。
+    """Forward events at low priority and coalesce a backlog into one resync.
 
-    单事件发送超过 AGENTSPACE_WS_SEND_TIMEOUT_SECONDS 时抛
-    AgentspaceSendTimeout 终止转发，由调用方标记预期失败并以 1011
-    断连驱逐慢消费者。`send_event` 回调在发现对端已断开时抛
-    AgentspaceConnectionClosed；本循环不做包裹也不吞掉任何异常，
-    该哨兵原样传播给调用方作为连接级例常结束处理。
-
-    折叠告警按时间窗限流并携带窗口累计 dropped。
+    Only the per-event deadline becomes AgentspaceSendTimeout. The owned
+    forwarder handles that timeout and AgentspaceConnectionClosed before
+    completing. Other send errors and cancellation propagate unchanged.
     """
     last_warned = -AGENTSPACE_WS_COALESCE_LOG_WINDOW_SECONDS
     window_dropped_total = 0
@@ -207,10 +190,13 @@ async def forward_agentspace_events(
                 window_dropped_total = 0
             else:
                 window_dropped_total += dropped
+        send_timeout = asyncio.timeout(AGENTSPACE_WS_SEND_TIMEOUT_SECONDS)
         try:
-            async with asyncio.timeout(AGENTSPACE_WS_SEND_TIMEOUT_SECONDS):
+            async with send_timeout:
                 await send_event(event)
         except TimeoutError as exc:
+            if not send_timeout.expired():
+                raise
             raise AgentspaceSendTimeout(
                 f"send exceeded {AGENTSPACE_WS_SEND_TIMEOUT_SECONDS}s"
             ) from exc

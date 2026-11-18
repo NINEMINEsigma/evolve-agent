@@ -55,7 +55,8 @@ sessions/context_limit_get与context_limit_update分别提供GET/PUT `/api/sessi
 
 用量载荷统一为usage: TokenUsageRecord，不保留旧双标量。握手仍在身份通知await后重查当前Loop并捕获；轮次/恢复/重新生成/旋转同步发送完整快照，角色null保持。历史编辑、整轮删除、单条删除成功返回usage；重新生成截断通知携带失效后的快照，最终同步携最新revision。历史变更与必要用量保存不是跨文件事务，存储失败不能伪装空统计或成功。该协议未增加公开查询端点，部署须同步正式前端与预览。
 
-- websocket/chat 在 receive 前 bind_round_done_callback，重连可直接收到模式接续结束同步。Agentspace事件转发结束后的后台关闭使用共享可选关闭边界，明确断线不会通过新关闭task再升级为应用失败，未知关闭错误仍传播。握手先发当前主身份，await 后重新查询注册 Loop，再同步捕获并序列化名单、活动、History数与用量。普通/随意聊聊 agents=[]，Multi为实际名单；当前 Loop 缺失不捏造名单，历史材料可沿首次捕获值。身份通知省略 agents 不清除已确认名单。
+- websocket/chat 在 receive 前 bind_round_done_callback，重连可直接收到模式接续结束同步。握手先发当前主身份，await 后重新查询注册 Loop，再同步捕获并序列化名单、活动、History数与用量。普通/随意聊聊 agents=[]，Multi为实际名单；当前 Loop 缺失不捏造名单，历史材料可沿首次捕获值。身份通知省略 agents 不清除已确认名单。
+- websocket/chat 在初始Agentspace事件发送结束后复核连接准入，经Gateway一次创建并登记转发任务；启动拒绝先撤销订阅，应用停止时以1001收尾，其他启动异常传播。确认断连只结束转发。慢消费者超时或未知转发故障的后台关闭尝试按连接最多安排一次，走共享可选关闭边界，未知关闭故障仍上报。端点 finally 回收订阅，只有当前登记仍指向本次连接时才解除该会话的连接登记和交互。
 - characters/avatars 必需 session_id；只读已加载 Loop，归档可读，不隐式恢复。同步捕获已应用身份，再将 Sandbox、身份和真实 ID 传线程，响应 no-store，包含会话归属。
 - sessions 列表使用 SessionListResponse/SessionView，每项必含 continuations；关系来自 parents，普通列表隐藏随意聊聊，延续按创建时间/ID排序。不输出旧单值 continuation。
 - history/resume 是用户手动恢复入口，不用于模式自动接续；不追加 user 或更新 Profile。

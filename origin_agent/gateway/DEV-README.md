@@ -82,7 +82,7 @@ require_tool_call 为单次 StrictBool，省略false，忙碌时固定false，�
 
 StreamDeltaEvent 的工具对象为顶层tool_call/tool_call_delta，参数增量不能提前当完整JSON。StreamDoneEvent缺content保留累计值，显式空串表示空正文；finish_reason开放。发送边界一次序列化，结束前刷新增量。工具结果媒体是块数组，不再次JSON编码；子更新外层result仍为JSON字符串，内部feedback.content可为块数组。
 
-Agentspace聊天订阅复用唯一WS，转发task归Gateway TaskOwner。事件拥塞可折叠resync，日志按窗口累计限流。取消经Owner登记；慢消费者超时先标预期失败再以1011驱逐，对端断开只释放不再发close。预期失败回调先于Owner结算，先判驱逐再判普通终止；二者不能被误判为应用失败。自动旋转复用连接/订阅。
+Agentspace聊天订阅复用唯一WS。订阅后先发送初始事件，再经Gateway TaskOwner创建并登记转发任务；初始发送失败或任务启动被拒绝时撤销本次订阅。事件拥塞可折叠resync，日志按窗口累计限流，取消由Owner登记。发送前检查连接的发送端和接收端状态；实际发送时只将明确的断连类型及经来源、操作、完整错误参数核对的Starlette/Uvicorn关闭异常归为连接结束。确认断连后转发任务正常结束，不再发事件或补发close；仅单事件发送期限到期时尝试以1011驱逐慢消费者。两种预期终止都在转发任务内处理。未知错误、混合异常组中的未知成员及生命周期故障继续上报。连接登记与订阅由端点收尾，自动旋转复用同一连接与订阅。这一约定覆盖工作空间事件转发，不为其他聊天输出和主动关闭建立统一顺序。
 
 ## 主会话索引与 Loop 交接
 

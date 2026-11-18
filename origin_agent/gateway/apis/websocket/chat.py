@@ -3,22 +3,28 @@
 import asyncio
 import json
 import logging
+from collections.abc import Callable, Coroutine
+from typing import Any
 from urllib.parse import parse_qs
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException
 from pydantic import ValidationError
-from starlette.websockets import WebSocketState
 from entity.constant import GatewayErrorCode, WEBSOCKET_CLOSE_SESSION_DELETED
-from entity.error import ApplicationStoppingError, LifecycleFailure, AgentspaceConnectionClosed, SessionAccessError
+from entity.error import AgentspaceConnectionClosed, ApplicationStoppingError, SessionAccessError
 from entity.puretype import AgentspaceEvent, ClientInfo
 from gateway.chat import Message, MessageType
-from gateway.connection_errors import close_optional_websocket
+from gateway.connection_errors import (
+    close_optional_websocket,
+    is_websocket_after_close,
+    websocket_disconnected,
+)
 from gateway.message_router import MessageRouter
-from gateway.agentspace_event_bridge import attach_agentspace_events, detach_agentspace_events, is_connection_termination, requires_connection_eviction
+from gateway.agentspace_event_bridge import attach_agentspace_events, detach_agentspace_events
 from interface.api_component import APIComponent
 from interface.agentspace_service import IAgentspaceService
 from interface.approval_system import IApprovalSystem
 from interface.frontend_sink import IFrontendSink
 from interface.session_manager import ISessionManager
+from system.expected_errors import is_connection_loss, split_expected_errors
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +41,27 @@ async def _send_approval_mode_state(ws: WebSocket, session_id: str) -> None:
 
 async def _send_agentspace_ws_event(ws: WebSocket, session_id: str, event: AgentspaceEvent) -> None:
     """Serialize a typed Agentspace event at the WebSocket boundary."""
-    await ws.send_text(Message(type=MessageType.AGENTSPACE_EVENT, session_id=session_id, agentspace_event=event).model_dump_json(exclude_none=True))
+    if websocket_disconnected(ws):
+        raise AgentspaceConnectionClosed(f"agentspace connection closed | session={session_id}")
+
+    payload = Message(
+        type=MessageType.AGENTSPACE_EVENT, session_id=session_id, agentspace_event=event,
+    ).model_dump_json(exclude_none=True)
+    try:
+        await ws.send_text(payload)
+    except BaseException as error:
+        _, unexpected = split_expected_errors(
+            error, lambda item: isinstance(item, WebSocketDisconnect)
+            or is_connection_loss(item)
+            or is_websocket_after_close(item, operation="send"),
+        )
+        if unexpected is error:
+            raise
+        if unexpected is not None:
+            raise unexpected
+        raise AgentspaceConnectionClosed(
+            f"agentspace send failed on closed connection | session={session_id}"
+        ) from error
 
 
 class ChatWebSocketAPI(APIComponent):
@@ -128,21 +154,34 @@ class ChatWebSocketAPI(APIComponent):
             agentspace_service = self.get_system(IAgentspaceService)
 
             async def _send_current_agentspace_event(event: AgentspaceEvent) -> None:
-                if ws.application_state is WebSocketState.DISCONNECTED:
-                    raise AgentspaceConnectionClosed(f"agentspace connection closed | session={sid}")
-                try:
-                    await _send_agentspace_ws_event(ws, sid, event)
-                except (WebSocketDisconnect, ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as exc:
-                    raise AgentspaceConnectionClosed(f"agentspace send failed on closed connection | session={sid}") from exc
-                except RuntimeError:
-                    # 仅明确已断开时归为连接结束，其他内部错误保持传播。
-                    if ws.application_state is not WebSocketState.DISCONNECTED:
-                        raise
-                    raise AgentspaceConnectionClosed(f"agentspace send raced with connection close | session={sid}")
+                await _send_agentspace_ws_event(ws, sid, event)
 
-            agentspace_subscription_id, agentspace_event_task = await attach_agentspace_events(
-                agentspace_service, _send_current_agentspace_event, connection_label=conn_token or sid,
-            )
+            def _start_agentspace_forwarder(
+                factory: Callable[[], Coroutine[Any, Any, None]], name: str,
+            ) -> asyncio.Task[None]:
+                gateway.admission.require_open_connection()
+                return gateway.spawn_work(factory(), name=name)
+
+            failure_close_requested = False
+
+            def _schedule_agentspace_failure_close() -> None:
+                nonlocal failure_close_requested
+                if failure_close_requested or websocket_disconnected(ws):
+                    return
+                failure_close_requested = True
+                try:
+                    gateway.admission.require_open_connection()
+                except ApplicationStoppingError:
+                    logger.debug("Gateway closing; skip agentspace failure close | session=%s", sid)
+                    return
+                gateway.spawn_work(
+                    close_optional_websocket(ws, code=1011, reason="agentspace_event_forward_failed"),
+                    name=f"agentspace-ws-close-{sid[:8]}",
+                )
+
+            def _on_agentspace_send_timeout() -> None:
+                logger.warning("Agentspace WebSocket send timeout; evicting slow connection | session=%s", sid)
+                _schedule_agentspace_failure_close()
 
             def _close_on_agentspace_failure(task: asyncio.Task[None]) -> None:
                 if task.cancelled():
@@ -150,31 +189,27 @@ class ChatWebSocketAPI(APIComponent):
                 failure = task.exception()
                 if failure is None:
                     return
-                # 先判慢消费者驱逐，再判连接终止，不能互换顺序。
-                if requires_connection_eviction(failure):
-                    try:
-                        gateway.task_owner.mark_expected_failure(task)
-                    except LifecycleFailure:
-                        pass
-                    logger.warning("Agentspace WebSocket send timeout; evicting slow connection | session=%s", sid)
-                elif is_connection_termination(failure):
-                    try:
-                        gateway.task_owner.mark_expected_failure(task)
-                    except LifecycleFailure:
-                        pass
-                    logger.info("Agentspace WebSocket peer disconnected | session=%s", sid)
-                else:
-                    logger.error("Agentspace WebSocket forwarding failed | session=%s", sid, exc_info=(type(failure), failure, failure.__traceback__))
-                if ws.application_state is WebSocketState.DISCONNECTED:
-                    return
+                logger.error(
+                    "Agentspace WebSocket forwarding failed | session=%s", sid,
+                    exc_info=(type(failure), failure, failure.__traceback__),
+                )
                 try:
-                    gateway.spawn_work(close_optional_websocket(ws, code=1011, reason="agentspace_event_forward_failed"), name=f"agentspace-ws-close-{sid[:8]}")
-                except LifecycleFailure:
-                    logger.info("Gateway closing; skip agentspace failure close | session=%s", sid)
+                    _schedule_agentspace_failure_close()
+                except Exception as error:
+                    gateway.runtime.record_failure(error)
 
-            # 预期失败标记必须在Owner结算回调读取前执行。
+            try:
+                agentspace_subscription_id, agentspace_event_task = await attach_agentspace_events(
+                    agentspace_service,
+                    _send_current_agentspace_event,
+                    connection_label=conn_token or sid,
+                    on_send_timeout=_on_agentspace_send_timeout,
+                    start_forwarder=_start_agentspace_forwarder,
+                )
+            except ApplicationStoppingError:
+                await close_optional_websocket(ws, code=1001, reason="shutting_down")
+                return
             agentspace_event_task.add_done_callback(_close_on_agentspace_failure)
-            gateway.task_owner.track(agentspace_event_task)
             message_router = MessageRouter(ws, sid, conn_token=conn_token or "")
             message_router.bind_round_done_callback()
             while True:
