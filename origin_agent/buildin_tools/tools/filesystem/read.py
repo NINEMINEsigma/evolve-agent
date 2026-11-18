@@ -21,7 +21,7 @@ from entity.puretype_after import ToolOutput
 from system.modality_capability import (
     resolve_active_model_base_url, wrap_forwarded_description, forwarded_tag_for_media,
 )
-from util.media_files import guess_media_mime
+from util.media_files import guess_file_media_type
 from util.text_codec import split_lf_lines
 from util.text_preview import truncate_lf_lines
 from util.tool_results import output_from_data
@@ -127,7 +127,7 @@ async def _handle_read(args: dict[str, Any], context: ToolContext | None = None)
             _track_agentspace_access(context, [(path, False)])
         except Exception as exc:
             return tool_error(f"Agentspace access lock failed: {exc}", path=path)
-        mime_type = guess_media_mime(str(resolved.real))
+        mime_type = guess_file_media_type(resolved.real)
         if mime_type in READ_IMAGE_MIME_TYPES:
             model_name, _, _profile = resolve_active_model_base_url(context)
             if not model_name:

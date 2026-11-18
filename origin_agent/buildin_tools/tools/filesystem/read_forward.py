@@ -31,7 +31,7 @@ from interface.sandbox import ISandbox, ISandboxReadAccess
 from system.lifecycle import requires_lifecycle_propagation
 from system.llm_clients import LLMClientScope
 from system.modality_capability import build_media_content_block
-from util.media_files import classify_media_mime, guess_media_mime
+from util.media_files import classify_media_mime, guess_file_media_type
 from util.tool_results import error_output, output_from_data
 
 logger = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ async def _handle_read_forward(execution: TypedToolExecution[None]) -> ToolOutpu
         except OSError as exc:
             return error_output(f"Failed to inspect file: {exc}", index=index, path=path)
 
-        mime_type = guess_media_mime(str(resolved.real))
+        mime_type = guess_file_media_type(resolved.real)
         classification = classify_media_mime(mime_type)
         if classification is None:
             return error_output(

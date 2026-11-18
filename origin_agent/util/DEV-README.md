@@ -23,8 +23,8 @@
 | `convert.py` | 枚举和布尔值转换 |
 | `error_utils.py` | 异常组端口占用识别、明确可恢复辅助副作用的调用包装 |
 | `file_metadata.py` | 同级 `.meta` 文本解析 |
-| `local_fonts.py` | 字体路径/MIME 校验；实际文件检查要求运行期 FileSystem |
-| `media_files.py` | MIME 推断、媒体分类与单文件预算选择 |
+| `local_fonts.py` | 字体路径与格式白名单校验；实际文件检查要求运行期 FileSystem |
+| `media_files.py` | 统一文件 MIME 推断、媒体分类与单文件预算选择 |
 | `dynamic_endpoint_urls.py` | 动态端点名称规范化、路径段编码及地址作用域说明 |
 | `time_format.py` | Unix 秒/毫秒和带时区 ISO 的本地时间展示 |
 | `tool_result_metadata.py` | 模型可读的工具时间元信息副本 |
@@ -55,7 +55,7 @@
 
 消息模型默认使用离线模板 reader；运行期客户端显式传入 `template_reader` 业务回调。回调不携带 FileSystem，不进入模型字段、持久化或普通格式化 kwargs，消息层不导入 Application。
 
-`local_fonts.resolve_local_font(..., strict_reparse=False)` 与 `reject_reparse_components(path)` 在纯参数检查后查询 FileSystem。在线字体保留相对路径规则；导出要求绝对路径并拒绝链接/reparse。HANDLE、流等物理资源规则见 [FileSystem](../system/filesystem/DEV-README.md)。本包不提供原子 I/O 的另一套实现。
+`local_fonts.resolve_local_font(..., strict_reparse=False)` 与 `reject_reparse_components(path)` 在纯参数检查后查询 FileSystem。在线字体保留相对路径规则；导出要求绝对路径并拒绝链接/reparse。字体格式白名单仍归 `LOCAL_FONT_ALLOWED_EXTENSIONS`，MIME 使用 `guess_file_media_type` 统一推断。HANDLE、流等物理资源规则见 [FileSystem](../system/filesystem/DEV-README.md)。本包不提供原子 I/O 的另一套实现。
 
 ## 正式内容与 History
 
@@ -81,7 +81,9 @@ History 读取流程：
 
 ## 媒体与动态端点
 
-`guess_media_mime(path)` 使用标准库 `mimetypes.guess_type`，未知为 `application/octet-stream`；`classify_media_mime(mime_type)` 精确匹配正式常量，返回模态与字节上限或 None，不扩展格式或归一化。函数不读取目标媒体，标准库首次 MIME 初始化可能有系统 I/O。
+`guess_file_media_type(path, charset=False)` 是所有文件扩展名 MIME 推断的唯一入口：扩展名不区分大小写，优先读取统一 `HTTP_MIME_TYPES`，未登记格式才使用标准库 `mimetypes.guess_type`，未知为 `HTTP_DEFAULT_MIME_TYPE`。该函数只推断文件类型，不覆盖调用方显式指定的下载、协议或已保存媒体 MIME。`charset=True` 给文本、JSON/XML 结构化后缀和已登记文本 MIME 添加 UTF-8 charset；已有 charset 不重复添加。函数不读取目标媒体，标准库首次 MIME 初始化可能有系统 I/O。
+
+`classify_media_mime(mime_type)` 精确匹配正式常量，返回模态与字节上限或 None，不扩展格式或归一化。`HTTP_MIME_TYPES` 是全项目文件扩展名映射，模态白名单仍独立；Read/ReadForward、网关、本地字体与导出均直接使用统一推断函数，不保留旧路径代理或重复映射。
 
 动态端点辅助函数只依赖标准库、常量、异常和纯类型。名称按约定处理普通空格与斜杠；身份逐段验证后用 `quote(safe='')` 编码，支持中文和字面百分号，不解码预编码输入。不可路由身份抛 `DynamicEndpointInputError`。`0.0.0.0` 仅在生成调用地址时映射 `127.0.0.1` 并声明同机范围，不修改监听、不猜测外部入口。服务在写盘前完成地址校验。
 

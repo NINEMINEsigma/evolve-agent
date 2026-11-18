@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
+from starlette.responses import Response
 
 from gateway.frontend_assets import compute_build_hash, frontend_dist
 from gateway.http_boundary import (
@@ -13,8 +14,18 @@ from gateway.http_boundary import (
 )
 from interface.filesystem import IFileSystem
 from interface.gateway_system import IGatewaySystem
+from util.media_files import guess_file_media_type
 
 logger = logging.getLogger(__name__)
+
+
+class FrontendStaticFiles(StaticFiles):
+    """Use the shared file MIME inference for static assets."""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Content-Type"] = guess_file_media_type(response.path, charset=True)
+        return response
 
 
 def build_router_app(gateway: IGatewaySystem) -> FastAPI:
@@ -37,7 +48,7 @@ def build_router_app(gateway: IGatewaySystem) -> FastAPI:
         assets_dir = dist / "assets"
         if filesystem.is_dir(assets_dir):
             # 保留原include_router之后的挂载顺序与静态响应语义。
-            application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+            application.mount("/assets", FrontendStaticFiles(directory=str(assets_dir)), name="assets")
         logger.info(
             "Frontend dist found at %s (build=%s)",
             dist, application.state.build_hash or "unknown",

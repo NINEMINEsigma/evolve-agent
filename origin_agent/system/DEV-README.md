@@ -122,7 +122,7 @@ SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段versi
 | `SessionVisualResourceService` | 由 AgentspaceService 持有；只解释源目录同级 meta 一层 redirect，不持久化。entry HEAD 确认可用，site/chat_style 的目录签名独立；目录失败不撤销有效入口。目录扫描跳过任意层级 `.git`，不改变文件权限或 ZIP。 |
 | `SessionVariableService` | 文件为唯一真相，无缓存/后台复制。数字或字符串 JSON + 同级 meta；保留真实值并报告配置/约束问题。512 变量、4096 节点、16 层、单文件 64 KiB、逻辑 512 KiB、响应 1 MiB、2 秒软预算；拒绝链接/reparse。继承捕获原字节与空目录并复核，独占安装，不完整则拒绝。分支/旋转独立复制，多父合并分组；重新生成不回滚，删除会话不清理变量文件。 |
 | `SessionFileChangeStore` | 每会话 RLock 保护严格惰性加载、候选、必要保存和缓存发布；`file_changes.es` v1。成功目标操作计数，Move 一次 revision 两行；创建后修改仍 created，删除新建项隐藏但计数保留，删除后重建为 modified。读取不创建文件，不继承到派生会话。删除先 block，保留锁/封闭标记防止旧线程重建。 |
-| `SessionExportService` | 由 GatewaySystem 持有。重操作 1 路、资源读取 2 路，满额 429；真实线程结束才释放容量。捕获 Loop 公开输入、严格 metrics、视觉来源和资源 proof；路径前后与句柄前后分开复核，Windows 不跨来源全量比较 stat/fstat。验证变化整体 409；只有明确初始缺失/拒绝/单资源超限可资源级降级。独立预算和最终 guard，不保证跨文件事务。 |
+| `SessionExportService` | 由 GatewaySystem 持有。重操作 1 路、资源读取 2 路，满额 429；真实线程结束才释放容量。捕获 Loop 公开输入、严格 metrics、视觉来源和资源 proof；路径前后与句柄前后分开复核，Windows 不跨来源全量比较 stat/fstat。验证变化整体 409；只有明确初始缺失/拒绝/单资源超限可资源级降级。资源与在线响应统一经 `guess_file_media_type` 推断 MIME。独立预算和最终 guard，不保证跨文件事务。 |
 
 变量和文件修改记录的资源主会话归属不会因旧子Agent仍在运行自动改变。直接写入与聚合记录、History 不是跨文件事务；必要记录保存失败仍承担生命周期失败责任。
 

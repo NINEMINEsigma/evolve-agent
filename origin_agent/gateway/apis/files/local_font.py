@@ -2,10 +2,11 @@
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse, Response
-from entity.constant import HTTP_NO_CACHE_HEADERS, LOCAL_FONT_HTTP_PREFIX, LOCAL_FONT_MIME_TYPES
+from entity.constant import HTTP_NO_CACHE_HEADERS, LOCAL_FONT_HTTP_PREFIX
 from entity.error import LocalFontAccessError
 from interface.api_component import APIComponent
 from util.local_fonts import resolve_local_font
+from util.media_files import guess_file_media_type
 
 
 class ServeLocalFontAPI(APIComponent):
@@ -22,7 +23,7 @@ class ServeLocalFontAPI(APIComponent):
             font_file = resolve_local_font(font_path)
         except LocalFontAccessError as exc:
             return HTMLResponse(str(exc), status_code=exc.status)
-        media_type = LOCAL_FONT_MIME_TYPES.get(font_file.suffix.lower(), "application/octet-stream")
+        media_type = guess_file_media_type(font_file)
         return FileResponse(str(font_file), media_type=media_type, headers={**HTTP_NO_CACHE_HEADERS, "Access-Control-Allow-Origin": "*"})
 
 

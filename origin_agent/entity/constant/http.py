@@ -83,14 +83,77 @@ GATEWAY_BUSINESS_HTTP_PREFIXES: tuple[str, ...] = ("/api", "/dynamic", INTERAGEN
 HTTP_NO_CACHE_HEADERS: dict[str, str] = {
     "Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache",
 }
-# 需要UTF-8 charset的文本MIME前缀。
-HTTP_TEXT_MIME_PREFIXES: tuple[str, ...] = (
-    "text/", "application/json", "application/xml", "application/javascript",
-)
-# 需要文本charset的既有文件后缀。
-HTTP_TEXT_MIME_EXTENSIONS: frozenset[str] = frozenset({
-    ".html", ".htm", ".md", ".txt", ".log", ".json", ".csv", ".py", ".js",
-    ".css", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".svg",
+# 文件扩展名 → MIME 类型的唯一映射；优先于操作系统注册表，未登记格式再由标准库推断。
+HTTP_MIME_TYPES: dict[str, str] = {
+    # 文本与网页
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".json": "application/json",
+    ".map": "application/json",
+    ".webmanifest": "application/manifest+json",
+    ".xml": "application/xml",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".log": "text/plain",
+    ".csv": "text/csv",
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".toml": "application/toml",
+    ".ini": "text/plain",
+    ".cfg": "text/plain",
+    ".conf": "text/plain",
+    ".py": "text/x-python",
+    # 图片
+    ".png": "image/png",
+    ".apng": "image/apng",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".jpe": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    # 音频与视频
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/opus",
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".ogv": "video/ogg",
+    ".mov": "video/quicktime",
+    # 字体
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".eot": "application/vnd.ms-fontobject",
+    # 其他常见静态资源
+    ".pdf": "application/pdf",
+    ".zip": "application/zip",
+    ".gz": "application/gzip",
+    ".wasm": "application/wasm",
+}
+# 未登记且标准库无法推断时使用的通用二进制 MIME。
+HTTP_DEFAULT_MIME_TYPE: str = "application/octet-stream"
+# 非 text/ 但需要 UTF-8 charset 的 MIME；结构化后缀 +json/+xml 由推断函数统一识别。
+HTTP_TEXT_MIME_TYPES: frozenset[str] = frozenset({
+    "application/json", "application/xml", "application/javascript",
+    "application/yaml", "application/toml", "image/svg+xml",
 })
 # 导出HTTP断开观察间隔，单位秒，不改变导出请求整体预算。
 GATEWAY_EXPORT_DISCONNECT_POLL_SECONDS: float = 0.25

@@ -11,7 +11,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import mimetypes
 import os
 import stat
 import threading
@@ -57,7 +56,8 @@ from entity.error import (
 from entity.error.session_export import _SourceUnavailable
 from entry.session_export import export_history_digest, project_export_history
 from util.file_metadata import parse_meta_content
-from util.local_fonts import local_font_mime_type, resolve_local_font
+from util.local_fonts import resolve_local_font
+from util.media_files import guess_file_media_type
 from system.sandbox import ResolvedPath
 from system.session_store import SessionStore
 from system.session_visual_resources import SessionVisualResourceService
@@ -123,16 +123,6 @@ class _CapacityTicket:
                 return
             self._released = True
         self._release()
-
-
-def _guess_media_type(path: Path) -> str:
-    mime, _ = mimetypes.guess_type(str(path))
-    if mime is None:
-        return "application/octet-stream"
-    if mime.startswith(("text/", "application/json", "application/xml", "image/svg")):
-        if "charset" not in mime:
-            mime = f"{mime}; charset=utf-8"
-    return mime
 
 
 def _digest_text(*parts: str) -> str:
@@ -506,7 +496,7 @@ class SessionExportService:
         """解析来源为物理路径、MIME 与物理映射摘要；拒绝符号链接/reparse。"""
         if source.kind == "local_font":
             path = resolve_local_font(source.path, strict_reparse=True)
-            return path, local_font_mime_type(path), _digest_text("local_font", str(path))
+            return path, guess_file_media_type(path, charset=True), _digest_text("local_font", str(path))
         namespace, separator, relative = source.path.partition(":")
         if not separator or namespace != namespace.strip() or not namespace or not relative or relative.startswith(("/", "\\")) or ":" in relative or ".." in relative.replace("\\", "/").split("/") or any(char in source.path for char in "\x00\r\n"):
             raise SessionExportInputError("invalid_resource_path", "Invalid logical resource path")
@@ -518,7 +508,7 @@ class SessionExportService:
         from util.local_fonts import reject_reparse_components
         reject_reparse_components((base / relative).absolute())
         self._assert_no_reparse(resolved, bases)
-        return resolved.real, _guess_media_type(resolved.real), _digest_text("sandbox", str(resolved.real))
+        return resolved.real, guess_file_media_type(resolved.real, charset=True), _digest_text("sandbox", str(resolved.real))
 
     def _read_source(
         self,

@@ -6,10 +6,11 @@ from entity.constant import (
     GatewayErrorCode, GATEWAY_API_FALLBACK_PRIORITY,
     GATEWAY_BUSINESS_HTTP_PREFIXES, HTTP_NO_CACHE_HEADERS,
 )
-from gateway.frontend_assets import frontend_dist, guess_media_type_with_charset
+from gateway.frontend_assets import frontend_dist
 from gateway.http_boundary import business_http_error
 from interface.api_component import APIComponent
 from interface.filesystem import IFileSystem
+from util.media_files import guess_file_media_type
 
 
 class SpaFallbackAPI(APIComponent):
@@ -31,7 +32,7 @@ class SpaFallbackAPI(APIComponent):
         candidate = dist / full_path
         filesystem = self.get_system(IFileSystem)
         if full_path and filesystem.is_file(candidate):
-            return FileResponse(str(candidate), media_type=guess_media_type_with_charset(candidate), headers=dict(HTTP_NO_CACHE_HEADERS))
+            return FileResponse(str(candidate), media_type=guess_file_media_type(candidate, charset=True), headers=dict(HTTP_NO_CACHE_HEADERS))
         index_html = dist / "index.html"
         if filesystem.exists(index_html):
             return HTMLResponse(filesystem.read_text(index_html, encoding="utf-8"), headers=dict(HTTP_NO_CACHE_HEADERS))

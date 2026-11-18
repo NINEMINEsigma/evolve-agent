@@ -12,7 +12,7 @@
 | server.py | build_router_app 工厂，无全局 router、端点或通知兼容导出 |
 | apis/ | 按类型发现的 APIComponent，每个端点类独立文件 |
 | api_routes.py、http_boundary.py | 重复路由检查、业务准入、标准校验和业务错误 |
-| api_support/、notifications.py、frontend_assets.py | 共享前置条件/投影、通知、静态产物路径/hash/MIME |
+| api_support/、notifications.py、frontend_assets.py | 共享前置条件/投影、通知、静态产物路径/hash；MIME 统一使用 `util.media_files.guess_file_media_type` |
 | message_router.py | 聊天WS分发、同步输入登记与后台准备 |
 | session_manager.py | 已加载/退役主Loop、队列交接、删除标记、目标服务 |
 | session_lifecycle.py | HTTP/MCP共用的无状态主会话创建、归档继承和终结编排，请求归Gateway TaskOwner |

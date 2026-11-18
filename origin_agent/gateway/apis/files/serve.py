@@ -9,11 +9,11 @@ from entity.constant import (
 )
 from entity.error import SandboxError, SessionVisualResourceError, SessionVisualVersionUnavailable
 from entity.puretype import SessionVisualKind, SessionVisualProbeMode, SessionVisualSource, SessionVisualStatus
-from gateway.frontend_assets import guess_media_type_with_charset
-from interface.api_component import APIComponent
 from interface.agentspace_service import IAgentspaceService
+from interface.api_component import APIComponent
 from interface.filesystem import IFileSystem
 from interface.sandbox import ISandbox
+from util.media_files import guess_file_media_type
 
 
 class ServeWorkspaceFileAPI(APIComponent):
@@ -89,7 +89,7 @@ class ServeWorkspaceFileAPI(APIComponent):
                     else service.get_version(state)
                 )
                 headers[VISUAL_PROBE_MODE_HEADER] = probe_mode.value
-            media_type = guess_media_type_with_charset(resolved.real)
+            media_type = guess_file_media_type(resolved.real, charset=True)
             if request.method == "HEAD":
                 headers["Content-Length"] = str(filesystem.stat(resolved.real).st_size)
                 return Response(headers=headers, media_type=media_type)

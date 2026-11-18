@@ -23,13 +23,6 @@ LOCAL_FONT_MAX_BYTES: int = 20 * 1024 * 1024
 # 本地字体允许的文件扩展名（白名单）
 LOCAL_FONT_ALLOWED_EXTENSIONS: tuple[str, ...] = (".woff2", ".woff", ".ttf", ".otf")
 
-# 本地字体扩展名 → MIME 类型映射
-LOCAL_FONT_MIME_TYPES: dict[str, str] = {
-    ".woff2": "font/woff2",
-    ".woff": "font/woff",
-    ".ttf": "font/ttf",
-    ".otf": "font/otf",
-}
 
 # 远程字体加载超时秒数 — 超时后使用后备字体，其他气泡样式继续生效
 REMOTE_FONT_TIMEOUT_SECONDS: float = 5.0

@@ -35,13 +35,13 @@ System 先全部 add_component 绑定，再逐个 display；_api_assembly_starte
 
 display 显式声明路径、方法、name、response_model；handler 保持 FastAPI 可检查的真实签名，参数模型运行期导入。不得通过类名拼 URL、__signature__ 或统一 async 包装隐藏接口。ServeWorkspaceFileAPI 和 DownloadDirectoryZipAPI 保持同步 def，由框架线程池运行；文件 GET/HEAD 共组件但分别登记，HEAD 在前。
 
-validate_api_routes 拒绝同文本路径同 HTTP 方法或同 WS 登记，仅接受 APIRoute/APIWebSocketRoute。不同方法、协议、GET/HEAD 共路径允许，name 不要求全局唯一。不识别参数名不同的等价模板、正则交叠或通配遮蔽，作者须明确 priority。/assets 和框架文档入口不属于组件路由，不固定端点数量。
+validate_api_routes 拒绝同文本路径同 HTTP 方法或同 WS 登记，仅接受 APIRoute/APIWebSocketRoute。不同方法、协议、GET/HEAD 共路径允许，name 不要求全局唯一。不识别参数名不同的等价模板、正则交叠或通配遮蔽，作者须明确 priority。/assets 由 FrontendStaticFiles 挂载，与公共文件和 SPA 共用 MIME 推断；它和框架文档入口不属于组件路由，不固定端点数量。
 
 ## 请求与资源边界
 
 Request、WebSocket、session_id、订阅、Future、结果均为调用局部，不能放组件字段。真实任务归 Gateway TaskOwner、FrontendSink、Agentspace、导出叶服务或所属 System。普通成功值保留 BaseModel，二进制/文件/流式响应不套 JSON 外壳。
 
-共用前置条件、Profile投影、专属异常映射、有界导出读取放 api_support；仅一个端点使用的删除 scope、WS初始化、SSE编码留在端点。通知从 gateway.notifications 导入，静态产物使用 frontend_assets，server 仅保留工厂。
+共用前置条件、Profile投影、专属异常映射、有界导出读取放 api_support；仅一个端点使用的删除 scope、WS初始化、SSE编码留在端点。通知从 gateway.notifications 导入，静态产物路径/hash 使用 frontend_assets，server 仅保留工厂。公共文件、SPA、`/assets`、本地字体、离线导出阅读器及导出资源共用 `util.media_files.guess_file_media_type(path, charset=True)`；扩展名优先查统一 `HTTP_MIME_TYPES`，未登记才调用标准库，未知格式回退 `application/octet-stream`，不依赖操作系统注册表补全已登记类型。
 
 sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配器，与互联MCP调用相同业务函数，并经Gateway TaskOwner.run_request管理完整请求。合并不依赖已有浏览器Loop；终结按需加载目标。SessionOperationError与SessionAccessError经api_support的明确code表转换，保留来源/配置名称字段；未知错误不转普通业务拒绝。人工合并/分支默认手动、采用首来源配置；MCP的YOLO和全局缺省策略由其创建入口传入。
 

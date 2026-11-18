@@ -6,9 +6,7 @@ import os
 import stat
 from pathlib import Path
 
-from entity.constant import (
-    LOCAL_FONT_ALLOWED_EXTENSIONS, LOCAL_FONT_MAX_BYTES, LOCAL_FONT_MIME_TYPES,
-)
+from entity.constant import LOCAL_FONT_ALLOWED_EXTENSIONS, LOCAL_FONT_MAX_BYTES
 from entity.error import LocalFontAccessError
 
 
@@ -34,11 +32,6 @@ def reject_reparse_components(path: Path) -> None:
             raise LocalFontAccessError("font_reparse", "Font path contains a link", 403)
         if os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise LocalFontAccessError("font_reparse", "Font path contains a link", 403)
-
-
-def local_font_mime_type(path: Path) -> str:
-    """按扩展名返回本地字体 MIME；未知扩展名回退二进制流。"""
-    return LOCAL_FONT_MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
 
 
 def resolve_local_font(font_path: str, *, strict_reparse: bool = False) -> Path:

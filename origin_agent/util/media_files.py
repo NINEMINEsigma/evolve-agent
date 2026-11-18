@@ -1,11 +1,15 @@
-"""Infer media MIME types without reading target media files."""
+"""Infer file MIME types without reading target files."""
 
 from __future__ import annotations
 
 import mimetypes
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from entity.constant import (
+    HTTP_DEFAULT_MIME_TYPE,
+    HTTP_MIME_TYPES,
+    HTTP_TEXT_MIME_TYPES,
     READ_AUDIO_MAX_BYTES,
     READ_AUDIO_MIME_TYPES,
     READ_IMAGE_MAX_BYTES,
@@ -18,10 +22,20 @@ if TYPE_CHECKING:
     from entity.puretype.modality import ModalityType
 
 
-def guess_media_mime(path: str) -> str:
-    """Preserve standard MIME inference and its existing initialization behavior."""
-    mime, _ = mimetypes.guess_type(path)
-    return mime or "application/octet-stream"
+def guess_file_media_type(path: str | Path, *, charset: bool = False) -> str:
+    """Use the project MIME table before standard-library inference."""
+    media_type = HTTP_MIME_TYPES.get(Path(path).suffix.lower())
+    if media_type is None:
+        media_type, _ = mimetypes.guess_type(str(path))
+    if media_type is None:
+        return HTTP_DEFAULT_MIME_TYPE
+    if not charset or "charset=" in media_type.lower():
+        return media_type
+    mime = media_type.lower()
+    is_text = mime.startswith("text/") or mime.endswith(("+json", "+xml"))
+    if is_text or mime in HTTP_TEXT_MIME_TYPES:
+        return f"{media_type}; charset=utf-8"
+    return media_type
 
 
 def classify_media_mime(mime_type: str) -> tuple[ModalityType, int] | None:
