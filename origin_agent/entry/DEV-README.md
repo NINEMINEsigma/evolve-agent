@@ -83,7 +83,7 @@ replace_loop 在发布前同步交接最新主选择及 identity_refresh_pending
 
 ## 流与 Sink
 
-主会话用量统一由 BaseAgentLoop 持 TokenUsageRecord 和明确 loaded 标志，get_usage_snapshot 返回深复制，get_context_tokens(character_name=None) 默认取实际主角色、未知兼容返回0。Parent 与 Multi Worker 在每次完整 consume 返回后、取消分支/下一await前，用固定角色/Profile调用 record_request_usage，再顺序推送。真实全零也登记；没有完整响应不估算。候选严格保存后发布，失败为 TokenUsageStorageError，不吞成普通模型错误；Worker结束不重复汇总。Worker局部统计仅用于结果/超限，Multi兜底分别检查每个当前角色的预算。
+主会话用量统一由 BaseAgentLoop 持 TokenUsageRecord 和明确 loaded 标志，get_usage_snapshot 返回深复制，get_context_tokens(character_name=None) 默认取实际主角色、未知兼容返回0。流自然结束、清理成功且收到明确 usage 时，Parent 与 Multi Worker 在下一await及取消收尾前用固定角色/Profile调用 record_request_usage，再顺序推送。真实全零也登记；提前中断或缺少 usage 时保留最近测量、累计消耗与用量修订号。候选严格保存后发布，失败为 TokenUsageStorageError，不吞成普通模型错误；Worker 结束不重复汇总。Worker 局部统计在登记成功后更新，当次超限判断只使用该请求的有效测量，Multi 兜底分别检查每个当前角色的预算。
 
 null 表示没有有效最近请求测量；压缩、人工编辑/删除/重新生成成功改变History后失效全部角色，累计保留且revision递增，普通追加不失效。同sid清空不重置累计或修订号。主身份改名不移动旧角色记录，退出名单不删除统计。模式切换来源完全停止后交接完整快照；旋转封存来源，新sid独立空记录。get_usage_snapshot补当前名单的null仅发生在返回副本，不写盘。
 
@@ -91,7 +91,7 @@ IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord) 传正式模�
 
 `IMainSessionLoop.get_context_limits()` 给出当前参与者配置的上限及模型。主Agent按当前已提交 Profile 选择，非主Multi参与者按实例 Profile；查询不覆盖最近请求的持久化测量。互联工具同时返回两个口径。
 
-StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。每次清空 partial 快照，不伪造未完成工具调用，缺 usage 明确失败。
+StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，返回响应及用量是否可登记。首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。同时观察到取消和迭代结束时，仍可登记已消费的用量；普通数据块与取消同时就绪时优先取消。每次清空 partial 快照，强制取消时该快照仅用于回复收尾，未完成的工具调用不会进入快照。流自然结束但缺少 usage 时记录告警，正文仍可交付。
 
 Parent在每条带metrics的assistant保存后、下一await前立即交付计时；Multi工具assistant同样即时提交，最终纯文本由级联正式保存后提交last_metrics，不保留collected_metrics或在异常收尾回写旧索引。普通merge_message_metrics仍为best-effort。Base.commit_prefix_compression保存新History并在原容器发布后，按保留消息新索引严格重映射现存metrics、失效用量，再由共享函数通知重载；重映射失败属于必要失败。
 

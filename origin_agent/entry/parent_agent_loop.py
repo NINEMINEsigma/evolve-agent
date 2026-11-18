@@ -595,7 +595,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 try:
                     request_requires_tool = first_request_pending
                     first_request_pending = False
-                    resp = await self._stream_consumer.consume(
+                    resp, has_complete_usage = await self._stream_consumer.consume(
                         sid, request.messages,
                         self._get_tool_definitions(),
                         stream_id,
@@ -647,11 +647,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         started_at=stream_started_at,
                     )
                     return ""
-                self.record_request_usage(
-                    session_id=sid, character_name=request_character_name,
-                    usage=resp.usage, profile=request_profile,
-                )
-                await self._push_usage_update(sid)
+                if has_complete_usage:
+                    self.record_request_usage(
+                        session_id=sid, character_name=request_character_name,
+                        usage=resp.usage, profile=request_profile,
+                    )
+                    await self._push_usage_update(sid)
                 if self._cancel_event.is_set():
                     await self._emit_stream_done(
                         sid, stream_id, "cancelled",

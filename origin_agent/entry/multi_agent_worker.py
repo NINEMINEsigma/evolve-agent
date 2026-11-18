@@ -382,7 +382,7 @@ class MultiAgentWorker:
             try:
                 request_requires_tool = first_request_pending
                 first_request_pending = False
-                resp = await self._stream_consumer.consume(
+                resp, has_complete_usage = await self._stream_consumer.consume(
                     self._loop.loop.session_id,
                     request.messages,
                     self._tools,
@@ -420,13 +420,14 @@ class MultiAgentWorker:
                     started_at=stream_started_at,
                 )
 
-            self._loop.loop.record_request_usage(
-                session_id=self._loop.loop.session_id, character_name=self.character_name,
-                usage=resp.usage, profile=request_profile,
-            )
-            self._total_token_usage += resp.usage.total_tokens
-            self._last_prompt_tokens = resp.usage.prompt_tokens
-            await self._loop.loop._push_usage_update(self._loop.loop.session_id)
+            if has_complete_usage:
+                self._loop.loop.record_request_usage(
+                    session_id=self._loop.loop.session_id, character_name=self.character_name,
+                    usage=resp.usage, profile=request_profile,
+                )
+                self._total_token_usage += resp.usage.total_tokens
+                self._last_prompt_tokens = resp.usage.prompt_tokens
+                await self._loop.loop._push_usage_update(self._loop.loop.session_id)
 
             # 发送 stream_done，固化本轮自然语言文本到前端
             await self._emit_stream_done(
@@ -441,8 +442,9 @@ class MultiAgentWorker:
             # 文本结果把测量事实交给级联；工具批次结束后必须重新检查有效测量。
             max_output = request_profile.max_output_tokens if request_profile.max_output_tokens > 0 else 4096
             over_limit = (
-                self._last_prompt_tokens > 0 and request_profile.max_context_tokens > 0
-                and self._last_prompt_tokens + max_output + 5000 > request_profile.max_context_tokens
+                has_complete_usage
+                and resp.usage.prompt_tokens > 0 and request_profile.max_context_tokens > 0
+                and resp.usage.prompt_tokens + max_output + 5000 > request_profile.max_context_tokens
             )
 
             # 有 tool_calls → 写入共享 History → 发送标准事件 → 执行工具 → 继续循环

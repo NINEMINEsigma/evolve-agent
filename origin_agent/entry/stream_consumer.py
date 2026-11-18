@@ -57,17 +57,16 @@ class StreamConsumer:
         last_user_message: CharacterConversationMessage | None = None,
         on_first_chunk: Callable[[str], Awaitable[None]] | None = None,
         require_tool_call: bool = False
-        ) -> LLMResponse:
-        """消费流式响应，返回聚合后的 LLMResponse。"""
+        ) -> tuple[LLMResponse, bool]:
+        """Return the aggregated response and whether it has complete usage to record."""
         ev = self._cancel_event
 
         content: str = ""
         reasoning_content: str = ""
         tool_calls: list[ToolCallRequest] = []
         finish_reason: str = "stop"
-        usage_dict: dict[str, int] = {
-            "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
-        }
+        usage: Usage | None = None
+        stream_finished = False
         first_chunk_seen: bool = False
 
         # 计时变量 — 基于 time.monotonic() 增量到达时间记录
@@ -104,6 +103,11 @@ class StreamConsumer:
                     )
 
                 if cancel_waiter in done:
+                    # 同时读到流结束时保留此前已消费的用量，普通数据块仍让取消优先。
+                    stream_finished = (
+                        next_task in done and not next_task.cancelled()
+                        and isinstance(next_task.exception(), StopAsyncIteration)
+                    )
                     # 用户取消：停止当前读取，最终化统一由 finally 负责。
                     next_task.cancel()
                     break
@@ -113,6 +117,7 @@ class StreamConsumer:
                 try:
                     chunk = next_task.result()
                 except StopAsyncIteration:
+                    stream_finished = True
                     break
 
                 if chunk.error:
@@ -168,10 +173,8 @@ class StreamConsumer:
                         character_name=character_name,
                     )
 
-                if chunk.usage:
-                    usage_dict["prompt_tokens"] = chunk.usage.prompt_tokens
-                    usage_dict["completion_tokens"] = chunk.usage.completion_tokens
-                    usage_dict["total_tokens"] = chunk.usage.total_tokens
+                if chunk.usage is not None:
+                    usage = chunk.usage
 
                 if chunk.finish_reason:
                     finish_reason = chunk.finish_reason
@@ -182,11 +185,7 @@ class StreamConsumer:
                 tool_calls=list(tool_calls),
                 finish_reason="cancelled",
                 reasoning_content=reasoning_content or None,
-                usage=Usage(
-                    prompt_tokens=usage_dict["prompt_tokens"],
-                    completion_tokens=usage_dict["completion_tokens"],
-                    total_tokens=usage_dict["total_tokens"],
-                ),
+                usage=usage if usage is not None else Usage(),
                 metrics=None,
             )
             raise
@@ -225,12 +224,11 @@ class StreamConsumer:
         if ev.is_set():
             finish_reason = "cancelled"
 
-        if not ev.is_set() and usage_dict["total_tokens"] == 0:
+        if stream_finished and usage is None:
             logger.warning(
                 "LLM provider did not return token usage for streaming response.",
             )
-            # NOTE: 借用404代指无效的total_tokens
-            usage_dict["total_tokens"] = 404
+        response_usage = usage if usage is not None else Usage()
 
         # 计算计时数据
         reasoning_duration_ms = 0
@@ -242,7 +240,7 @@ class StreamConsumer:
             content_duration_ms = int((content_end_ts - content_start_ts) * 1000)
 
         total_duration_ms = reasoning_duration_ms + content_duration_ms
-        completion_tokens = usage_dict["completion_tokens"]
+        completion_tokens = response_usage.completion_tokens
         tokens_per_second = 0.0
         if total_duration_ms > 0 and completion_tokens > 0:
             tokens_per_second = round(completion_tokens / (total_duration_ms / 1000), 2)
@@ -259,16 +257,12 @@ class StreamConsumer:
             tool_calls=tool_calls,
             finish_reason=finish_reason,
             reasoning_content=reasoning_content or None,
-            usage=Usage(
-                prompt_tokens=usage_dict["prompt_tokens"],
-                completion_tokens=usage_dict["completion_tokens"],
-                total_tokens=usage_dict["total_tokens"],
-            ),
+            usage=response_usage,
             metrics=metrics,
         )
         # 保存本轮快照供取消路径取回（只包含完整 tool_call）。
         self._last_partial = response
-        return response
+        return response, stream_finished and usage is not None
 
     def partial_result(self, *, finish_reason: str = "cancelled") -> LLMResponse | None:
         """返回当前已显示内容的快照（完整 tool_calls 之前的部分）。
