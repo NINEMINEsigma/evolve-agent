@@ -383,9 +383,23 @@ class CharacterConversationMessage(CharacterMessage):
     动态消息后缀
     '''
 
+    _display_stream_id: str | None = PrivateAttr(default=None)
+
     # ----------------------------------------
     # v1 方法区域
     # ----------------------------------------
+    @property
+    def display_stream_id(self) -> str | None:
+        return self._display_stream_id
+
+    def bind_display_stream_id(self, stream_id: str) -> None:
+        """Bind the originating display stream for the lifetime of this message."""
+        if self.role != Role.ASSISTANT or not stream_id:
+            raise ValueError("A non-empty display stream ID requires an assistant message")
+        if self._display_stream_id is not None and self._display_stream_id != stream_id:
+            raise ValueError("Assistant message already belongs to a different display stream")
+        self._display_stream_id = stream_id
+
     def get_message_suffix(self, current_character_agent: str | None = None) -> str | None:
         parts = [self.message_suffix, super().get_message_suffix(current_character_agent)]
         return "\n".join(part for part in parts if part) or None

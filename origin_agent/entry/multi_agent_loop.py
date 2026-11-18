@@ -1037,6 +1037,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 message_suffix=None,
             )
 
+            if result.stream_id:
+                msg.bind_display_stream_id(result.stream_id)
             msg_index = self._history.add_message(msg)
             self.save_history(self.session_id)
 

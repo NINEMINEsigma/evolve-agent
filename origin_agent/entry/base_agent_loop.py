@@ -1336,7 +1336,7 @@ class BaseAgentLoop(ABC):
         self, start_index: int = 0,
     ) -> SessionHistorySkeletonResponse:
         """返回从 History 索引开始的全历史骨架后缀。"""
-        from entry.history_projection import project_history_skeleton
+        from entry.history_projection import project_history_skeleton, project_skeleton_links
 
         messages = list(self._history.iter_messages())
         history_count = len(messages)
@@ -1353,6 +1353,7 @@ class BaseAgentLoop(ABC):
             history_count=history_count,
             row_count=len(rows),
             rows=rows,
+            live_history_links=project_skeleton_links(messages, rows),
         )
 
     def get_session_history_page(

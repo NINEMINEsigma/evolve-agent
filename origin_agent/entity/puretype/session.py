@@ -7,6 +7,7 @@ from ._base import MessageContent, TypedMessageContent
 from .llm import MessageMetrics
 from .session_visual import SessionVisualResources
 from .token_usage import TokenUsageRecord
+from .ws import HistoryRowLink
 
 # ---------------------------------------------------------------------------
 # Loop Types
@@ -243,6 +244,7 @@ class SessionHistorySkeletonResponse(BaseModel):
     history_count: int
     row_count: int
     rows: list[SessionHistorySkeletonRow] = Field(default_factory=list)
+    live_history_links: list[HistoryRowLink] = Field(default_factory=list)
 
 
 class SessionHistoryContentRow(SessionHistorySkeletonRow):

@@ -5,6 +5,8 @@
   "directoryLabel": "目录",
   "validationFailed": "请求字段校验失败",
   "requestFailed": "请求失败",
+  "historySyncFailed": "最新历史同步失败",
+  "retry": "重试",
   "invalidResponse": "服务器返回了不完整或无效的成功回执",
   "terminationFailed": "会话终结失败",
   "terminationUnconfirmed": "本次请求未取得有效的终结成功回执，正在重新读取会话状态。",

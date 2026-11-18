@@ -22,6 +22,7 @@ from entity.messages import (
     VideoBlock,
 )
 from entity.puretype import (
+    HistoryRowLink,
     MessageMetrics,
     Role,
     SessionHistoryContentRow,
@@ -40,6 +41,7 @@ from entry.agent_support.multimodal import (
     extract_tool_call_meta,
     extract_tool_embedded_messages,
 )
+from entry.stream_history_link import tool_card_live_id
 from util.message_content import iter_message_blocks
 
 logger = logging.getLogger(__name__)
@@ -211,6 +213,35 @@ def project_history_skeleton(
             continue
         rows.extend(_skeleton_for_message(message, history_index, fallback_character, pairs))
     return rows
+
+
+def project_skeleton_links(
+    messages: list[BaseMessage],
+    rows: list[SessionHistorySkeletonRow],
+) -> list[HistoryRowLink]:
+    """Project unambiguous live IDs for the rows in this skeleton response."""
+    targets: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for row in rows:
+        live_id: str | None = None
+        if row.row_kind == SessionHistoryRowKind.tool_card:
+            if row.tool_call_id:
+                live_id = tool_card_live_id(row.tool_call_id)
+        else:
+            message = messages[row.history_index]
+            if isinstance(message, CharacterConversationMessage) and message.role == Role.ASSISTANT:
+                live_id = message.display_stream_id
+        if live_id is None:
+            continue
+        if live_id in targets and targets[live_id] != row.row_id:
+            ambiguous.add(live_id)
+        else:
+            targets[live_id] = row.row_id
+    return [
+        HistoryRowLink(live_id=live_id, history_row_id=row_id)
+        for live_id, row_id in targets.items()
+        if live_id not in ambiguous
+    ]
 
 
 def _serialized_content(content: Any) -> str | list[dict[str, Any]]:

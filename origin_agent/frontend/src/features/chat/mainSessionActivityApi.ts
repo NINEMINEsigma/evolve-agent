@@ -6,7 +6,7 @@ export async function fetchMainSessionStatus(
   sessionId: string,
   signal: AbortSignal,
 ): Promise<SessionRuntimeStatus> {
-  return fetchJsonWithTimeout(`/api/sessions/${encodeURIComponent(sessionId)}/status`, { signal },
+  return fetchJsonWithTimeout(`/api/sessions/${encodeURIComponent(sessionId)}/status?include_visual_resources=false`, { signal },
     { timeoutMs: TIMING.CRITICAL_REQUEST_TIMEOUT, phase: "main-session-activity" }, (value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid main session status response");
       const status = value as Record<string, unknown>;

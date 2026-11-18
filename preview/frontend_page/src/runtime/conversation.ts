@@ -1,5 +1,6 @@
 import type { PreviewRuntime, PreviewUserInput } from "../types";
 import type { HistoryContentRowDto } from "@origin/features/chat/types";
+import { toolCardLiveId } from "@origin/features/chat/toolCards";
 import { PREVIEW } from "../constants";
 import { pauseFor } from "./events";
 import { reportPreviewFault } from "./faults";
@@ -54,8 +55,9 @@ export async function runScriptedReply(
     const report = runtime.store.files.get("reports/brief.md");
     if (report) report.content = labels.script.toolResult;
     runtime.events.emitSession(sessionId, { type: "tool_result", session_id: sessionId, tool_call_id: toolId, tool: "Write",
-      result: labels.script.toolResult, index: tool.tool_card?.result_history_index, character_name: author });
-    linkRow(runtime, sessionId, streamId, tool, `tool-card:${toolId}`);
+      result: labels.script.toolResult, index: tool.tool_card?.result_history_index ?? undefined,
+      is_error: tool.tool_card?.is_error ?? false, character_name: author });
+    linkRow(runtime, sessionId, streamId, tool, toolCardLiveId(toolId));
   }
   for (let offset = 0; offset < labels.script.reply.length; offset += PREVIEW.chunkChars) {
     while (runtime.paused) await pauseFor(80, signal);
@@ -67,7 +69,7 @@ export async function runScriptedReply(
     await pauseFor(PREVIEW.chunkDelayMs, signal);
   }
   signal.throwIfAborted();
-  const row = runtime.store.appendMessage(sessionId, "assistant", labels.script.reply, author);
+  const row = runtime.store.appendMessage(sessionId, "assistant", labels.script.reply, author, streamId);
   row.reasoning_content = labels.script.reasoning;
   row.metrics = { reasoning_duration_ms: 640, content_duration_ms: 2600, completion_tokens: 248, tokens_per_second: 95.4 };
   const previous = Object.prototype.hasOwnProperty.call(session.usage.agents, author) ? session.usage.agents[author] : null;
@@ -88,7 +90,7 @@ export function finishInterruptedReply(runtime: PreviewRuntime, id: string): voi
   const draft = runtime.store.drafts.get(id);
   const streamId = draft?.streamId ?? session.activity?.stream_id;
   if (draft?.content) {
-    const row = runtime.store.appendMessage(id, "assistant", draft.content, draft.author);
+    const row = runtime.store.appendMessage(id, "assistant", draft.content, draft.author, draft.streamId);
     row.reasoning_content = draft.reasoning;
     linkRow(runtime, id, draft.streamId, row, draft.streamId);
   }

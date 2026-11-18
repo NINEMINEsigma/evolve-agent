@@ -1,8 +1,9 @@
 import type {
   FileSnapshot, SessionInfo, MessageContent, LlmProfile, DynamicSandboxSpaceWithAvailability,
-  TrashEntry, FileLock, ApprovalProfileState, ModalityType,
+  TrashEntry, FileLock, ApprovalProfileState, ModalityType, HistoryRowLink,
 } from "@origin/types";
 import type { HistoryContentRowDto, HistorySkeletonResponseDto, HistoryPageResponseDto, HistoryResourcesResponseDto } from "@origin/features/chat/types";
+import { toolCardLiveId } from "@origin/features/chat/toolCards";
 import type { SessionFileChangesSummaryDto } from "@origin/features/sessionFileChanges/types";
 import { getTextVersion } from "@origin/services/agentspaceApi";
 import { COLLOQUY_SID } from "@origin/constants/session";
@@ -30,6 +31,7 @@ export class PreviewStore {
   maxToolTurns: number | null = null;
   private sequence = 0;
   private readonly emptyTemplate: PreviewSession;
+  private readonly liveIdsByHistoryRow = new WeakMap<HistoryContentRowDto, string>();
   constructor(readonly scene: PreviewSceneId) {
     const sessions = createSeedSessions();
     const empty = sessions.find((session) => session.info.id === PREVIEW.emptySession);
@@ -156,7 +158,10 @@ export class PreviewStore {
     this.sessions.set(id, empty);
     return empty;
   }
-  appendMessage(id: string, role: "user" | "assistant" | "system", content: MessageContent, characterName: string): HistoryContentRowDto {
+  appendMessage(
+    id: string, role: "user" | "assistant" | "system", content: MessageContent, characterName: string,
+    displayStreamId?: string,
+  ): HistoryContentRowDto {
     const session = this.session(id);
     const index = session.historyCount++;
     const row: HistoryContentRowDto = {
@@ -164,6 +169,7 @@ export class PreviewStore {
       character_name: characterName, is_system_status: false, content,
       content_excerpt: role === "user" && typeof content === "string" ? content.slice(0, 80) : null,
     };
+    if (role === "assistant" && displayStreamId) this.liveIdsByHistoryRow.set(row, displayStreamId);
     session.rows.push(row);
     this.syncMessageMedia(id, row);
     return row;
@@ -202,6 +208,7 @@ export class PreviewStore {
       tool_card: { tool_call_id: toolId, tool_name: "Write", request_args: { path: "ws:reports/brief.md", content: result },
         status: "succeeded", result_content: result, result_history_index: index + 1, is_error: false },
     };
+    this.liveIdsByHistoryRow.set(row, toolCardLiveId(toolId));
     session.rows.push(row);
     session.revision += 1;
     const changed = session.changes.find((item) => item.path === "ws:reports/brief.md");
@@ -215,17 +222,30 @@ export class PreviewStore {
   }
   skeleton(id: string, start: number): HistorySkeletonResponseDto {
     const session = this.session(id);
-    return { session_id: id, start_index: start, history_count: session.historyCount, row_count: session.rows.length,
-      rows: session.rows.filter((row) => row.history_index >= start).map((row) => ({
+    const source = session.rows.filter((row) => row.history_index >= start);
+    const links: HistoryRowLink[] = [];
+    const rows = source.map((row) => {
+      const liveId = this.liveIdsByHistoryRow.get(row);
+      if (liveId) links.push({ live_id: liveId, history_row_id: row.row_id });
+      return {
         row_id: row.row_id, history_index: row.history_index, row_kind: row.row_kind, role: row.role,
         character_name: row.character_name, tool_index: row.tool_index, tool_call_id: row.tool_call_id,
         is_system_status: row.is_system_status, content_excerpt: row.content_excerpt,
-      })) };
+      };
+    });
+    return { session_id: id, start_index: start, history_count: session.historyCount, row_count: rows.length,
+      rows, live_history_links: links };
   }
   page(id: string, start: number, limit: number): HistoryPageResponseDto {
     const session = this.session(id);
-    return { session_id: id, start_index: start, end_index: Math.min(start + limit, session.historyCount), history_count: session.historyCount,
-      rows: structuredClone(session.rows.filter((row) => row.history_index >= start && row.history_index < start + limit)) };
+    const end = Math.max(start, Math.min(start + limit, session.historyCount));
+    const inRange = (index: number) => index >= start && index < end;
+    const rows = session.rows.filter((row) => {
+      const resultIndex = row.tool_card?.result_history_index;
+      return inRange(row.history_index) || (resultIndex != null && inRange(resultIndex));
+    });
+    return { session_id: id, start_index: start, end_index: end, history_count: session.historyCount,
+      rows: structuredClone(rows) };
   }
   resources(id: string): HistoryResourcesResponseDto {
     const session = this.session(id);

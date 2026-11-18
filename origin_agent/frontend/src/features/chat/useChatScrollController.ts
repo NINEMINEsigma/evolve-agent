@@ -241,9 +241,7 @@ export function useChatScrollController(
         if (!ownsReturn()) return;
         const current = useChatRuntimeStore.getState();
         // loadPage将错误写入store而不是重新抛出，不能把Promise完成视为加载成功。
-        const targetFailed = Object.values(current.pageErrors).some((error) =>
-          error.startIndex <= targetHistoryIndex && error.endIndex > targetHistoryIndex);
-        if (targetFailed || !current.loadedHistoryIndices.has(targetHistoryIndex)) {
+        if (!current.loadedHistoryIndices.has(targetHistoryIndex)) {
           failReturn();
           return;
         }

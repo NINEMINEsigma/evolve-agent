@@ -55,6 +55,32 @@ export function mergeToolCardStatus(
   return incoming;
 }
 
+export function preferKnownHistoryToolResult(previous: ChatMessage | undefined, incoming: ChatMessage): ChatMessage {
+  const known = previous?.toolCard;
+  const next = incoming.toolCard;
+  if (!previous || !known?.result || !next || next.result
+    || known.request.toolCallId !== next.request.toolCallId
+    || mergeToolCardStatus(known.status, next.status) !== known.status) return incoming;
+  return { ...incoming, toolCard: { ...next, status: known.status, result: known.result },
+    toolCallMeta: previous.toolCallMeta, isError: previous.isError };
+}
+
+export function projectLinkedToolCard(history: ChatMessage, live: ChatMessage): ChatMessage {
+  const canonical = history.toolCard;
+  const realtime = live.toolCard;
+  if (!canonical || !realtime || canonical.request.toolCallId !== realtime.request.toolCallId
+    || canonical.result) return history;
+  const status = mergeToolCardStatus(realtime.status, canonical.status);
+  return {
+    ...history,
+    toolCard: { ...canonical, status, result: realtime.result },
+    toolCallMeta: realtime.result?.toolCallMeta,
+    isError: realtime.result?.isError,
+    imageMarkdown: live.imageMarkdown,
+    downloadInfo: live.downloadInfo,
+  };
+}
+
 export function mergeToolCard(
   current: ToolCardData | undefined,
   patch: Partial<ToolCardData> & { request?: Partial<ToolCardData["request"]> },

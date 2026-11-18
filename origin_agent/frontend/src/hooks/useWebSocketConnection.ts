@@ -9,7 +9,7 @@ import { fetchJsonWithTimeout } from "../services/fetchJsonWithTimeout";
 import { decodeWSMessage } from "./wsMessageDecoder";
 
 export interface WebSocketConnectionHandlers {
-  onOpen?: () => void;
+  onOpen?: (resumeSid: string | null) => void;
   /** 接收已解码的 WSMessage（判别联合），非法 JSON/流式/未知类型在解码层丢弃。 */
   onMessage?: (msg: WSMessage) => void;
   onClose?: () => void;
@@ -35,6 +35,7 @@ export interface WebSocketConnection {
   recvTick: number;
   sessionLocked: boolean;
   retryConnect: () => void;
+  setResumeSessionId: (socket: WebSocket, sessionId: string) => void;
 }
 
 function decodeConnectionStatus(value: unknown, sessionId: string): { exists: boolean; occupied: boolean } {
@@ -66,6 +67,11 @@ export function useWebSocketConnection(): WebSocketConnection {
 
   const setHandlers = useCallback((handlers: WebSocketConnectionHandlers) => {
     handlersRef.current = handlers;
+  }, []);
+
+  const setResumeSessionId = useCallback((socket: WebSocket, sessionId: string): void => {
+    if (wsRef.current !== socket || socket.readyState !== WebSocket.OPEN || !sessionId) return;
+    lastSidRef.current = sessionId;
   }, []);
 
   const send = useCallback((payload: unknown): boolean => {
@@ -127,7 +133,7 @@ export function useWebSocketConnection(): WebSocketConnection {
       statusRequestAbortRef.current = statusController;
       try {
         const resp = await fetchJsonWithTimeout(
-          `/api/sessions/${preCheckSid}/status?conn_token=${encodeURIComponent(token)}`,
+          `/api/sessions/${encodeURIComponent(preCheckSid)}/status?conn_token=${encodeURIComponent(token)}&include_visual_resources=false`,
           { signal: statusController.signal },
           {
             timeoutMs: TIMING.CRITICAL_REQUEST_TIMEOUT,
@@ -170,12 +176,14 @@ export function useWebSocketConnection(): WebSocketConnection {
     lastSidRef.current = lastSid || undefined;  // Full sid (incl. localStorage fallback) for handshake rejection detection
 
     const qs = lastSid
-      ? `?resume=${lastSid}&conn_token=${encodeURIComponent(token)}`
+      ? `?resume=${encodeURIComponent(lastSid)}&conn_token=${encodeURIComponent(token)}`
       : `?conn_token=${encodeURIComponent(token)}`;
     const ws = new WebSocket(`ws://${location.host}/ws/chat${qs}`);
     wsRef.current = ws;
+    const ownsSocket = () => myId === connectIdRef.current && wsRef.current === ws;
 
     ws.onopen = () => {
+      if (!ownsSocket()) return;
       wasOpenRef.current = true;
       reconnectRef.current = 0;
       manualRef.current = false;
@@ -187,10 +195,11 @@ export function useWebSocketConnection(): WebSocketConnection {
           ws.send(JSON.stringify({ type: WS_OUT.PING }));
         }
       }, TIMING.WS_KEEPALIVE);
-      handlersRef.current.onOpen?.();
+      handlersRef.current.onOpen?.(lastSid || null);
     };
 
     ws.onclose = (event) => {
+      if (!ownsSocket()) return;
       setConnected(false);
       if (keepaliveRef.current) clearInterval(keepaliveRef.current);
 
@@ -207,7 +216,7 @@ export function useWebSocketConnection(): WebSocketConnection {
         statusRequestAbortRef.current?.abort();
         statusRequestAbortRef.current = statusController;
         fetchJsonWithTimeout(
-          `/api/sessions/${sid}/status?conn_token=${encodeURIComponent(token)}`,
+          `/api/sessions/${encodeURIComponent(sid)}/status?conn_token=${encodeURIComponent(token)}&include_visual_resources=false`,
           { signal: statusController.signal },
           {
             timeoutMs: TIMING.CRITICAL_REQUEST_TIMEOUT,
@@ -258,11 +267,13 @@ export function useWebSocketConnection(): WebSocketConnection {
       const delay = Math.min(TIMING.WS_RECONNECT_BASE * Math.pow(2, reconnectRef.current), TIMING.WS_MAX_RECONNECT_DELAY);
       reconnectRef.current += 1;
       setStatus(`重连中 (${(delay / 1000).toFixed(0)}s)...`);
-      timerRef.current = setTimeout(() => connect(lastSid), delay);
+      timerRef.current = setTimeout(() => {
+        if (ownsSocket() && !manualRef.current) void connect(lastSidRef.current);
+      }, delay);
     };
 
     ws.onmessage = (e) => {
-      if (myId !== connectIdRef.current || wsRef.current !== ws) return;
+      if (!ownsSocket()) return;
       const raw = typeof e.data === "string" ? e.data : "";
       const msg = decodeWSMessage(raw);
       if (msg === null) return;
@@ -302,5 +313,6 @@ export function useWebSocketConnection(): WebSocketConnection {
     recvTick,
     sessionLocked,
     retryConnect,
+    setResumeSessionId,
   };
 }

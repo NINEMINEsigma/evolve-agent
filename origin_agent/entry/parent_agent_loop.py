@@ -615,6 +615,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             sid, Role.ASSISTANT, partial_content,
                             character_name=request_character_name,
                             reasoning_content=partial.reasoning_content if partial else None,
+                            display_stream_id=stream_id,
                         )
                         if partial_metrics and self._session_store is not None:
                             self._session_store.merge_message_metrics([(sid, msg_index, partial_metrics)])
@@ -662,6 +663,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         msg_index = self._append(
                             sid, Role.ASSISTANT, resp.content,
                             reasoning_content=resp.reasoning_content,
+                            display_stream_id=stream_id,
                         )
                         if resp.metrics and self._session_store is not None:
                             self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
@@ -701,6 +703,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         sid, Role.ASSISTANT, assistant_text,
                         character_name=request_character_name,
                         reasoning_content=resp.reasoning_content,
+                        display_stream_id=stream_id if assistant_text or resp.reasoning_content else None,
                     )
                     if resp.metrics and self._session_store is not None:
                         self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
@@ -722,7 +725,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 )
 
                 # 存储 assistant 消息（含已接受 tool_calls）
-                msg_index = self._store_assistant_with_tools(sid, resp)
+                msg_index = self._store_assistant_with_tools(sid, resp, display_stream_id=stream_id)
                 if resp.metrics and self._session_store is not None:
                     self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
                 tool_card_targets = {
@@ -1161,7 +1164,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         reasoning_content: str | None = None,
         character_name: str | None = None,
         message_suffix: str | None = None,
-        dynamic_message_suffix: str | None = None
+        dynamic_message_suffix: str | None = None,
+        *,
+        display_stream_id: str | None = None,
         ) -> int:
         if character_name is None:
             character_name = (
@@ -1199,6 +1204,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 dynamic_message_suffix=dynamic_message_suffix,
                 tool_calls=None,
             )
+        if display_stream_id is not None:
+            message.bind_display_stream_id(display_stream_id)
         index = self._history.add_message(message)
         self.save_history(session_id)
         return index
@@ -1279,7 +1286,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
     def _store_assistant_with_tools(
         self,
         session_id: str,
-        resp: LLMResponse
+        resp: LLMResponse,
+        *,
+        display_stream_id: str,
         ) -> int:
         tool_calls_data: list[HistoryToolCall] = [
             HistoryToolCall(
@@ -1299,6 +1308,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             tool_calls=tool_calls_data,
             reasoning=resp.reasoning_content,
         )
+        message.bind_display_stream_id(display_stream_id)
         index = self._history.add_message(message)
         self.save_history(session_id)
         return index

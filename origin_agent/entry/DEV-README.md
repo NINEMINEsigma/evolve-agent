@@ -119,7 +119,7 @@ history_media 使用正式正文/嵌入两层位置，不扫描 Markdown 或业�
 
 描述按完成顺序逐项同步保存，已保存项不随兄弟失败回滚；取消/失败收尾全部任务，生命周期/停止优先传播，普通模型失败按原错误界面处理。实际请求归 ModalityCapabilitySystem，原始媒体前端保持。独立子会话不提供主会话媒体开关 REST，也不扩展本并发控制范围。
 
-history_projection 生成轻量全历史骨架、按索引内容页、资源索引，tool_call_id 聚合请求/结果，跨页配对，孤立结果降级。History 仍整体存储。assistant 保存后在 history_sync 前发 stream_meta 的权威 live_id→history_row_id；user/tool 使用实际追加索引，不按正文/顺序猜映射。
+history_projection 生成轻量全历史骨架、按索引内容页、资源索引，tool_call_id 聚合请求和结果，支持跨页配对，孤立结果降级。主会话保存有流的assistant正式消息时绑定进程内display_stream_id。BaseAgentLoop从同一份消息列表投影骨架及其live_history_links，只为本次返回且身份明确的行输出关联。工具卡复用正式调用ID，流标识不写入History、不进入模型请求或离线导出，重启前的普通消息仍按History行ID读取。assistant保存后继续通过stream_meta发权威关联，user/system回显使用实际追加索引。History v3仍整体存储。
 
 ## 终结、旋转、继承与导出
 

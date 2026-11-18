@@ -4,7 +4,7 @@ import type {
   HistorySkeletonResponseDto,
 } from "./types";
 import { chatTelemetry } from "./chatTelemetry";
-import type { ClientDiagnosticPhase } from "../../types";
+import type { ClientDiagnosticPhase, HistoryRowLink } from "../../types";
 import { TIMING } from "../../constants/timing";
 import { RequestTimeoutError } from "../../services/fetchWithTimeout";
 import { fetchJsonWithTimeout } from "../../services/fetchJsonWithTimeout";
@@ -28,7 +28,7 @@ function responseObject(value: unknown, sessionId: string): Record<string, unkno
   if (data.session_id !== sessionId || !Number.isSafeInteger(data.history_count) || (data.history_count as number) < 0) throw new Error("Invalid history response identity or count");
   return data;
 }
-function responseRows(data: Record<string, unknown>): void {
+function responseRows(data: Record<string, unknown>): Set<string> {
   if (!Array.isArray(data.rows)) throw new Error("Invalid history rows");
   const ids = new Set<string>();
   for (const raw of data.rows) {
@@ -40,6 +40,45 @@ function responseRows(data: Record<string, unknown>): void {
       || typeof row.is_system_status !== "boolean") throw new Error("Invalid history row identity");
     ids.add(row.row_id);
   }
+  return ids;
+}
+
+function decodeHistoryLinks(value: unknown, rowIds: Set<string>): HistoryRowLink[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    console.error("Invalid history row links");
+    return [];
+  }
+  const links = new Map<string, HistoryRowLink>();
+  const byTarget = new Map<string, HistoryRowLink>();
+  const conflicts = new Set<HistoryRowLink>();
+  let invalid = false;
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      invalid = true;
+      continue;
+    }
+    const { live_id, history_row_id } = raw as Record<string, unknown>;
+    if (typeof live_id !== "string" || !live_id.trim()
+      || typeof history_row_id !== "string" || !history_row_id.trim() || !rowIds.has(history_row_id)) {
+      invalid = true;
+      continue;
+    }
+    const byLive = links.get(live_id);
+    const byRow = byTarget.get(history_row_id);
+    const link = { live_id, history_row_id };
+    if (byLive?.history_row_id === history_row_id) continue;
+    if (byLive || byRow) {
+      invalid = true;
+      if (byLive) conflicts.add(byLive);
+      if (byRow) conflicts.add(byRow);
+      conflicts.add(link);
+    }
+    if (!byLive) links.set(live_id, link);
+    if (!byRow) byTarget.set(history_row_id, link);
+  }
+  if (invalid) console.error("Invalid history row links");
+  return [...links.values()].filter((link) => !conflicts.has(link));
 }
 
 async function requestJson<T>(
@@ -91,9 +130,15 @@ export function fetchHistorySkeleton(
     "history_skeleton",
     (value) => {
       const data = responseObject(value, sessionId);
-      responseRows(data);
+      const rowIds = responseRows(data);
       if (data.start_index !== startIndex || !Number.isSafeInteger(data.row_count) || (data.row_count as number) < 0) throw new Error("Invalid history skeleton range");
-      return data as unknown as HistorySkeletonResponseDto;
+      if ((data.rows as HistorySkeletonResponseDto["rows"]).some((row) => row.history_index < startIndex)) {
+        throw new Error("History skeleton row precedes requested range");
+      }
+      return {
+        ...data as unknown as HistorySkeletonResponseDto,
+        live_history_links: decodeHistoryLinks(data.live_history_links, rowIds),
+      };
     },
   );
 }
@@ -111,7 +156,7 @@ export function fetchHistoryPage(
     (value) => {
       const data = responseObject(value, sessionId);
       responseRows(data);
-      if (data.start_index !== startIndex || !Number.isSafeInteger(data.end_index) || (data.end_index as number) < 0
+      if (data.start_index !== startIndex || !Number.isSafeInteger(data.end_index) || (data.end_index as number) < startIndex
         || (data.end_index as number) > (data.history_count as number) || (data.end_index as number) > startIndex + limit) throw new Error("Invalid history page range");
       for (const raw of data.rows as Record<string, unknown>[]) {
         if (typeof raw.content !== "string" && !Array.isArray(raw.content)) throw new Error("Invalid history page content");

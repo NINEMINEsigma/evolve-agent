@@ -477,6 +477,7 @@ class MultiAgentWorker:
                     visible_characters=[self.character_name],
                     reasoning=resp.reasoning_content,
                 )
+                assistant_msg.bind_display_stream_id(stream_id)
                 msg_index = self._loop.loop.history.add_message(assistant_msg)
                 self._loop.loop.save_history(self._loop.loop.session_id)
                 store = self._loop.loop.session_store

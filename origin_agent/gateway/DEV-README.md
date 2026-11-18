@@ -50,7 +50,7 @@ require_tool_call 为单次 StrictBool，省略false，忙碌时固定false，�
 
 连接登记后全部初始化包在统一try/finally：失败不继续不完整握手；订阅清理失败也释放交互Future与连接登记，旧连接不能清理已接管的新连接。明确断线正常收尾，通用RuntimeError不能当断线。
 
-握手发送 build_hash、server_info、权威审批模式、已应用主身份及 history_sync，并附Agentspace初始resync/locks与必要watcher_error。MessageRouter在receive前bind_round_done_callback，重连无需发新消息即可收到模式接续完成通知。
+握手发送 build_hash、server_info、权威审批模式、已应用主身份及 history_sync，并附Agentspace初始resync/locks与必要watcher_error。占用检查在WS接受前执行，已确认的resume会话可在接受后立即发History REST请求。history_sync仍报告活动、计数、名单和用量。MessageRouter在receive前bind_round_done_callback，重连无需发新消息即可收到模式接续完成通知。
 
 身份使用 SYSTEM.content.main_agent_identity，带owner/revision、角色及SOUL来源；头像REST必需session_id，只读已加载Loop，归档可读，不隐式恢复。响应含session_id/identity/main/characters，no-store。线程只接收同步捕获的身份、Sandbox和ID，不回查Loop。
 
@@ -109,7 +109,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | 路径组 | 内容 |
 |---|---|
 | `/api/sessions`、`/api/tags` | 列表、标签、标题、自动元数据、置顶、终结、分支、合并、永久删除 |
-| `/api/sessions/{id}/status` | exists/occupied/processing/activity；不创建Loop，删除中exists=false |
+| `/api/sessions/{id}/status` | exists/occupied/processing/activity；不创建Loop，删除中exists=false。默认包含视觉资源，include_visual_resources=false跳过视觉读取 |
 | `/api/sessions/{id}/history/{skeleton,page,resources}` | 全历史骨架/追加后缀、索引页、资源索引 |
 | `/api/sessions/{id}/history/media...` | 媒体实例页、严格开关保存、按需原媒体 |
 | `/api/sessions/{id}/messages...`、`/regenerate`、`/resume`、`/regenerate-summary` | 编辑/删除、重生成、从现有History续工具链、摘要 |
@@ -133,7 +133,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 
 ## History、媒体与变量视图
 
-History REST是整体History的读取投影，不改变存储方式。tool_call_id配对工具请求/结果，可跨页；孤立结果降级。修改在活动时409，保存后的history_updated使前端取消旧页并重取。媒体正文与嵌入正文的block_index连续编号，嵌入显示发送者，承载工具保留Role/调用ID。
+History REST是整体History的读取投影。完整骨架和追加后缀都带live_history_links，仅包含本次骨架中身份明确的行。assistant流身份随正式消息存在于进程内，重启后旧消息仍按History行ID读取。tool_call_id配对工具请求/结果，结果可从下一页更新上一页的锚点卡，正文页仅声明本页覆盖范围。孤立结果降级。修改在活动时409，保存后的history_updated使前端取消旧页并重取。媒体正文与嵌入正文的block_index连续编号，嵌入显示发送者，承载工具保留Role/调用ID。History v3和持久化key保持原格式，正式前后端与预览成组部署可获得乱序下的完整行关联。
 
 媒体页默认100、最多500，不带Base64/描述正文；六个enabled/disabled数量、inline字符及未知载荷数量是全History聚合。PUT必须真实bool的send_multimodal与expected_send_multimodal，严格保存候选后返回权威状态；处理中允许修改，仅影响下一请求。已加载归档GET可补旧身份，用户PUT403；无Loop/旋转409，缺失404。补身份可能严格写盘并传播失败，不能声称所有GET纯读。
 

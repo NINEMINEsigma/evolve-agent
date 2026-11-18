@@ -111,6 +111,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | RuntimeSystem | _context、_lock、_state、_loop、_shutdown_event、_shutdown_reason、_failures | 进程准入/生命周期，不持会话身份 |
 | RuntimeSystem | _cleanup、_llm_cleanup_producer、_agent_loop_settings、_input_sequence、_shutdown_deadline | 清理登记、循环配置、全局输入序号、5秒watchdog |
 | BaseAgentLoop | _history、_session_store、_history_failure、_token_record、_token_record_loaded | 正典历史、严格保存状态、会话累计与按角色最近请求快照；明确加载状态不靠零值猜测，Multi共用 |
+| CharacterConversationMessage | _display_stream_id | 当前进程正式assistant消息的流身份，通过公开绑定与读取接口访问。骨架按当前行索引投影关联，easysave不保存私有属性 |
 | BaseAgentLoop | _inbox、_cancel_event、_disgust_event | 输入与轮次信号，公开访问cancel/is_interrupted |
 | BaseAgentLoop | _active_llm_profile、_session_manager | 已提交根选择、主会话管理接口，非请求SDK |
 | BaseAgentLoop | _processing、_process_lock、_main_session_activity、_main_session_activity_revision | 串行回复及非持久活动，is_active包含准备/排队 |
@@ -266,7 +267,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 
 | Owner | 数据/资源 | 隔离要求 |
 |---|---|---|
-| chatRuntimeStore/Controller | renderId统一行、正典链接、草稿、pending、活动、页请求 | session/generation、明确links；历史重载保留指令后新流 |
+| chatRuntimeStore/Controller | Store持骨架、正文、覆盖范围、实时行与明确关联；Controller持骨架、页、尾部同步及资源请求 | session/generation和请求归属隔离；骨架与关联一次发布，正文页独立合并。历史失效保留指令后新流，WS同步仅触发补读 |
 | useInputTargetSelection | 当前目标/受众/响应选择 | 权威名单与逐ID子确认，发送前校正不改投 |
 | pendingMessages | 每目标接收与独立主消费事实 | 乱序合并、未知不重发，deadline不持正文 |
 | useSessionStore | 列表/交互/资源Scope | 请求代际、sid、已提交交互detached不反答 |

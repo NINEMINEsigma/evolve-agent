@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   ChatMessage,
+  HistoryRowLink,
   MainSessionActivitySnapshot,
   MainSessionActivitySource,
   MessageContent,
@@ -15,6 +16,7 @@ import type {
   ChatScrollMetrics,
   ChatVisibleRange,
   HistoryResourcesResponseDto,
+  HistorySkeletonResponseDto,
   HistorySkeletonRowDto,
   LiveChatRow,
   PendingChatMessage,
@@ -25,7 +27,7 @@ import type {
 import { generateUUID } from "../../utils";
 import { CHAT_MEASUREMENT_EPSILON_PX } from "../../constants/history";
 import { isLongChatMessage } from "./messageCollapse";
-import { mergeToolCard, toolCardLiveId } from "./toolCards";
+import { mergeToolCard, preferKnownHistoryToolResult, projectLinkedToolCard, toolCardLiveId } from "./toolCards";
 import { STORAGE_KEYS } from "../../constants/storage";
 import { isMessageVisible } from "./messageVisibility";
 import { MAIN_INPUT_TARGET, INPUT_DELIVERY_TIMEOUT_MS, INPUT_DELIVERY_NOTICE_LIMIT,
@@ -39,23 +41,18 @@ export interface ChatRuntimeState {
   generation: number;
   historyReloadRequired: boolean;
   invalidateHistory: (sessionId: string, liveCutoffVersion?: number) => number;
-  applyHistoryReload: (
-    rows: HistorySkeletonRowDto[], historyCount: number, messages: ChatMessage[],
-    startIndex: number, endIndex: number, generation: number,
-  ) => void;
   skeleton: HistorySkeletonRowDto[];
   knownHistoryCount: number;
   lastUserHistoryIndex: number;
   skeletonLoading: boolean;
   skeletonError: string | null;
+  historySyncError: string | null;
   contentByRowId: Record<string, ChatMessage>;
   loadedHistoryIndices: Set<number>;
   pageErrors: Record<string, ChatHistoryPageError>;
   initialReady: boolean;
   liveRows: LiveChatRow[];
   pendingStreamFinishes: Record<string, PendingStreamFinish>;
-  canonicalHandoffReady: boolean;
-  pendingHistoryPages: Array<{ messages: ChatMessage[]; startIndex: number; endIndex: number }>;
   streamHistoryLinks: Record<string, string>;
   liveVersion: number;
   currentStreamId: string | null;
@@ -83,25 +80,22 @@ export interface ChatRuntimeState {
   cancelOptimisticMainSessionActivity: (activityId: string) => void;
   setSkeletonLoading: (loading: boolean) => void;
   setSkeletonError: (error: string | null) => void;
-  replaceSkeleton: (rows: HistorySkeletonRowDto[], historyCount: number) => void;
-  appendSkeleton: (rows: HistorySkeletonRowDto[], historyCount: number) => void;
-  mergeHistoryPage: (messages: ChatMessage[], startIndex: number, endIndex: number, immediate?: boolean) => void;
+  setHistorySyncError: (error: string | null) => void;
+  replaceSkeleton: (snapshot: HistorySkeletonResponseDto) => void;
+  appendSkeleton: (snapshot: HistorySkeletonResponseDto) => void;
+  mergeHistoryPage: (messages: ChatMessage[], startIndex: number, endIndex: number) => void;
   toggleMessageCollapse: (id: string) => void;
-  linkStreamHistory: (streamId: string, historyIndex: number) => void;
-  linkLiveHistory: (liveId: string, historyRowId: string) => void;
-  promoteMappedLiveRows: () => void;
+  linkLiveHistory: (links: readonly HistoryRowLink[]) => void;
   setPageError: (error: ChatHistoryPageError | null) => void;
   clearCanonicalContent: () => void;
   setInitialReady: (ready: boolean) => void;
-  appendLiveMessage: (message: ChatMessage, streaming?: boolean) => number;
+  appendLiveMessage: (message: ChatMessage, streaming?: boolean, historyRowId?: string) => number;
   upsertLiveToolCall: (toolCallId: string, toolName: string | undefined, args: Record<string, unknown> | undefined, characterName?: string) => void;
   completeLiveToolCall: (toolCallId: string, toolName: string | undefined, result: ToolCardResult, characterName?: string) => void;
   discardLiveToolCalls: (toolCallIds: string[], sessionId: string) => void;
   applyStreamBatch: (batch: StreamBatch) => void;
   queueStreamFinish: (streamId: string, content?: string, metrics?: import("../../types").MessageMetrics, finishReason?: string) => void;
-  setCanonicalHandoffReady: (ready: boolean) => void;
   finishStream: (streamId: string, content?: string, metrics?: import("../../types").MessageMetrics, visibleAtFinish?: boolean, finishReason?: string) => void;
-  reconcileCanonicalTail: () => void;
   clearLive: () => void;
   beginOptimisticMainSessionActivity: (localId: string, source: MainSessionActivitySource) => void;
   placeProvisionalActivityAfterUser: () => void;
@@ -191,14 +185,13 @@ const initialState = {
   lastUserHistoryIndex: -1,
   skeletonLoading: false,
   skeletonError: null as string | null,
+  historySyncError: null as string | null,
   contentByRowId: {} as Record<string, ChatMessage>,
   loadedHistoryIndices: new Set<number>(),
   pageErrors: {} as Record<string, ChatHistoryPageError>,
   initialReady: false,
   liveRows: [] as LiveChatRow[],
   pendingStreamFinishes: {} as Record<string, PendingStreamFinish>,
-  canonicalHandoffReady: true,
-  pendingHistoryPages: [] as Array<{ messages: ChatMessage[]; startIndex: number; endIndex: number }>,
   streamHistoryLinks: {} as Record<string, string>,
   liveVersion: 0,
   currentStreamId: null as string | null,
@@ -249,27 +242,68 @@ const isSemanticallyEmptyActivityRow = (row: LiveChatRow): boolean => {
     && !message.isSystemStatus;
 };
 
+function mergeHistoryLinks(
+  previous: Record<string, string>,
+  incoming: readonly HistoryRowLink[],
+): Record<string, string> {
+  if (!incoming.length) return previous;
+  const byLive = new Map(Object.entries(previous));
+  const byHistory = new Map([...byLive].map(([liveId, rowId]) => [rowId, liveId]));
+  let changed = false;
+  let conflict = false;
+  for (const { live_id: liveId, history_row_id: rowId } of incoming) {
+    if (!liveId.trim() || !rowId.trim()) {
+      conflict = true;
+      continue;
+    }
+    const currentRow = byLive.get(liveId);
+    if (currentRow === rowId) continue;
+    if (currentRow !== undefined || byHistory.has(rowId)) {
+      conflict = true;
+      continue;
+    }
+    byLive.set(liveId, rowId);
+    byHistory.set(rowId, liveId);
+    changed = true;
+  }
+  if (conflict) console.error("Conflicting history row links");
+  return changed ? Object.fromEntries(byLive) : previous;
+}
+
+function projectLinkedMessage(canonical: ChatMessage | undefined, live: LiveChatRow | undefined): ChatMessage | null {
+  if (!live) return canonical ?? null;
+  if (!canonical) return live.message;
+  const message = live.streaming && !isSemanticallyEmptyActivityRow(live)
+    ? { ...live.message, id: canonical.id, messageIndex: canonical.messageIndex }
+    : projectLinkedToolCard(canonical, live.message);
+  const collapsed = live.collapseManuallyChanged
+    ? live.message.collapsed
+    : canonical.collapsed ?? (live.preserveExpanded ? false : message.collapsed);
+  return message.collapsed === collapsed ? message : { ...message, collapsed };
+}
+
 export function selectChatRenderRows(state: ChatRuntimeState): ChatRenderRow[] {
-  const liveByHistoryId = new Map<string, LiveChatRow>();
+  const liveById = new Map(state.liveRows.map((row) => [row.id, row]));
+  const liveIdByHistoryId = new Map<string, string>();
   const renderedLiveIds = new Set<string>();
   for (const [liveId, historyRowId] of Object.entries(state.streamHistoryLinks)) {
-    const live = state.liveRows.find((row) => row.id === liveId);
-    if (live) {
-      liveByHistoryId.set(historyRowId, live);
+    liveIdByHistoryId.set(historyRowId, liveId);
+  }
+  const errorsByIndex = new Map<number, ChatHistoryPageError>();
+  for (const error of Object.values(state.pageErrors)) {
+    for (let index = error.startIndex; index < error.endIndex; index += 1) {
+      if (!errorsByIndex.has(index)) errorsByIndex.set(index, error);
     }
   }
 
   const rows: ChatRenderRow[] = state.skeleton.map((skeleton) => {
-    const live = liveByHistoryId.get(skeleton.row_id);
+    const liveId = liveIdByHistoryId.get(skeleton.row_id);
+    const live = liveId === undefined ? undefined : liveById.get(liveId);
     if (live) renderedLiveIds.add(live.id);
     const canonicalMessage = state.contentByRowId[skeleton.row_id];
-    const message = live && live.streaming
-      ? live.message
-      : canonicalMessage && live?.preserveExpanded && !live.collapseManuallyChanged
-        ? { ...canonicalMessage, collapsed: false }
-        : canonicalMessage || live?.message || null;
+    const message = projectLinkedMessage(canonicalMessage, live);
     return {
-      renderId: live?.renderId || live?.id || skeleton.row_id,
+      renderId: live?.renderId || liveId || skeleton.row_id,
       historyRowId: skeleton.row_id,
       historyIndex: skeleton.history_index,
       skeleton,
@@ -277,8 +311,7 @@ export function selectChatRenderRows(state: ChatRuntimeState): ChatRenderRow[] {
       streaming: Boolean(live?.streaming),
       frozen: Boolean(live?.frozen),
       canonical: Boolean(canonicalMessage),
-      pageError: Object.values(state.pageErrors).find((error) =>
-        skeleton.history_index >= error.startIndex && skeleton.history_index < error.endIndex) || null,
+      pageError: errorsByIndex.get(skeleton.history_index) ?? null,
       liveId: live?.id || null,
       activityPlaceholder: live?.activityPlaceholder,
       preserveExpanded: live?.preserveExpanded,
@@ -312,6 +345,7 @@ export function selectChatRenderRows(state: ChatRuntimeState): ChatRenderRow[] {
 type ActivityStreamState = Pick<
   ChatRuntimeState,
   | "liveRows"
+  | "skeleton"
   | "rowHeights"
   | "streamHistoryLinks"
   | "pendingStreamFinishes"
@@ -352,6 +386,9 @@ const resolveActivityStreamRow = (
         && row.streaming
         && (row.provisional || !activity || row.activityId === activity.activity_id))
     : undefined;
+  const linkedHistoryRowId = state.streamHistoryLinks[streamId];
+  const hasLinkedHistoryRow = linkedHistoryRowId !== undefined
+    && state.skeleton.some((row) => row.row_id === linkedHistoryRowId);
 
   if (!candidate) {
     const message: ChatMessage = {
@@ -381,8 +418,12 @@ const resolveActivityStreamRow = (
   const rowHeights = { ...state.rowHeights };
   const streamHistoryLinks = { ...state.streamHistoryLinks };
   if (streamHistoryLinks[oldId] !== undefined) {
-    streamHistoryLinks[streamId] = streamHistoryLinks[oldId];
+    if (linkedHistoryRowId === undefined) streamHistoryLinks[streamId] = streamHistoryLinks[oldId];
     delete streamHistoryLinks[oldId];
+  }
+  const useHistoryRenderId = hasLinkedHistoryRow && isSemanticallyEmptyActivityRow(candidate);
+  if (useHistoryRenderId) {
+    delete rowHeights[candidate.renderId || oldId];
   }
   const pendingStreamFinishes = { ...state.pendingStreamFinishes };
   if (pendingStreamFinishes[oldId] !== undefined) {
@@ -402,7 +443,7 @@ const resolveActivityStreamRow = (
       ? {
           ...row,
           id: streamId,
-          renderId: candidate.renderId || oldId,
+          renderId: useHistoryRenderId ? streamId : candidate.renderId || oldId,
           activityId: activity?.activity_id ?? row.activityId,
           provisional: false,
           message: {
@@ -442,6 +483,7 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
       ...initialState,
       sessionId,
       generation: nextGeneration,
+      historyReloadRequired: Boolean(sessionId),
       pendingMessages: options?.preservePendingMessages && sessionId && state.sessionId === sessionId
         ? state.pendingMessages : {},
       // 同会话历史重建保留当前选择；真正切换或初次进入才关闭。
@@ -518,7 +560,9 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
     }
 
     const liveRows: LiveChatRow[] = [];
-    const streamHistoryLinks: Record<string, string> = {};
+    const streamHistoryLinks = Object.fromEntries(Object.entries(state.streamHistoryLinks).filter(
+      ([, rowId]) => skeletonById.has(rowId) && !invalidToolRows.has(rowId),
+    ));
     let keptActivityPlaceholder = false;
     for (const live of state.liveRows) {
       const historyRowId = state.streamHistoryLinks[live.id];
@@ -542,6 +586,9 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
       ...state,
       generation,
       skeleton,
+      historyReloadRequired: state.historyReloadRequired || !skeleton.some(
+        (row) => row.history_index === trim.message_index && row.row_kind === "message" && row.role === "user",
+      ),
       knownHistoryCount: trim.keep_count,
       lastUserHistoryIndex: trim.message_index,
       contentByRowId,
@@ -553,15 +600,14 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
       loadedHistoryIndices: new Set([...state.loadedHistoryIndices].filter(
         (index) => index < trim.keep_count && !invalidToolIndices.has(index),
       )),
-      pendingHistoryPages: [],
       pageErrors: {},
       skeletonError: null,
+      historySyncError: null,
       skeletonLoading: false,
       resources: null,
       resourcesLoading: false,
       resourcesError: null,
       liveVersion: state.liveVersion + 1,
-      canonicalHandoffReady: false,
       processing: true,
       followMode: state.followMode === "returning" ? "detached" : state.followMode,
     };
@@ -629,10 +675,10 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
       lastUserHistoryIndex: -1,
       skeletonLoading: true,
       skeletonError: null,
+      historySyncError: null,
       contentByRowId: {},
       loadedHistoryIndices: new Set<number>(),
       pageErrors: {},
-      pendingHistoryPages: [],
       initialReady: false,
       liveRows,
       streamHistoryLinks: Object.fromEntries(
@@ -645,7 +691,6 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
         Object.entries(state.rowHeights).filter(([id]) => freshRenderIds.has(id)),
       ),
       currentStreamId: streamingRows.length ? streamingRows[streamingRows.length - 1].id : null,
-      canonicalHandoffReady: !liveRows.some((row) => row.streaming),
       followMode: state.followMode === "returning" ? "detached" : state.followMode,
       visibleRange: { startIndex: 0, endIndex: 0 },
       scrollMetrics: { scrollTop: 0, scrollHeight: 0, viewportHeight: 0 },
@@ -657,142 +702,89 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
     return generation;
   },
 
-  applyHistoryReload: (skeleton, knownHistoryCount, messages, startIndex, endIndex, generation) => set((state) => {
-    if (state.generation !== generation) return state;
-    const contentByRowId = Object.fromEntries(messages.map((message) => [message.id, message]));
-    const loadedHistoryIndices = new Set<number>();
-    for (let index = startIndex; index < endIndex; index += 1) loadedHistoryIndices.add(index);
-    // 旧状态已在事件到达时清除；这里绝不能再次清空事件之后收到的实时行与关联。
+  setSkeletonLoading: (skeletonLoading) => set({ skeletonLoading }),
+  setSkeletonError: (skeletonError) => set({ skeletonError }),
+  setHistorySyncError: (historySyncError) => set({ historySyncError }),
+
+  replaceSkeleton: (snapshot) => set((state) => ({
+    skeleton: snapshot.rows,
+    knownHistoryCount: snapshot.history_count,
+    lastUserHistoryIndex: lastUserIndex(snapshot.rows),
+    streamHistoryLinks: mergeHistoryLinks(state.streamHistoryLinks, snapshot.live_history_links ?? []),
+    historyReloadRequired: false,
+    skeletonLoading: false,
+    skeletonError: null,
+  })),
+
+  appendSkeleton: (snapshot) => set((state) => {
+    if (snapshot.start_index > state.knownHistoryCount || snapshot.history_count <= state.knownHistoryCount) return state;
+    const rows = snapshot.rows.filter((row) => row.history_index >= state.knownHistoryCount);
     return {
-      skeleton,
-      knownHistoryCount,
-      lastUserHistoryIndex: lastUserIndex(skeleton),
-      contentByRowId,
-      loadedHistoryIndices,
-      pageErrors: {},
-      initialReady: true,
-      skeletonLoading: false,
-      skeletonError: null,
-      historyReloadRequired: false,
+      skeleton: rows.length ? [...state.skeleton, ...rows] : state.skeleton,
+      knownHistoryCount: snapshot.history_count,
+      lastUserHistoryIndex: lastUserIndex(rows, state.lastUserHistoryIndex),
+      streamHistoryLinks: mergeHistoryLinks(state.streamHistoryLinks, snapshot.live_history_links ?? []),
     };
   }),
 
-  setSkeletonLoading: (skeletonLoading) => set({ skeletonLoading }),
-  setSkeletonError: (skeletonError) => set({ skeletonError }),
-
-  replaceSkeleton: (skeleton, knownHistoryCount) => set({
-    skeleton,
-    knownHistoryCount,
-    lastUserHistoryIndex: lastUserIndex(skeleton),
-    contentByRowId: {},
-    // 历史结构边界负责失效旧流；异步骨架不得抹掉新代际已经收到的关联和结束事件。
-    loadedHistoryIndices: new Set<number>(),
-    pageErrors: {},
-  }),
-
-  appendSkeleton: (rows, knownHistoryCount) => set((state) => ({
-    skeleton: rows.length ? [...state.skeleton, ...rows] : state.skeleton,
-    knownHistoryCount,
-    lastUserHistoryIndex: lastUserIndex(rows, state.lastUserHistoryIndex),
-  })),
-
-  mergeHistoryPage: (messages, startIndex, endIndex, immediate = false) => set((state) => {
-    if (!immediate && !state.canonicalHandoffReady && state.liveRows.length > 0) {
-      return {
-        pendingHistoryPages: [...state.pendingHistoryPages, { messages, startIndex, endIndex }],
-      };
-    }
+  mergeHistoryPage: (messages, startIndex, endIndex) => set((state) => {
     const contentByRowId = { ...state.contentByRowId };
     for (const message of messages) {
       const previous = contentByRowId[message.id];
+      const merged = preferKnownHistoryToolResult(previous, message);
       contentByRowId[message.id] = previous?.collapsed !== undefined
-        ? { ...message, collapsed: previous.collapsed }
-        : message;
+        ? { ...merged, collapsed: previous.collapsed }
+        : merged;
     }
     const loadedHistoryIndices = new Set(state.loadedHistoryIndices);
     for (let index = startIndex; index < endIndex; index += 1) loadedHistoryIndices.add(index);
     const pageErrors = Object.fromEntries(
-      Object.entries(state.pageErrors).filter(([, error]) =>
-        error.endIndex <= startIndex || error.startIndex >= endIndex),
+      Object.entries(state.pageErrors).filter(([, error]) => {
+        const end = Math.min(error.endIndex, state.knownHistoryCount);
+        for (let index = error.startIndex; index < end; index += 1) {
+          if (!loadedHistoryIndices.has(index)) return true;
+        }
+        return error.startIndex >= state.knownHistoryCount;
+      }),
     );
     return { contentByRowId, loadedHistoryIndices, pageErrors };
   }),
 
   toggleMessageCollapse: (id) => set((state) => {
-    const historyMessage = state.contentByRowId[id];
-    if (historyMessage) {
-      // 正典轨道命中：同步置位关联实时行的 collapseManuallyChanged，
-      // 防止 selectChatRenderRows 的 preserveExpanded 分支把手动展开选择回滚。
-      const linkedLiveIds = Object.entries(state.streamHistoryLinks)
-        .filter(([, historyRowId]) => historyRowId === id)
-        .map(([liveId]) => liveId);
-      if (linkedLiveIds.length) {
-        const liveRows = state.liveRows.map((row) => {
-          if (!linkedLiveIds.includes(row.id) || row.collapseManuallyChanged) return row;
-          return { ...row, collapseManuallyChanged: true };
-        });
-        return {
-          contentByRowId: {
-            ...state.contentByRowId,
-            [id]: { ...historyMessage, collapsed: historyMessage.collapsed === false },
-          },
-          liveRows,
-        };
-      }
-      return {
-        contentByRowId: {
-          ...state.contentByRowId,
-          [id]: { ...historyMessage, collapsed: historyMessage.collapsed === false },
-        },
-      };
-    }
-    const index = state.liveRows.findIndex((row) => (row.renderId || row.id) === id || row.id === id);
-    if (index < 0) return state;
-    const liveRows = [...state.liveRows];
-    const row = liveRows[index];
-    // 实时轨道命中：若已映射正典且正典内容存在，同步翻转正典折叠，保证渲染读到的
-    // 正典消息与实时行一致（覆盖收编行实时 ID 变化的场景）；并终止 preserveExpanded 回滚。
-    const linkedHistoryRowId = state.streamHistoryLinks[row.id];
-    const contentByRowId = { ...state.contentByRowId };
-    const canonicalMessage = linkedHistoryRowId ? contentByRowId[linkedHistoryRowId] : undefined;
-    if (canonicalMessage) {
-      contentByRowId[linkedHistoryRowId!] = {
-        ...canonicalMessage,
-        collapsed: row.message.collapsed === false,
-      };
-    }
-    liveRows[index] = {
-      ...row,
-      message: { ...row.message, collapsed: row.message.collapsed === false },
-      collapseManuallyChanged: true,
+    const live = state.liveRows.find((row) => row.message.id === id || row.renderId === id
+      || row.id === id || state.streamHistoryLinks[row.id] === id);
+    const historyId = live ? state.streamHistoryLinks[live.id] ?? id : id;
+    const canonical = state.contentByRowId[historyId];
+    const displayed = projectLinkedMessage(canonical, live);
+    if (!displayed) return state;
+    const collapsed = displayed.collapsed === false;
+    return {
+      contentByRowId: canonical
+        ? { ...state.contentByRowId, [historyId]: { ...canonical, collapsed } } : state.contentByRowId,
+      liveRows: live
+        ? state.liveRows.map((row) => row === live
+          ? { ...row, message: { ...row.message, collapsed }, collapseManuallyChanged: true } : row)
+        : state.liveRows,
     };
-    return canonicalMessage ? { liveRows, contentByRowId } : { liveRows };
   }),
 
-  linkLiveHistory: (liveId, historyRowId) => set((state) => {
-    if (!liveId || !historyRowId) return state;
-    const existingLink = state.streamHistoryLinks[liveId];
-    if (existingLink && existingLink !== historyRowId) {
-      console.error("实时消息正典映射冲突", { liveId, existingLink, historyRowId });
-      return state;
-    }
-    return existingLink
-      ? state
-      : { streamHistoryLinks: { ...state.streamHistoryLinks, [liveId]: historyRowId } };
+  linkLiveHistory: (links) => set((state) => {
+    const streamHistoryLinks = mergeHistoryLinks(state.streamHistoryLinks, links);
+    return streamHistoryLinks === state.streamHistoryLinks ? state : { streamHistoryLinks };
   }),
-
-  promoteMappedLiveRows: () => set((state) => state),
-
-  linkStreamHistory: (streamId, historyIndex) => {
-    if (!streamId || !Number.isSafeInteger(historyIndex) || historyIndex < 0) return;
-    get().linkLiveHistory(streamId, `history:${historyIndex}:message`);
-    get().promoteMappedLiveRows();
-  },
 
   setPageError: (error) => set((state) => {
     const pageErrors = { ...state.pageErrors };
-    if (error) pageErrors[error.key] = error;
-    else {
+    if (error) {
+      const end = Math.min(error.endIndex, state.knownHistoryCount);
+      for (let index = error.startIndex; index < end; index += 1) {
+        if (!state.loadedHistoryIndices.has(index)) {
+          pageErrors[error.key] = error;
+          return { pageErrors };
+        }
+      }
+      return state;
+    } else {
       for (const key of Object.keys(pageErrors)) delete pageErrors[key];
     }
     return { pageErrors };
@@ -802,8 +794,6 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
     contentByRowId: {},
     streamHistoryLinks: {},
     pendingStreamFinishes: {},
-    pendingHistoryPages: [],
-    canonicalHandoffReady: true,
     loadedHistoryIndices: new Set<number>(),
     pageErrors: {},
     initialReady: false,
@@ -811,20 +801,28 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
 
   setInitialReady: (initialReady) => set({ initialReady }),
 
-  appendLiveMessage: (message, streaming = false) => {
+  appendLiveMessage: (message, streaming = false, historyRowId) => {
     const version = get().liveVersion + 1;
-    set((state) => ({
-      liveVersion: version,
-      canonicalHandoffReady: false,
-      liveRows: [...state.liveRows, {
-        id: message.id || generateUUID(),
-        version,
-        message,
-        streaming,
-        frozen: false,
-      }],
-      currentStreamId: streaming ? message.id : state.currentStreamId,
-    }));
+    const id = message.id || generateUUID();
+    set((state) => {
+      if (state.liveRows.some((row) => row.id === id)) return state;
+      const streamHistoryLinks = historyRowId
+        ? mergeHistoryLinks(state.streamHistoryLinks, [{ live_id: id, history_row_id: historyRowId }])
+        : state.streamHistoryLinks;
+      return {
+        liveVersion: version,
+        streamHistoryLinks,
+        liveRows: [...state.liveRows, {
+          id,
+          renderId: streamHistoryLinks[id] === historyRowId ? historyRowId : undefined,
+          version,
+          message,
+          streaming,
+          frozen: false,
+        }],
+        currentStreamId: streaming ? id : state.currentStreamId,
+      };
+    });
     return version;
   },
 
@@ -893,15 +891,7 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
         ? { ...item, message, streaming: false, frozen: true, version: state.liveVersion + 1 }
         : item)
       : [...state.liveRows, { id, version: state.liveVersion + 1, message, streaming: false, frozen: true }];
-    const link = state.streamHistoryLinks[id];
-    const contentByRowId = { ...state.contentByRowId };
-    if (link) {
-      const canonical = contentByRowId[link];
-      contentByRowId[link] = canonical
-        ? { ...canonical, ...message, id: link, toolCard }
-        : { ...message, id: link };
-    }
-    return { liveRows, contentByRowId, liveVersion: state.liveVersion + 1 };
+    return { liveRows, liveVersion: state.liveVersion + 1 };
   }),
 
   discardLiveToolCalls: (toolCallIds, sessionId) => set((state) => {
@@ -949,7 +939,6 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
     return {
       mainSessionActivity: snapshot,
       processing: true,
-      canonicalHandoffReady: false,
       liveVersion: version,
       liveRows: [...state.liveRows, {
         id,
@@ -1068,6 +1057,7 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
 
     let next: ActivityStreamState = {
       liveRows,
+      skeleton: state.skeleton,
       rowHeights,
       streamHistoryLinks,
       pendingStreamFinishes,
@@ -1206,17 +1196,8 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
       liveVersion: version,
       currentStreamId: batch.streamId,
       processing: true,
-      canonicalHandoffReady: false,
     };
   }),
-
-  setCanonicalHandoffReady: (ready) => {
-    const pending = get().pendingHistoryPages;
-    set({ canonicalHandoffReady: ready, pendingHistoryPages: ready ? [] : pending });
-    if (ready) {
-      for (const page of pending) get().mergeHistoryPage(page.messages, page.startIndex, page.endIndex);
-    }
-  },
 
   queueStreamFinish: (streamId, content, metrics, finishReason) => set((state) => {
     const live = state.liveRows.find((row) => row.id === streamId && row.streaming);
@@ -1298,13 +1279,6 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
         streamHistoryLinks,
       };
     });
-    const state = get();
-    const link = state.streamHistoryLinks[streamId];
-    if (link) state.linkStreamHistory(streamId, Number(link.split(":")[1]));
-  },
-
-  reconcileCanonicalTail: () => {
-    get().promoteMappedLiveRows();
   },
 
   clearLive: () => set((state) => {

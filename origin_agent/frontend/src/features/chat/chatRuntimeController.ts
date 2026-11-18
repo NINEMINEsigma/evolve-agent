@@ -1,36 +1,44 @@
 import { HISTORY_PAGE_OVERSCAN_ROWS, HISTORY_PAGE_SIZE } from "../../constants/history";
 import { historyContentRowToChatMessage } from "./historyProjection";
-import { fetchHistoryPage, fetchHistoryResources, fetchHistorySkeleton } from "./historyApi";
+import { ChatHistoryRequestError, fetchHistoryPage, fetchHistoryResources, fetchHistorySkeleton } from "./historyApi";
 import { selectChatRenderRows, useChatRuntimeStore } from "./chatRuntimeStore";
 import type { ClientDiagnostic } from "../../types";
 import { RequestTimeoutError } from "../../services/fetchWithTimeout";
-import type { RegenerateTrimPayload } from "./types";
+import type { HistorySkeletonResponseDto, RegenerateTrimPayload } from "./types";
 
-interface HistoryReloadRequest {
+interface HistoryRequest {
   sessionId: string;
   generation: number;
   promise: Promise<void>;
-  pendingCount: number | null;
+}
+
+interface HistorySyncHint {
+  count: number | null;
+  readSuffix: boolean;
+}
+
+function combineSyncHints(previous: HistorySyncHint | null, next: HistorySyncHint): HistorySyncHint {
+  return {
+    count: next.count ?? previous?.count ?? null,
+    readSuffix: Boolean(previous?.readSuffix || next.readSuffix),
+  };
 }
 
 class ChatRuntimeController {
-  private historyReload: HistoryReloadRequest | null = null;
+  private baseline: HistoryRequest | null = null;
+  private historySync: HistoryRequest | null = null;
+  private pendingSync: HistorySyncHint | null = null;
+  private resourceRequest: { sessionId: string; generation: number } | null = null;
   private controllers = new Set<AbortController>();
   private pageRequests = new Map<string, { promise: Promise<void> }>();
   private diagnosticReporter: ((diagnostic: ClientDiagnostic) => void) | null = null;
 
-  setDiagnosticReporter(
-    reporter: ((diagnostic: ClientDiagnostic) => void) | null,
-  ): void {
+  setDiagnosticReporter(reporter: ((diagnostic: ClientDiagnostic) => void) | null): void {
     this.diagnosticReporter = reporter;
   }
 
-  private reportTimeout(
-    error: RequestTimeoutError,
-    sessionId: string,
-    generation: number,
-  ): void {
-    if (!this.isCurrent(sessionId, generation)) return;
+  private reportTimeout(error: unknown, sessionId: string, generation: number): void {
+    if (!(error instanceof RequestTimeoutError) || !this.isCurrent(sessionId, generation)) return;
     if (error.phase !== "history_skeleton" && error.phase !== "history_page") return;
     this.diagnosticReporter?.({
       kind: "critical_request_timeout",
@@ -55,109 +63,67 @@ class ChatRuntimeController {
     if (!sessionId || state.sessionId !== sessionId) return Promise.resolve();
     this.abortAll();
     state.invalidateHistory(sessionId, liveCutoffVersion);
-    return this.retryHistoryReload();
+    return this.initialize(sessionId);
   }
 
-  private retryHistoryReload(): Promise<void> {
+  initialize(sessionId: string): Promise<void> {
     const state = useChatRuntimeStore.getState();
-    if (!state.sessionId) return Promise.resolve();
-    if (this.historyReload?.sessionId === state.sessionId
-      && this.historyReload.generation === state.generation) return this.historyReload.promise;
-    const request: HistoryReloadRequest = {
-      sessionId: state.sessionId,
+    if (!sessionId || state.sessionId !== sessionId || !state.historyReloadRequired) return Promise.resolve();
+    if (this.baseline?.sessionId === sessionId
+      && this.baseline.generation === state.generation) return this.baseline.promise;
+    const request: HistoryRequest = {
+      sessionId,
       generation: state.generation,
       promise: Promise.resolve(),
-      pendingCount: null,
     };
-    this.historyReload = request;
-    state.setSkeletonLoading(true);
-    state.setSkeletonError(null);
-    request.promise = this.readHistoryReload(request);
+    this.baseline = request;
+    request.promise = this.readBaseline(request);
     return request.promise;
   }
 
-  private async readHistoryReload(request: HistoryReloadRequest): Promise<void> {
+  private async readBaseline(request: HistoryRequest): Promise<void> {
     const { sessionId, generation } = request;
+    const state = useChatRuntimeStore.getState();
+    state.setSkeletonLoading(true);
+    state.setSkeletonError(null);
     try {
       const skeleton = await this.withController((signal) => fetchHistorySkeleton(sessionId, 0, signal));
-      if (!this.isCurrent(sessionId, generation)) return;
-      const start = Math.max(0, skeleton.history_count - HISTORY_PAGE_SIZE);
-      const page = skeleton.history_count > 0
-        ? await this.withController((signal) => fetchHistoryPage(
-          sessionId, start, HISTORY_PAGE_SIZE, signal,
-        ))
-        : null;
-      if (!this.isCurrent(sessionId, generation)) return;
-      useChatRuntimeStore.getState().applyHistoryReload(
-        skeleton.rows, skeleton.history_count,
-        page?.rows.map(historyContentRowToChatMessage) ?? [],
-        page?.start_index ?? 0, page?.end_index ?? 0, generation,
-      );
-      request.pendingCount = Math.max(
-        request.pendingCount ?? 0, skeleton.history_count, page?.history_count ?? 0,
-      );
-      while (request.pendingCount !== null && this.isCurrent(sessionId, generation)) {
-        const count = request.pendingCount;
-        request.pendingCount = null;
-        if (count > useChatRuntimeStore.getState().knownHistoryCount) {
-          await this.syncHistory(sessionId, generation, count);
-        }
+      if (this.baseline !== request || !this.isCurrent(sessionId, generation)) return;
+      this.installBaseline(skeleton, generation);
+      const pending = this.pendingSync;
+      // 同计数的在途握手已由刚安装的骨架和随后启动的尾页覆盖。
+      if (pending && !pending.readSuffix && pending.count === skeleton.history_count) {
+        this.pendingSync = null;
       }
-      if (this.isCurrent(sessionId, generation)) useChatRuntimeStore.getState().reconcileCanonicalTail();
     } catch (error) {
-      if (this.isAbort(error) || !this.isCurrent(sessionId, generation)) return;
-      if (error instanceof RequestTimeoutError) this.reportTimeout(error, sessionId, generation);
+      if (this.baseline !== request || this.isAbort(error) || !this.isCurrent(sessionId, generation)) return;
+      this.reportTimeout(error, sessionId, generation);
       useChatRuntimeStore.getState().setSkeletonError(this.errorMessage(error));
     } finally {
-      if (this.historyReload === request) this.historyReload = null;
-      if (this.isCurrent(sessionId, generation)) useChatRuntimeStore.getState().setSkeletonLoading(false);
+      if (this.baseline === request) {
+        this.baseline = null;
+        if (this.isCurrent(sessionId, generation)) {
+          useChatRuntimeStore.getState().setSkeletonLoading(false);
+          void this.startHistorySync();
+        }
+      }
     }
   }
 
-  async initialize(sessionId: string, historyCount: number): Promise<void> {
-    const store = useChatRuntimeStore.getState();
-    if (store.sessionId === sessionId && (store.historyReloadRequired
-      || this.historyReload?.generation === store.generation && this.historyReload.sessionId === sessionId)) {
-      return this.retryHistoryReload();
-    }
-    if (store.sessionId !== sessionId) this.beginSession(sessionId);
-    const generation = useChatRuntimeStore.getState().generation;
-    store.setSkeletonLoading(true);
-    store.setSkeletonError(null);
-    try {
-      const skeleton = await this.withController((signal) =>
-        fetchHistorySkeleton(sessionId, 0, signal));
-      if (!this.isCurrent(sessionId, generation)) return;
-      useChatRuntimeStore.getState().replaceSkeleton(skeleton.rows, skeleton.history_count);
-      if (historyCount > 0) {
-        const start = Math.max(0, skeleton.history_count - HISTORY_PAGE_SIZE);
-        await this.loadPage(sessionId, generation, start, HISTORY_PAGE_SIZE);
-      }
-      if (!this.isCurrent(sessionId, generation)) return;
-      if (skeleton.rows.length === 0) {
-        useChatRuntimeStore.getState().setInitialReady(true);
-        useChatRuntimeStore.getState().setFollowMode("following");
-      }
-    } catch (error) {
-      if (this.isAbort(error) || !this.isCurrent(sessionId, generation)) return;
-      if (error instanceof RequestTimeoutError) this.reportTimeout(error, sessionId, generation);
-      useChatRuntimeStore.getState().setSkeletonError(this.errorMessage(error));
-    } finally {
-      if (this.isCurrent(sessionId, generation)) {
-        useChatRuntimeStore.getState().setSkeletonLoading(false);
-      }
+  private installBaseline(snapshot: HistorySkeletonResponseDto, generation: number): void {
+    const state = useChatRuntimeStore.getState();
+    state.replaceSkeleton(snapshot);
+    if (snapshot.history_count > 0) {
+      void this.loadPage(snapshot.session_id, generation, this.tailStart(snapshot.history_count), HISTORY_PAGE_SIZE);
+    } else {
+      state.setInitialReady(true);
+      if (state.followMode === "initializing") state.setFollowMode("following");
     }
   }
 
   async ensureVisibleRangeLoaded(startRow: number, endRow: number): Promise<void> {
-    const reload = this.historyReload;
-    if (reload) {
-      await reload.promise;
-      if (!this.isCurrent(reload.sessionId, reload.generation)) return;
-    }
     const state = useChatRuntimeStore.getState();
-    if (state.historyReloadRequired) return;
-    if (!state.sessionId || state.skeleton.length === 0) return;
+    if (state.historyReloadRequired || !state.sessionId || state.skeleton.length === 0) return;
     // Virtuoso 传入的是过滤后的展示行索引，不能直接索引完整骨架。
     const rows = selectChatRenderRows(state);
     const start = Math.max(0, startRow - HISTORY_PAGE_OVERSCAN_ROWS);
@@ -165,100 +131,118 @@ class ChatRuntimeController {
     const pages = new Set<number>();
     for (let index = start; index <= end; index += 1) {
       const historyIndex = rows[index].historyIndex;
-      if (historyIndex !== null) {
-        pages.add(Math.floor(historyIndex / HISTORY_PAGE_SIZE) * HISTORY_PAGE_SIZE);
-      }
+      if (historyIndex !== null) pages.add(Math.floor(historyIndex / HISTORY_PAGE_SIZE) * HISTORY_PAGE_SIZE);
     }
     for (const pageStart of pages) {
-      const current = useChatRuntimeStore.getState();
-      let missing = false;
-      const pageEnd = Math.min(current.knownHistoryCount, pageStart + HISTORY_PAGE_SIZE);
+      const pageEnd = Math.min(state.knownHistoryCount, pageStart + HISTORY_PAGE_SIZE);
       for (let index = pageStart; index < pageEnd; index += 1) {
-        if (!current.loadedHistoryIndices.has(index)) {
-          missing = true;
+        if (!state.loadedHistoryIndices.has(index)) {
+          void this.loadPage(state.sessionId, state.generation, pageStart, HISTORY_PAGE_SIZE);
           break;
         }
-      }
-      if (missing) {
-        void this.loadPage(current.sessionId, current.generation, pageStart, HISTORY_PAGE_SIZE);
       }
     }
   }
 
   async jumpToLogicalRow(rowIndex: number): Promise<void> {
     const state = useChatRuntimeStore.getState();
-    if (state.historyReloadRequired || this.historyReload) return;
+    if (state.historyReloadRequired) return;
     const row = selectChatRenderRows(state)[rowIndex];
     if (!row || row.historyIndex === null) return;
     const start = Math.max(0, row.historyIndex - Math.floor(HISTORY_PAGE_SIZE / 2));
     await this.loadPage(state.sessionId, state.generation, start, HISTORY_PAGE_SIZE);
   }
 
-  async syncCanonicalHistory(historyCount: number): Promise<void> {
-    const state = useChatRuntimeStore.getState();
-    if (!state.sessionId) return;
-    if (state.historyReloadRequired || this.historyReload?.sessionId === state.sessionId) {
-      const promise = this.retryHistoryReload();
-      if (this.historyReload) {
-        this.historyReload.pendingCount = Math.max(this.historyReload.pendingCount ?? 0, historyCount);
-      }
-      return promise;
-    }
-    return this.syncHistory(state.sessionId, state.generation, historyCount);
+  syncCanonicalHistory(historyCount: number | null): Promise<void> {
+    return this.queueHistorySync({ count: historyCount, readSuffix: historyCount === null });
   }
 
-  private async syncHistory(sessionId: string, generation: number, historyCount: number): Promise<void> {
-    if (!this.isCurrent(sessionId, generation)) return;
+  refreshCommittedTail(sessionId: string): Promise<void> {
+    if (!sessionId || useChatRuntimeStore.getState().sessionId !== sessionId) return Promise.resolve();
+    return this.queueHistorySync({ count: null, readSuffix: true });
+  }
+
+  retryHistorySync(): void {
+    void this.startHistorySync();
+  }
+
+  private queueHistorySync(hint: HistorySyncHint): Promise<void> {
+    if (!useChatRuntimeStore.getState().sessionId) return Promise.resolve();
+    this.pendingSync = combineSyncHints(this.pendingSync, hint);
+    return this.startHistorySync();
+  }
+
+  private startHistorySync(): Promise<void> {
     const state = useChatRuntimeStore.getState();
+    if (this.historySync) return this.historySync.promise;
+    if (state.historyReloadRequired || this.baseline || !state.sessionId || !this.pendingSync) return Promise.resolve();
+    const request: HistoryRequest = { sessionId: state.sessionId, generation: state.generation, promise: Promise.resolve() };
+    this.historySync = request;
+    state.setHistorySyncError(null);
+    request.promise = this.readHistorySync(request);
+    return request.promise;
+  }
+
+  private async readHistorySync(request: HistoryRequest): Promise<void> {
+    const { sessionId, generation } = request;
+    let hint: HistorySyncHint | null = null;
     try {
-      if (historyCount < state.knownHistoryCount) {
-        const full = await this.withController((signal) =>
-          fetchHistorySkeleton(sessionId, 0, signal));
-        if (!this.isCurrent(sessionId, generation)) return;
-        const store = useChatRuntimeStore.getState();
-        if (full.history_count < store.knownHistoryCount) {
-          store.replaceSkeleton(full.rows, full.history_count);
-          store.clearLive();
-        } else if (full.history_count > store.knownHistoryCount) {
-          store.appendSkeleton(
-            full.rows.filter((row) => row.history_index >= store.knownHistoryCount), full.history_count,
-          );
-        }
-        // WS计数可能早于完整重载的REST快照，不能据迟到计数清掉新的实时行。
-        historyCount = full.history_count;
-      } else if (historyCount > state.knownHistoryCount) {
-        const suffix = await this.withController((signal) =>
-          fetchHistorySkeleton(sessionId, state.knownHistoryCount, signal));
-        if (!this.isCurrent(sessionId, generation)) return;
-        useChatRuntimeStore.getState().appendSkeleton(suffix.rows, suffix.history_count);
-      }
-      useChatRuntimeStore.getState().promoteMappedLiveRows();
-      const current = useChatRuntimeStore.getState();
-      if (historyCount > 0) {
-        await this.loadPage(
-          sessionId,
-          generation,
-          Math.max(0, historyCount - HISTORY_PAGE_SIZE),
-          HISTORY_PAGE_SIZE,
-        );
-        const verified = useChatRuntimeStore.getState();
-        const tailStart = Math.max(0, historyCount - HISTORY_PAGE_SIZE);
-        for (let index = tailStart; index < historyCount; index += 1) {
-          if (!verified.loadedHistoryIndices.has(index)) {
-            throw new Error("正典历史尾页尚未包含最新消息");
+      while (this.ownsSync(request) && this.pendingSync) {
+        hint = this.pendingSync;
+        this.pendingSync = null;
+        const start = useChatRuntimeStore.getState().knownHistoryCount;
+        if (hint.count !== null && hint.count < start) {
+          if (!await this.recheckHistoryRange(request)) return;
+        } else if (hint.readSuffix || (hint.count !== null && hint.count > start)) {
+          try {
+            const suffix = await this.withController((signal) => fetchHistorySkeleton(sessionId, start, signal));
+            if (!this.ownsSync(request)) return;
+            useChatRuntimeStore.getState().appendSkeleton(suffix);
+          } catch (error) {
+            if (!(error instanceof ChatHistoryRequestError)
+              || error.httpError?.code !== "history_index_out_of_range") throw error;
+            if (!this.ownsSync(request) || !await this.recheckHistoryRange(request)) return;
           }
         }
+        if (!this.ownsSync(request)) return;
+        const count = useChatRuntimeStore.getState().knownHistoryCount;
+        if (count > 0) {
+          const startIndex = this.tailStart(count);
+          const inFlight = this.pageRequests.get(this.pageKey(sessionId, generation, startIndex, HISTORY_PAGE_SIZE));
+          if (inFlight) {
+            await inFlight.promise;
+            if (!this.ownsSync(request)) return;
+          }
+          await this.loadPage(sessionId, generation, startIndex, HISTORY_PAGE_SIZE);
+        }
       }
-      if (!this.isCurrent(sessionId, generation)) return;
-      useChatRuntimeStore.getState().reconcileCanonicalTail();
-      if (!current.initialReady) useChatRuntimeStore.getState().setInitialReady(true);
     } catch (error) {
-      if (this.isAbort(error) || !this.isCurrent(sessionId, generation)) return;
-      if (error instanceof RequestTimeoutError) this.reportTimeout(error, sessionId, generation);
-      useChatRuntimeStore.getState().setSkeletonError(
-        `正典历史同步失败：${this.errorMessage(error)}`,
-      );
+      if (!this.ownsSync(request) || this.isAbort(error)) return;
+      this.reportTimeout(error, sessionId, generation);
+      if (hint) this.pendingSync = this.pendingSync ? combineSyncHints(hint, this.pendingSync) : hint;
+      useChatRuntimeStore.getState().setHistorySyncError(this.errorMessage(error));
+    } finally {
+      if (this.historySync === request) this.historySync = null;
     }
+  }
+
+  private async recheckHistoryRange(request: HistoryRequest): Promise<boolean> {
+    const { sessionId } = request;
+    const cutoff = useChatRuntimeStore.getState().liveVersion;
+    const full = await this.withController((signal) => fetchHistorySkeleton(sessionId, 0, signal));
+    if (!this.ownsSync(request)) return false;
+    const state = useChatRuntimeStore.getState();
+    if (full.history_count >= state.knownHistoryCount) {
+      state.appendSkeleton(full);
+      return true;
+    }
+    const nextHint = this.pendingSync;
+    this.abortAll();
+    const generation = state.invalidateHistory(sessionId, cutoff);
+    this.installBaseline(full, generation);
+    this.pendingSync = nextHint;
+    void this.startHistorySync();
+    return false;
   }
 
   applyRegenerateTrim(sessionId: string, trim: RegenerateTrimPayload): boolean {
@@ -266,106 +250,82 @@ class ChatRuntimeController {
     if (!sessionId || state.sessionId !== sessionId) return false;
     this.abortAll();
     state.trimHistoryForRegeneration(trim);
-    const current = useChatRuntimeStore.getState();
-    if (!current.skeleton.some((row) => row.history_index === trim.message_index
-      && row.row_kind === "message" && row.role === "user")) {
-      void this.initialize(sessionId, trim.keep_count);
-    }
+    if (useChatRuntimeStore.getState().historyReloadRequired) void this.initialize(sessionId);
     return true;
   }
 
-  async invalidateAfterMutation(historyCount?: number): Promise<void> {
-    const state = useChatRuntimeStore.getState();
-    if (!state.sessionId) return;
-    const sessionId = state.sessionId;
-    const draftHtml = state.draftHtml;
-    const draftText = state.draftText;
-    this.abortAll();
-    useChatRuntimeStore.getState().beginSession(sessionId, { preservePendingMessages: true });
-    useChatRuntimeStore.getState().setDraft(draftHtml, draftText);
-    await this.initialize(sessionId, historyCount ?? 0);
+  invalidateAfterMutation(): Promise<void> {
+    return this.reloadHistory(useChatRuntimeStore.getState().sessionId);
   }
 
   async loadResources(force = false): Promise<void> {
-    const reload = this.historyReload;
+    const reload = this.baseline;
     if (reload) {
       await reload.promise;
       if (!this.isCurrent(reload.sessionId, reload.generation)) return;
     }
     const state = useChatRuntimeStore.getState();
     if (!state.sessionId || state.historyReloadRequired
-      || state.resourcesLoading || (state.resources && !force)) return;
-    const sessionId = state.sessionId;
-    const generation = state.generation;
+      || this.resourceRequest || (state.resources && !force)) return;
+    const { sessionId, generation } = state;
+    const request = { sessionId, generation };
+    const ownsResources = () => this.resourceRequest === request && this.isCurrent(sessionId, generation);
+    this.resourceRequest = request;
     state.setResourcesLoading(true);
     state.setResourcesError(null);
     try {
-      const resources = await this.withController((signal) =>
-        fetchHistoryResources(sessionId, signal));
-      if (!this.isCurrent(sessionId, generation)) return;
-      useChatRuntimeStore.getState().setResources(resources);
+      const resources = await this.withController((signal) => fetchHistoryResources(sessionId, signal));
+      if (ownsResources()) useChatRuntimeStore.getState().setResources(resources);
     } catch (error) {
-      if (!this.isAbort(error) && this.isCurrent(sessionId, generation)) {
+      if (ownsResources() && !this.isAbort(error)) {
         useChatRuntimeStore.getState().setResourcesError(this.errorMessage(error));
       }
     } finally {
-      if (this.isCurrent(sessionId, generation)) {
-        useChatRuntimeStore.getState().setResourcesLoading(false);
-      }
+      if (ownsResources()) useChatRuntimeStore.getState().setResourcesLoading(false);
+      if (this.resourceRequest === request) this.resourceRequest = null;
     }
   }
 
   retryPage(startIndex: number, endIndex: number): void {
     const state = useChatRuntimeStore.getState();
-    const reload = this.historyReload;
-    if (reload) {
-      void reload.promise.then(() => {
-        if (this.isCurrent(reload.sessionId, reload.generation)) this.retryPage(startIndex, endIndex);
-      });
-      return;
-    }
-    if (state.historyReloadRequired) return;
-    void this.loadPage(
-      state.sessionId,
-      state.generation,
-      startIndex,
-      Math.max(1, endIndex - startIndex),
-    );
+    if (!state.sessionId || state.historyReloadRequired) return;
+    void this.loadPage(state.sessionId, state.generation, startIndex, Math.max(1, endIndex - startIndex));
   }
 
   abortAll(): void {
-    this.historyReload = null;
+    this.baseline = null;
+    this.historySync = null;
+    this.pendingSync = null;
+    this.resourceRequest = null;
     for (const controller of this.controllers) controller.abort();
     this.controllers.clear();
     this.pageRequests.clear();
   }
 
-  private loadPage(
-    sessionId: string,
-    generation: number,
-    startIndex: number,
-    limit: number,
-  ): Promise<void> {
-    const key = `${sessionId}:${generation}:${startIndex}:${limit}`;
+  private tailStart(count: number): number {
+    return Math.max(0, count - HISTORY_PAGE_SIZE);
+  }
+
+  private pageKey(sessionId: string, generation: number, startIndex: number, limit: number): string {
+    return `${sessionId}:${generation}:${startIndex}:${limit}`;
+  }
+
+  private loadPage(sessionId: string, generation: number, startIndex: number, limit: number): Promise<void> {
+    const key = this.pageKey(sessionId, generation, startIndex, limit);
     const existing = this.pageRequests.get(key);
     if (existing) return existing.promise;
-    const request: { promise: Promise<void> } = {
-      promise: Promise.resolve(),
-    };
-    request.promise = this.withController((signal) =>
-      fetchHistoryPage(sessionId, startIndex, limit, signal))
+    const request = { promise: Promise.resolve() };
+    const ownsPage = () => this.pageRequests.get(key) === request && this.isCurrent(sessionId, generation);
+    request.promise = this.withController((signal) => fetchHistoryPage(sessionId, startIndex, limit, signal))
       .then((page) => {
-        if (!this.isCurrent(sessionId, generation)) return;
+        if (!ownsPage()) return;
         useChatRuntimeStore.getState().mergeHistoryPage(
-          page.rows.map(historyContentRowToChatMessage),
-          page.start_index,
-          page.end_index,
-          this.historyReload?.generation === generation,
+          page.rows.map(historyContentRowToChatMessage), page.start_index, page.end_index,
         );
       })
       .catch((error) => {
-        if (this.isAbort(error) || !this.isCurrent(sessionId, generation)) return;
-        if (error instanceof RequestTimeoutError) this.reportTimeout(error, sessionId, generation);
+        if (!ownsPage() || this.isAbort(error)) return;
+        this.reportTimeout(error, sessionId, generation);
         useChatRuntimeStore.getState().setPageError({
           key: `${startIndex}:${startIndex + limit}`,
           startIndex,
@@ -391,6 +351,10 @@ class ChatRuntimeController {
     }
   }
 
+  private ownsSync(request: HistoryRequest): boolean {
+    return this.historySync === request && this.isCurrent(request.sessionId, request.generation);
+  }
+
   private isCurrent(sessionId: string, generation: number): boolean {
     const state = useChatRuntimeStore.getState();
     return state.sessionId === sessionId && state.generation === generation;
@@ -401,7 +365,7 @@ class ChatRuntimeController {
   }
 
   private errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : "未知错误";
+    return error instanceof Error ? error.message : "Unknown error";
   }
 }
 

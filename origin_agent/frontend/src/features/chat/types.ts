@@ -1,5 +1,6 @@
 import type {
   ChatMessage,
+  HistoryRowLink,
   MessageContent,
   MessageMetrics,
   ToolCardStatus,
@@ -46,6 +47,7 @@ export interface HistorySkeletonResponseDto {
   history_count: number;
   row_count: number;
   rows: HistorySkeletonRowDto[];
+  live_history_links?: HistoryRowLink[];
 }
 
 export interface HistoryContentRowDto extends HistorySkeletonRowDto {

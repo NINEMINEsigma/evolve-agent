@@ -174,7 +174,6 @@ export function useWebSocket() {
   const uploadRef = useRef<UploadManager | null>(null);
   const connRef = useRef(conn);
   const subagentRef = useRef(subagent);
-  const streamDoneSeenRef = useRef(false);
   const regenerateRequestSequenceRef = useRef(0);
   const regenerateRequestRef = useRef<{
     sequence: number;
@@ -184,9 +183,7 @@ export function useWebSocket() {
     optimisticActivityId: string | null;
     trimConfirmed: boolean;
   } | null>(null);
-  const historyHandshakeRef = useRef<{
-    sessionId: string; generation: number; liveVersion: number;
-  } | null>(null);
+  const connectionSessionRef = useRef<string | null>(null);
   // 只用于阻止切会话期间提交旧身份；不承载新的会话真相源。
   const sessionTransitionRef = useRef(true);
   const targetScopeRef = useRef<InputTargetScope>({ sessionId: "", epoch: 0 });
@@ -273,11 +270,20 @@ export function useWebSocket() {
   });
 
   const session = useSessionStore({
-    onSessionRotated: (newSid, oldSid) => {
+    onSessionRotated: (newSid) => {
+      const connection = connRef.current;
+      const socket = connection.wsRef.current;
+      const oldSid = connectionSessionRef.current;
+      if (!socket || !oldSid) return;
+      frameBufferRef.current?.cancel();
+      connectionSessionRef.current = newSid;
+      connection.setResumeSessionId(socket, newSid);
+      window.history.replaceState({}, "", `/?session=${encodeURIComponent(newSid)}`);
       sessionTransitionRef.current = true;
       advanceTargetScope(newSid);
       subagentRef.current.setSubagentSessionsMap((previous) => ({ ...previous, [oldSid]: {} }));
       chatRuntimeController.beginSession(newSid);
+      void chatRuntimeController.initialize(newSid);
     },
   });
 
@@ -415,43 +421,43 @@ export function useWebSocket() {
     sessionRef.current?.applyUsageSnapshot(sid, value);
   }, []);
 
-  const handleHistorySync = useCallback((message: NonStreamWSMessage) => {
-    const sid = message.session_id || sessionRef.current?.sessionId || "";
-    if (!sid) return;
+  const acceptSession = useCallback((sid: string): void => {
+    const connection = connRef.current;
+    const socket = connection.wsRef.current;
+    if (!socket || !sid) return;
+    const runtime = useChatRuntimeStore.getState();
+    connectionSessionRef.current = sid;
+    connection.setResumeSessionId(socket, sid);
     if (sessionRef.current?.sessionId !== sid) {
       sessionTransitionRef.current = true;
       sessionRef.current?.setSessionId(sid);
-      localStorage.setItem(STORAGE_KEYS.SESSION_ID, sid);
     }
-    const runtime = useChatRuntimeStore.getState();
+    localStorage.setItem(STORAGE_KEYS.SESSION_ID, sid);
+    advanceTargetScope(sid);
+    if (runtime.sessionId !== sid) {
+      chatRuntimeController.beginSession(sid);
+      void chatRuntimeController.initialize(sid);
+    } else {
+      void chatRuntimeController.reloadHistory(sid, runtime.liveVersion);
+    }
+  }, [advanceTargetScope]);
+
+  const handleHistorySync = useCallback((message: NonStreamWSMessage) => {
+    const sid = connectionSessionRef.current;
+    if (!sid) return;
     receiveUsageSnapshot(sid, message.usage);
     const targetScope = targetScopeRef.current.sessionId === sid
       ? targetScopeRef.current : advanceTargetScope(sid);
     if (Array.isArray(message.agents)) sessionRef.current?.applyAgentRoster(targetScope, message.agents);
     else if (message.agents === null) sessionRef.current?.applyAgentRoster(targetScope, []);
-    const historyCount = message.history_count ?? 0;
     if (typeof message.processing === "boolean") useChatRuntimeStore.getState().setProcessing(message.processing);
-    const handshake = historyHandshakeRef.current;
-    historyHandshakeRef.current = null;
-    if (runtime.sessionId !== sid) {
-      chatRuntimeController.beginSession(sid);
-      useChatRuntimeStore.setState({ knownHistoryCount: historyCount });
-      void chatRuntimeController.initialize(sid, historyCount);
-    } else if (handshake?.sessionId === sid && handshake.generation === runtime.generation) {
-      // 重连也必须完整读取，恢复断线期间可能遗漏的历史更新指令。
-      void chatRuntimeController.reloadHistory(sid, handshake.liveVersion);
-    } else if (runtime.historyReloadRequired) {
-      void chatRuntimeController.syncCanonicalHistory(historyCount);
-    } else if (runtime.skeleton.length === 0 && !runtime.initialReady) {
-      useChatRuntimeStore.setState({ knownHistoryCount: historyCount });
-      void chatRuntimeController.initialize(sid, historyCount);
-    } else {
-      void chatRuntimeController.syncCanonicalHistory(historyCount);
-    }
-    useChatRuntimeStore.getState().setCanonicalHandoffReady(true);
+    const historyCount = message.history_count;
+    void chatRuntimeController.syncCanonicalHistory(
+      typeof historyCount === "number" && Number.isSafeInteger(historyCount) && historyCount >= 0 ? historyCount : null,
+    );
     fetchToolResourcesRef.current(sid);
     sessionRef.current?.fetchSessions();
-  }, [receiveUsageSnapshot]);
+  }, [advanceTargetScope, receiveUsageSnapshot]);
 
   const handleNonStreamMessage = useCallback((message: NonStreamWSMessage) => {
     if (routeChatTransportMessage(
@@ -499,6 +505,8 @@ export function useWebSocket() {
     if (message.type === WS_IN.USER_MESSAGE) {
       const clientId = message.client_message_id;
       const liveId = clientId || generateUUID();
+      const rowId = Number.isSafeInteger(message.index) && (message.index ?? -1) >= 0
+        ? `history:${message.index}:message` : undefined;
       useChatRuntimeStore.getState().appendLiveMessage({
         role: "user",
         content: message.content ?? "",
@@ -510,13 +518,8 @@ export function useWebSocket() {
         responseCharacters: message.response_characters,
         messageSuffix: message.message_suffix,
         dynamicMessageSuffix: message.dynamic_message_suffix,
-      });
-      if (Number.isSafeInteger(message.index) && (message.index ?? -1) >= 0) {
-        useChatRuntimeStore.getState().linkLiveHistory(liveId, `history:${message.index}:message`);
-        useChatRuntimeStore.getState().promoteMappedLiveRows();
-      } else {
-        console.error("USER_MESSAGE缺少有效History index", { sessionId: useChatRuntimeStore.getState().sessionId, liveId });
-      }
+      }, false, rowId);
+      if (!rowId) console.error("User message is missing a valid history index");
       if (clientId) useChatRuntimeStore.getState().removePendingMessages([clientId]);
       useChatRuntimeStore.getState().placeProvisionalActivityAfterUser();
       return;
@@ -597,18 +600,8 @@ export function useWebSocket() {
       return;
     }
     if (message.type === WS_IN.ASSISTANT_MESSAGE) {
-      if (streamDoneSeenRef.current) {
-        streamDoneSeenRef.current = false;
-        return;
-      }
-      useChatRuntimeStore.getState().appendLiveMessage({
-        role: "assistant",
-        content: message.content ?? "",
-        id: generateUUID(),
-        characterName: message.character_name,
-        visibleCharacters: message.visible_characters,
-        responseCharacters: message.response_characters,
-      });
+      const sid = connectionSessionRef.current;
+      if (sid) void chatRuntimeController.refreshCommittedTail(sid);
       return;
     }
     if (message.type === WS_IN.ERROR) {
@@ -625,7 +618,7 @@ export function useWebSocket() {
       }
       if (parsed && "main_agent_identity" in parsed) {
         const sid = message.session_id;
-        if (!sid || sessionRef.current?.sessionId !== sid || !isMainAgentIdentity(parsed.main_agent_identity)) return;
+        if (!sid || connectionSessionRef.current !== sid || !isMainAgentIdentity(parsed.main_agent_identity)) return;
         useCharacterAvatarStore.getState().setIdentity(sid, parsed.main_agent_identity);
         isProtocolMeta = true;
       }
@@ -636,7 +629,7 @@ export function useWebSocket() {
       if (parsed?.regenerate_trim === true) {
         const sid = message.session_id;
         const trimUsage = parsed.usage;
-        if (!sid || sessionRef.current?.sessionId !== sid
+        if (!sid || connectionSessionRef.current !== sid
           || useChatRuntimeStore.getState().sessionId !== sid) return;
         if (!isRegenerateTrimPayload(parsed)) {
           console.error("Invalid regenerate trim payload");
@@ -655,7 +648,6 @@ export function useWebSocket() {
         }
         // 通知后的新流尚未入队；取消旧帧，不能把旧正文刷新到新历史代际。
         frameBufferRef.current?.cancel();
-        streamDoneSeenRef.current = false;
         chatRuntimeController.applyRegenerateTrim(sid, parsed);
         receiveUsageSnapshot(sid, trimUsage);
         return;
@@ -663,23 +655,23 @@ export function useWebSocket() {
       const streamMeta = parsed?.stream_meta;
       if (streamMeta && typeof streamMeta === "object") {
         isProtocolMeta = true;
-        if (typeof streamMeta.stream_id === "string" && streamMeta.stream_id
-          && Number.isSafeInteger(streamMeta.history_index) && streamMeta.history_index >= 0
-          && (!message.session_id || message.session_id === useChatRuntimeStore.getState().sessionId)) {
-          useChatRuntimeStore.getState().linkStreamHistory(
-            streamMeta.stream_id, streamMeta.history_index,
-          );
+        const links: HistoryRowLink[] = [];
+        if (typeof streamMeta.stream_id === "string" && streamMeta.stream_id.trim()
+          && Number.isSafeInteger(streamMeta.history_index) && streamMeta.history_index >= 0) {
+          links.push({
+            live_id: streamMeta.stream_id, history_row_id: `history:${streamMeta.history_index}:message`,
+          });
         }
         if (Array.isArray(streamMeta.live_history_links)) {
           for (const link of streamMeta.live_history_links as HistoryRowLink[]) {
             if (typeof link?.live_id !== "string" || typeof link?.history_row_id !== "string") {
-              console.error("无效的live_history_links映射", { link });
+              console.error("Invalid history row links");
               continue;
             }
-            useChatRuntimeStore.getState().linkLiveHistory(link.live_id, link.history_row_id);
+            links.push(link);
           }
-          useChatRuntimeStore.getState().promoteMappedLiveRows();
         }
+        useChatRuntimeStore.getState().linkLiveHistory(links);
       }
       if (parsed?.uploaded) {
         appendLocalMessage("system", `上传成功：${parsed.filename || "文件"} → ${parsed.path}`);
@@ -687,21 +679,15 @@ export function useWebSocket() {
       const isConnectionWelcome = message.content === WS_CONNECTION_WELCOME_TEXT
         && message.index == null && message.is_system_status !== true;
       if (!isConnectionWelcome && !isProtocolMeta && !parsed?.uploaded && (message.is_system_status || !parsed)) {
-        const liveId = Number.isSafeInteger(message.index) && (message.index ?? -1) >= 0
-          ? `system:${message.index}` : generateUUID();
+        const hasIndex = Number.isSafeInteger(message.index) && (message.index ?? -1) >= 0;
+        const liveId = hasIndex ? `system:${message.index}` : generateUUID();
         useChatRuntimeStore.getState().appendLiveMessage({
           role: "system",
           content: message.content,
           id: liveId,
           messageIndex: message.index,
           isSystemStatus: message.is_system_status,
-        });
-        if (Number.isSafeInteger(message.index) && (message.index ?? -1) >= 0) {
-          useChatRuntimeStore.getState().linkLiveHistory(
-            liveId, `history:${message.index}:message`,
-          );
-          useChatRuntimeStore.getState().promoteMappedLiveRows();
-        }
+        }, false, hasIndex ? `history:${message.index}:message` : undefined);
       }
     }
     sessionRef.current?.handleMessage(message);
@@ -714,6 +700,39 @@ export function useWebSocket() {
    * 此处按判别联合的 type 字面量分流：流式事件直接消费，非流事件交给 helpers。
    */
   const handleMessage = useCallback((message: WSMessage) => {
+    if (message.type === WS_IN.SYSTEM && typeof message.content === "string") {
+      let rotation: Record<string, unknown> | undefined;
+      try {
+        const data = objectValue(JSON.parse(message.content));
+        if (data.action === "session_rotated") rotation = data;
+      } catch {
+        // 普通 SYSTEM 文本由后续消息分流处理。
+      }
+      if (rotation) {
+        const currentSid = connectionSessionRef.current;
+        if (currentSid && rotation.old_sid === currentSid && typeof rotation.new_sid === "string"
+          && rotation.new_sid.trim() && message.session_id === rotation.new_sid && rotation.new_sid !== currentSid) {
+          sessionRef.current?.handleMessage(message);
+        }
+        return;
+      }
+    }
+    if (!connectionSessionRef.current && message.session_id
+      && (message.type === WS_IN.HISTORY_SYNC
+        || (message.type === WS_IN.SYSTEM && message.content === WS_CONNECTION_WELCOME_TEXT
+          && message.index == null && message.is_system_status !== true))) {
+      acceptSession(message.session_id);
+    }
+    switch (message.type) {
+      case WS_IN.LLM_PROFILE_CHANGED:
+      case WS_IN.APPROVAL_PROFILE_CHANGED:
+      case WS_IN.METADATA_PROFILE_CHANGED:
+      case WS_IN.TOOLCHAIN_SUMMARY_PROFILE_CHANGED:
+      case WS_IN.MODALITY_PROFILE_CHANGED:
+        break;
+      default:
+        if (message.session_id && message.session_id !== connectionSessionRef.current) return;
+    }
     if (message.type === WS_IN.USER_MESSAGE_DELIVERY) {
       const state = useChatRuntimeStore.getState();
       const before = state.pendingMessages[message.client_message_id];
@@ -733,12 +752,10 @@ export function useWebSocket() {
       if (message.session_id !== useChatRuntimeStore.getState().sessionId) return;
       frameBufferRef.current?.flush();
       frameBufferRef.current?.cancel();
-      historyHandshakeRef.current = null;
       void chatRuntimeController.reloadHistory(message.session_id);
       return;
     }
     if (message.type === WS_IN.STREAM_DELTA) {
-      streamDoneSeenRef.current = false;
       frameBufferRef.current?.push(message);
       return;
     }
@@ -751,13 +768,14 @@ export function useWebSocket() {
       const finishReason = message.finish_reason || "stop";
       if (hasMountedChatList()) store.queueStreamFinish(streamId, content, message.metrics, finishReason);
       else store.finishStream(streamId, content, message.metrics, false, finishReason);
-      streamDoneSeenRef.current = true;
       return;
     }
     handleNonStreamMessage(message);
-  }, [handleNonStreamMessage]);
+  }, [acceptSession, handleNonStreamMessage]);
 
   const newChat = useCallback(() => {
+    frameBufferRef.current?.cancel();
+    connectionSessionRef.current = null;
     window.history.replaceState({}, "", "/");
     sessionTransitionRef.current = true;
     advanceTargetScope("");
@@ -769,9 +787,11 @@ export function useWebSocket() {
 
   const switchSession = useCallback((sid: string) => {
     if (sessionRef.current?.sessionId === sid) return;
+    frameBufferRef.current?.cancel();
+    connectionSessionRef.current = null;
     sessionTransitionRef.current = true;
     advanceTargetScope(sid);
-    window.history.replaceState({}, "", `/?session=${sid}`);
+    window.history.replaceState({}, "", `/?session=${encodeURIComponent(sid)}`);
     conn.disconnect();
     sessionRef.current?.switchSession(sid);
     chatRuntimeController.beginSession(sid);
@@ -780,20 +800,21 @@ export function useWebSocket() {
 
   const enterColloquy = useCallback(() => switchSession(COLLOQUY_SID), [switchSession]);
 
-  const onOpen = useCallback(() => {
-    const runtime = useChatRuntimeStore.getState();
-    advanceTargetScope(sessionRef.current?.sessionId || runtime.sessionId);
-    historyHandshakeRef.current = {
-      sessionId: runtime.sessionId, generation: runtime.generation, liveVersion: runtime.liveVersion,
-    };
+  const onOpen = useCallback((resumeSid: string | null) => {
+    frameBufferRef.current?.cancel();
+    connectionSessionRef.current = null;
+    if (resumeSid) acceptSession(resumeSid);
+    else advanceTargetScope("");
     void llmProfilesRef.current.refreshProfiles().catch(() => {});
     void llmProfilesRef.current.refreshSessionSelection();
     sessionRef.current?.setApprovalModeSyncStatus("loading");
     if (sessionRef.current) sessionRef.current.ignoreStaleRef.current = false;
     sessionRef.current?.fetchSessions();
-  }, []);
+  }, [acceptSession, advanceTargetScope]);
 
   const onClose = useCallback(() => {
+    frameBufferRef.current?.cancel();
+    connectionSessionRef.current = null;
     // 断线不等同于 Loop 空闲；活动轮询在重连后负责恢复权威状态。
     sessionRef.current?.setApprovalModeSyncStatus("unavailable");
     advanceTargetScope(sessionRef.current?.sessionId || "");
@@ -827,6 +848,7 @@ export function useWebSocket() {
     conn.connect();
     return () => {
       frameBufferRef.current?.cancel();
+      connectionSessionRef.current = null;
       chatRuntimeController.abortAll();
       targetScopeRef.current = { sessionId: "", epoch: targetScopeRef.current.epoch + 1 };
       useChatRuntimeStore.getState().markPendingDeliveriesUnknown();
@@ -1062,7 +1084,8 @@ export function useWebSocket() {
         || (data.history_count as number) < 0 || !isTokenUsageRecord(data.usage)) throw new Error(errorLabels.invalidResponse);
       if (!owner.isResourceScopeCurrent(scope)) return;
       owner.applyUsageSnapshot(scope.sessionId, data.usage);
-      await chatRuntimeController.invalidateAfterMutation(data.history_count as number);
+      frameBufferRef.current?.cancel();
+      await chatRuntimeController.invalidateAfterMutation();
     } catch (error) {
       showOperationNoticeForScope(scope, { kind: "error", message: error instanceof Error ? error.message : errorLabels.requestFailed });
     }
@@ -1078,7 +1101,8 @@ export function useWebSocket() {
         || (data.history_count as number) < 0 || !isTokenUsageRecord(data.usage)) throw new Error(errorLabels.invalidResponse);
       if (!owner.isResourceScopeCurrent(scope)) return;
       owner.applyUsageSnapshot(scope.sessionId, data.usage);
-      await chatRuntimeController.invalidateAfterMutation(data.history_count as number);
+      frameBufferRef.current?.cancel();
+      await chatRuntimeController.invalidateAfterMutation();
     } catch (error) {
       showOperationNoticeForScope(scope, { kind: "error", message: error instanceof Error ? error.message : errorLabels.requestFailed });
     }

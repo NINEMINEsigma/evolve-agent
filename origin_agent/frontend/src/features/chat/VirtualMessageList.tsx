@@ -22,6 +22,7 @@ import {
 } from "../../constants/history";
 import { DIMENSIONS } from "../../constants/dimensions";
 import { useMessageCharacterHover } from "../../hooks/useMessageCharacterHover";
+import errorLabels from "../../services/httpErrorLabels.json";
 import ChatHistoryRow from "./ChatHistoryRow";
 import MessageSkeleton from "./MessageSkeleton";
 import { useChatRuntimeStore, selectChatRenderRows } from "./chatRuntimeStore";
@@ -133,6 +134,7 @@ function ChatLiveFooter({ context }: { context: ChatListContext }) {
     }
   }, []);
   const processing = useChatRuntimeStore((state) => state.processing);
+  const historySyncError = useChatRuntimeStore((state) => state.historySyncError);
   const tailPageError = useChatRuntimeStore((state) =>
     Object.values(state.pageErrors).find((error) => error.endIndex >= state.knownHistoryCount));
   return (
@@ -149,6 +151,14 @@ function ChatLiveFooter({ context }: { context: ChatListContext }) {
         <div className="chat-history-page-error">
           <span>最新历史加载失败：{tailPageError.message}</span>
           <button type="button" onClick={() => chatRuntimeController.retryPage(tailPageError.startIndex, tailPageError.endIndex)}>重试</button>
+        </div>
+      )}
+      {historySyncError && (
+        <div className="chat-history-page-error">
+          <span>{errorLabels.historySyncFailed}：{historySyncError}</span>
+          <button type="button" onClick={() => chatRuntimeController.retryHistorySync()}>
+            {errorLabels.retry}
+          </button>
         </div>
       )}
       {context.hasChatContent && (
@@ -259,7 +269,7 @@ const VirtualMessageList = forwardRef<ChatVirtualListHandle, VirtualMessageListP
             type="button"
             onClick={() => {
               const state = useChatRuntimeStore.getState();
-              void chatRuntimeController.initialize(state.sessionId, state.knownHistoryCount);
+              void chatRuntimeController.initialize(state.sessionId);
             }}
           >
             重试

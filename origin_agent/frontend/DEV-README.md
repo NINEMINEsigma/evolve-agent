@@ -64,7 +64,7 @@ useGlobalTooltip仍拥有唯一DOM浮层：仅可见context变体接受鼠标，
 
 连接实例+代际先拒绝旧消息，再解码。stream_delta/done、history_updated、tool_calls_discarded、投递回执等正式协议严格守卫，非法载荷只输出固定脱敏诊断；其他非流事件沿其具体校验边界，不声称全部强校验。工具增量为顶层对象，不JSON.parse(content)；非空stream/session、有限数值及实际字段约束按后端模型，不能额外收紧允许空id/负index。
 
-StreamFrameBuffer按帧提交已验证增量，done先flush；content缺失保留累计、空串明确空。history_sync.processing两种值均权威。普通断线退避重连，4004停止重连；握手拒绝以status.exists复核，不把超时/409当删除。审批模式只有专用权威回执更新，不写浏览器存储，Profile广播不重置模式。
+StreamFrameBuffer按帧提交已验证增量，done先flush；content缺失保留累计、空串明确空。切会话、断线、旋转、重连和已确认截断清理旧帧。history_sync.processing两种值均权威。普通断线按当前连接已确认sid退避重连，4004停止重连；旋转同时更新URL和恢复目标。占用预检、握手拒绝复核及活动轮询使用轻量status，跳过视觉资源读取。超时/409不当删除。审批模式只有专用权威回执更新，不写浏览器存储，Profile广播不重置模式。
 
 主活动每1秒查询，连接/恢复可见立即查，断线/隐藏停止。乐观空行被activity_id收编，再由stream_id原子换键；一活动可有多流，工具等待不重复造空气泡，终态清语义空占位。请求scope和活动代际拒绝迟到结果。
 
@@ -74,11 +74,11 @@ Confirm/Ask按kind+request_id同步登记首次payload/scope，在途去重；�
 
 ## 聊天行、History与滚动
 
-完整骨架保留逻辑顺序，REST只取可见页，Virtuoso仅挂载附近内容；离屏iframe/Mermaid/播放器可正常卸载重建。历史/live统一为稳定renderId行，historyRowId是后端关联，不在交接时换React key。ChatLiveFooter只承载等待、尾页错误与120px底部留白，不再持有实时消息。
+已有会话通过占用检查且WS接受后立即取完整骨架。新会话先取得服务端sid。骨架携带同次投影的live_history_links，依逻辑顺序与关联一次安装。尾页及可见页独立读取，同代成功页立即合并正文并登记实际返回的半开区间。按结果索引带回的跨页工具卡可以更新其锚点行，页外锚点不计页覆盖。Virtuoso仅挂载附近内容，离屏iframe/Mermaid/播放器可正常卸载重建。ChatLiveFooter展示等待、尾页与尾部同步错误及120px底部留白。
 
-live_history_links、user index和工具实际索引是唯一正典映射；跨页/乱序时交接屏障等待明确关联，目标缺失/页失败保留实时行并诊断，不能按正文/顺序猜配。REST正文最终覆盖临时内容，折叠/高度按renderId。tool_call_id聚合请求/结果，tool_calls_discarded只清执行前丢弃live卡片及映射，不删正典。
+REST骨架、WS关联及带实际索引的user/system回显共同提供明确行身份。已有实时行保留renderId，骨架先收到关联时用已知live ID，普通历史沿row_id。关联冲突隔离并输出固定诊断，其余历史照常显示；旧服务缺关联仍可读。关联行在有效流式内容期间使用实时正文，结束后采用正式页正文，保留用户折叠选择。工具卡按tool_call_id聚合，正式结果优先，暂缺结果的历史页无法覆盖已知运行状态或终态。tool_calls_discarded只清执行前丢弃的实时卡片。成组部署正式前后端可获得REST与WS乱序下的稳定交接。
 
-history_updated先flush/cancel旧帧，generation提高并失效历史视图，保留草稿/pending/活动/显示偏好，liveVersion不归零。唯一重载Promise安装完整骨架/尾页并保留指令后新流，普通同步合流，页/资源等待；失败可整体重试，不再清新流。同sid重连首个history_sync也完整读取，并保留连接边界后的实时数据；不承诺恢复断线未提交片段。
+history_updated先flush/cancel旧帧，再切历史代际，保留草稿、pending、活动、显示偏好及指令后新流。同sid重连在接受连接时建立新代际，完整读取以恢复断线期间可能遗漏的结构更新；断线未提交片段不可恢复。history_sync合并权威状态、计数与尾部请求提示，完整assistant回显触发已保存尾部补读，前端不由该回显生成额外消息。每代一次完整骨架请求、同范围页请求去重，骨架发布即放行可见页和资源索引。骨架、内容页和尾部同步失败各自重试，已发布正文保持可见。
 
 regenerate_trim是局部已确认截断：严格校验会话、safe integer、keep_count关系及suffix，收到确认才失效旧请求/帧并保留前缀，不能按钮点击即删。工具结果索引须可证明，否则失效重取。保留草稿/新活动，不回滚文件/变量/Shell/Cron。请求失败不恢复旧回复或清实际活动，只能清本请求仍provisional且语义空占位；缺目标user才补全初始化。
 
