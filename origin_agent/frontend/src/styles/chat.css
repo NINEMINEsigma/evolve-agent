@@ -26,13 +26,33 @@
   padding: 0;
   min-width: 0;
   position: relative;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  scrollbar-width: auto;
+  scrollbar-color: var(--text-secondary) var(--bg-secondary);
+  scrollbar-gutter: stable;
   --chat-message-inline-inset: 20px;
 }
 
-.chat-area::-webkit-scrollbar {
-  display: none;
+@supports selector(::-webkit-scrollbar) {
+  .chat-area {
+    scrollbar-color: auto;
+  }
+
+  .chat-area::-webkit-scrollbar {
+    width: 12px;
+  }
+
+  .chat-area::-webkit-scrollbar-track {
+    background-color: var(--bg-secondary);
+  }
+
+  .chat-area::-webkit-scrollbar-thumb {
+    background-color: var(--text-secondary);
+  }
+
+  .chat-area::-webkit-scrollbar-thumb:hover,
+  .chat-area::-webkit-scrollbar-thumb:active {
+    background-color: var(--accent);
+  }
 }
 
 /* 空态：减少底部 padding，让输入框居中时视觉更紧凑 */
