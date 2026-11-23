@@ -97,6 +97,8 @@ discarded_tool_call_ids 只用于内部移除事实与 suppress 校验，不让�
 
 ListSessions 为 core/safe/MAIN|MULTI_AGENT，在主 loop 同步捕获，普通子/临时不可用。status 省略/null为全部，active/archived 区分归档，loaded_only 严格 bool，offset/limit 严格整数（0起，默认20/最多100）；不夹取/忽略未知字段。按原 last_activity_at 降序、ID升序，0不改用创建时间而展示 null，置顶不影响。只返概况，不读 History/创建 Loop，跨页非快照；正文用 ReadSession。RecallSession 在线程池检索。
 
+内置 ReadSession 要求显式提供 0 起的 `start_index`（包含）和 `end_index`（不包含），替代原 `index`/`length` 请求参数。请求跨度超过 100 时自动缩短至 100 个消息位置，并在成功结果中附 `_note`；会话末尾之后的位置不返回条目。先按原有用户/助手消息序号选区间，再省略最终投影 `content` 为空字符串的条目，不返回工具调用或工具结果。响应的消息 `index` 与 `total_conversation_messages` 仍按省略前的序列计算，与 RecallSession 的命中序号兼容。响应的 `end_index` 是应用跨度上限后的右边界，不随会话实际长度变动；若小于 `total_conversation_messages`，可将其用作下一次的 `start_index`。互联MCP的同名工具维持原参数和序号口径。
+
 七项目标工具的权限、guard、after 提交和模式转换见 [session_goals](../system/session_goals/DEV-README.md)。ReadSessionVariables 用 resource_session_id 读完整池及 meta/issues，safe/EVERY，逐明确文件登记接触，不锁整树，不提供原子增减或聊天回滚。
 
 EnterMultiAgent/ExitMultiAgent 拒绝同批后续调用，handle 仅准备，after 在结果保存后构造/替换 Loop 并请求 continue_reply。旧轮次停止并完整结算媒体、用量与资源，新队列从已提交 History 接续一次；进入先主Agent再级联，不新增 user 或重放工具。RefreshIdentity 的 after 只登记下一请求重读，当前请求/重试/批次身份固定。详见 [entry](../entry/DEV-README.md)。

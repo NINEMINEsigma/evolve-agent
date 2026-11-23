@@ -36,7 +36,7 @@ Runtime 的 daemon watchdog 硬截止为 5 秒，超时 `os._exit(1)`。App 持�
 
 预期错误边界由 Owner 构造时的 `expected_error` 谓词声明；`ApplicationStoppingError` 是默认的准入拒绝。`system.expected_errors.split_expected_errors` 逐叶拆分异常组，保留未知成员的 traceback/结构，不跟随 cause 推断，不接受 `LifecycleFailure`。请求等待方仍收到原结果/异常；后台及取消后迟到结果先按预期类型分类，再执行取消清理失败升级。`ManagedTaskRecord.terminal_observed` 保证一次终局分类，属于非持久化字段，不变更存储 key。Runtime 的最后上报入口也仅拆除明确 `ApplicationStoppingError`，不全局豁免网络错误、`OSError` 或业务异常。
 
-`system.asyncio_connections` 是 CPython Windows Proactor 的窄兼容边界，主循环与 MCP 循环共用：仅匹配真实 `_call_connection_lost` 方法、最内层标准库栈帧及明确断连类型；完成被 `shutdown()` 异常打断的 socket close/server detach/终局标记后才结束处理。协议回调内部异常、未知回调与恢复失败保持原失败策略。访问标准库私有字段与版本化 `_detach` 签名只限此模块，不 monkey patch 标准库。
+`system.asyncio_connections` 是 CPython Windows Proactor 的窄兼容边界，主循环与 MCP 循环共用：仅匹配真实 `_call_connection_lost` 方法、最内层标准库栈帧及明确断连类型；完成被 `shutdown()` 异常打断的 socket close/server detach/终局标记后，仅记录 DEBUG 诊断。协议回调内部异常、未知回调与恢复失败保持原失败策略。访问标准库私有字段与版本化 `_detach` 签名只限此模块，不 monkey patch 标准库。
 
 `cancel(task)` 先标记预期取消，再取消一次；重复取消不能打断必要 finally。调用方可退出等待，Owner 仍持有真实任务和结果交接。`pending` 是活任务，`is_idle` 还要求结果交接完成。`mark_expected_failure` 只豁免已知后台连接失败，须在首次结算前登记，不豁免生命周期失败。
 

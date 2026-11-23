@@ -3,7 +3,7 @@
 工具对象协议：模块导出顶层 ``TOOLSET``（``BaseToolSet``），其中持有
 ``ReadSessionTool`` 与 ``RecallSessionTool`` 实例；``handle`` 复用无状态
 ``_handle_read_session`` / ``_handle_recall_session`` 函数。
-  - ReadSession: 精准读取指定会话的区间消息（session_id + index + length）
+  - ReadSession: 精准读取指定会话的区间消息（session_id + start_index + end_index）
   - RecallSession: 混合检索全体会话（exact / substring / bm25），RRF 融合排序
 
 混合检索设计：
@@ -35,7 +35,6 @@ from entity.constant import (
     SESSION_SEARCH_MAX_MESSAGE_RESULTS_LIMIT,
     SESSION_SEARCH_MAX_HISTORY_RESULTS_DEFAULT,
     SESSION_SEARCH_MAX_HISTORY_RESULTS_LIMIT,
-    SESSION_SEARCH_READ_LENGTH_DEFAULT,
     SESSION_SEARCH_READ_LENGTH_LIMIT,
     SESSION_SEARCH_PREVIEW_LENGTH,
 )
@@ -156,17 +155,16 @@ def _extract_preview(text: str, max_len: int = SESSION_SEARCH_PREVIEW_LENGTH) ->
 def _handle_read_session(args: dict[str, Any]) -> dict:
     """精准读取指定会话的区间消息。"""
     session_id: str = str(args.get("session_id", "")).strip()
-    start_index: int = int(args.get("index", 0))
-    length: int = int(args.get("length", SESSION_SEARCH_READ_LENGTH_DEFAULT))
+    start_index = args.get("start_index")
+    end_index = args.get("end_index")
 
     if not session_id:
         return tool_error("'session_id' is required")
-    if start_index < 0:
-        return tool_error("'index' must be non-negative")
-    if length <= 0:
-        length = SESSION_SEARCH_READ_LENGTH_DEFAULT
-    if length > SESSION_SEARCH_READ_LENGTH_LIMIT:
-        length = SESSION_SEARCH_READ_LENGTH_LIMIT
+    if type(start_index) is not int or start_index < 0:
+        return tool_error("'start_index' must be a non-negative integer")
+    if type(end_index) is not int or end_index < start_index:
+        return tool_error("'end_index' must be an integer greater than or equal to 'start_index'")
+    effective_end_index = min(end_index, start_index + SESSION_SEARCH_READ_LENGTH_LIMIT)
 
     session_store = _get_session_store()
 
@@ -182,11 +180,13 @@ def _handle_read_session(args: dict[str, Any]) -> dict:
     conv_msgs = _filter_conversation_messages(history)
     total = len(conv_msgs)
 
-    end = min(start_index + length, total)
+    end = min(effective_end_index, total)
     messages: list[dict] = []
     for i in range(start_index, end):
         msg = conv_msgs[i][1]
         content_text = _extract_content_with_suffix(msg)
+        if not content_text:
+            continue
         messages.append({
             "index": i,
             "role": msg.role.value,
@@ -194,12 +194,20 @@ def _handle_read_session(args: dict[str, Any]) -> dict:
             "content": content_text,
         })
 
-    return tool_result(
+    result = tool_result(
         session_id=session_id,
         start_index=start_index,
+        end_index=effective_end_index,
         messages=messages,
         total_conversation_messages=total,
     )
+    if effective_end_index < end_index:
+        result["_note"] = (
+            f"Requested range [{start_index}, {end_index}) exceeds the limit of "
+            f"{SESSION_SEARCH_READ_LENGTH_LIMIT} message positions. "
+            f"The exclusive end was reduced to {effective_end_index}."
+        )
+    return result
 
 
 # ── RecallSession handler ─────────────────────────────────
@@ -409,13 +417,13 @@ def _handle_recall_session(args: dict[str, Any]) -> dict:
 
 # 精准读取指定会话的区间消息（类比 Read）。
 # 前置条件：会话管理子系统已初始化，目标会话存在。
-# 调用效果：加载目标会话的对话历史，从 index 开始返回 length 条连续消息的完整内容。
-# 返回格式：{ session_id, start_index, messages: [{index, role, character_name, content}], total_conversation_messages }
+# 调用效果：按 [start_index, end_index) 选取对话消息区间，再跳过输出 content 为空字符串的消息。
+# 返回格式：有效区间边界、消息、总数；仅因跨度上限缩短区间时附 _note。
 # 仅返回用户和助手的对话消息，排除工具调用和系统提示。
 # 消息内容为纯文本形式，包含消息附带的固定后缀和动态后缀。
 # 典型场景：配合 RecallSession 定位后拉取完整消息内容，或按窗口顺序浏览会话历史。
 # 副作用：加载会话历史时可能有短暂延迟。
-# 提醒：index 是过滤后的对话消息序号（0-based），不是原始消息序列位置；length 上限受 SESSION_SEARCH_READ_LENGTH_LIMIT 约束。
+# 提醒：边界按用户/助手消息序号（0-based）计算，不是原始 History 位置。
 _READ_SESSION_SCHEMA = {
     "description": (
         """Read a range of messages from a specific session by index.
@@ -424,13 +432,14 @@ _READ_SESSION_SCHEMA = {
 The session management system must be initialized. The target session must exist.
 
 ## Effect
-Loads the target session's conversation history and returns a contiguous range of user and assistant messages starting from the given index.
+Reads user and assistant messages in `[start_index, end_index)` and omits entries whose final `content` is an empty string.
 
 ## Returns
 ```json
 {
   "session_id": "<id>",
   "start_index": 5,
+  "end_index": 7,
   "messages": [
     {"index": 5, "role": "user", "character_name": "User", "content": "..."},
     {"index": 6, "role": "assistant", "character_name": "Agent", "content": "..."}
@@ -439,7 +448,7 @@ Loads the target session's conversation history and returns a contiguous range o
 }
 ```
 Only user and assistant messages are included. Tool calls and system prompts are excluded.
-`total_conversation_messages` is the total count of conversation messages in the session.
+`total_conversation_messages` counts the conversation messages before empty entries are omitted. Returned indices are not renumbered. The returned `end_index` is the exclusive bound after applying the span limit, independent of the session length. Use it as the next `start_index` when continuing, if it is less than `total_conversation_messages`.
 
 ## When to Use
 - Reading a specific portion of a session's conversation after `RecallSession` returned a matching index.
@@ -450,10 +459,10 @@ Only user and assistant messages are included. Tool calls and system prompts are
 Loading a session's history may cause a brief delay.
 
 ## Notes
-- Index is 0-based, referring to the position in the filtered conversation message sequence (user + assistant only).
+- Both bounds are required and use 0-based positions in the user and assistant message sequence.
 """
-        f"- `length` is capped at {SESSION_SEARCH_READ_LENGTH_LIMIT} to limit response size.\n"
-        """- Out-of-range indices are silently clipped."""
+        f"- Ranges spanning more than {SESSION_SEARCH_READ_LENGTH_LIMIT} message positions are shortened to that limit and return a `_note` explaining the adjustment.\n"
+        """- Positions beyond the end of the session produce no entries."""
     ),
     "parameters": {
         "type": "object",
@@ -463,19 +472,18 @@ Loading a session's history may cause a brief delay.
                 # 目标会话 ID。必需。
                 "description": """The target session ID. Required.""",
             },
-            "index": {
+            "start_index": {
                 "type": "integer",
-                # 起始消息索引（0-based），对话消息序号。必需。
-                "description": """The starting index in the conversation message sequence (0-based). Required.""",
+                "minimum": 0,
+                "description": "The inclusive starting index in the conversation message sequence.",
             },
-            "length": {
+            "end_index": {
                 "type": "integer",
-                # 从 index 开始读取的消息条数。
-                "description": f"""Number of messages to read starting from index. Default {SESSION_SEARCH_READ_LENGTH_DEFAULT}, max {SESSION_SEARCH_READ_LENGTH_LIMIT}.""",
-                "default": SESSION_SEARCH_READ_LENGTH_DEFAULT,
+                "minimum": 0,
+                "description": "The exclusive ending index in the conversation message sequence.",
             },
         },
-        "required": ["session_id", "index"],
+        "required": ["session_id", "start_index", "end_index"],
     },
 }
 

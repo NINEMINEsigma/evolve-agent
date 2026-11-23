@@ -60,7 +60,7 @@ def finish_expected_connection_loss(context: dict[str, Any]) -> bool:
             detach(transport)
         transport._server = None
     transport._called_connection_lost = True
-    logger.warning("Connection lost during Windows socket shutdown; native cleanup completed | error=%s", type(error).__name__)
+    logger.debug("Connection lost during Windows socket shutdown; native cleanup completed | error=%s", type(error).__name__)
     return True
 
 

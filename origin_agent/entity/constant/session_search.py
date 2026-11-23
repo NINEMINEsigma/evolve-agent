@@ -16,10 +16,7 @@ SESSION_SEARCH_MAX_HISTORY_RESULTS_DEFAULT: int = 10
 # RecallSession history 级结果硬上限
 SESSION_SEARCH_MAX_HISTORY_RESULTS_LIMIT: int = 50
 
-# ReadSession 默认读取消息条数
-SESSION_SEARCH_READ_LENGTH_DEFAULT: int = 10
-
-# ReadSession 读取消息条数硬上限
+# ReadSession 单次请求区间跨度硬上限（消息位置数，过滤空正文前）
 SESSION_SEARCH_READ_LENGTH_LIMIT: int = 100
 
 # RecallSession 结果预览/摘要截断长度（字符数）
