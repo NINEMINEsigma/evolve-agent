@@ -106,7 +106,7 @@ class DeepSeekOCRTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
             name="DeepSeekOCR", state_type=type(None), toolset="deepseek",
-            is_async=True, no_timeout=True, danger_level=ToolDangerLevel.safe,
+            is_async=True, no_timeout=True, danger_level=ToolDangerLevel.dangerous,
             availability=ToolAvailability.EVERY,
             schema={
                 "description": (
@@ -177,7 +177,7 @@ class DeepSeekASRTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
             name="DeepSeekASR", state_type=type(None), toolset="deepseek",
-            is_async=True, no_timeout=True, danger_level=ToolDangerLevel.safe,
+            is_async=True, no_timeout=True, danger_level=ToolDangerLevel.dangerous,
             availability=ToolAvailability.EVERY,
             schema={
                 "description": (
@@ -271,7 +271,7 @@ class DeepSeekTTSTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
             name="DeepSeekTTS", state_type=type(None), toolset="deepseek",
-            is_async=True, no_timeout=True, danger_level=ToolDangerLevel.write,
+            is_async=True, no_timeout=True, danger_level=ToolDangerLevel.dangerous,
             availability=ToolAvailability.EVERY,
             schema={
                 "description": (

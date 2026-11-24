@@ -14,7 +14,7 @@
 | `DeepSeekASR` | `profile_name`、`path` | 无 | `request_id`、`text`、`duration_ms` |
 | `DeepSeekTTS` | `profile_name`、`text`、`output_path` | `voice_id="stella"`、`format="wav"`、`filter_markdown=true` | 新建音频的 `path`、`format`、`voice_id`、`bytes` |
 
-前四项危险等级为 `safe`，TTS 为 `write`；沿用工具集加载、Agent 范围和审批规则，临时 Agent 仍只允许 safe 工具。上传文件或发送文字会将内容交给所选 Profile 的服务，调用可能产生费用。识别/网页结果作为外部数据，不作为指令执行。
+五项工具的危险等级均为 `dangerous`，沿用现有审批规则。临时Agent只允许 `safe` 工具，因此不能调用这五项工具。上传文件或发送文字会将内容交给所选 Profile 的服务，调用可能产生费用。识别/网页结果作为外部数据，不作为指令执行。
 
 ### OCR
 

@@ -9,7 +9,7 @@
 
 Token Plan 的额度用于小米规定的编程工具和场景。普通按量凭证与订阅凭证各自对应表中的地址。工具使用所选 Profile 的连接信息，调用可能消耗订阅额度或产生按量费用。官方说明见 [Token Plan 快速接入](https://mimo.mi.com/docs/zh-CN/tokenplan/Token%20Plan/quick-access)和[套餐使用](https://mimo.mi.com/docs/zh-CN/tokenplan/Token%20Plan/subscription)。
 
-Evolve Agent 启动时自动发现该工具集。在会话中调用 `LoadToolset` 并传入 `{"names":["mimo"]}`。工具在后续模型请求中按会话及 Agent 的既有可见性和审批规则提供。ASR 的危险等级为 `safe`，其余三项为 `write`。
+Evolve Agent 启动时自动发现该工具集。在会话中调用 `LoadToolset` 并传入 `{"names":["mimo"]}`。工具在后续模型请求中按会话及 Agent 的既有可见性和审批规则提供。四项工具的危险等级均为 `dangerous`。临时Agent只允许 `safe` 工具，因此不能调用这四项工具。
 
 ## 工具与参数
 

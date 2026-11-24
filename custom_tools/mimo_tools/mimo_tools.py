@@ -128,12 +128,12 @@ def _decode_audio(message: dict[str, Any], audio_format: str) -> bytes:
 class _MiMoTool(TypedTool[None]):
     def __init__(
         self, *, name: str, description: str, properties: dict[str, Any],
-        required: tuple[str, ...], danger_level: ToolDangerLevel,
+        required: tuple[str, ...],
     ) -> None:
         self._public_keys = frozenset(properties) | {"profile_name"}
         super().__init__(
             name=name, state_type=type(None), toolset=_TOOLSET_NAME,
-            is_async=True, no_timeout=True, danger_level=danger_level,
+            is_async=True, no_timeout=True, danger_level=ToolDangerLevel.dangerous,
             schema={
                 "description": description,
                 "parameters": {
@@ -160,7 +160,7 @@ class _MiMoTool(TypedTool[None]):
 class MiMoASRTool(_MiMoTool):
     def __init__(self) -> None:
         super().__init__(
-            name="MiMoASR", danger_level=ToolDangerLevel.safe,
+            name="MiMoASR",
             description=(
                 "Transcribe a WAV or MP3 Sandbox file using MiMo-V2.5-ASR. Sends the file "
                 "to the selected MiMo service (up to 7,500,000 raw bytes). Returns text "
@@ -205,7 +205,7 @@ class _MiMoSynthesisTool(_MiMoTool):
         required: tuple[str, ...],
     ) -> None:
         super().__init__(
-            name=name, danger_level=ToolDangerLevel.write,
+            name=name,
             description=description + (
                 " Writes a new audio file in the Sandbox after synthesis and returns file metadata. "
                 "Existing files are never overwritten. Text and any reference audio are sent to MiMo."
