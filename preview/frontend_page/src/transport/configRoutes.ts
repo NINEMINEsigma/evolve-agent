@@ -84,7 +84,7 @@ export async function handleConfigRequest(request: Request, runtime: PreviewRunt
     }
     return null;
   }
-  if (path === "/api/llm/clients" && method === "GET") return jsonResponse({ clients: [...new Set(store.profiles.map((item) => item.llm_client_name))] });
+  if (path === "/api/llm/clients" && method === "GET") return jsonResponse({ clients: ["anthropic_client", "lmstudio_client", "openai_client", "responses_client"] });
   const reference = path === "/api/approval/profile" ? "approval" : path === "/api/metadata/profile" ? "metadata" : path === "/api/toolchain-summary/profile" ? "toolchain" : null;
   if (reference) {
     if (method === "GET") return jsonResponse(store.profileState(store.references[reference]));

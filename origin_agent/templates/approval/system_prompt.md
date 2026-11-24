@@ -25,7 +25,6 @@ Sandbox path prefixes:
 - skills: → skills/ (runtime skill files, rw)
 - third: → third/ (third-party submodules, ro)
 - custom_hooks: → custom_hooks/ (custom hooks, ro)
-- custom_llm_client: → custom_llm_client/ (custom LLM clients, ro)
 - custom_tools: → custom_tools/ (custom tools, ro)
 - custom_mods: → custom_mods/ (feature guidance, ro)
 

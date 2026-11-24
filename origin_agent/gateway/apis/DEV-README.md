@@ -17,7 +17,7 @@
 | shells/、cron/、dynamic/ | 长期资源用户操作、动态端点调用 |
 | uploads/、files/ | 宿主文件选择器、public文件、字体、下载、目录ZIP |
 | sandbox_spaces/ | 动态沙盒空间管理 |
-| profiles/ | Profile CRUD、客户端、各全局用途引用 |
+| profiles/ | Profile CRUD、内置客户端目录、各全局用途引用 |
 | agentspace/ | 版本化文件操作、垃圾桶、锁、独立编辑器SSE |
 | skills/、websocket/ | 技能列表、聊天连接生命周期 |
 
@@ -50,6 +50,8 @@ sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配
 模型配置POST/PUT在display中通过route_class_override选择api_support/profile_routes.py的ProfileConfigurationRoute（继承GatewayAPIRoute），不改全局路由类或handler真实签名。它在Pydantic调用handler之前的验证边界投影RequestValidationError，仅保留loc/type及固定无值msg，不附带input/ctx/url/body。handler内再经api_support/profiles.validate_profile_client_options检查必需default_headers/client_kwargs的结构与有限JSON值，失败标准422且不写Store。该边界不验证SDK参数名称、重名或连通性，不吞SDK异常，不扩展到其他端点。
 
 ## 关键端点契约
+
+重新生成在截断前检查 Profile，截断提交后运行模型。主 Agent 或 Multi 生成失败返回 `regeneration_failed`（502），会话主动中断返回 `regeneration_interrupted`（409）。失败详情的 `history_status_written` 表示同一错误原因已提交为系统状态。活动结束后同步已提交的 History 和用量。截断可能已成功提交，调用方使用返回的错误语义和同步事件收尾。
 
 sessions/context_limit_get与context_limit_update分别提供GET/PUT `/api/sessions/{session_id}/context-limit`，由自动发现绑定，不设手动路由清单。真实async handler只调用ISessionManager同步设置接口，不创建Loop、模型或后台任务。响应四字段session_id/mode/revision/editable，no-store；PUT必需mode和expected_revision并拒绝额外字段。回复期间可写，归档/固定Colloquy写入403、缺失404、版本冲突409、字段422，存储失败不伪默认或成功。错误映射复用api_support.sessions的明确机器码表。
 

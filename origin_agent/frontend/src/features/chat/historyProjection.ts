@@ -29,6 +29,7 @@ export function historyContentRowToChatMessage(row: HistoryContentRowDto): ChatM
     messageSuffix: row.message_suffix ?? undefined,
     dynamicMessageSuffix: row.dynamic_message_suffix ?? undefined,
     reasoningContent: row.reasoning_content ?? undefined,
+    replyParts: row.reply_parts ?? undefined,
     requiresResponse: row.requires_response ?? undefined,
     toolName: row.tool_name ?? undefined,
     toolArgs: row.tool_args_raw ? undefined : (row.tool_args ?? undefined),

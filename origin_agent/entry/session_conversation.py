@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from entity.error import LifecycleFailure
-from entity.messages import (
+from entity.history_type import (
     CharacterConversationMessage, EmbeddedUserMessage, History, SystemStatusMessage, ToolResultMessage,
 )
 from entity.puretype import Role, SessionConversationItem, SessionConversationPage, SessionConversationRequest

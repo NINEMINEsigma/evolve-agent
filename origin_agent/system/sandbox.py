@@ -88,7 +88,6 @@ _PERMISSIONS: dict[str, dict[str, list[Access]]] = {
         # 第一批只读命名空间 — 映射项目根目录，agent 可读不可写
         Namespace.THIRD.value:              [Access.READ],
         Namespace.CUSTOM_HOOKS.value:      [Access.READ],
-        Namespace.CUSTOM_LLM_CLIENT.value: [Access.READ],
         Namespace.CUSTOM_TOOLS.value:      [Access.READ],
         Namespace.CUSTOM_MODS.value:       [Access.READ],
     },
@@ -99,7 +98,6 @@ _PERMISSIONS: dict[str, dict[str, list[Access]]] = {
         # 第一批只读命名空间 — 与 fast 模式一致，仅可读
         Namespace.THIRD.value:              [Access.READ],
         Namespace.CUSTOM_HOOKS.value:      [Access.READ],
-        Namespace.CUSTOM_LLM_CLIENT.value: [Access.READ],
         Namespace.CUSTOM_TOOLS.value:      [Access.READ],
         Namespace.CUSTOM_MODS.value:       [Access.READ],
     },
@@ -188,7 +186,6 @@ class Sandbox(ISandbox):
                 Namespace.SKILLS.value: repo_root / Namespace.SKILLS.value,
                 Namespace.THIRD.value: repo_root / Namespace.THIRD.value,
                 Namespace.CUSTOM_HOOKS.value: repo_root / Namespace.CUSTOM_HOOKS.value,
-                Namespace.CUSTOM_LLM_CLIENT.value: repo_root / Namespace.CUSTOM_LLM_CLIENT.value,
                 Namespace.CUSTOM_TOOLS.value: repo_root / Namespace.CUSTOM_TOOLS.value,
                 Namespace.CUSTOM_MODS.value: repo_root / Namespace.CUSTOM_MODS.value,
             }.items()

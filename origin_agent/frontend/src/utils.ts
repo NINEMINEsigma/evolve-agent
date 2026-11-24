@@ -145,7 +145,9 @@ export function subagentFeedbackToChatMessages(session: SubagentSession): ChatMe
         messages.push({ role: "user", content: msg.content || "", id, characterName: msg.character_name });
         break;
       case "assistant":
-        messages.push({ role: "assistant", content: msg.content || "", id, reasoningContent: msg.reasoning, characterName: msg.character_name });
+        messages.push({ role: "assistant", content: msg.content || "", id, reasoningContent: msg.reasoning,
+          characterName: msg.character_name,
+          replyParts: msg.reply_parts ?? undefined });
         break;
       case "reasoning":
         messages.push({ role: "assistant", content: "", id, reasoningContent: msg.reasoning || contentToText(msg.content), characterName: msg.character_name });

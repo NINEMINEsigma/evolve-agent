@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field
 
 from .llm import MessageMetrics
+from .assistant import AssistantContent
 from .context_limit import ContextLimitAction
 
 
@@ -14,6 +15,7 @@ class AgentResponse(BaseModel):
 
 
 class WorkerResult(BaseModel):
+    assistant_content: AssistantContent | None = None
     character_name: str
     parsed_json: AgentResponse
     raw_json: str = ""
@@ -26,3 +28,4 @@ class WorkerResult(BaseModel):
     context_limit_action: ContextLimitAction = ContextLimitAction.CONTINUE
     last_metrics: MessageMetrics | None = None
     stop_cascade: bool = False
+    error: str | None = None

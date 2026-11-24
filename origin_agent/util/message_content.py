@@ -20,9 +20,8 @@ from entity.messages import (
     TextBlock,
     ToolResultMessage,
     VideoBlock,
-    validate_formal_blocks,
 )
-from entity.puretype import MessageContent
+from entity.puretype import AssistantContent, PresentedAssistantContent, MessageContent
 from entity.puretype_after import MessageBlockLocation
 
 
@@ -75,33 +74,26 @@ def parse_content_blocks(content: MessageContent) -> list[MessageBlock]:
             blocks.append(VideoBlock(video_url=_required_text(video, "url")))
         else:
             raise ValueError(f"Unsupported wire content type: {kind}")
-    validate_formal_blocks(blocks)
     return blocks
 
 
 def iter_message_blocks(message: BaseMessage) -> Iterator[tuple[MessageBlockLocation, MessageBlock]]:
     """Traverse stored bodies, excluding generated headers and metadata."""
-    if isinstance(message.content, list):
-        validate_formal_blocks(message.content)
-        for block_index, block in enumerate(message.content):
+    body = message.content.presentation if isinstance(message.content, PresentedAssistantContent) else message.content
+    if isinstance(body, list):
+        for block_index, block in enumerate(body):
             yield MessageBlockLocation(block_index=block_index), block
     if isinstance(message, ToolResultMessage):
         for message_index, embedded in enumerate(message.embedded_messages):
-            validate_formal_blocks(embedded.content)
             for block_index, block in enumerate(embedded.content):
                 yield MessageBlockLocation(
                     block_index=block_index, embedded_message_index=message_index,
                 ), block
 
 
-def _copy_block(block: MessageBlock) -> MessageBlock:
-    validate_formal_blocks((block,))
-    return block.model_copy(deep=True)
-
-
 def _copy_embedded_message(message: EmbeddedUserMessage) -> EmbeddedUserMessage:
     return message.model_copy(update={
-        "content": [_copy_block(block) for block in message.content],
+        "content": [block.model_copy(deep=True) for block in message.content],
         "visible_characters": list(message.visible_characters) if message.visible_characters is not None else None,
         "response_characters": list(message.response_characters) if message.response_characters is not None else None,
     })
@@ -110,11 +102,13 @@ def _copy_embedded_message(message: EmbeddedUserMessage) -> EmbeddedUserMessage:
 def copy_message_content(message: BaseMessage) -> BaseMessage:
     """Copy mutable content while retaining every concrete formal block type."""
     content = message.content
-    copied_content: str | dict[str, Any] | list[MessageBlock]
+    copied_content: str | dict[str, Any] | list[MessageBlock] | AssistantContent
     if isinstance(content, list):
-        copied_content = [_copy_block(block) for block in content]
+        copied_content = [block.model_copy(deep=True) for block in content]
     elif isinstance(content, dict):
         copied_content = deepcopy(content)
+    elif isinstance(content, AssistantContent):
+        copied_content = content.model_copy(deep=True)
     else:
         copied_content = content
     copied = message.model_copy(update={
@@ -122,6 +116,7 @@ def copy_message_content(message: BaseMessage) -> BaseMessage:
         "mod_fixators": [block.model_copy(deep=True) for block in message.mod_fixators],
     })
     if isinstance(message, CharacterConversationMessage) and isinstance(copied, CharacterConversationMessage):
+        copied.tool_calls = [call.model_copy(deep=True) for call in message.tool_calls] if message.tool_calls else None
         copied.visible_characters = list(message.visible_characters) if message.visible_characters is not None else None
         copied.response_characters = list(message.response_characters) if message.response_characters is not None else None
     if isinstance(message, ToolResultMessage) and isinstance(copied, ToolResultMessage):
@@ -143,13 +138,15 @@ def replace_message_block(
     block: MessageBlock,
 ) -> BaseMessage:
     """Copy only the addressed containers; leave unrelated instances shared."""
-    validate_formal_blocks((block,))
     if location.embedded_message_index is None:
-        if not isinstance(message.content, list):
+        body = message.content.presentation if isinstance(message.content, PresentedAssistantContent) else message.content
+        if not isinstance(body, list):
             raise TypeError("A block location requires a formal content list")
-        _validate_index(location.block_index, len(message.content))
-        content = list(message.content)
+        _validate_index(location.block_index, len(body))
+        content = list(body)
         content[location.block_index] = block
+        if isinstance(message.content, PresentedAssistantContent):
+            return message.model_copy(update={"content": message.content.model_copy(update={"presentation": content})})
         return message.model_copy(update={"content": content})
     if not isinstance(message, ToolResultMessage):
         raise TypeError("Only tool results may contain embedded user messages")
@@ -164,7 +161,6 @@ def replace_message_block(
 
 
 def _block_to_plain_text(block: MessageBlock) -> str:
-    validate_formal_blocks((block,))
     if isinstance(block, (TextBlock, StructuredDataBlock)):
         return block.to_text()
     if isinstance(block, MediaBlock):
@@ -190,7 +186,7 @@ def content_blocks_to_plain_text(blocks: Sequence[MessageBlock]) -> str:
 
 def message_to_plain_text(message: BaseMessage, *, include_tool_metadata: bool = False) -> str:
     """Project text without serializing media payloads or embedded wire data."""
-    content = message.content
+    content = message.content if isinstance(message, ToolResultMessage) else message.get_content()
     if isinstance(content, list):
         parts = [_block_to_plain_text(block) for block in content]
     elif isinstance(content, str):

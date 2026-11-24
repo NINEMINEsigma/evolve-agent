@@ -241,6 +241,13 @@ class ToolExecutor:
             complete_activity(ActivityEventStatus.interrupted)
             return PreparedToolResult(message=_interrupted_result(tc, char_name, "pending"))
 
+        if tc.dispatch_error is not None:
+            await self._loop.loop.get_sink().emit_tool_call(
+                session_id, tc.name, tc.id, args, character_name=char_name,
+            )
+            complete_activity(ActivityEventStatus.failed)
+            return prepare_early({"error": tc.dispatch_error})
+
         args["_session_id"] = session_id
         goal_guard = None
         initial_tool = tool_registry.get_tool(tc.name)

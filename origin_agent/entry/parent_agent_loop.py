@@ -16,7 +16,6 @@ from interface.llm_profile_store import ILLMProfileStore
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IRuntimeSystem
 from interface.session_manager import ISessionManager
-from interface.sandbox import ISandbox
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
 from interface.tool_registry import IToolRegistry
@@ -30,9 +29,10 @@ from pathlib import Path
 from typing import Any, Dict, List, TYPE_CHECKING
 
 from system.llm_clients import LLMClientScope
+from llm_clients.context import AgentHistoryContext
 from entity.puretype import (
     InputDelivery, LoopContinuationState, SessionStatus,
-    LLMResponse, ToolCallRequest, Role, Loop, ToolAvailability,
+    LLMResponse, AssistantContent, ToolCallRequest, Role, Loop, ToolAvailability,
     MessageContent, LLMProfile, MessageMetrics, QueuedMessage, HistoryRowLink,
     MainAgentIdentity, MainAgentRequestSnapshot,
     SessionHistoryRowKind, MainSessionActivitySource, MainSessionActivityPhase,
@@ -47,11 +47,9 @@ from entity.constant import (
     LOG_PREVIEW_CHARS,
     USER_CHARACTER_NAME,
 )
-from entity.messages import (
+from entity.history_type import (
     History,
-    BaseMessage,
     CharacterConversationMessage,
-    FunctionCall,
     AudioBlock,
     ImageBlock,
     TextBlock,
@@ -61,18 +59,14 @@ from entity.messages import (
 )
 from entry.base_agent_loop import BasePrivateChatAgentLoop, IMainSessionLoop, ToolContext
 from interface.agent_sink import IAgentSink
-from entry.agent_support.messages import (
-    build_agent_system_prompt,
-    build_full_history_messages,
+from entity.error import (
+    IncompatibleHistoryError, ModalityForwardUnavailableError, RegenerationFailedError,
+    RegenerationInterruptedError, SessionMetadataError,
 )
-from system.prompt import build_dynamic_sandbox_spaces_block
-from entity.error import IncompatibleHistoryError, ModalityForwardUnavailableError, SessionMetadataError
 from entry.agent_support.multimodal import (
     blocks_from_dicts,
     content_to_text,
     summarize_message_for_log,
-    prepare_main_multimodal_request,
-    PreparedMultimodalRequest,
 )
 from entry.session_manager import LoopSessionManager
 from entry.tool_executor import ToolExecutor, _interrupted_result
@@ -190,29 +184,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         if new_sid is not None:
             self.session_id = new_sid
 
-    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
-        prompts = build_agent_system_prompt(
-            self.app.get_system(IRuntimeSystem).context,
-            self._collect_skill_prompts(),
-            profile=profile,
-            session_id=self.session_id,
-            loaded_toolsets=self._loaded_toolsets,
-            main_identity=self.main_agent_identity,
-        )
-        dynamic_spaces_block = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
-        if dynamic_spaces_block:
-            prompts.append(dynamic_spaces_block)
-        from system.mods import load_mod_catalog_block
-        mod_catalog = load_mod_catalog_block()
-        if mod_catalog:
-            prompts.append(mod_catalog)
-        prompts.extend(self._collect_hook_system_prompts())
-        from system.session_goals.prompt import build_goal_state_block
-        from entity.constant.session_goals import GOAL_STATE_TEMPLATE
-        snapshot = self.app.get_system(ISessionManager).goals.prompt_snapshot(self.session_id, self.current_character_agent)
-        prompts.append(read_template(GOAL_STATE_TEMPLATE).replace("{{state}}", build_goal_state_block(snapshot)))
-        return prompts
-
     @property
     def loop_type(self) -> Loop:
         """Return the actual ordinary main-session Loop type."""
@@ -311,6 +282,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             character_name=self.current_character_agent,
         )
         input_sequences = list(input_sequences or [])
+        regenerating = activity_source is MainSessionActivitySource.regenerate
 
 
         try:
@@ -321,6 +293,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 # NOTE: 错误文本以系统状态消息显示（对 LLM 不可见），持久化进历史。
                 self.fail_active_goal(err_text)
                 self.append_system_status(err_text, session_id=sid)
+                if regenerating:
+                    raise RegenerationFailedError(err_text, history_status_written=True)
                 return err_text
 
             logger.info(
@@ -348,6 +322,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         move_last_user_message=True,
                     )
                     if rotated_sid is None:
+                        if regenerating:
+                            if self.is_interrupted():
+                                raise RegenerationInterruptedError("Regeneration interrupted")
+                            raise RegenerationFailedError("Could not prepare regeneration after reaching the context limit")
                         return ""
                     sid = rotated_sid
                     self.session_id = sid
@@ -357,9 +335,16 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
                         initial_request=initial_request,
+                        regenerating=regenerating,
                     )
-                    logger.info("Reply sent | session=%s reply=%s", sid, summarize_message_for_log(reply))
+                    if regenerating and self.is_interrupted():
+                        raise RegenerationInterruptedError("Regeneration interrupted")
+                    logger.info("Tool loop returned | session=%s reply_chars=%d", sid, len(reply))
                     return reply
+                except asyncio.CancelledError as exc:
+                    if regenerating and self.is_interrupted():
+                        raise RegenerationInterruptedError("Regeneration interrupted") from exc
+                    raise
                 finally:
                     self._processing = False
                     self._cancel_event.clear()
@@ -482,6 +467,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         input_sequences: list[int] | None = None,
         require_tool_call: bool = False,
         initial_request: MainAgentRequestSnapshot | None = None,
+        regenerating: bool = False,
         ) -> str:
         """执行 LLM 工具调用循环。"""
         limit_template = read_template("messages/tool_turn_limit.txt")
@@ -507,6 +493,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 if self.is_tool_turn_limit_reached(turn.value):
                     break
                 if self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING:
+                    if regenerating:
+                        raise ApplicationStoppingError("Application is shutting down")
                     return ""
                 if self._cancel_event.is_set():
                     # 取消事件检查点：只写一次系统状态并结束当前工具循环。
@@ -540,16 +528,27 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     stream_id=stream_id,
                     character_name=request_character_name,
                 )
-                try:
-                    request_profile = request_snapshot.llm_profile
-                    if request_profile is None:
-                        await self._emit_persisted_system_status(sid, "No LLM Profile is selected.")
-                        return ""
-                    client = scope.get_client(request_profile)
-                    messages = self._get_full_history(sid, profile=request_profile)
-                    request = await self._prepare_multimodal_request(
-                        sid, messages, round_id, profile=request_profile,
+                request_profile = request_snapshot.llm_profile
+                if request_profile is None:
+                    err_text = "No LLM Profile is selected."
+                    await self._emit_persisted_system_status(sid, err_text)
+                    await self._emit_stream_done(
+                        sid, stream_id, "error", content="", metrics=None,
+                        activity_id=activity_id, input_sequences=input_sequences,
+                        started_at=stream_started_at,
                     )
+                    if regenerating:
+                        raise RegenerationFailedError(err_text, history_status_written=True)
+                    return ""
+                try:
+                    client = scope.get_client(request_profile)
+                    source_history = self._history
+                    request = AgentHistoryContext.for_agent(
+                        ToolContext(loop=self, session_id=sid, round_id=round_id,
+                                    character_name=request_character_name, llm_profile=request_profile),
+                        main_identity=request_snapshot.identity,
+                    )
+                    await client.prepare_context(source_history, request_character_name, request)
                 except ModalityForwardUnavailableError as exc:
                     logger.warning(
                         "Modality forward unavailable | session=%s error=%s", sid, exc,
@@ -560,6 +559,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         activity_id=activity_id, input_sequences=input_sequences,
                         started_at=stream_started_at,
                     )
+                    if regenerating:
+                        raise RegenerationFailedError(str(exc), history_status_written=True) from exc
                     return ""
                 except Exception as exc:
                     if requires_lifecycle_propagation(exc):
@@ -575,6 +576,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         activity_id=activity_id, input_sequences=input_sequences,
                         started_at=stream_started_at,
                     )
+                    if regenerating:
+                        raise RegenerationFailedError(err_text, history_status_written=True) from exc
                     return ""
 
                 self.set_main_session_activity_phase(
@@ -596,12 +599,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     request_requires_tool = first_request_pending
                     first_request_pending = False
                     resp, has_complete_usage = await self._stream_consumer.consume(
-                        sid, request.messages,
+                        sid, source_history,
                         self._get_tool_definitions(),
                         stream_id,
                         character_name=request_character_name,
                         llm=client,
-                        last_user_message=request.last_user_message,
+                        context=request,
                         on_first_chunk=_mark_streaming,
                         require_tool_call=request_requires_tool,
                     )
@@ -629,23 +632,23 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         activity_id=activity_id, input_sequences=input_sequences,
                         started_at=stream_started_at,
                     )
+                    if regenerating:
+                        raise
                     return partial_content or ""
                 except Exception as llm_exc:
                     if requires_lifecycle_propagation(llm_exc):
                         raise
                     logger.exception("LLM call failed for session=%s", sid)
-                    # NOTE: D1——失败时保留 user 消息（不再移除），错误回复持久化为
-                    # assistant 消息。前后端状态一致，重新生成自然命中刚失败的消息。
-                    err_text = (
-                        f"The service provider returned an error, please try again later. "
-                        f"Details: {llm_exc}"
-                    )
+                    # 此边界也包含本地解析和流消费错误。持久化系统状态并保留实际原因。
+                    err_text = f"Model request failed: {llm_exc}"
                     await self._emit_persisted_system_status(sid, err_text)
                     await self._emit_stream_done(
                         sid, stream_id, "error", content="", metrics=None,
                         activity_id=activity_id, input_sequences=input_sequences,
                         started_at=stream_started_at,
                     )
+                    if regenerating:
+                        raise RegenerationFailedError(err_text, history_status_written=True) from llm_exc
                     return ""
                 if has_complete_usage:
                     self.record_request_usage(
@@ -704,7 +707,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         sid, Role.ASSISTANT, assistant_text,
                         character_name=request_character_name,
                         reasoning_content=resp.reasoning_content,
-                        display_stream_id=stream_id if assistant_text or resp.reasoning_content else None,
+                        assistant_content=resp.assistant_content,
+                        display_stream_id=stream_id if assistant_text or resp.reasoning_content or resp.assistant_content else None,
                     )
                     if resp.metrics and self._session_store is not None:
                         self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
@@ -788,9 +792,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             stream_id=stream_id,
                         )
                         tool_msg = prepared.message
-                        tool_result_index = self.store_tool_result(prepared)
+                        self.store_tool_result(prepared)
                         committed_tool_ids.add(tc.id)
-                        messages.append(tool_msg)
                         postprocessing = True
                         effect = await self._tool_executor.postprocessor.after_committed(
                             prepared, self._frontend_sink,
@@ -833,8 +836,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         tool_msg = _interrupted_result(
                             tc, request_character_name, "forced",
                         )
-                        messages.append(tool_msg)
-                        tool_result_index = self._history.add_message(tool_msg)
+                        self._history.add_message(tool_msg)
                         self.save_history(sid)
                         await emit_tool_card_result_link(tool_msg)
                     self.append_system_status("已中断", session_id=sid)
@@ -845,7 +847,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     # 非取消异常同样补齐 tool_calls，再按既有错误路径降级。
                     logger.exception("Tool loop failed for session=%s", sid)
                     _assistant_ids = {t.id for t in resp.tool_calls}
-                    _executed_ids = {
+                    _executed_ids = committed_tool_ids | {
                         m.tool_call_id
                         for m in self._history.iter_messages()
                         if isinstance(m, ToolResultMessage) and m.tool_call_id in _assistant_ids
@@ -856,8 +858,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         tool_msg = _interrupted_result(
                             tc, request_character_name, "unexpected",
                         )
-                        messages.append(tool_msg)
-                        tool_result_index = self._history.add_message(tool_msg)
+                        self._history.add_message(tool_msg)
                         self.save_history(sid)
                         await emit_tool_card_result_link(tool_msg)
                     await self._emit_persisted_system_status(sid, "工具链异常中断")
@@ -866,10 +867,14 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         activity_id=activity_id, input_sequences=input_sequences,
                         started_at=stream_started_at,
                     )
+                    if regenerating:
+                        raise RegenerationFailedError(f"Tool loop failed: {error}") from error
                     return ""
 
                 rotated_sid = await self._check_over_limit_in_tool_loop(sid, profile=request_profile)
                 if rotated_sid is None:
+                    if regenerating and not self.is_interrupted():
+                        raise RegenerationFailedError("Could not continue regeneration after reaching the context limit")
                     return ""
                 sid = rotated_sid
 
@@ -912,31 +917,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             history_index=status_index,
             is_system_status=True,
         )
+        if regenerating:
+            raise RegenerationFailedError(status_text, history_status_written=True)
         return ""
-
-    # ========================================================================
-    # 主会话每请求准备：媒体开关、能力路由与最后用户消息引用快照。
-    # ========================================================================
-
-    async def _prepare_multimodal_request(
-        self,
-        sid: str,
-        messages: list[BaseMessage],
-        round_id: str,
-        *,
-        profile: LLMProfile
-        ) -> PreparedMultimodalRequest:
-        """请求视图不能覆盖原消息列表，重新开启才能恢复原媒体。"""
-        context = ToolContext(
-            loop=self,
-            session_id=sid,
-            round_id=round_id,
-            character_name=self.current_character_agent,
-            llm_profile=profile,
-        )
-        return await prepare_main_multimodal_request(
-            messages, context, last_user_message=self._history.last_user_message,
-        )
 
     # ========================================================================
     # 历史 / 消息构建
@@ -1010,7 +993,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     return False
                 require_tool_call = any(item.payload.require_tool_call for item in items)
                 if require_tool_call and len(items) != 1:
-                    raise LifecycleFailure("A required-tool input must occupy a single-message batch")
+                    raise LifecycleFailure("An input with an explicit tool mode must occupy a single-message batch")
                 target = dynamic_endpoint_target(items[0].payload)
                 activity_id = self.ensure_main_session_activity(
                     activity_source_for_items([item.payload for item in items]),
@@ -1167,6 +1150,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         message_suffix: str | None = None,
         dynamic_message_suffix: str | None = None,
         *,
+        assistant_content: AssistantContent | None = None,
         display_stream_id: str | None = None,
         ) -> int:
         if character_name is None:
@@ -1180,42 +1164,17 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             message_content = content
         else:
             message_content = blocks_from_dicts(content)
-        if isinstance(message_content, str):
-            message = CharacterConversationMessage(
-                role=role,
-                character_name=character_name,
-                content=message_content,
-                visible_characters=(
-                    [self.current_character_agent] if role == Role.USER else None
-                ),
-                reasoning=reasoning_content,
-                message_suffix=message_suffix,
-                dynamic_message_suffix=dynamic_message_suffix,
-            )
-        else:
-            message = CharacterConversationMessage(
-                role=role,
-                character_name=character_name,
-                content=message_content,
-                visible_characters=(
-                    [self.current_character_agent] if role == Role.USER else None
-                ),
-                reasoning=reasoning_content,
-                message_suffix=message_suffix,
-                dynamic_message_suffix=dynamic_message_suffix,
-                tool_calls=None,
-            )
+        message = CharacterConversationMessage(
+            role=role, character_name=character_name, content=assistant_content or message_content,
+            visible_characters=[self.current_character_agent] if role == Role.USER else None,
+            reasoning=None if assistant_content else reasoning_content,
+            message_suffix=message_suffix, dynamic_message_suffix=dynamic_message_suffix,
+        )
         if display_stream_id is not None:
             message.bind_display_stream_id(display_stream_id)
         index = self._history.add_message(message)
         self.save_history(session_id)
         return index
-
-    def _get_full_history(self, session_id: str, *, profile: LLMProfile | None) -> list[BaseMessage]:
-        system_prompts = self._build_system_prompt(profile=profile)
-        return build_full_history_messages(
-            system_prompts, self._history, self.current_character_agent,
-        )
 
     # ------------------------------------------------------------------
     # 公共生命周期/状态访问接口（供 LoopSessionManager 等外部调用）
@@ -1237,10 +1196,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
     def last_prompt_tokens(self) -> int:
         """返回最近一次 prompt 的 token 数。"""
         return self.get_context_tokens(self.primary_agent_name)
-
-    def get_full_history(self, session_id: str) -> list[BaseMessage]:
-        """返回完整历史消息（供外部生命周期管理使用）。"""
-        return self._get_full_history(session_id, profile=self.capture_active_llm_profile())
 
     def append_history(
         self,
@@ -1292,22 +1247,15 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         display_stream_id: str,
         ) -> int:
         tool_calls_data: list[HistoryToolCall] = [
-            HistoryToolCall(
-                id=tc.id,
-                type="function",
-                function=FunctionCall(
-                    name=tc.name,
-                    arguments=json.dumps(tc.arguments, ensure_ascii=False),
-                ),
-            )
+            HistoryToolCall.from_request(tc)
             for tc in resp.tool_calls
         ]
         message = CharacterConversationMessage(
             role=Role.ASSISTANT,
             character_name=self.current_character_agent,
-            content=resp.content or "",
+            content=resp.assistant_content or resp.content or "",
             tool_calls=tool_calls_data,
-            reasoning=resp.reasoning_content,
+            reasoning=None if resp.assistant_content else resp.reasoning_content,
         )
         message.bind_display_stream_id(display_stream_id)
         index = self._history.add_message(message)
@@ -1349,14 +1297,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         return str(content or "")
 
     # ========================================================================
-    # Hooks / Skill prompts
-    # ========================================================================
-
-    def _collect_skill_prompts(self) -> list[str]:
-        from entry.agent_support.messages import collect_skill_prompts
-        return collect_skill_prompts()
-
-    # ========================================================================
     # Usage / Stream 推送
     # ========================================================================
 
@@ -1368,6 +1308,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         content: str = "",
         metrics: MessageMetrics | None = None,
         *,
+        discard: bool = False,
         activity_id: str | None = None,
         input_sequences: list[int] | None = None,
         started_at: float | None = None,
@@ -1378,6 +1319,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 session_id, stream_id, finish_reason,
                 content=content,
                 metrics=metrics,
+                discard=discard,
             )
         except Exception:
             logger.warning(

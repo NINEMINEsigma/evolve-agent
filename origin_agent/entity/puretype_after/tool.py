@@ -2,15 +2,15 @@
 
 from pydantic import BaseModel, ConfigDict
 
-from entity.messages import EmbeddedUserMessage, MessageBlock
+from entity.messages import EmbeddedUserMessage, FormalBlock
 
 
 class ToolOutput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", revalidate_instances="never")
 
-    blocks: tuple[MessageBlock, ...] = ()
+    blocks: tuple[FormalBlock, ...] = ()
     is_error: bool = False
-    user_blocks: tuple[MessageBlock, ...] = ()
+    user_blocks: tuple[FormalBlock, ...] = ()
 
 
 class ReservedToolInputs(BaseModel):

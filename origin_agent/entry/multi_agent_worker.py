@@ -8,6 +8,7 @@ MultiAgentWorker — 单 Agent tool loop 执行器。
 
 from __future__ import annotations
 
+
 from interface.runtime_system import IRuntimeSystem
 from interface.tool_registry import IToolRegistry
 
@@ -23,7 +24,6 @@ from entity.puretype import AgentResponse, WorkerResult, ContextLimitAction
 from entity.puretype.soul import AgentRequestSnapshot
 from entity.error import MainAgentIdentityConflictError
 from interface.session_manager import ISessionManager
-from system.session_goals.prompt import build_goal_state_block
 
 from entity.puretype import (
     Role,
@@ -37,7 +37,7 @@ from entity.puretype import (
     ActivityEventStatus,
 )
 from entity.gentype import RefWrapper
-from entity.messages import ToolResultMessage, CharacterConversationMessage, CharacterSystemMessage, FunctionCall, ToolCall as HistoryToolCall, BaseMessage
+from entity.messages import ToolResultMessage, CharacterConversationMessage, ToolCall as HistoryToolCall
 from entity.constant import (
     LOG_PREVIEW_CHARS,
     ALL_AGENTS_CHARACTER_REF_NAME,
@@ -54,7 +54,7 @@ from entry.stream_history_link import emit_history_links, emit_stream_history_li
 from entry.tool_executor import ToolExecutor, _interrupted_result
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
-from entry.agent_support.multimodal import prepare_main_multimodal_request
+from llm_clients.context import AgentHistoryContext
 import asyncio
 
 if TYPE_CHECKING:
@@ -194,6 +194,7 @@ class MultiAgentWorker:
         *,
         content: str = "",
         metrics: MessageMetrics | None = None,
+        discard: bool = False,
         started_at: float,
         ) -> None:
         await self._sink.emit_stream_done(
@@ -202,6 +203,7 @@ class MultiAgentWorker:
             finish_reason,
             content=content,
             metrics=metrics,
+            discard=discard,
         )
         status = (
             ActivityEventStatus.interrupted
@@ -331,23 +333,6 @@ class MultiAgentWorker:
                         started_at=stream_started_at,
                     )
                 client = scope.get_client(request_profile)
-                from system.mods import load_mod_catalog_block
-                mod_catalog = load_mod_catalog_block()
-                prompts = [*request_snapshot.system_prompts, *([mod_catalog] if mod_catalog else [])]
-                from entity.constant.session_goals import GOAL_STATE_TEMPLATE
-                from system.templates import read_template
-                snapshot = self._loop.loop.app.get_system(ISessionManager).goals.prompt_snapshot(
-                    self._loop.loop.session_id, self.character_name,
-                )
-                goal_block = build_goal_state_block(snapshot)
-                prompts.append(
-                    read_template(GOAL_STATE_TEMPLATE).replace("{{state}}", goal_block)
-                    if snapshot.can_manage else goal_block
-                )
-                full_messages = [
-                    CharacterSystemMessage(role=Role.SYSTEM, character_name=self.character_name, content=prompt)
-                    for prompt in prompts
-                ] + self._loop.loop.history.get_messages(current_character_agent=self.character_name)
                 context = ToolContext(
                     loop=self._loop.loop,
                     session_id=self._loop.loop.session_id,
@@ -355,9 +340,11 @@ class MultiAgentWorker:
                     character_name=self.character_name,
                     llm_profile=request_profile,
                 )
-                request = await prepare_main_multimodal_request(
-                    full_messages, context, last_user_message=None,
+                source_history = self._loop.loop.history
+                request = AgentHistoryContext.for_agent(context, main_identity=request_snapshot.main_identity,
+                    role_prompts=tuple(request_snapshot.system_prompts), mode="multi", final_round=request_snapshot.final_round,
                 )
+                await client.prepare_context(source_history, self.character_name, request)
             except Exception as exc:
                 if requires_lifecycle_propagation(exc):
                     raise
@@ -384,11 +371,12 @@ class MultiAgentWorker:
                 first_request_pending = False
                 resp, has_complete_usage = await self._stream_consumer.consume(
                     self._loop.loop.session_id,
-                    request.messages,
+                    source_history,
                     self._tools,
                     stream_id,
                     character_name=self.character_name,
                     llm=client,
+                    context=request,
                     on_first_chunk=_mark_streaming,
                     require_tool_call=request_requires_tool,
                 )
@@ -440,6 +428,11 @@ class MultiAgentWorker:
             )
 
             # 文本结果把测量事实交给级联；工具批次结束后必须重新检查有效测量。
+            if resp.finish_reason == "cancelled" or self._loop.loop.is_interrupted():
+                return WorkerResult(
+                    character_name=self.character_name, parsed_json=AgentResponse(),
+                    stop_cascade=True, context_limit_action=ContextLimitAction.STOP,
+                )
             max_output = request_profile.max_output_tokens if request_profile.max_output_tokens > 0 else 4096
             over_limit = (
                 has_complete_usage
@@ -461,23 +454,16 @@ class MultiAgentWorker:
                     character_name=self.character_name,
                 )
                 # 1. 构造 History 格式的 ToolCall 列表
-                history_tool_calls: list[HistoryToolCall] = []
-                for tc in resp.tool_calls:
-                    args_str = json.dumps(tc.arguments, ensure_ascii=False)
-                    history_tool_calls.append(HistoryToolCall(
-                        id=tc.id,
-                        type="function",
-                        function=FunctionCall(name=tc.name, arguments=args_str),
-                    ))
+                history_tool_calls = [HistoryToolCall.from_request(tc) for tc in resp.tool_calls]
 
                 # 2. 写入 assistant message（含 tool_calls）到共享 History，并追加到本地 LLM 上下文
                 assistant_msg = CharacterConversationMessage(
                     role=Role.ASSISTANT,
                     character_name=self.character_name,
-                    content=resp.content or "",
+                    content=resp.assistant_content or resp.content or "",
                     tool_calls=history_tool_calls,
                     visible_characters=[self.character_name],
-                    reasoning=resp.reasoning_content,
+                    reasoning=None if resp.assistant_content else resp.reasoning_content,
                 )
                 assistant_msg.bind_display_stream_id(stream_id)
                 msg_index = self._loop.loop.history.add_message(assistant_msg)
@@ -531,7 +517,6 @@ class MultiAgentWorker:
                             history_row_id=target,
                         )],
                     )
-                full_messages.append(assistant_msg)
 
                 # 3. 执行工具，写入结果到 History
                 #    tool_call/tool_result 前端事件由 ToolExecutor 内部统一发送，此处不再重复
@@ -561,7 +546,6 @@ class MultiAgentWorker:
                         if not effect.suppress_tool_result_event:
                             await emit_tool_card_result_link(tool_msg)
 
-                        full_messages.append(tool_msg)
                         _executed_tool_results.append(prepared)
                         if effect.stop_current_round or effect.loop_replaced:
                             self._loop.loop.complete_unexecuted_tool_calls(
@@ -580,7 +564,6 @@ class MultiAgentWorker:
                         for fu_msg in tool_result.follow_up_messages:
                             self._loop.loop.history.add_message(fu_msg)
                             self._loop.loop.save_history(self._loop.loop.session_id)
-                            full_messages.append(fu_msg)
                         tool_result.follow_up_messages.clear()
                 except asyncio.CancelledError:
                     # 强制取消仍需补齐共享 History 中未执行的已接受调用。
@@ -679,7 +662,7 @@ class MultiAgentWorker:
                 self._loop.loop.session_id, self.character_name, turn, len(text), preview,
             )
 
-            if not text or not text.strip():
+            if not text.strip():
                 return await self._error_result(
                     "Empty response",
                     raw_text=text,
@@ -698,6 +681,7 @@ class MultiAgentWorker:
                 character_name=self.character_name,
                 parsed_json=parsed,
                 raw_json=text,
+                assistant_content=resp.assistant_content,
                 stream_buffer=[],
                 stream_id=stream_id,
                 total_token_usage=self._total_token_usage,
@@ -741,6 +725,7 @@ class MultiAgentWorker:
             self._loop.loop.append_system_status(text, session_id=self._loop.loop.session_id)
         return WorkerResult(
             stop_cascade=had_goal,
+            error=text,
             character_name=self.character_name,
             parsed_json=AgentResponse(
                 content=text,

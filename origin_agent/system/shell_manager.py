@@ -1028,7 +1028,6 @@ class ShellManager(IShellManager):
             "skills": "EVOLVE_SKILLS",
             "third": "EVOLVE_THIRD",
             "custom_hooks": "EVOLVE_CUSTOM_HOOKS",
-            "custom_llm_client": "EVOLVE_CUSTOM_LLM_CLIENT",
             "custom_tools": "EVOLVE_CUSTOM_TOOLS",
             "custom_mods": "EVOLVE_CUSTOM_MODS",
         }

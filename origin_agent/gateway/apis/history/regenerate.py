@@ -2,10 +2,10 @@
 
 import json
 import logging
-from typing import Any
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from entity.constant import GatewayErrorCode
-from entity.error import ProfileNotFoundError
+from entity.error import ProfileNotFoundError, RegenerationFailedError, RegenerationInterruptedError
 from entity.puretype import MainSessionActivitySource, SessionRegenerateRequest
 from gateway.chat import Message, MessageType
 from gateway.api_support.sessions import require_idle_session_loop, require_session_loop
@@ -23,9 +23,12 @@ class RegenerateResponseAPI(APIComponent):
     def display(self, router: APIRouter) -> None:
         router.add_api_route("/api/sessions/{session_id}/regenerate", self.handler, methods=["POST"], name="regenerate_response")
 
-    async def handler(self, session_id: str, payload: SessionRegenerateRequest) -> dict[str, Any]:
+    async def handler(self, session_id: str, payload: SessionRegenerateRequest) -> JSONResponse:
         """Trim History, refresh extension blocks and process the selected user message again."""
-        logger.info("Regenerate request | session=%s", session_id)
+        logger.info(
+            "Regenerate request | session=%s require_tool_call=%s",
+            session_id, payload.require_tool_call,
+        )
         manager = self.get_system(ISessionManager)
         loop = require_idle_session_loop(manager, session_id)
         profile_store = self.get_system(ILLMProfileStore)
@@ -40,6 +43,8 @@ class RegenerateResponseAPI(APIComponent):
         activity_id = loop.loop.ensure_main_session_activity(
             MainSessionActivitySource.regenerate, character_name=loop.current_character_agent,
         )
+        failure: RegenerationFailedError | RegenerationInterruptedError | None = None
+        reply = ""
         try:
             result = loop.loop.regenerate_response(payload.message_index)
             if not result.regenerate:
@@ -64,6 +69,8 @@ class RegenerateResponseAPI(APIComponent):
                 activity_source=MainSessionActivitySource.regenerate, activity_id=activity_id,
                 input_sequences=[], require_tool_call=payload.require_tool_call,
             )
+        except (RegenerationFailedError, RegenerationInterruptedError) as exc:
+            failure = exc
         finally:
             loop.loop.finish_main_session_activity(activity_id)
         sink = self.get_system(IFrontendSink)
@@ -75,8 +82,17 @@ class RegenerateResponseAPI(APIComponent):
                 history_count=loop.loop.history.count, processing=loop.loop.is_active(),
                 usage=loop.get_usage_snapshot(),
             ))
-        logger.info("Regenerate ok | session=%s", session_id)
-        return {"regenerate": True, "session_id": session_id, "history_count": loop.loop.history.count}
+        if isinstance(failure, RegenerationInterruptedError):
+            # The interrupt endpoint waits for this round task to finish normally.
+            error = business_http_error(409, GatewayErrorCode.REGENERATION_INTERRUPTED, str(failure))
+            return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+        if failure is not None:
+            raise business_http_error(
+                502, GatewayErrorCode.REGENERATION_FAILED, str(failure),
+                details={"history_status_written": failure.history_status_written},
+            ) from failure
+        logger.info("Regeneration handler finished | session=%s reply_chars=%d", session_id, len(reply))
+        return JSONResponse({"regenerate": True, "session_id": session_id, "history_count": loop.loop.history.count})
 
 
 api = RegenerateResponseAPI()

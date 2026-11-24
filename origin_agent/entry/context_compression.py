@@ -12,7 +12,7 @@ from entity.constant import (
     CONTEXT_COMPRESSION_DONE_TEMPLATE, CONTEXT_COMPRESSION_BLOCKED_TEMPLATE,
 )
 from entity.error import SessionMetadataError
-from entity.messages import CharacterConversationMessage, History
+from entity.history_type import CharacterConversationMessage, History
 from entity.puretype import Loop, Role
 from entry.agent_support.history_compression import select_sliding_window_cutoff
 from entry.base_agent_loop import IMainSessionLoop

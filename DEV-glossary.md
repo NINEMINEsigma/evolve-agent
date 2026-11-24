@@ -4,6 +4,11 @@
 
 ## 协作角色与原则
 
+Responses 输出项（Responses output item）是 Provider 按生成顺序返回的消息、推理或函数调用。项目本地工具通过 function_call / function_call_output 关联到现有工具循环。
+
+回复展示片段（`ReplyDisplayPart`）是附带位置的公开正文或思考，供实时聊天、History 与离线阅读器使用。
+
+
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
 | 用户（场景别名：开发者） | 人类使用者或开发者 | user / developer |
@@ -104,7 +109,7 @@
 
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
-| LLM Profile根对象 | llm_profiles.es的v2.2::LLMProfileData，持全部配置及实例引用；缺新key才依次读v2.1/v2冻结快照 | LLM Profile root |
+| LLM Profile根对象 | llm_profiles.es的v2.2::LLMProfileData，持全部配置及实例引用，兼容v2.1/v2 | LLM Profile root |
 | 自定义 Header | 每个Profile的SDK初始化default_headers字符串字典，不是模型请求正文 | default_headers |
 | SDK 初始化额外参数 | 每个Profile的client_kwargs JSON对象，直接作为SDK构造关键字，不是每次模型请求参数 | client_kwargs |
 | Profile名称指针 | 会话或全局最近使用名称，不复制配置/密钥 | Profile name pointer |
@@ -150,7 +155,7 @@
 |---|---|---|
 | Role（不译） | 协议层user/assistant/system/tool枚举 | Role |
 | 角色 / 角色名 | 会话参与者标识，与Role不同 | character / character_name |
-| 消息体系 | entity.messages正式BaseMessage多态图与History，当前写v3 | message model / History |
+| 消息体系 | entity.history_type 导出的当前正式消息图与 History，A1V1 用有序回复内容表示回答、推理和本地调用位置 | message model / History |
 | 消息前纯类型 | 不依赖正式消息或后期包，含TYPE_CHECKING也不得反向依赖 | pre-message pure types / entity.puretype |
 | 消息后纯类型 | 可依赖messages及前期类型，独立导出，不由前期或messages反向引入 | post-message pure types / entity.puretype_after |
 | 结构化数据块 | 保存JSON对象，到模型/传输边界编码，不猜媒体或重复存字符串 | StructuredDataBlock |
@@ -203,7 +208,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 工具集加载意图 | 会话加载过的名称，主会话可保存loaded_toolsets.json，独立子实例不持久化 | loaded toolsets |
 | 有效工具集合 | 已加载∩Loop可用范围∩check_fn，Task另交safe | effective tools |
 | filesystem工具集 | 面向Agent的Sandbox文件工具，不是物理FileSystem | filesystem toolset |
-| 自定义LLM客户端 | custom_llm_client工厂及BaseLLMClient实现 | custom LLM client |
+| 内置 LLM 客户端 | origin 仓库的 History 客户端、协议编解码器及固定工厂目录 | built-in LLM client |
 | 自定义模型 | custom_models保留gguf目录，无自动运行接入 | custom model |
 | MCP桥接 | 正式MCP客户端、工具适配与component/mcp_tools管理入口 | MCP bridge |
 | 互联MCP | 同一可信内网的对外MCP服务，动态发现查询、沟通端点取得、固定YOLO主会话创建/归档继承及终结工具；查询可读已保存系统状态 | interagent MCP |

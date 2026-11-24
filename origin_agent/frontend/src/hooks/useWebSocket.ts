@@ -766,7 +766,8 @@ export function useWebSocket() {
       const store = useChatRuntimeStore.getState();
       const content = typeof message.content === "string" ? message.content : undefined;
       const finishReason = message.finish_reason || "stop";
-      if (hasMountedChatList()) store.queueStreamFinish(streamId, content, message.metrics, finishReason);
+      if (message.discard) store.finishStream(streamId, undefined, undefined, false, finishReason, { discard: true });
+      else if (hasMountedChatList()) store.queueStreamFinish(streamId, content, message.metrics, finishReason);
       else store.finishStream(streamId, content, message.metrics, false, finishReason);
       return;
     }
@@ -1067,7 +1068,9 @@ export function useWebSocket() {
       owner.applyUsageSnapshot(scope.sessionId, data.usage);
       const savedContent = data.content as MessageContent;
       useChatRuntimeStore.setState((state) => ({ contentByRowId: {
-        ...state.contentByRowId, [id]: { ...message, content: savedContent, edited: true },
+        ...state.contentByRowId, [id]: {
+          ...message, content: savedContent, edited: true, replyParts: undefined,
+        },
       } }));
     } catch (error) {
       showOperationNoticeForScope(scope, { kind: "error", message: error instanceof Error ? error.message : errorLabels.requestFailed });
@@ -1176,6 +1179,13 @@ export function useWebSocket() {
     } catch (cause) {
       if (!ownsRequest()) return;
       cancelUnconfirmedPlaceholder();
+      if (cause instanceof HttpResponseError && cause.code === "regeneration_interrupted") return;
+      if (cause instanceof HttpResponseError && cause.code === "regeneration_failed"
+        && cause.businessDetail?.history_status_written === true) {
+        if (request.trimConfirmed) void chatRuntimeController.refreshCommittedTail(sid);
+        else void chatRuntimeController.reloadHistory(sid);
+        return;
+      }
       sessionRef.current?.showOperationNotice({
         kind: "error",
         message: `\u91cd\u65b0\u751f\u6210\u8bf7\u6c42\u5931\u8d25\uff1a${cause instanceof Error ? cause.message : "\u7f51\u7edc\u9519\u8bef"}`,

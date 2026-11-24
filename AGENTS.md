@@ -75,7 +75,7 @@ origin_agent/          ← origin仓库（源码真相源，编辑这里）
 workspace/             ← 整个目录被 gitignore
 third/                 ← git 子模块（easysave、framework），只读
 custom_hooks/          ← 上下文钩子扩展点（见「记忆与上下文钩子」）
-custom_llm_client/     ← LLM 客户端插件（工厂函数 create_llm_client）
+origin_agent/llm_clients/ ← 内置 LLM 客户端与请求上下文构建
 custom_models/         ← 保留目录（*.gguf 被 gitignore）；当前无运行时接入
 custom_tools/          ← 自定义工具（AST 扫描自动发现）
 pre-skills/ → skills/  ← run.py 首次启动时拷贝生成 skills/（/skills/ 被 gitignore）
@@ -124,7 +124,6 @@ desktop/               ← Electron 桌面壳（独立 package.json；node_modul
 | `skills:` | 仓库根 `skills/` | rw | rw | 技能读写 |
 | `third:` | 仓库根 `third/` | ro | ro | 第三方子模块 |
 | `custom_hooks:` | 仓库根 `custom_hooks/` | ro | ro | 自定义钩子 |
-| `custom_llm_client:` | 仓库根 `custom_llm_client/` | ro | ro | 自定义 LLM 客户端 |
 | `custom_tools:` | 仓库根 `custom_tools/` | ro | ro | 自定义工具 |
 | `custom_mods:` | 仓库根 `custom_mods/` | ro | ro | 功能指导原文件 |
 

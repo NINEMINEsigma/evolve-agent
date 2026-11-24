@@ -7,12 +7,15 @@ MultiAgentLoop — 多 Agent 广播协作循环。
 
 from __future__ import annotations
 
+
 from entity.puretype.soul import (
     AgentRequestSnapshot,
     MainAgentIdentity,
     MainAgentRequestSnapshot,
 )
-from entity.error import MainAgentIdentityConflictError, SessionMetadataError
+from entity.error import (
+    MainAgentIdentityConflictError, RegenerationFailedError, RegenerationInterruptedError, SessionMetadataError,
+)
 
 from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
@@ -30,7 +33,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
-from entity.messages import (
+from entity.history_type import (
     History,
     CharacterConversationMessage,
 )
@@ -55,7 +58,6 @@ from util.templates import render_multi_agent_prompt
 from system.session_store import SessionStore
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
-from system.prompt import build_dynamic_sandbox_spaces_block
 from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
 from entry.multi_agent_worker import MultiAgentWorker
 from entity.puretype import WorkerResult
@@ -469,6 +471,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         owns_activity = activity_id is None
         active_id = activity_id or self.ensure_main_session_activity(activity_source)
         input_sequences = list(input_sequences or [])
+        regenerating = activity_source is MainSessionActivitySource.regenerate
         try:
             async with self.reply_scope():
                 current_task = asyncio.current_task()
@@ -488,6 +491,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             "process_message skipped: loop interrupted | session=%s",
                             self.session_id,
                         )
+                        if regenerating:
+                            raise RegenerationInterruptedError("Regeneration interrupted")
                         return ""
 
                     initial_main_request = self.prepare_main_agent_request()
@@ -520,21 +525,31 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
                         initial_main_request=initial_main_request,
+                        regenerating=regenerating,
                     )
 
+                    if regenerating:
+                        if self.is_interrupted():
+                            raise RegenerationInterruptedError("Regeneration interrupted")
+                        if action is ContextLimitAction.STOP and self.is_current_session_loop():
+                            if self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING:
+                                raise ApplicationStoppingError("Application is shutting down")
+                            raise RegenerationFailedError("Regeneration stopped before completion")
                     if not self.is_current_session_loop():
                         return ""
                     if action is ContextLimitAction.STOP:
                         return ""
                     if action is ContextLimitAction.ROTATE:
                         if not await self._try_rotate_session_for_context_limit():
+                            if regenerating:
+                                raise RegenerationFailedError("Could not continue regeneration after reaching the context limit")
                             return ""
 
                     responses: list[str] = []
                     for msg in self._history.iter_messages():
                         if isinstance(msg, CharacterConversationMessage) and msg.role == Role.ASSISTANT:
                             if msg.character_name in self._agents:
-                                text = msg.content if isinstance(msg.content, str) else str(msg.content)
+                                text = str(msg.get_content())
                                 responses.append(f"[{msg.character_name}]: {text}")
 
                     logger.info(
@@ -542,6 +557,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                         self.session_id, len(responses),
                     )
                     return ""
+                except asyncio.CancelledError as exc:
+                    if regenerating and self.is_interrupted():
+                        raise RegenerationInterruptedError("Regeneration interrupted") from exc
+                    raise
                 finally:
                     self._processing = False
                     self._cancel_event.clear()
@@ -590,7 +609,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     return False
                 require_tool_call = any(item.payload.require_tool_call for item in items)
                 if require_tool_call and len(items) != 1:
-                    raise LifecycleFailure("A required-tool input must occupy a single-message batch")
+                    raise LifecycleFailure("An input with an explicit tool mode must occupy a single-message batch")
                 target = dynamic_endpoint_target(items[0].payload)
                 activity_id = self.ensure_main_session_activity(
                     activity_source_for_items([item.payload for item in items]),
@@ -845,6 +864,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         required_initial_character: str | None = None,
         initial_main_request: MainAgentRequestSnapshot | None = None,
         report_unavailable_initial: bool = False,
+        regenerating: bool = False,
         ) -> ContextLimitAction:
         """串行动态队列级联调度。
 
@@ -985,6 +1005,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 )
                 raise
 
+            if regenerating and result.error and not self.is_interrupted():
+                if not result.stop_cascade:
+                    self.append_system_status(result.error, session_id=self.session_id)
+                raise RegenerationFailedError(result.error, history_status_written=True)
             if self.is_interrupted() or not self.is_current_session_loop() or result.stop_cascade:
                 return ContextLimitAction.STOP
             if result.context_limit_action is not ContextLimitAction.CONTINUE:
@@ -1029,10 +1053,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             msg = CharacterConversationMessage(
                 role=Role.ASSISTANT,
                 character_name=result.character_name,
-                content=str(content_text),
+                content=result.assistant_content or str(content_text),
                 visible_characters=visible if visible else None,
                 response_characters=response if response else None,
-                reasoning=result.parsed_json.reasoning,
+                reasoning=None if result.assistant_content else result.parsed_json.reasoning,
                 tool_calls=None,
                 message_suffix=None,
             )
@@ -1155,29 +1179,21 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     snapshot = self.prepare_main_agent_request()
                 request_profile = snapshot.llm_profile
                 request_name = snapshot.identity.character_name
-                from buildin_tools.multiagenttools.profile_builder import resolve_main_agent_prompts
-                prompts = (resolve_main_agent_prompts(
-                    self.app.get_system(IRuntimeSystem).context, request_profile,
-                    main_identity=snapshot.identity,
-                    session_id=self.session_id, loaded_toolsets=self._loaded_toolsets,
-                ) if request_profile is not None else []) + list(self._agents[self._main_agent_name].system_prompts)
+                identity = snapshot.identity
+                prompts = self._agents[self._main_agent_name].system_prompts
             else:
                 request_profile = profile.llm_profile
                 request_name = profile.character_name
-                prompts = list(profile.system_prompts)
-            dynamic_spaces = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
-            if dynamic_spaces:
-                prompts.append(dynamic_spaces)
-            prompts.extend(self._collect_hook_system_prompts())
-            if is_final_round:
-                template_path = get_templates_dir() / "multiagent" / "multi_agent_final_round_prompt.txt"
-                with self.app.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as source:
-                    prompts.append(render_multi_agent_prompt(source.read(), request_name))
+                identity = None
+                prompts = profile.system_prompts
             return AgentRequestSnapshot(
-                character_name=request_name, llm_profile=request_profile, system_prompts=prompts,
+                character_name=request_name, llm_profile=request_profile, system_prompts=list(prompts),
+                main_identity=identity, final_round=is_final_round,
             )
 
-        effective_tools = self.filter_tools_for_actor(self._get_effective_tool_definitions(), character_name)
+        effective_tools = self.filter_tools_for_actor(
+            self._get_effective_tool_definitions(), character_name,
+        )
         if character_name != self._main_agent_name:
             effective_tools = [
                 definition

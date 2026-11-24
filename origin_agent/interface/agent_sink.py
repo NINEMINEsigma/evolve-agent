@@ -7,6 +7,7 @@ from entity.puretype import (
     MessageContent,
     MessageMetrics,
     ToolCallDelta,
+    ReplyDisplayPart,
     ToolCallRequest,
     TokenUsageRecord,
 )
@@ -117,7 +118,9 @@ class IAgentSink(ABC):
         reasoning_delta: str = "",
         tool_call: ToolCallRequest | None = None,
         tool_call_delta: ToolCallDelta | None = None,
-        character_name: str | None = None
+        character_name: str | None = None,
+        reply_part: ReplyDisplayPart | None = None,
+        reply_parts: list[ReplyDisplayPart] | None = None,
         ) -> None:
         """Send one structured streaming delta."""
         ...
@@ -129,7 +132,8 @@ class IAgentSink(ABC):
         stream_id: str,
         finish_reason: str = "stop",
         content: str = "",
-        metrics: MessageMetrics | None = None
+        metrics: MessageMetrics | None = None,
+        *, discard: bool = False,
         ) -> None:
         """Send the terminal streaming event and metrics."""
         ...

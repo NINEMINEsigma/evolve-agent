@@ -3,6 +3,7 @@ import type {
   HistoryRowLink,
   MessageContent,
   MessageMetrics,
+  ReplyDisplayPart,
   ToolCardStatus,
 } from "../../types";
 
@@ -51,6 +52,7 @@ export interface HistorySkeletonResponseDto {
 }
 
 export interface HistoryContentRowDto extends HistorySkeletonRowDto {
+  reply_parts?: ReplyDisplayPart[] | null;
   content: MessageContent;
   visible_characters?: string[] | null;
   response_characters?: string[] | null;
@@ -168,6 +170,8 @@ export interface StreamBatch {
   characterName?: string;
   delta: string;
   reasoningDelta: string;
+  replyPartUpdates?: ReplyDisplayPart[];
+  replyParts?: ReplyDisplayPart[];
   toolName?: string;
   toolArgs?: Record<string, unknown>;
   toolArgsRawMap?: Record<string, string>;

@@ -15,8 +15,10 @@ from typing import Any, cast
 from abstract.llm.client import BaseLLMClient
 from entity.error import LLMEmptyResponseError
 from entity.constant import BACKOFF_BASE, LLM_EMPTY_RESPONSE_MAX_ATTEMPTS
-from entity.messages import BaseMessage, CharacterConversationMessage
+from abstract.llm.history_context import HistoryContext
+from entity.history_type import History
 from entity.puretype import LLMResponse, StreamChunk, Usage
+from util.assistant_content import answer_text
 
 logger = logging.getLogger(__name__)
 
@@ -53,28 +55,31 @@ class EmptyResponseRetryClient(BaseLLMClient):
     def __init__(self, client: BaseLLMClient) -> None:
         self._client = client
 
+    async def prepare_context(self, history: History, character: str, context: HistoryContext | None) -> History:
+        return await self._client.prepare_context(history, character, context)
+
     async def aclose(self) -> None:
         """The owner closes once; closure is never an empty-response retry."""
         await self._client.aclose()
 
     async def chat(
         self,
-        messages: list[BaseMessage],
+        history: History,
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, str] | None = None,
         character: str = "",
         *,
-        last_user_message: CharacterConversationMessage | None = None,
+        context: HistoryContext | None = None,
         require_tool_call: bool = False
         ) -> LLMResponse:
         """只对正常返回的空结果重试，其他结果和异常保持原语义。"""
         for attempt in range(LLM_EMPTY_RESPONSE_MAX_ATTEMPTS):
             response = await self._client.chat(
-                messages,
+                history,
                 tools=tools,
                 response_format=response_format,
                 character=character,
-                last_user_message=last_user_message,
+                context=context,
                 require_tool_call=require_tool_call,
             )
             if response.content or response.tool_calls:
@@ -86,12 +91,12 @@ class EmptyResponseRetryClient(BaseLLMClient):
 
     async def chat_stream(
         self,
-        messages: list[BaseMessage],
+        history: History,
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, str] | None = None,
         character: str = "",
         *,
-        last_user_message: CharacterConversationMessage | None = None,
+        context: HistoryContext | None = None,
         require_tool_call: bool = False
         ) -> AsyncIterator[StreamChunk]:
         """透传实时输出，在自然结束且没有正文/工具时重新请求原始输入。
@@ -110,11 +115,11 @@ class EmptyResponseRetryClient(BaseLLMClient):
             stream = cast(
                 AsyncGenerator[StreamChunk, None],
                 self._client.chat_stream(
-                    messages,
+                    history,
                     tools=tools,
                     response_format=response_format,
                     character=character,
-                    last_user_message=last_user_message,
+                    context=context,
                     require_tool_call=require_tool_call,
                 ),
             )
@@ -126,8 +131,13 @@ class EmptyResponseRetryClient(BaseLLMClient):
 
                     if chunk.content_delta:
                         has_content = True
+                    if chunk.assistant_content is not None:
+                        has_content |= bool(answer_text(chunk.assistant_content))
                     if chunk.tool_call is not None:
                         has_tool_call = True
+                    if chunk.completed_response is not None:
+                        has_content |= bool(chunk.completed_response.content)
+                        has_tool_call |= bool(chunk.completed_response.tool_calls)
                     if chunk.tool_call_delta is not None:
                         has_tool_delta = True
                     if chunk.finish_reason:

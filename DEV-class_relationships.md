@@ -216,7 +216,7 @@ TypedTool[S]声明具体状态类型，handle返回ToolHandlerResult[S]，无状
 
 ToolContext含当前session/round/stream/角色、完整请求或实例Profile、goal_guard与调用级进化意图。resource_session_id通过Loop公开方法取父主ID；不能拿子会话ID给长期资源建目录。EvolveCodeTool.after_handle仅在真实结果严格保存后消费进化意图并请求关闭，Loop处理停止轮次效果；模式切换也仅提交后的after提出。
 
-entity.puretype_after → entity.messages → entity.puretype是正式依赖方向，后期也可直依赖前期。纯字段模型按消息依赖放前/后包，各自显式导出；有业务方法/validator放业务层。History当前v3，旧v1/v2冻结类型只在加载转换入口存在；ToolOutput/嵌入/ModTextBlock等不能通过旧暗字段运行协议绕回。
+entity.puretype_after 使用正式消息，entity.messages 从 entity.history_type 转出当前类型；版本消息模型依赖 entity.puretype。History 的根类型按存储版本定义，业务代码从 entity.history_type 引用当前版本。A1V1 消息 content 可保存 AssistantContent，按顺序持有 AnswerPart、ReasoningPart 和 CallPosition，正式 ToolCall 唯一持有本地调用参数。StreamConsumer 交付终态并发送有序展示投影，History 和离线导出复用该投影。Multi 的最终内容经 WorkerResult 交给共享 History。密文和签名属于推理部件。v4/v5 的协议快照只在旧版解码边界存在。
 
 ## 配置与客户端作用域
 
@@ -237,7 +237,7 @@ flowchart LR
 
 Scope不是System或全局池，Provider必须aclose。Managed持真实请求/流/关闭，外部不能在读取并发时另行aclose；退出只登记退役不丢真实任务。EmptyResponseRetryClient只有底层_client，尝试计数/输出判定是单调用局部；纯思考不算有效完成，空响应最多初次+两次，残缺工具调用不重试。
 
-Profile根存储为v2.2，缺该key才兼容v2.1/v2。default_headers与client_kwargs作为完整Profile值参与快照，候选/最终提交材料在写盘前深隔离，保存后仅对原根实例赋值。SDK收到独立选项副本；same_profile_graph对client_kwargs执行JSON内容比较，区分bool与number、忽略对象键顺序，保留Profile图的循环与共享身份。前端JSON文本草稿归useLlmProfileEditor，类型/内容比较不替代SDK实际初始化。
+Profile根存储为v2.2，兼容v2.1/v2。default_headers 和 client_kwargs 均参与完整配置快照。候选/最终提交材料在写盘前深隔离，保存后仅对原根实例赋值。JSON比较区分bool与number、忽略对象键顺序，保留数组顺序及Profile图的循环与共享身份。前端JSON文本草稿归useLlmProfileEditor。
 
 主LoopProfile根选择可被更新/删除替代，当前请求副本不变，下一请求重捕获；非主实例不热跟随。主身份在请求准备应用，Multi主槽位由_main_agent_name定位，不能按改名字符串猜旧主。入口initial_main_request局部快照仅首主请求消费一次，即使非主先await；未运行主槽位不带到下次级联。
 

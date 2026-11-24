@@ -1,9 +1,7 @@
 """LLM wire format converters — default tool functions for building OpenAI protocol dicts.
 
 ``to_openai_message()`` is the single entry point. It dispatches by message type
-to one of three private converters. Callers inside ``origin_agent/`` import from
-``abstract.llm.formats``; dynamically loaded LLM clients (``custom_llm_client/``)
-do the same since ``origin_agent`` is on ``sys.path``.
+to one of three private converters used by the built-in SDK clients.
 
 Anthropic 转换器 ``messages_to_anthropic_list()`` 直接从 ``list[BaseMessage]``
 构建 Anthropic Messages API 格式，无需经过 OpenAI 中间层。
@@ -22,8 +20,12 @@ from entity.messages import (
     CharacterSystemMessage,
     ToolCall as MsgToolCall,
     ToolResultMessage,
+    TextBlock, StructuredDataBlock, ImageBlock, MessageBlock,
 )
-from entity.puretype import Role
+from entity.puretype import AssistantContent, Role
+from llm_clients.anthropic_codec import encode_blocks
+from llm_clients.chat_reasoning import encode_reasoning_details
+from llm_clients.message_view import render_message, request_template_reader
 from util.message_content import message_to_plain_text
 
 
@@ -51,7 +53,7 @@ def to_openai_message(
               ``CharacterSystemMessage``)
 
     Returns ``None`` when the message is invisible to the current agent
-    (the underlying ``as_content()`` returned ``None``).
+    (the request view returned ``None``).
     """
     if isinstance(message, ToolResultMessage):
         return _toolresult_to_openai_dict(
@@ -80,16 +82,18 @@ def messages_to_openai_list(
     current_character_agent: str,
     *,
     last_user_message: CharacterConversationMessage | None = None,
+    source: str = "",
     template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> list[dict[str, Any]]:
     """Convert a list of ``BaseMessage`` to a list of OpenAI protocol dicts.
 
     ``last_user_message`` 用于标记 ``is_last_user_message=True``，
-    使 ``CharacterConversationMessage.as_content`` 附加 ``dynamic_message_suffix``。
+    使请求视图附加 dynamic_message_suffix。
     传入的对象应与 ``messages`` 列表中的同一个对象引用匹配。
     """
     result: list[dict[str, Any]] = []
+    template_reader = request_template_reader(template_reader)
     for m in messages:
         is_last = (
             last_user_message is not None
@@ -100,6 +104,13 @@ def messages_to_openai_list(
             is_last_user_message=is_last, template_reader=template_reader, **kwargs,
         )
         if d is not None:
+            if (isinstance(m, CharacterConversationMessage) and d["role"] == "assistant"
+                    and source and isinstance(m.content, AssistantContent) and m.content.source == source):
+                details = encode_reasoning_details(m.content)
+                if details:
+                    d["reasoning_details"] = details
+                    if any(detail["type"] != "reasoning.encrypted" for detail in details):
+                        d.pop("reasoning_content", None)
             result.append(d)
     return result
 
@@ -141,17 +152,12 @@ def _base_to_openai_dict(
     """Convert a plain ``BaseMessage`` (or ``CharacterMessage`` /
     ``CharacterSystemMessage``) to an OpenAI protocol dict.
     """
-    if isinstance(message, CharacterConversationMessage):
-        content = message.as_content(
-            current_character_agent, template_reader=template_reader, **kwargs,
-        )
-    else:
-        content = message.as_content(current_character_agent, **kwargs)
+    content = render_message(message, current_character_agent, template_reader=template_reader, **kwargs)
     if content is None:
         return None
     return {
         "role": message.role.value,
-        "content": content,
+        "content": [block.as_object() for block in content] if isinstance(content, list) else content,
     }
 
 
@@ -183,10 +189,13 @@ def _charconv_to_openai_dict(
 
     # Self: inject reasoning + tool_calls
     if message.character_name == current_character_agent:
-        if message.reasoning:
-            raw["reasoning_content"] = message.reasoning
+        reasoning = message.get_reasoning()
+        if reasoning:
+            raw["reasoning_content"] = reasoning
         if message.tool_calls:
-            raw["tool_calls"] = [tc.as_object() for tc in message.tool_calls]
+            raw["tool_calls"] = [{"type": "function", "id": tc.id, "function": {
+                "name": tc.name, "arguments": tc.arguments_text(),
+            }} for tc in message.tool_calls]
 
     return raw
 
@@ -218,46 +227,25 @@ def _toolresult_to_openai_dict(
 # ---------------------------------------------------------------------------
 
 
-def _content_to_anthropic_blocks(content: Any) -> list[dict[str, Any]]:
-    """将 ``as_content()`` 的输出转为 Anthropic content blocks。
-
-    ``as_content()`` 可能返回：
-      - ``str``：纯文本
-      - ``list[dict]``：OpenAI 格式内容块（text / image_url）
-      - ``None``：空
-    """
+def _content_to_anthropic_blocks(content: str | list[MessageBlock] | None) -> list[dict[str, Any]]:
+    """Encode formal blocks directly as Anthropic input."""
     if content is None:
         return []
     if isinstance(content, str):
         return [{"type": "text", "text": content}] if content else []
 
-    if isinstance(content, list):
-        blocks: list[dict[str, Any]] = []
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            block_type = block.get("type")
-            if block_type == "text":
-                text = block.get("text", "")
-                if text:
-                    blocks.append({"type": "text", "text": text})
-            elif block_type == "image_url":
-                image_url = block.get("image_url", {})
-                url = image_url.get("url", "") if isinstance(image_url, dict) else ""
-                image_block = _image_url_to_anthropic_image(url)
-                if image_block is not None:
-                    blocks.append(image_block)
-            elif block_type == "input_audio":
-                raise UnsupportedModalityError(
-                    "Anthropic wire format does not support audio input"
-                )
-            elif block_type == "video_url":
-                raise UnsupportedModalityError(
-                    "Anthropic wire format does not support video input"
-                )
-        return blocks
-
-    return []
+    blocks: list[dict[str, Any]] = []
+    for block in content:
+        if isinstance(block, (TextBlock, StructuredDataBlock)):
+            blocks.append({"type": "text", "text": block.to_text()})
+        elif isinstance(block, ImageBlock):
+            image = _image_url_to_anthropic_image(block.image_url)
+            if image is None:
+                raise UnsupportedModalityError("Invalid Anthropic image source")
+            blocks.append(image)
+        else:
+            raise UnsupportedModalityError(f"Anthropic input cannot represent {type(block).__name__}")
+    return blocks
 
 
 def _image_url_to_anthropic_image(url: str) -> dict[str, Any] | None:
@@ -291,27 +279,13 @@ def _image_url_to_anthropic_image(url: str) -> dict[str, Any] | None:
 
 def _tool_call_to_anthropic_tool_use(tc: MsgToolCall) -> dict[str, Any]:
     """将 entity 的 ``ToolCall`` 转为 Anthropic ``tool_use`` block。"""
-    import json
-    import dirtyjson
-
-    tc_id = tc.id
-    name = tc.function.name
-    arguments_raw = tc.function.arguments
-    # arguments 是 JSON 字符串，解析为 dict
-    if isinstance(arguments_raw, str) and arguments_raw.strip():
-        try:
-            arguments = dirtyjson.loads(arguments_raw)
-            if not isinstance(arguments, dict):
-                arguments = {}
-        except Exception:
-            arguments = {"_raw": arguments_raw}
-    else:
-        arguments = {}
+    if isinstance(tc.arguments, str):
+        raise ValueError(f"Anthropic requires object arguments for tool call {tc.id!r}")
     return {
         "type": "tool_use",
-        "id": tc_id,
-        "name": name,
-        "input": arguments,
+        "id": tc.id,
+        "name": tc.name,
+        "input": tc.arguments,
     }
 
 
@@ -320,6 +294,7 @@ def messages_to_anthropic_list(
     current_character_agent: str,
     *,
     last_user_message: CharacterConversationMessage | None = None,
+    source: str = "",
     template_reader: Callable[[str], str] | None = None,
     **kwargs: Any
     ) -> tuple[list[dict[str, Any]], str]:
@@ -328,7 +303,7 @@ def messages_to_anthropic_list(
     返回 ``(anthropic_messages, system_text)``。
 
     ``last_user_message`` 用于标记 ``is_last_user_message=True``，
-    使 ``CharacterConversationMessage.as_content`` 附加 ``dynamic_message_suffix``。
+    使请求视图附加 dynamic_message_suffix。
 
     Anthropic 要求：
       - system 提示只能作为顶层 ``system`` 参数，不能穿插在 messages 中。
@@ -339,6 +314,7 @@ def messages_to_anthropic_list(
     system_parts: list[str] = []
     anthropic_messages: list[dict[str, Any]] = []
     pending_tool_results: list[dict[str, Any]] = []
+    template_reader = request_template_reader(template_reader)
 
     def _flush_tool_results() -> None:
         nonlocal pending_tool_results
@@ -352,7 +328,7 @@ def messages_to_anthropic_list(
     for msg in messages:
         # system 消息提取到顶层
         if isinstance(msg, CharacterSystemMessage):
-            content = msg.as_content(current_character_agent, **kwargs)
+            content = render_message(msg, current_character_agent, **kwargs)
             if content is None:
                 continue
             if isinstance(content, str):
@@ -360,36 +336,29 @@ def messages_to_anthropic_list(
                     system_parts.append(content)
             elif isinstance(content, list):
                 for block in content:
-                    if isinstance(block, dict) and block.get("type") == "text":
-                        text = block.get("text", "")
-                        if text:
-                            system_parts.append(text)
+                    if not isinstance(block, (TextBlock, StructuredDataBlock)):
+                        raise UnsupportedModalityError("Anthropic system instructions require text")
+                    system_parts.append(block.to_text())
             continue
 
         if msg.role == Role.SYSTEM:
-            if isinstance(msg, CharacterConversationMessage):
-                content = msg.as_content(
-                    current_character_agent, template_reader=template_reader, **kwargs,
-                )
-            else:
-                content = msg.as_content(current_character_agent, **kwargs)
+            content = render_message(msg, current_character_agent, template_reader=template_reader, **kwargs)
             if content is None:
                 continue
             if isinstance(content, str) and content.strip():
                 system_parts.append(content)
             elif isinstance(content, list):
                 for block in content:
-                    if isinstance(block, dict) and block.get("type") == "text":
-                        text = block.get("text", "")
-                        if text:
-                            system_parts.append(text)
+                    if not isinstance(block, (TextBlock, StructuredDataBlock)):
+                        raise UnsupportedModalityError("Anthropic system instructions require text")
+                    system_parts.append(block.to_text())
             continue
 
         # tool result 消息缓冲到 pending_tool_results
         if isinstance(msg, ToolResultMessage):
             if not msg.is_visible_to(current_character_agent):
                 continue
-            content = msg.as_content(current_character_agent, **kwargs)
+            content = render_message(msg, current_character_agent, **kwargs)
             anthropic_content = _content_to_anthropic_blocks(content)
             if not anthropic_content:
                 anthropic_content = [{"type": "text", "text": ""}]
@@ -409,8 +378,8 @@ def messages_to_anthropic_list(
                 last_user_message is not None
                 and msg is last_user_message
             )
-            content = msg.as_content(
-                current_character_agent, is_last_user_message=is_last_user,
+            content = render_message(
+                msg, current_character_agent, is_last_user_message=is_last_user,
                 template_reader=template_reader, **kwargs,
             )
             if content is None:
@@ -422,12 +391,11 @@ def messages_to_anthropic_list(
             if is_self:
                 # 自己的消息：assistant 角色
                 # 注入 thinking block（若有 reasoning）
-                if msg.reasoning:
-                    anthropic_content.append({
-                        "type": "thinking",
-                        "thinking": msg.reasoning,
-                        "signature": "",
-                    })
+                if isinstance(msg.content, AssistantContent) and msg.content.source == source:
+                    native = encode_blocks(msg.content, {tc.id: _tool_call_to_anthropic_tool_use(tc) for tc in msg.tool_calls or ()})
+                    if native:
+                        anthropic_messages.append({"role": "assistant", "content": native})
+                    continue
                 # 注入 tool_use blocks（若有 tool_calls）
                 if msg.tool_calls:
                     for tc in msg.tool_calls:
@@ -450,7 +418,7 @@ def messages_to_anthropic_list(
             continue
 
         # 普通 BaseMessage
-        content = msg.as_content(current_character_agent, **kwargs)
+        content = render_message(msg, current_character_agent, **kwargs)
         if content is None:
             continue
         anthropic_content = _content_to_anthropic_blocks(content)

@@ -22,7 +22,7 @@ from entity.error import (
     SandboxError,
     UnsupportedModalityError,
 )
-from entity.messages import BaseMessage, MessageBlock, TextBlock
+from entity.history_type import BaseMessage, History, MessageBlock, TextBlock
 from entity.puretype import ModalityType, Role, ToolAvailability, ToolDangerLevel
 from entity.puretype_after import ToolOutput
 from interface.llm_profile_store import ILLMProfileStore
@@ -243,7 +243,7 @@ async def _handle_read_forward(execution: TypedToolExecution[None]) -> ToolOutpu
     try:
         try:
             client = scope.get_client(ref_profile)
-            response = await client.chat(messages)
+            response = await client.chat(History(messages=messages))
             content = response.content or ""
             if not content.strip():
                 raise LLMEmptyResponseError(
@@ -312,7 +312,7 @@ On error: `{"error": "..."}`. File-specific errors also identify the 1-based ind
 
 ## Side Effects / Notes
 - Read-only file access plus a logical LLM call; no file-system writes.
-- This tool does not probe modality support or assume any `custom_llm_client` implementation.
+- The selected Profile handles the media request directly.
 - The explicit target is used directly, without falling back to the active or global reference profiles. Read's `force_read_media_as_user` policy does not control this tool.
 - A client must faithfully send every media block or raise an error; it must not silently drop or replace unsupported media.
 - Mixed-modality support ultimately depends on the target client and provider, which may reject the request explicitly.

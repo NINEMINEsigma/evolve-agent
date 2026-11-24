@@ -28,7 +28,7 @@ from rank_bm25 import BM25Okapi
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.messages import CharacterConversationMessage, History
+from entity.history_type import CharacterConversationMessage, History
 from entity.puretype import ToolAvailability, ToolDangerLevel, Role, SessionStatus
 from entity.constant import (
     SESSION_SEARCH_MAX_MESSAGE_RESULTS_DEFAULT,

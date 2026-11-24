@@ -19,7 +19,7 @@ from entry.agent_support.multimodal import (
     extract_tool_embedded_messages,
     project_message_display_content,
 )
-from util.tool_results import make_tool_result_message, validate_tool_output
+from util.tool_results import make_tool_result_message, check_error_result_effects
 
 if TYPE_CHECKING:
     from interface.agent_sink import IAgentSink
@@ -64,7 +64,7 @@ class PreparedToolResult(BaseModel):
 
     def update_result_payload(self, output: ToolOutput) -> None:
         """Update the stored result and notification without losing input reservations."""
-        validate_tool_output(output)
+        check_error_result_effects(output)
         if output.user_blocks:
             raise ValueError("Postprocessing replacements must not add user follow-ups")
         replacement = make_tool_result_message(
@@ -178,7 +178,6 @@ def prepare_tool_result(
     execution: ToolExecution | None = None,
 ) -> PreparedToolResult:
     try:
-        validate_tool_output(output)
         meta = ToolCallMeta(
             application_time=application_time, application_time_ms=application_time_ms,
             approval_duration_ms=approval_duration_ms, invocation_start_offset_ms=invocation_start_offset_ms,

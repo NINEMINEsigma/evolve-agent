@@ -338,7 +338,15 @@ export interface StreamToolCallDelta {
  * 流式增量事件：后端以具体 BaseModel 序列化下发，进程内无 JSON 往返。
  * 可选字段后端 None 一律省略，不发送 null。
  */
+export interface ReplyDisplayPart {
+  index: number;
+  kind: "answer" | "reasoning" | "summary";
+  text: string;
+}
+
 export interface StreamDeltaEvent {
+  reply_part?: ReplyDisplayPart;
+  reply_parts?: ReplyDisplayPart[];
   type: "stream_delta";
   session_id: string;   // 非空
   stream_id: string;    // 非空
@@ -360,6 +368,7 @@ export interface StreamDoneEvent {
   finish_reason: string;
   content?: string;
   metrics?: MessageMetrics;
+  discard?: boolean;
 }
 
 export type ClientDiagnosticKind = "critical_request_timeout";
@@ -594,6 +603,7 @@ export interface CronTask {
 }
 
 export interface ChatMessage {
+  replyParts?: ReplyDisplayPart[];
   role: "user" | "assistant" | "system" | "error" | "tool";
   content: MessageContent;
   id: string;
@@ -700,6 +710,7 @@ export interface PendingApproval {
 }
 
 export interface SubagentMessage {
+  reply_parts?: ReplyDisplayPart[] | null;
   role: string;
   content: MessageContent;
   tool_name?: string;

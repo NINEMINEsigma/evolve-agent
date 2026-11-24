@@ -56,6 +56,11 @@ export function createStreamFrameBuffer(
     }
     pending.delta += message.delta || "";
     pending.reasoningDelta += message.reasoning_delta || "";
+    if (message.reply_part) (pending.replyPartUpdates ??= []).push(message.reply_part);
+    if (message.reply_parts) {
+      pending.replyParts = message.reply_parts;
+      pending.replyPartUpdates = undefined;
+    }
     // 顶层结构化 tool_call：完整工具调用的 name 与 arguments，仅覆盖 toolName/toolArgs；
     // 不清空此前分片累积的 toolArgsRawMap（聚合以 tool_call 为准，分片仅用于打字机渲染）。
     if (message.tool_call) {

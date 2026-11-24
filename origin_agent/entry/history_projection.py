@@ -43,6 +43,7 @@ from entry.agent_support.multimodal import (
 )
 from entry.stream_history_link import tool_card_live_id
 from util.message_content import iter_message_blocks
+from util.assistant_content import reply_display_parts
 
 logger = logging.getLogger(__name__)
 _MARKDOWN_IMAGE_RE = re.compile(r"!\[(.*?)\]\(([^)]+)\)")
@@ -90,7 +91,7 @@ def has_visible_history_message_row(message: BaseMessage) -> bool:
     """判断带工具调用的 assistant 是否还应显示普通消息行。"""
     if not isinstance(message, CharacterConversationMessage) or not message.tool_calls:
         return True
-    return bool(content_to_text(message.content).strip() or (message.reasoning or "").strip())
+    return bool(content_to_text(message.get_content()).strip() or message.get_reasoning())
 
 
 def _tool_args(arguments: str) -> tuple[dict[str, Any], str | None]:
@@ -268,7 +269,7 @@ def _message_content_row(
         response_characters = message.response_characters or None
         message_suffix = message.get_message_suffix(None)
         dynamic_message_suffix = message.dynamic_message_suffix or None
-        reasoning_content = message.reasoning or None
+        reasoning_content = message.get_reasoning() or None
     return SessionHistoryContentRow(
         row_id=history_row_id(history_index, SessionHistoryRowKind.message),
         history_index=history_index,
@@ -282,6 +283,8 @@ def _message_content_row(
         message_suffix=message_suffix,
         dynamic_message_suffix=dynamic_message_suffix,
         reasoning_content=reasoning_content,
+        reply_parts=reply_display_parts(message.content)
+        if isinstance(message, CharacterConversationMessage) and message.reasoning is None else None,
         requires_response=True if message.role == Role.USER else None,
         tool_call_meta=extract_tool_call_meta(message) if isinstance(message, ToolResultMessage) else None,
         embedded_messages=extract_tool_embedded_messages(message) if isinstance(message, ToolResultMessage) else None,
@@ -297,11 +300,12 @@ def _tool_card_content_row(
     character_name: str | None = None
     ) -> SessionHistoryContentRow:
     request = pair.request
-    tool_args, tool_args_raw = _tool_args(request.tool_call.function.arguments)
+    arguments = request.tool_call.arguments
+    tool_args, tool_args_raw = _tool_args(arguments) if isinstance(arguments, str) else (arguments, None)
     character_name = character_name or fallback_character
     # The request occurrence is always from a CharacterConversationMessage; its character is
     # recovered by the caller when constructing the row and replaced there when needed.
-    tool_name = request.tool_call.function.name
+    tool_name = request.tool_call.name
     result = pair.result
     status = SessionHistoryToolCardStatus.missing_result
     result_content: str | list[dict[str, Any]] | None = None
@@ -416,7 +420,7 @@ def project_history_resources(messages: list[BaseMessage], session_id: str) -> S
     image_seen: set[str] = set()
     download_seen: set[str] = set()
     for history_index, message in enumerate(messages):
-        content = message.content
+        content = message.content if isinstance(message, ToolResultMessage) else message.get_content()
         if isinstance(content, str):
             _scan_markdown_images(content, images, image_seen, history_index)
         if isinstance(content, list) or isinstance(message, ToolResultMessage):

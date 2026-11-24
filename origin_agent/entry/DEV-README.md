@@ -43,6 +43,8 @@ Parent 队列通过 _check_over_limit_before_process 多态入口处理超限，
 
 ## 回复、中断与活动
 
+重新生成的主 Agent 和 Multi 将模型失败或会话中断交回 Gateway。已经提交的工具结果和 History 截断由原提交方保有。普通聊天与工具续轮沿各自入口收尾。
+
 reply_scope 在等待处理锁前登记回复请求，覆盖消息、队列轮次和 resume。活动轮次注册只包含已取得处理锁的单次 task，不包含长期 consumer/等锁 child；重叠为生命周期错误。
 
 `request_interrupt` 捕获目标 task，设置取消、终止所属活动子进程，先协作等待，超时只取消该轮；返回 idle/cancelled/timeout/failed/not_found。finally 在 task 完成前清旧取消，后续输入不继承。`interrupt_for_termination` 复用 expected task 身份，确认 idle/cancelled 且无另一活动轮，不自等；失败不以目标 cancelled 状态替代真实停止。
@@ -62,6 +64,8 @@ Multi 入口把 MainAgentRequestSnapshot 作为局部 initial_main_request 传�
 改名在上一请求和工具批次完整收尾后结束旧 round、开始新 round，按实际 owner 释放资源。Multi 先严格保存候选名单再发布身份，冲突拒绝保留原表。不同名按 History 可见性隔离，不改历史/建别名/转交旧私有资源；同名沿原规则。身份 owner/revision 通过唯一 Sink 发布。
 
 ## 工具执行与结果
+
+Responses 客户端对本轮未声明的本地函数标记 dispatch_error。ToolExecutor 在查找工具与审批前为已接受的该调用准备错误结果，沿原 History 提交和通知路径交付。即使注册表中恰好存在同名工具也不会执行。
 
 ToolExecutor 负责取消、参数解析、权限、审批、Registry、工具通知与 postprocess。handler 的真实异步 task/同步 Future 归 Registry，取消等待不代表执行停止；超过前台清理窗口的任务仍有强引用和异常观察。
 
@@ -119,7 +123,7 @@ history_media 使用正式正文/嵌入两层位置，不扫描 Markdown 或业�
 
 描述按完成顺序逐项同步保存，已保存项不随兄弟失败回滚；取消/失败收尾全部任务，生命周期/停止优先传播，普通模型失败按原错误界面处理。实际请求归 ModalityCapabilitySystem，原始媒体前端保持。独立子会话不提供主会话媒体开关 REST，也不扩展本并发控制范围。
 
-history_projection 生成轻量全历史骨架、按索引内容页、资源索引，tool_call_id 聚合请求和结果，支持跨页配对，孤立结果降级。主会话保存有流的assistant正式消息时绑定进程内display_stream_id。BaseAgentLoop从同一份消息列表投影骨架及其live_history_links，只为本次返回且身份明确的行输出关联。工具卡复用正式调用ID，流标识不写入History、不进入模型请求或离线导出，重启前的普通消息仍按History行ID读取。assistant保存后继续通过stream_meta发权威关联，user/system回显使用实际追加索引。History v3仍整体存储。
+history_projection 生成轻量全历史骨架、按索引内容页、资源索引，tool_call_id 聚合本地请求和结果，支持跨页配对，孤立结果降级。正文与思考从正式回复部件投影为带位置的展示片段，随所属 assistant 行传输。实时流应用增量，StreamConsumer 自然结束并完成关闭后发送同一投影的终态。密文及签名留在内部回复部件。主会话保存有流的assistant正式消息时绑定进程内display_stream_id。BaseAgentLoop从同一份消息列表投影骨架及其live_history_links，只为本次返回且身份明确的行输出关联。工具卡复用正式调用ID，流标识不写入History、不进入模型请求或离线导出。assistant保存后通过stream_meta发权威关联，user/system回显使用实际追加索引。
 
 ## 终结、旋转、继承与导出
 
@@ -147,6 +151,6 @@ handoff_token_usage 先保存来源原值，再给目标独立记录，禁止原
 
 ## 开发要求与边界
 
-运行期文件/模板经 FileSystem 和 system 辅助入口，纯消息/摘要投影保持独立；跨类访问优先公开契约。History 当前写 v3，旧格式只在版本化加载边界转换。
+运行期文件/模板经 FileSystem 和 system 辅助入口，纯消息/摘要投影保持独立。History 写 A1V1。Loop 将本角色的 History 交给客户端，流式读取的空闲计时在上下文预备完毕后开始。StreamConsumer 持有单次请求的完成快照，中断路径仅使用部分结果。导出按既有预算隔离复制有序回复，公开阅读行提供可见内容。
 
 动态后缀仍遵守各 Loop 的实际最后用户消息路径，Multi 的既有发送缺口不能宣称已补齐。输入接收、钩子外部状态、History 与其他文件不是跨文件事务。开发助手AI不运行测试、校验、构建或应用。

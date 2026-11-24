@@ -23,6 +23,7 @@ from entity.messages import (
     StructuredDataBlock, SystemStatusMessage, TextBlock, ToolResultMessage, VideoBlock,
 )
 from entity.puretype import MessageMetrics, SessionExportHistorySnapshot, ToolCallMeta
+from entity.puretype import AnswerPart, AssistantContent, PresentedAssistantContent, CallPosition, ReasoningPart, TextFragment
 from entity.error import (
     SessionExportBusyError,
     SessionExportChangedError,
@@ -168,6 +169,45 @@ def _copy_value(value: Any, budget: _CopyBudget) -> Generator[None, None, Any]:
     return holder[0]
 
 
+def _copy_fragments(fragments: list[TextFragment], budget: _CopyBudget) -> Generator[None, None, list[TextFragment]]:
+    result = []
+    for fragment in fragments:
+        budget.visit(fragment.text, 2)
+        annotations = yield from _copy_value(fragment.annotations, budget)
+        attributes = yield from _copy_value(fragment.attributes, budget)
+        result.append(fragment.model_copy(update={"annotations": annotations, "attributes": attributes}))
+    return result
+
+
+def _copy_assistant(content: AssistantContent, budget: _CopyBudget) -> Generator[None, None, AssistantContent]:
+    budget.visit(content.source, 0)
+    parts = []
+    for part in content.parts:
+        budget.visit(part, 1)
+        attributes = yield from _copy_value(part.attributes, budget)
+        budget.visit(part.reference, 1)
+        if isinstance(part, AnswerPart):
+            fragments = yield from _copy_fragments(part.fragments, budget)
+            budget.visit(part.phase, 1)
+            budget.visit(part.separator, 1)
+            parts.append(part.model_copy(update={"fragments": fragments, "attributes": attributes}))
+        elif isinstance(part, ReasoningPart):
+            text = yield from _copy_fragments(part.text, budget)
+            summary = yield from _copy_fragments(part.summary, budget)
+            budget.visit(part.encrypted, 1)
+            budget.visit(part.signature, 1)
+            parts.append(part.model_copy(update={"text": text, "summary": summary, "attributes": attributes}))
+        elif isinstance(part, CallPosition):
+            budget.visit(part.call_id, 1)
+            parts.append(part.model_copy(update={"attributes": attributes}))
+        else:
+            raise SessionExportError("unsupported_history", "Unknown assistant part")
+    if isinstance(content, PresentedAssistantContent):
+        presentation = yield from _copy_value(content.presentation, budget)
+        return content.model_copy(update={"parts": parts, "presentation": presentation})
+    return content.model_copy(update={"parts": parts})
+
+
 def _copy_messages(messages: tuple[BaseMessage, ...]) -> Generator[None, None, tuple[BaseMessage, ...]]:
     budget = _CopyBudget()
     result: list[BaseMessage] = []
@@ -179,7 +219,10 @@ def _copy_messages(messages: tuple[BaseMessage, ...]) -> Generator[None, None, t
         if type(message) not in known:
             raise SessionExportError("unsupported_history", "Unsupported History message type")
         budget.visit(message, 0)
-        content = yield from _copy_value(message.content, budget)
+        if isinstance(message.content, AssistantContent):
+            content = yield from _copy_assistant(message.content, budget)
+        else:
+            content = yield from _copy_value(message.content, budget)
         mod_fixators = yield from _copy_value(message.mod_fixators, budget)
         copied = message.model_copy(update={"content": content, "mod_fixators": mod_fixators})
         if isinstance(message, ToolResultMessage):
@@ -208,8 +251,8 @@ def _copy_messages(messages: tuple[BaseMessage, ...]) -> Generator[None, None, t
                 calls = []
                 for call in message.tool_calls:
                     budget.visit(call, 0)
-                    budget.visit(call.function.arguments, 0)
-                    calls.append(call.model_copy(update={"function": call.function.model_copy()}))
+                    args = yield from _copy_value(call.arguments, budget)
+                    calls.append(call.model_copy(update={"arguments": args}))
                     yield None
             copied = copied.model_copy(update={
                 "visible_characters": visible, "response_characters": response,

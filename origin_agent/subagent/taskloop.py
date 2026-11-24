@@ -21,16 +21,16 @@ from entity.puretype import LLMResponse, ToolAvailability, ToolDangerLevel
 from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME
 from entity.messages import (
     CharacterConversationMessage,
-    FunctionCall,
     ToolResultMessage,
     ToolCall as HistoryToolCall,
 )
 from entity.puretype import Role
 from entity.puretype import LLMProfile, SubRuntimeContext
 from system.llm_clients import LLMClientScope
+from util.assistant_content import reply_display_parts
 from entry.tool_post_dispatch import PreparedToolResult
 from entry.base_agent_loop import ToolContext, UserMessage
-from entry.agent_support.multimodal import prepare_tool_media_request
+from llm_clients.context import AgentHistoryContext
 from subagent.loop import SubAgentLoop, format_user_message
 from entry.tool_executor import _interrupted_result
 from system.lifecycle import requires_lifecycle_propagation
@@ -42,14 +42,10 @@ class TaskAgentLoop(SubAgentLoop):
     """一次性任务 Agent — 完成即终止，不等待唤醒。
 
     与 ``SubAgentLoop`` 的核心差异：
-    - 无系统提示词（``_build_system_prompt`` 返回空列表）
+    - 临时 Agent 的客户端请求上下文省略 system
     - LLM 产出纯文本时设 ``_completed=True`` 并 return（不 await ``_wake_event``）
     - Set ``_completed=True`` and report feedback at the global tool-loop limit
     """
-
-    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
-        """taskagent 无系统提示词。"""
-        return []
 
     def get_tool_availability_scope(self) -> ToolAvailability:
         return ToolAvailability.TASKAGENT
@@ -118,19 +114,17 @@ class TaskAgentLoop(SubAgentLoop):
                 self._round_active = True
 
                 await self.prepare_mod_context()
-                messages = self._build_history_messages(profile=self._ctx.llm_profile)
-                prepared_request = await prepare_tool_media_request(
-                    messages,
+                request = AgentHistoryContext.for_agent(
                     ToolContext(
                         loop=self, session_id=self.session_id, round_id=active_round_id,
                         character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
                     ),
-                    last_user_message=self._history.last_user_message,
+                    mode="task",
                 )
                 tools = self._get_effective_tool_definitions()
                 resp: LLMResponse = await client.chat(
-                    prepared_request.messages, tools, character=self.current_character_agent,
-                    last_user_message=prepared_request.last_user_message,
+                    self._history, tools, character=self.current_character_agent,
+                    context=request,
                 )
 
                 if self._cancel_event.is_set():
@@ -144,20 +138,22 @@ class TaskAgentLoop(SubAgentLoop):
                     assistant_msg = CharacterConversationMessage(
                         role=Role.ASSISTANT,
                         character_name=self.current_character_agent,
-                        content=text,
-                        reasoning=reasoning_text,
+                        content=resp.assistant_content or text,
+                        reasoning=None if resp.assistant_content else reasoning_text,
                     )
                     self._history.add_message(assistant_msg)
                     self.append_feedback(text)
                     self._emit("assistant", content=text, reasoning=reasoning_text,
+                               reply_parts=reply_display_parts(resp.assistant_content),
                                character_name=self.current_character_agent)
                     self._completed = True
                     self._round_active = False
                     return
 
                 # 推送 assistant 文本（若与 tool_calls 同帧）
-                if resp.content:
+                if resp.content or reasoning_text:
                     self._emit("assistant", content=resp.content, reasoning=reasoning_text,
+                               reply_parts=reply_display_parts(resp.assistant_content),
                                character_name=self.current_character_agent)
 
                 batch = self.app.get_system(IToolRegistry).plan_tool_batch(resp.tool_calls)
@@ -165,22 +161,15 @@ class TaskAgentLoop(SubAgentLoop):
 
                 # 存储带 tool_calls 的 assistant 消息
                 tool_calls_data: list[HistoryToolCall] = [
-                    HistoryToolCall(
-                        id=tc.id,
-                        type="function",
-                        function=FunctionCall(
-                            name=tc.name,
-                            arguments=json.dumps(tc.arguments, ensure_ascii=False),
-                        ),
-                    )
+                    HistoryToolCall.from_request(tc)
                     for tc in resp.tool_calls
                 ]
                 assistant_msg = CharacterConversationMessage(
                     role=Role.ASSISTANT,
                     character_name=self.current_character_agent,
-                    content=resp.content or "",
+                    content=resp.assistant_content or resp.content or "",
                     tool_calls=tool_calls_data,
-                    reasoning=reasoning_text,
+                    reasoning=None if resp.assistant_content else reasoning_text,
                 )
                 self._history.add_message(assistant_msg)
 
@@ -203,7 +192,9 @@ class TaskAgentLoop(SubAgentLoop):
                             tool_args=dict(tc.arguments) if tc.arguments else {},
                         )
 
-                        if self._is_task_tool_authorized(tc.name):
+                        if tc.dispatch_error is not None:
+                            prepared = self._make_tool_msg(tc.id, {"error": tc.dispatch_error})
+                        elif self._is_task_tool_authorized(tc.name):
                             prepared = await self._execute_approved_tool(tc)
                         else:
                             prepared = self._make_tool_msg(
@@ -241,7 +232,6 @@ class TaskAgentLoop(SubAgentLoop):
                             return
                         self._maybe_record_tool_failure(tc.name, tool_msg)
 
-                        messages.append(tool_msg)
                         _executed_tool_msgs.append(prepared)
 
                     # 延迟注入 follow_up 消息

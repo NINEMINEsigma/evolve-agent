@@ -9,10 +9,8 @@ from .mods import ModMessageReplacement
 from .session import ToolChainReplacement
 from .session_export import SessionExportHistorySource
 from .tool import MessageBlockLocation, ReservedToolInputs, ToolOutput
-from .history_legacy import LegacyHistoryV1, LegacyHistoryV2, LegacyToolResultV1, LegacyToolResultV2
 
 __all__ = [
     "ModMessageReplacement", "ToolChainReplacement", "SessionExportHistorySource",
     "MessageBlockLocation", "ReservedToolInputs", "ToolOutput",
-    "LegacyHistoryV1", "LegacyHistoryV2", "LegacyToolResultV1", "LegacyToolResultV2",
 ]

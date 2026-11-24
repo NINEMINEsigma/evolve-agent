@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field, StrictBool
 
 from ._base import MessageContent
+from .llm import ReplyDisplayPart
 
 
 class SubAgentStatus(str, Enum):
@@ -26,6 +27,7 @@ class SubAgentFeedback(BaseModel):
     tool_args: dict[str, Any] | None = None
     is_error: StrictBool | None = None
     reasoning: str | None = None
+    reply_parts: list[ReplyDisplayPart] | None = None
     character_name: str | None = None
 
 

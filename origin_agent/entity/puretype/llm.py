@@ -3,8 +3,9 @@ from __future__ import annotations
 from enum import Enum
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from .json_value import JSONObject
+from .assistant import AssistantContent
 from entity.constant import DEFAULT_SOUL_FILE, LLM_DEFAULT_REASONING_EFFORT
-from typing import Any
+from typing import Any, Literal
 
 # ---------------------------------------------------------------------------
 # LLM Types
@@ -17,6 +18,8 @@ class ToolCallRequest(BaseModel):
     id: str
     name: str
     arguments: dict[str, Any] = {}
+    # 仅由客户端根据本次请求声明设置。拒绝原因随正式工具结果写入 History。
+    dispatch_error: str | None = Field(default=None, exclude=True)
 
 
 class Usage(BaseModel):
@@ -49,11 +52,21 @@ class MessageMetrics(BaseModel):
     """token 输出速度 = completion_tokens / ((reasoning_ms + content_ms) / 1000）。"""
 
 
+class ReplyTextPart(BaseModel):
+    index: int
+    kind: Literal["answer", "reasoning", "summary"]
+    text: str
+
+
+ReplyDisplayPart = ReplyTextPart
+
+
 class LLMResponse(BaseModel):
     """非流式 LLM 响应的完整内容。"""
     model_config = ConfigDict(frozen=True)
 
     content: str = ""
+    assistant_content: AssistantContent | None = None
     tool_calls: list[ToolCallRequest] = []
     finish_reason: str = "stop"
     reasoning_content: str | None = None
@@ -99,6 +112,10 @@ class StreamChunk(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     content_delta: str | None = None
+    # 提供完整终态的协议用它交付权威顺序；增量仅用于实时展示。
+    completed_response: LLMResponse | None = None
+    assistant_content: AssistantContent | None = None
+    reply_part: ReplyDisplayPart | None = None
     reasoning_delta: str | None = None
     """DeepSeek thinking-mode 增量 — 仅用于展示。"""
     tool_call: ToolCallRequest | None = None

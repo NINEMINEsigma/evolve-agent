@@ -57,12 +57,6 @@ extraFiles:
       - "!**/.git"
       - "!**/__pycache__"
       - "!**/*.pyc"
-  - from: ../custom_llm_client
-    to: custom_llm_client
-    filter:
-      - "!**/.git"
-      - "!**/__pycache__"
-      - "!**/*.pyc"
   - from: ../custom_mods
     to: custom_mods
     filter:

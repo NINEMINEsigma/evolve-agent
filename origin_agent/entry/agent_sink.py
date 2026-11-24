@@ -39,6 +39,7 @@ from entity.puretype import (
     StreamDoneEvent,
     StreamEvent,
     ToolCallDelta,
+    ReplyDisplayPart,
     ToolCallRequest,
     ToolchainSummaryProfileState,
     MainAgentIdentity,
@@ -862,7 +863,9 @@ class FrontendSink(IFrontendSink):
         reasoning_delta: str = "",
         tool_call: ToolCallRequest | None = None,
         tool_call_delta: ToolCallDelta | None = None,
-        character_name: str | None = None
+        character_name: str | None = None,
+        reply_part: ReplyDisplayPart | None = None,
+        reply_parts: list[ReplyDisplayPart] | None = None,
         ) -> None:
         event = StreamDeltaEvent(
             session_id=session_id,
@@ -871,6 +874,8 @@ class FrontendSink(IFrontendSink):
             reasoning_delta=reasoning_delta or None,
             tool_call=tool_call,
             tool_call_delta=tool_call_delta,
+            reply_part=reply_part,
+            reply_parts=reply_parts,
             character_name=character_name or None,
         )
         await self._requests.run_request(
@@ -886,7 +891,8 @@ class FrontendSink(IFrontendSink):
         stream_id: str,
         finish_reason: str = "stop",
         content: str = "",
-        metrics: MessageMetrics | None = None
+        metrics: MessageMetrics | None = None,
+        *, discard: bool = False,
         ) -> None:
         event = StreamDoneEvent(
             session_id=session_id,
@@ -895,6 +901,7 @@ class FrontendSink(IFrontendSink):
             # 维持既有语义：调用方的空文本省略，前端保留累计的部分正文。
             content=content or None,
             metrics=metrics,
+            discard=discard or None,
         )
         await self._requests.run_request(
             lambda: self._send_stream_event(event),
@@ -1207,11 +1214,13 @@ class ParentAgentSink(IAgentSink):
         reasoning_delta: str = "",
         tool_call: ToolCallRequest | None = None,
         tool_call_delta: ToolCallDelta | None = None,
-        character_name: str | None = None
+        character_name: str | None = None,
+        reply_part: ReplyDisplayPart | None = None,
+        reply_parts: list[ReplyDisplayPart] | None = None,
         ) -> None:
-        if delta:
+        if delta or reply_parts:
             self._loop.emit_event("assistant", content=delta, reasoning=reasoning_delta,
-                             character_name=character_name)
+                             character_name=character_name, reply_parts=reply_parts)
         if tool_call_delta:
             # 子会话事件仍走独立的反馈通道，按属性适配而非降级/展开模型。
             self._loop.emit_event(
@@ -1229,7 +1238,8 @@ class ParentAgentSink(IAgentSink):
         stream_id: str,
         finish_reason: str = "stop",
         content: str = "",
-        metrics: MessageMetrics | None = None
+        metrics: MessageMetrics | None = None,
+        *, discard: bool = False,
         ) -> None:
         """转发流结束事件到父 Agent 前端。"""
         try:
@@ -1239,6 +1249,7 @@ class ParentAgentSink(IAgentSink):
                 self._loop.parent_session_id, stream_id, finish_reason,
                 content=content,
                 metrics=metrics,
+                discard=discard,
             )
         except Exception:
             logger.warning(

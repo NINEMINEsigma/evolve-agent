@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
-from entity.messages import History
+from entity.history_type import History
 from entity.puretype import (
     LLMProfile,
     MetadataProfileState,

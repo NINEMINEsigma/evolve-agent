@@ -5,6 +5,7 @@ import { contentToText, isLongChatMessage, toolCallSummary } from "../features/c
 import MessageEditor from "./MessageEditor";
 import MessageAttachments from "./MessageAttachments";
 import ToolCallCard from "./ToolCallCard";
+import AssistantReplyParts from "./AssistantReplyParts";
 import EmbeddedToolMessages from "./EmbeddedToolMessages";
 import { useCharacterAvatarUrl } from "../features/characterAvatars/characterAvatarStore";
 import { useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
@@ -123,9 +124,11 @@ const MessageItem = memo(function MessageItem({
   }
 
   return (
+    <AssistantReplyParts message={m} streaming={streaming}>
+    {(body, primary, bodyStreaming) => (
     <div
       className={`message message-${m.role}${streaming ? " message-streaming" : ""}${animateEntry ? " message-new" : ""}`}
-      data-message-id={m.id}
+      data-message-id={body.id}
       data-chat-scope="message"
       data-message-role={m.role}
       data-character-name={displayName}
@@ -195,7 +198,7 @@ const MessageItem = memo(function MessageItem({
             data-chat-scope="content"
             onWheel={collapsed && !editing ? handoffWheelAtBoundary : undefined}
           >
-            {editing ? (
+            {editing && primary ? (
               <MessageEditor
                 message={m}
                 onSave={async (content) => {
@@ -205,13 +208,13 @@ const MessageItem = memo(function MessageItem({
                 onCancel={() => setEditing(false)}
               />
             ) : (
-              <MessageBody message={m} streaming={streaming} onImageClick={onImageClick} onUserHeightMutation={onUserHeightMutation} />
+              <MessageBody message={body} streaming={bodyStreaming} onImageClick={onImageClick} onUserHeightMutation={onUserHeightMutation} />
             )}
-            <MessageAttachments message={m} onImageClick={onImageClick} resolveResource={environment.resolveResource} />
+            {primary && <MessageAttachments message={m} onImageClick={onImageClick} resolveResource={environment.resolveResource} />}
           </div>
         )}
 
-        <div className="message-toolbar" data-chat-scope="toolbar">
+        {primary && <div className="message-toolbar" data-chat-scope="toolbar">
           <span className="message-meta">
             {m.edited ? "已编辑" : canEdit ? `#${m.messageIndex}` : ""}
             {showMeta && (
@@ -287,9 +290,11 @@ const MessageItem = memo(function MessageItem({
               })}
             </div>
           )}
-        </div>
+        </div>}
       </div>
     </div>
+    )}
+    </AssistantReplyParts>
   );
 });
 

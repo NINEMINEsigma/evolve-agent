@@ -6,7 +6,7 @@
 
 | 目录/模块 | 职责 |
 |---|---|
-| `llm/client.py`、`loader.py`、`retry.py`、`formats.py` | 客户端接口、工厂加载、空响应重试、正式消息 wire 转换 |
+| `llm/client.py`、`history_context.py`、`retry.py` | History 客户端接口、请求上下文契约、空响应重试 |
 | `tools/tool.py` | BaseTool、TypedTool、执行对象、结果与后处理效果 |
 | `tools/registry.py`、`discover.py`、`toolsets_meta.py` | 唯一注册表、AST 发现、工具集说明 |
 | `discovery.py` | 常规源码包的严格实例发现 |
@@ -19,23 +19,25 @@
 
 ## LLM 客户端契约
 
-`BaseLLMClient(ABC)` 必须实现 `chat`、`chat_stream`、`_convert_messages` 与 async `aclose`。输入为正式 `list[BaseMessage]`，character 控制可见性/身份修饰，last_user_message 指定动态后缀目标；抽象接口不依赖 RuntimeContext。
+`BaseLLMClient(ABC)` 定义 `chat(history, …)`、`chat_stream(history, …)` 与 async aclose。两条请求入口直接接收正式 History，context 是本次请求的可选上下文，character 是角色身份。客户端持有准备后的隔离视图，按协议翻译。具体实现、工厂和编解码器见[内置 LLM 客户端](../llm_clients/DEV-README.md)。
 
 `require_tool_call=False` 是两个请求入口的 keyword-only 参数。true 用 Provider 原生能力要求该逻辑请求至少一个任意工具调用，内部重试/续传保留值，不添加响应修复、专门重试或执行成功保证。reasoning effort 按完整 Profile 的客户端政策传递，不在共享层擅自改写。
 
 媒体必须忠实发送；协议无法表达时明确 UnsupportedModalityError，不能静默删块或用普通文字代替。客户端将 API 状态错误归一为 LLMAPIStatusError，保留 cause；流式通过 StreamChunk.error/error_code 传递，非流式回退收集重建同一类型。上层不依赖 SDK 异常族。
 
-`create_llm_client(name, runtime_context, profile)` 加载宿主同名模块，调用其工厂，校验 BaseLLMClient 后包一层 EmptyResponseRetryClient。插件负责返回前部分构造失败；加载器不持有返回实例生命周期，调用方用 system.llm_clients 受控 Scope。缺 aclose 明确失败，不用反射/空实现兼容。Provider 流必须支持 aclose，外层由消费侧关闭，装饰器关闭自己持有的内层流。
+llm_clients.factory 用 Profile 标识选择内置实现，包装 EmptyResponseRetryClient。system.llm_clients 的 Scope 持有返回实例。Provider 流支持 aclose，外层由消费侧关闭，装饰器关闭自己持有的内层流。
 
-宿主OpenAI、Anthropic与LMStudio工厂读取Profile.default_headers和client_kwargs，构造器仅在初始化SDK时传入独立深副本；不进入每次请求的_build_kwargs。api_key/base_url/default_headers为明确关键字，其余client_kwargs直接展开；重复或未知参数自然报错，不做白名单、预检查、合并覆盖或连接验证。仅None代表缺省，参数结构由正式配置边界校验；SDK参数取值、认证Header组合和HTTP合法性由SDK处理。max_retries只控制SDK自身重试，不代表包装器总次数。
+各内置实现按 Profile 的 default_headers 和 client_kwargs 初始化 SDK，重复或未知参数自然报错，max_retries 只控制 SDK 自身重试。
 
-KSCC专用客户端已移除，不保留别名、固定Header、beta查询、环境变量兜底或Kimi温度特判。动态发现不再列出该模块；旧Profile名称不自动改写，用户自行编辑并删除部署宿主目录中的旧文件后重启。未调整的旧名称沿原模块缺失错误失败。
+Profile 选择器展示内置工厂目录。旧配置引用未登记名称时须重新选择客户端。
+
+Responses 请求声明、流式终态与工具续轮见[内置客户端协议说明](../llm_clients/DEV-README.md#responses-协议)。
 
 ## 空响应重试
 
 正式加载器统一装饰 Agent、元数据、审批与媒体请求。最多 3 次底层调用（初次+两次），退避 1 秒、2 秒；原参数不变，不追加空 assistant、续传提示，不重放工具或消耗额外工具循环轮次。
 
-chat 仅在 content 长度为零且 tool_calls 为空时重试；reasoning 不算有效完成，非零空白正文和纯工具调用仍合法。耗尽抛 LLMEmptyResponseError。
+chat 仅在正文和本地函数调用均为空时重试。纯推理不算有效完成。耗尽抛 LLMEmptyResponseError。
 
 流式正文、思考、工具增量即时透传，同一逻辑 stream 中空尝试的思考可连续展示，但不写成新的重试输入。finish 暂存到自然结束且内层关闭成功；有效输出前暂存 usage，空尝试的 usage/finish 丢弃。即使字段暂存后 chunk 为空也透传一次，保留真实到达进展。只有工具参数片段却没有完整调用且正文为空时直接失败，不重试可见工具卡片。
 
@@ -45,7 +47,7 @@ chat 仅在 content 长度为零且 tool_calls 为空时重试；reasoning 不�
 
 OpenAI 转换器逐消息按类型/角色可见性转换，批量接口复用单条逻辑。Anthropic 直接从正式消息生成 Messages：system 提至顶层，工具调用为 tool_use，结果为 user 中 tool_result，reasoning 为 thinking；图片忠实映射，不支持的音视频明确失败，不经 OpenAI 中间格式降级。
 
-工具消息通过 get_content/as_content 投影有序正文、独立 call_meta 和 embedded_messages；不能直接发送原 content 绕过它们。模型副本把绝对毫秒换为带毫秒/UTC偏移的可读时间，耗时/偏移数值保留，权威 call_meta 不变。`to_summary_dict` 使用无载荷纯文本投影，默认不包含调用元信息，不经过模型投影。
+客户端通过工具消息的 get_content 取得有序正文、独立 call_meta 和 embedded_messages。模型副本把绝对毫秒换为带毫秒/UTC偏移的可读时间，耗时/偏移数值保留，权威 call_meta 不变。to_summary_dict 使用纯文本投影。
 
 模板 reader 只沿角色对话转换链传递，不进入普通消息 JSON/格式化 kwargs。主会话媒体能力与实例开关由 entry 在请求副本上准备，客户端不识别 media_id、开关或内部来源，不额外抓取 URL。
 
@@ -54,6 +56,8 @@ OpenAI 转换器逐消息按类型/角色可见性转换，批量接口复用单
 `BaseTool.create_execution` 创建公共执行对象。`TypedTool[S]` 将具体状态与 `TypedToolExecution[S]` 的 before/handle/after 关联；handle 返回 `ToolHandlerResult[S](output=ToolOutput(...), state=...)`。无状态为 None；有状态必须是声明的具体模型，构造和发布均验证，错误输出不能携带状态。Registry 只调公共 invoke，不读取具体 state。
 
 四阶段为 before_handle → handle → Loop 提交正式工具结果 → after_handle。`ToolOutput` 属于消息后纯类型，包含有序正式 blocks、is_error、Read 专用 user_blocks；普通 JSON 用 StructuredDataBlock，文字/媒体/ModTextBlock 直接作为块。后处理 replacement_result 同为 ToolOutput。旧正文暗字段只允许在冻结旧 History 迁移边界处理。
+
+工具交付结果时检查业务效果，错误结果不能发布功能指导或后续用户消息。后处理若另行提供替换结果，在接收替换时检查其效果。已构造的块在复制、提交准备和展示时直接使用。
 
 `plan_tool_batch` 在审批/执行前按 accepts_following_calls 选接受前缀；after 效果不能回头决定批次边界。调用级结果、状态、History 引用、取消事实与进化意图不放共享工具、Application 或持久化。
 

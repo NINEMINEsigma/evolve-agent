@@ -3,7 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Annotated, Any, Literal
 
 from .agentspace import AgentspaceEvent
-from .llm import MessageMetrics, ToolCallDelta, ToolCallRequest
+from .llm import MessageMetrics, ReplyDisplayPart, ToolCallDelta, ToolCallRequest
 from .token_usage import TokenUsageRecord
 
 class ConfirmResponseRequest(BaseModel):
@@ -116,6 +116,8 @@ class StreamDeltaEvent(BaseModel):
     character_name: str | None = None
     tool_call: ToolCallRequest | None = None
     tool_call_delta: ToolCallDelta | None = None
+    reply_part: ReplyDisplayPart | None = None
+    reply_parts: list[ReplyDisplayPart] | None = None
 
 
 class StreamDoneEvent(BaseModel):
@@ -129,6 +131,7 @@ class StreamDoneEvent(BaseModel):
     finish_reason: str
     content: str | None = None
     metrics: MessageMetrics | None = None
+    discard: StrictBool | None = None
 
 
 StreamEvent = Annotated[StreamDeltaEvent | StreamDoneEvent, Field(discriminator="type")]

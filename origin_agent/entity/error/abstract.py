@@ -25,6 +25,10 @@ class LLMAPIStatusError(RuntimeError):
         self.status_code = status_code
 
 
+class LLMStreamInterrupted(Exception):
+    """A retryable SDK stream interruption; the client owns the partial state."""
+
+
 class InvalidMcpUrlError(ValueError):
     """Raised when a remote MCP server's ``url`` cannot be parsed as http(s)://.
 

@@ -33,6 +33,8 @@ class GatewayErrorCode(str, Enum):
     MESSAGES_DELETE_REJECTED = "messages_delete_rejected"
     MESSAGE_DELETE_REJECTED = "message_delete_rejected"
     REGENERATE_REJECTED = "regenerate_rejected"
+    REGENERATION_FAILED = "regeneration_failed"
+    REGENERATION_INTERRUPTED = "regeneration_interrupted"
     HISTORY_INDEX_OUT_OF_RANGE = "history_index_out_of_range"
     INVALID_TAGS = "invalid_tags"
     MERGE_SOURCE_NOT_ARCHIVED = "merge_source_not_archived"

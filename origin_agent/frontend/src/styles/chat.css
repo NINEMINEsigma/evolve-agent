@@ -88,6 +88,10 @@
   padding-inline: calc(2 * var(--chat-message-inline-inset));
 }
 
+.chat-history-row > .message-tool + .message {
+  margin-block-start: 6px;
+}
+
 .chat-live-footer {
   position: relative;
   box-sizing: border-box;
