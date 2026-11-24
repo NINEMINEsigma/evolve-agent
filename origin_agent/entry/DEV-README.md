@@ -107,11 +107,11 @@ StreamDeltaEvent/StreamDoneEvent 只在发送边界一次 JSON 序列化，工�
 
 ## 钩子与功能指导
 
-合法消息钩子声明 tag 与 message/fixator，可选同步 hook_system_prompt。加载按文件顺序，Loop 缓存 MessageHookDefinition 回调声明，不缓存文本/请求/服务。调用优先关键字 session_id/workspace/runtime_ctx，仅参数绑定 TypeError 回退两位置参数，内部 TypeError 不重试；workspace 是运行时根，不是 agentspace。
+合法消息钩子提供至少一个 `hook_message` 或 `hook_fixator`，可选同步 `hook_system_prompt`。回调返回一个带标签和正文的 `ContextExtensionBlock` 或 `None`。收集按文件顺序，同模块先动态后固定；块通过检查后立即复制，Loop 只缓存 `MessageHookDefinition` 回调声明。调用优先关键字 session_id/workspace/runtime_ctx，仅参数绑定 TypeError 回退两位置参数；workspace 是运行时根，不是 agentspace。消息收集失败只记录文件、回调与静态错误分类，跳过同模块剩余回调，继续下一模块，不记录异常内容或正文。
 
-消息扩展只在前端顶层输入、显式重新生成、新建压缩/旋转/继承 user 摘要收集，固定后缀保存，动态后缀按最后用户消息发送。Cron/动态端点/恢复/工具续轮/嵌入输入不因此采集。公共agent_support.messages.extend_summary_message_context复用一次collect_all_hooks_context，只复制后缀、保留正文/角色/可见性；Base同名方法传入Loop缓存的声明，Gateway继承按本次新会话取得声明，不借任意Loop；新会话用new_sid，不按父数量重复，链摘要不收集。
+消息扩展在前端顶层输入、显式重新生成、新建压缩/旋转/继承 user 摘要的既有入口收集。固定和动态列表都随 History 保存；动态块仅从适用的最后用户消息路径发给模型。实时回显、历史页、重新生成及离线导出继续使用文本。Cron/动态端点/恢复/工具续轮/嵌入输入不因此采集。`agent_support.messages.extend_summary_message_context` 对新摘要只收集一次，保留正文、角色及可见性；Loop 传自己的回调声明，Gateway 继承使用新会话 ID，不逐父重复，链摘要不收集。
 
-hook_system_prompt 每次适用 Loop 组装时独立调用，不调用 tag/message/fixator，不落 History、不更新首次/计时状态；None/空白略过，非空 str 独立注入。不可调用/异步声明在加载边界 ERROR 后跳过模块，非法返回/执行异常真实失败；旧消息收集保持 WARNING 后跳过策略。只读历史组装也可能调用说明，SDK 重试复用请求，说明函数必须无副作用。普通/随意聊聊、Multi全体、普通子Agent支持，Task 无 system。
+`hook_system_prompt` 每次适用 Loop 组装时独立调用，不调用消息回调、不落 History、不更新首次/计时状态；None/空白略过，非空 str 独立注入。不可调用/异步声明在加载边界 ERROR 后跳过模块，非法返回/执行异常真实失败。只读历史组装也可能调用说明，SDK 重试复用请求，说明函数必须无副作用。Task 无 system。具体契约见 [custom_hooks](../../custom_hooks/README.md)。
 
 mod 在请求前处理未评估顶层 Role.USER，只匹配原文字段。原输入先保存；候选准备不改正典，主会话候选保存成功后按身份发布，子会话仅发布内存。自动去重看当前可见 ModTextBlock 的名称/资源主会话/受众，不全文比较或永久 loaded 名单。删除/压缩后依据消失，编辑/重新生成重置评估标志，嵌入不触发而真正 follow-up 触发。详情见 custom_mods 文档。
 

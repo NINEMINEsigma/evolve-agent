@@ -52,7 +52,7 @@ def render_message(message: BaseMessage, character: str, *, is_last_user_message
         prefix = reader("messages/identity_prefix.txt").replace("{{CURRENT_CHARACTER}}", character) + prefix
     suffix = message.get_message_suffix(character) or ""
     if is_last_user_message:
-        suffix += message.dynamic_message_suffix or ""
+        suffix += message.get_dynamic_message_suffix() or ""
     if isinstance(result, list):
         return [TextBlock(text=prefix + "\n---\n"), *result, TextBlock(text="\n---\n" + suffix)]
     return f"{prefix}\n---\n{result}\n---\n{suffix}"

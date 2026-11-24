@@ -6,14 +6,17 @@
 
 HISTORY_A1V1_KEY = "A1V1"  # 使用通用有序回复内容的历史。
 History_Version = HISTORY_A1V1_KEY
-LEGACY_HISTORY_V6_KEY = "v6"  # A1V1 启用正式名称前写入的 key，仅用于读取。
-LEGACY_HISTORY_V5_VERSION = "v5"  # 用协议快照派生正文和推理的历史。
-LEGACY_HISTORY_V4_VERSION = "v4"  # 独立保存显示文本和原生回放项的历史。
 LEGACY_HISTORY_V3_VERSION = "v3"  # 无 Responses 输出项的正式消息图。
 LEGACY_HISTORY_VERSION = "v1"  # v1 历史只读兼容。
 LEGACY_HISTORY_V2_VERSION = "v2"  # v2 历史只读兼容，旧 key 保留冻结快照。
 # History 读取优先级，从当前格式到最早的可迁移格式。
-HISTORY_READ_KEYS = (History_Version, LEGACY_HISTORY_V6_KEY, LEGACY_HISTORY_V5_VERSION, LEGACY_HISTORY_V4_VERSION, LEGACY_HISTORY_V3_VERSION, LEGACY_HISTORY_V2_VERSION, LEGACY_HISTORY_VERSION)
+HISTORY_READ_KEYS = (History_Version, LEGACY_HISTORY_V3_VERSION, LEGACY_HISTORY_V2_VERSION, LEGACY_HISTORY_VERSION)
+
+
+LEGACY_CONTEXT_EXTENSION_TAG = "legacy_context"  # 仅承载 v1～v3 的旧后缀原文。
+CONTEXT_EXTENSION_TAG_PATTERN = r"[A-Za-z_][A-Za-z0-9_-]*"  # 标签按整串匹配。
+CONTEXT_EXTENSION_TAG_STORAGE_PREFIX = "tag:"  # 避免标签被 easysave 解释为对象引用。
+CONTEXT_EXTENSION_TEXT_STORAGE_PREFIX = "text:"  # 避免正文被 easysave 解释为对象引用。
 
 
 # ============================================================================

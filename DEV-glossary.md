@@ -187,10 +187,10 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
-| 钩子 | custom_hooks声明tag及message/fixator，可选system说明 | hook |
-| 上下文扩展块 | 附用户消息的钩子内容；指定输入及新建摘要收集，不是每次模型重采 | context extension block |
-| 固着器 | hook_fixator产message_suffix，随消息持久化 | fixator |
-| 非固着器 | hook_message产dynamic_message_suffix，仅最后用户消息路径注入，不承诺物理磁盘排除 | dynamic context hook |
+| 钩子 | custom_hooks 声明 message/fixator 回调，可选独立 system 说明 | hook |
+| 上下文扩展块 | 带标签与正文的正式钩子结果；指定输入及新建摘要收集，请求与展示按边界渲染 | ContextExtensionBlock |
+| 固着器 | hook_fixator 的块追加至 message_suffix，随消息持久化 | fixator |
+| 非固着器 | hook_message 的块追加至 dynamic_message_suffix，随消息持久化，仅适用的最后用户消息路径发给模型 | dynamic context hook |
 | 钩子系统提示词 | hook_system_prompt适用Loop组装时独立system段，不写History/触发消息回调/刷新门控，Task无system | hook system prompt |
 | 技能 | skills中的SKILL.md，按正式加载接口读取 | skill |
 | mod | custom_mods/<name>/MOD.md功能指导，meta供简介/关联/关键词；读取不执行功能/授权工具 | mod |

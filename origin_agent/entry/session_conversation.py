@@ -55,7 +55,7 @@ def read_session_conversation(
         else:
             content = message_to_plain_text(message)
             content += message.get_message_suffix(None) or ""
-            content += message.dynamic_message_suffix or ""
+            content += message.get_dynamic_message_suffix() or ""
         items.append(SessionConversationItem(
             index=index, history_index=history_index, embedded_message_index=embedded_index,
             role="assistant" if message.role == Role.ASSISTANT else "user",

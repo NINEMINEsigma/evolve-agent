@@ -1,8 +1,8 @@
 """
-agentspace changes hook - 非持久化扩展上下文。
+Agentspace changes hook for dynamic context.
 
-当用户通过网页编辑器编辑 agentspace 文件后，此 hook 将变更摘要注入到
-下一条用户消息的末尾（仅影响当前最后一条用户消息，不会持久化到历史记录）。
+The snapshot is stored with the user message and sent only through the
+existing dynamic suffix path for the last user message.
 
 格式：
 <|im_agentspace_changes_start|>
@@ -16,25 +16,23 @@ User changes in agentspace:
 """
 
 import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from entity.messages import ContextExtensionBlock
 
 logger = logging.getLogger(__name__)
 
 
-def hook_tag_name(**kwargs) -> str:
-    return "agentspace_changes"
+def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> "ContextExtensionBlock | None":
+    """Consume pending changes and return no block when there are none."""
+    from entity.messages import ContextExtensionBlock
 
-
-def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
-    """取出并清空 agentspace 待提交的变更摘要。
-
-    直接查询 IAgentspaceService 的唯一业务服务，不修改 sys.path，
-    也不经 gateway 的兼容层。无变更时返回空字符串。
-    """
     try:
         from system.application import Application
         from interface.agentspace_service import IAgentspaceService
         result = Application.current().get_system(IAgentspaceService).flush_pending_changes()
-        return result or ""
+        return ContextExtensionBlock.from_text(tag="agentspace_changes", text=result) if result else None
     except Exception:
         logger.debug("agentspace_changes_hook failed", exc_info=True)
-        return ""
+        return None

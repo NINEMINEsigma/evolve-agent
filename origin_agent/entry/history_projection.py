@@ -268,7 +268,7 @@ def _message_content_row(
         visible_characters = message.visible_characters or None
         response_characters = message.response_characters or None
         message_suffix = message.get_message_suffix(None)
-        dynamic_message_suffix = message.dynamic_message_suffix or None
+        dynamic_message_suffix = message.get_dynamic_message_suffix()
         reasoning_content = message.get_reasoning() or None
     return SessionHistoryContentRow(
         row_id=history_row_id(history_index, SessionHistoryRowKind.message),

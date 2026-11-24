@@ -143,7 +143,7 @@ desktop/               ← Electron 桌面壳（独立 package.json；node_modul
 
 核心中**没有 MemoryManager**（已从 `ParentAgentLoop` 移除，详见 `DEV-class_relationships.md`「设计变更记录」）。记忆能力由运行时扩展承载：`custom_hooks/` 中的固着器钩子按需注入长期记忆块，`custom_mods/` 中的功能指导负责读写约定。
 
-其他内置钩子：`time_hook.py`、`session_meta_hook.py`、`recent_uploads_hook.py`、`agentspace_changes_hook.py`、`client_info_hook.py`、`token_usage_hook.py`。钩子协议：`hook_tag_name()` + `hook_message()`（非固着器：当轮注入、不落盘）或 `hook_fixator()`（固着器：产出持久化 `message_suffix`，写盘保留）；返回的上下文扩展块附加到用户消息末尾。
+消息钩子通过 `hook_message()`（非固着器）或 `hook_fixator()`（固着器）返回一个 `ContextExtensionBlock` 或 `None`，无需独立标签回调。动态块和固定块分别随正式用户消息保存；投影为后缀文本，动态块仅在适用的最后用户消息路径发给模型。通用契约见 [custom_hooks/README.md](custom_hooks/README.md)。
 
 ## easysave 序列化（`third/easysave/`，只读子模块）
 

@@ -42,7 +42,8 @@ python dev_helpers/read_history.py --path "D:\__TEMP__\evolve-agent\workspace\se
 - `range` 使用原消息的 0-based 半开区间 `[start, stop)`，`remaining` 是该区间后的消息数。`--summary` 不输出正文；它仍统计全历史媒体。
 - 默认 `--start 0 --limit 10`。每个文字字段默认最多4000字符，可通过 `--max-text-chars` 调整；超限追加明确标记，并在 `truncated_fields` 列出字段位置。工具参数/结果中的JSON字符串被截断后不能作为完整JSON使用。需要全文时显式提高有限上限并缩小消息范围。
 - 总JSON输出默认最多24000字符，由 `--max-output-chars` 调整；超预算直接失败，不打印正文，也不截出无效JSON。媒体清单过大时摘要也可能超预算，需明确提高上限。
-- `source` 包含输入路径、实际磁盘 key、读取字节数及 SHA-256；`history_type` 表示转换后的 `A1V1::History`。默认优先选择 A1V1，显式 `--key` 必须存在且受支持，损坏版本直接报错。
+- `source` 包含输入路径、实际磁盘 key、读取字节数及 SHA-256；`history_type` 表示转换后的 `A1V1::History`。默认依次选择 A1V1、v3、v2、v1；显式 `--key` 必须存在且受支持。选中不合约的格式直接报错，不回退。
+- 上下文扩展块在诊断输出中展示原持久字段：`stored_tag` 带 `tag:`，`stored_text` 带 `text:`；模型与聊天投影不包含这两个存储前缀。
 
 ### 安全与失败行为
 

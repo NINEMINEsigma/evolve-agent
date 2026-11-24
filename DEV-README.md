@@ -173,7 +173,7 @@ Agentspace提供版本化编辑、垃圾桶、回复轮次文件锁、事件、�
 
 ## 上下文、媒体与目标
 
-消息钩子在指定顶层用户入口及新摘要收集，固着器写message_suffix，动态扩展按最后用户消息发送；Cron、工具续轮、嵌入补充不因此采集。可选hook_system_prompt每次适用system组装独立调用，缓存声明不缓存文本，不触发消息/固着器状态；Task无system。没有核心MemoryManager，记忆通过钩子/mod承载。
+消息钩子在指定顶层用户入口及新摘要收集，各返回 `ContextExtensionBlock` 或 `None`。固定和动态块分别以有序列表随 History 保存；请求和展示沿既有条件渲染文本，动态块只走适用的最后用户消息路径。Cron、工具续轮、嵌入补充不因此采集。可选hook_system_prompt每次适用system组装独立调用，缓存声明不缓存文本，不触发消息/固着器状态；Task无system。没有核心MemoryManager，记忆通过钩子/mod承载。详见[钩子契约](custom_hooks/README.md)。
 
 custom_mods目录提供名称简介，正文按RecallMod或正式user关键词加载。去重仅看当前可见ModTextBlock归属，删除/压缩后证据消失；普通custom_mods:文件读取不渲染/关联/登记来源。详见[功能指导文档](custom_mods/DEV-README.md)。
 
@@ -191,7 +191,7 @@ SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭
 
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
-easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。版本目录为 v1 至 v5 和 A1V1。读取时先选 A1V1，再选同一结构早期使用的 v6，最后按 v5 至 v1 的顺序选择。选中 key 后按对应类型解码，损坏即失败。主会话和子会话写入 A1V1，保留旧 key 的冻结快照。通过测试的格式作为版本基线，后续格式变更新建版本目录，在读取表登记并切换包入口。A1V1 使用通用回复部件保存文本、密文、签名和本地调用位置。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
+easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。读取依次选择 A1V1、v3、v2、v1，所选格式不合约即失败，不回退。A1V1 保存固定和动态上下文扩展块列表及通用回复部件；不兼容开发期间写出的旧字符串 A1V1。v1～v3 每段非空旧后缀整体迁移为一个专用标签块，原文不拆分。主会话和子会话继续写入 A1V1，不双写，已有旧 key 保留为冻结快照。通过测试的格式作为版本基线，后续格式变更新建版本目录，在读取表登记并切换包入口。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
 模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。
 

@@ -4,6 +4,8 @@ factory 按已有 Profile 标识选择 origin 仓库中的 Chat Completions、Re
 
 每次 chat/chat_stream 的首个业务实参都是 History。Loop 提供本次身份、角色材料、工具权限和媒体处置能力。AgentHistoryContext 在首次准备时收集系统段落和钩子，选择该角色可见的消息，处理媒体和末用户后缀，清理视图中的孤立调用。已准备视图由单次逻辑请求复用。临时 Agent 无 system 段。辅助请求构造自己的小型 History。message_view 与各协议编码器负责角色修饰、消息拼装、工具关联与 SDK 参数。
 
+固定和动态上下文扩展块都随 History 保存。`message_view` 在原有角色可见性和末用户消息条件下将这些块投影为文本，保留原标签及拼接顺序；动态后缀不因此进入多Agent模式的请求。辅助标题、标签和摘要的纯正文投影不附加后缀。
+
 media.py 持有单次请求的媒体副本、能力检查和并发描述任务，向 Loop 提交有来源身份的描述。协议转换从正式文字、图像、音频、视频和结构化块开始。本地调用在 History 内使用 id、name 和参数对象；需要 JSON 字符串的编码器在请求边界序列化。
 
 History A1V1 的结构化回复存为 AssistantContent。文本和引用属于 AnswerPart，推理正文、摘要、密文及签名属于 ReasoningPart，本地调用的位置由 CallPosition 关联 ToolCall。简单消息可直接存文本或媒体块。客户端按来源标识判断能否原样回传不透明凭据；跨来源使用可见正文与正式本地调用和结果。

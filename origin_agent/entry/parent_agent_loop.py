@@ -47,6 +47,7 @@ from entity.constant import (
     LOG_PREVIEW_CHARS,
     USER_CHARACTER_NAME,
 )
+from entity.context_extension import ContextExtensionBlock, render_context_extension_blocks
 from entity.history_type import (
     History,
     CharacterConversationMessage,
@@ -936,24 +937,19 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         ) -> int:
         hooks_context, fixator_context = self._collect_hooks_context()
 
-        dynamic_parts: list[str] = []
-        if hooks_context:
-            dynamic_parts.append(hooks_context)
-        dynamic_suffix = "\n".join(dynamic_parts) if dynamic_parts else None
-
         index = self._append(
             self.session_id, Role.USER, content,
             character_name=character_name,
-            message_suffix=fixator_context or None,
-            dynamic_message_suffix=dynamic_suffix,
+            message_suffix=fixator_context,
+            dynamic_message_suffix=hooks_context,
         )
         await self._frontend_sink.emit_user_message(
             self.session_id,
             display_content if display_content is not None else content,
             character_name, index,
             client_message_id=client_message_id,
-            message_suffix=fixator_context or None,
-            dynamic_message_suffix=dynamic_suffix,
+            message_suffix=render_context_extension_blocks(fixator_context, fixed=True),
+            dynamic_message_suffix=render_context_extension_blocks(hooks_context, fixed=False),
         )
         return index
 
@@ -969,12 +965,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
     def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
         content = blocks_from_dicts(item.content) if isinstance(item.content, list) else item.content
         target = dynamic_endpoint_target(item)
-        hooks, fixator = self._collect_hooks_context() if item.source == "ws" else (None, None)
+        hooks, fixator = self._collect_hooks_context() if item.source == "ws" else ([], [])
         return CharacterConversationMessage(
             role=Role.USER, character_name=item.character_name, content=content,
             visible_characters=[target] if target is not None else [self.current_character_agent],
             response_characters=[target] if target is not None else None,
-            message_suffix=fixator or None, dynamic_message_suffix=hooks or None,
+            message_suffix=fixator, dynamic_message_suffix=hooks,
         )
 
     async def run_pending_round(self, *, reservation_id: str) -> bool:
@@ -1147,8 +1143,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         content: str | list[dict[str, Any]],
         reasoning_content: str | None = None,
         character_name: str | None = None,
-        message_suffix: str | None = None,
-        dynamic_message_suffix: str | None = None,
+        message_suffix: list[ContextExtensionBlock] | None = None,
+        dynamic_message_suffix: list[ContextExtensionBlock] | None = None,
         *,
         assistant_content: AssistantContent | None = None,
         display_stream_id: str | None = None,
@@ -1168,7 +1164,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             role=role, character_name=character_name, content=assistant_content or message_content,
             visible_characters=[self.current_character_agent] if role == Role.USER else None,
             reasoning=None if assistant_content else reasoning_content,
-            message_suffix=message_suffix, dynamic_message_suffix=dynamic_message_suffix,
+            message_suffix=message_suffix if message_suffix is not None else [],
+            dynamic_message_suffix=dynamic_message_suffix if dynamic_message_suffix is not None else [],
         )
         if display_stream_id is not None:
             message.bind_display_stream_id(display_stream_id)

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from entity.messages import ContextExtensionBlock
     from system.context import RuntimeContext
 
 # 共享记忆目录及五区固定读取顺序，均相对于实际 agentspace。
@@ -21,7 +22,7 @@ _SESSION_CACHE_DIR_NAME = "session_cache"
 _STATE_FILE_NAME = "dream_memory_hook.json"
 # 当前独立 JSON 格式版本；仅接受整数 1，不接受布尔或浮点替代。
 _STATE_VERSION = 1
-# 外层固着器标签由现有收集器生成，本文件只返回正文。
+# 固着器块使用的固定标签。
 _HOOK_TAG = "dream_memory"
 # 固定输出提示不参与任何动态配置或模型请求。
 _SNAPSHOT_INTRO = (
@@ -112,24 +113,21 @@ def _mark_initialized(path: Path) -> None:
     Application.current().get_system(IFileSystem).write_text_atomic(path, content, encoding="utf-8")
 
 
-def hook_tag_name(**kwargs: object) -> str:
-    """Return the stable tag used by the existing hook collector."""
-    return _HOOK_TAG
-
-
 def hook_fixator(
     session_id: str = "",
     workspace: str = "",
     runtime_ctx: "RuntimeContext | None" = None,
     **kwargs: object,
-) -> str:
+) -> "ContextExtensionBlock | None":
     """Return one complete snapshot after successfully saving its session marker."""
+    from entity.messages import ContextExtensionBlock
+
     if runtime_ctx is None:
         raise ValueError("Dream memory requires a runtime context")
     path = _state_path(session_id, workspace)
     if _is_initialized(path):
-        return ""
+        return None
 
     snapshot = _read_memory_snapshot(runtime_ctx.agentspace)
     _mark_initialized(path)
-    return snapshot
+    return ContextExtensionBlock.from_text(tag=_HOOK_TAG, text=snapshot)

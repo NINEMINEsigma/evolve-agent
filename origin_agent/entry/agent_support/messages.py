@@ -16,6 +16,8 @@ from typing import * # type: ignore
 
 from system.prompt import build_system_prompt
 from entity.puretype import ToolAvailability, LLMProfile, MainAgentIdentity, MessageHookDefinition
+from entity.constant import LEGACY_CONTEXT_EXTENSION_TAG
+from entity.context_extension import ContextExtensionBlock, require_context_extension_block
 from entity.messages import CharacterConversationMessage
 
 if TYPE_CHECKING:
@@ -58,31 +60,23 @@ def load_message_hooks(hooks_dir: Path, logger: logging.Logger) -> list[MessageH
             sys.modules[module_name] = mod
             spec.loader.exec_module(mod)
             # 外部钩子的可选导出只在动态发现边界探测；后续固定字段显式访问声明模型。
-            if (
-                hasattr(mod, "hook_tag_name")
-                and (hasattr(mod, "hook_message") or hasattr(mod, "hook_fixator"))
-            ):
-                tag_fn = mod.hook_tag_name
-                msg_fn = mod.hook_message if hasattr(mod, "hook_message") else None
-                fixator_fn = mod.hook_fixator if hasattr(mod, "hook_fixator") else None
-                if callable(tag_fn) and (callable(msg_fn) or callable(fixator_fn)):
-                    system_prompt_fn = None
-                    if hasattr(mod, "hook_system_prompt"):
-                        system_prompt_fn = mod.hook_system_prompt
-                        if not callable(system_prompt_fn) or iscoroutinefunction(system_prompt_fn):
-                            raise TypeError(f"{fpath.name}: hook_system_prompt must be a synchronous callable")
-                    hooks.append(MessageHookDefinition(
-                        source_name=fpath.name,
-                        tag_fn=tag_fn,
-                        msg_fn=msg_fn if callable(msg_fn) else None,
-                        fixator_fn=fixator_fn if callable(fixator_fn) else None,
-                        system_prompt_fn=system_prompt_fn,
-                    ))
-                    logger.info("Loaded message hook: %s", fpath.name)
-                else:
-                    logger.info("Skipping %s: hook attributes are not callable", fpath.name)
-            else:
-                logger.info("Skipping %s: missing hook_tag_name or hook_message/hook_fixator", fpath.name)
+            msg_fn = mod.hook_message if hasattr(mod, "hook_message") else None
+            fixator_fn = mod.hook_fixator if hasattr(mod, "hook_fixator") else None
+            if not (callable(msg_fn) or callable(fixator_fn)):
+                logger.info("Skipping %s: no callable hook_message or hook_fixator", fpath.name)
+                continue
+            system_prompt_fn = None
+            if hasattr(mod, "hook_system_prompt"):
+                system_prompt_fn = mod.hook_system_prompt
+                if not callable(system_prompt_fn) or iscoroutinefunction(system_prompt_fn):
+                    raise TypeError(f"{fpath.name}: hook_system_prompt must be a synchronous callable")
+            hooks.append(MessageHookDefinition(
+                source_name=fpath.name,
+                msg_fn=msg_fn if callable(msg_fn) else None,
+                fixator_fn=fixator_fn if callable(fixator_fn) else None,
+                system_prompt_fn=system_prompt_fn,
+            ))
+            logger.info("Loaded message hook: %s", fpath.name)
         except Exception:
             logger.error("Failed to load message hook %s", fpath, exc_info=True)
     logger.info("Total message hooks loaded: %d", len(hooks))
@@ -108,52 +102,47 @@ def _call_hook_with_runtime_ctx(
         return fn(session_id, workspace)
 
 
-def _collect_hook_parts(
-    hooks: list[MessageHookDefinition],
-    session_id: str,
-    workspace: str,
-    runtime_ctx: "RuntimeContext | None" = None
-    ) -> tuple[list[str], list[str]]:
-    """分别收集 hook_message（非持久化）和 hook_fixator（持久化）的原始片段。"""
-    hooks_parts: list[str] = []
-    fixator_parts: list[str] = []
-    for hook in hooks:
-        tag = ""
-        try:
-            tag = _call_hook_with_runtime_ctx(hook.tag_fn, session_id, workspace, runtime_ctx)
-            if not tag:
-                continue
-            if callable(hook.msg_fn):
-                msg = _call_hook_with_runtime_ctx(hook.msg_fn, session_id, workspace, runtime_ctx)
-                if msg:
-                    hooks_parts.append(f"<|im_{tag}_start|>{msg}<|im_{tag}_end|>")
-            if callable(hook.fixator_fn):
-                fix = _call_hook_with_runtime_ctx(hook.fixator_fn, session_id, workspace, runtime_ctx)
-                if fix:
-                    fixator_parts.append(f"<|im_{tag}_fixator_start|>{fix}<|im_{tag}_fixator_end|>")
-        except Exception:
-            logger.warning("Failed to collect hook context | tag=%s", tag or "<unknown>", exc_info=True)
-    return hooks_parts, fixator_parts
-
-
 def collect_all_hooks_context(
     hooks: list[MessageHookDefinition],
     session_id: str,
     workspace: str,
-    runtime_ctx: "RuntimeContext | None" = None
-    ) -> tuple[str, str]:
-    """一次性收集 custom_hooks 的 hooks_context 和 fixator_context。
-
-    只遍历 hooks 一次，避免重复调用同一个 hook 的 tag_fn 导致状态/计时器紊乱。
-    """
-    hooks_parts, fixator_parts = _collect_hook_parts(hooks, session_id, workspace, runtime_ctx)
-    hooks_context = "\n".join(hooks_parts)
-    fixator_context = "\n".join(fixator_parts)
-    logger.info(
-        "Collected all hooks context | hooks=%d chars, fixator=%d chars",
-        len(hooks_context), len(fixator_context),
-    )
-    return hooks_context, fixator_context
+    runtime_ctx: RuntimeContext | None = None,
+) -> tuple[list[ContextExtensionBlock], list[ContextExtensionBlock]]:
+    """Collect dynamic and fixed blocks in module order, once per callback."""
+    dynamic_blocks: list[ContextExtensionBlock] = []
+    fixed_blocks: list[ContextExtensionBlock] = []
+    for hook in hooks:
+        for name, callback, blocks in (
+            ("hook_message", hook.msg_fn, dynamic_blocks),
+            ("hook_fixator", hook.fixator_fn, fixed_blocks),
+        ):
+            if callback is None:
+                continue
+            try:
+                value = _call_hook_with_runtime_ctx(callback, session_id, workspace, runtime_ctx)
+            except Exception:
+                category = "callback failed"
+            else:
+                if value is None:
+                    continue
+                if type(value) is not ContextExtensionBlock:
+                    if isinstance(value, types.CoroutineType):
+                        value.close()
+                    category = "non-block return"
+                else:
+                    try:
+                        block = require_context_extension_block(value)
+                    except (TypeError, ValueError):
+                        category = "invalid block"
+                    else:
+                        if block.tag != LEGACY_CONTEXT_EXTENSION_TAG:
+                            blocks.append(block.model_copy())
+                            continue
+                        category = "reserved tag"
+            logger.warning("Failed to collect hook context | source=%s callback=%s category=%s", hook.source_name, name, category)
+            break
+    logger.info("Collected all hooks context | dynamic=%d blocks, fixed=%d blocks", len(dynamic_blocks), len(fixed_blocks))
+    return dynamic_blocks, fixed_blocks
 
 
 def extend_summary_message_context(
@@ -165,8 +154,8 @@ def extend_summary_message_context(
         hooks=hooks, session_id=session_id, workspace=workspace, runtime_ctx=runtime_ctx,
     )
     return message.model_copy(update={
-        "message_suffix": fixator_context or None,
-        "dynamic_message_suffix": hooks_context or None,
+        "message_suffix": fixator_context,
+        "dynamic_message_suffix": hooks_context,
     })
 
 

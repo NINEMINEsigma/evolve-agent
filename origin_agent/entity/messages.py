@@ -2,7 +2,7 @@
 
 from entity.history_type import (
     AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage,
-    CharacterSystemMessage, EmbeddedUserMessage, FormalBlock, History, ImageBlock,
+    CharacterSystemMessage, ContextExtensionBlock, EmbeddedUserMessage, FormalBlock, History, ImageBlock,
     MediaBlock, MessageBlock, ModTextBlock, StructuredDataBlock, SystemStatusMessage,
     TextBlock, ToolCall, ToolResultMessage, VideoBlock,
 )

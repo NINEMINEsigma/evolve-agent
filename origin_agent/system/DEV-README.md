@@ -101,7 +101,7 @@ SessionStore的read_context_limit/write_context_limit管理每会话context_limi
 
 SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段version/revision/token_usage/agents必须完整，角色值为最近请求的prompt_tokens/max_context_tokens/model或null。计数严格为非负JavaScript安全整数，拒绝bool/字符串/浮点，保存前重验嵌套模型；未知版本、坏文件、缺字段与混合格式为TokenUsageStorageError。缺文件只返回空记录，不创建文件；合法无版本旧格式只在内存保留累计，不猜旧占用归属，下一正式提交才写新版。写入继续原子替换并保留null，不自动恢复备份或降级为空。计数候选保存后才发布，History与用量并非跨文件事务。
 
-`SessionStore.read_history` 先共享版本化读取/内存迁移，接收还原后的正式图，再清理未配对本地调用及相应 CallPosition。写入时核对媒体 ID 和 CallPosition 的关联后直接保存 A1V1 History。旧 key 保留冻结快照。
+`SessionStore.read_history` 先共享版本化读取/内存迁移，再清理正式图的未配对本地调用及相应 CallPosition。读取依次选择 A1V1、v3、v2、v1，选中不合约的 A1V1 不回退。写入时核对固定和动态扩展块列表、媒体 ID 和 CallPosition 关联，直接保存 A1V1 History；旧 key 保留为冻结快照。
 
 `SessionStore.write_session_profile_name`只原子写会话名称；write_active_profile_name继续同时更新全局最近名称。Gateway创建/继承用前者固定本次缺省选择，无配置写空字符串；显式选择在初始化完成后更新全局。指针JSON结构、审批模式存储、History及Profile key均不变；这些分步写入无跨文件回滚保证。
 

@@ -1,6 +1,7 @@
 """Wire names for A1V1, independent of the Python module layout."""
 
 from entity.constant import HISTORY_A1V1_KEY as HISTORY_KEY
+from entity.context_extension import ContextExtensionBlock
 from entity.puretype import (
     AnswerPart, AssistantContent, CallPosition, PresentedAssistantContent,
     ReasoningPart, TextFragment, ToolCallMeta,
@@ -13,7 +14,7 @@ from .messages import (
 )
 
 VERSIONED_TYPES = (
-    History, ToolCall, AnswerPart, AssistantContent, CallPosition,
+    History, ToolCall, ContextExtensionBlock, AnswerPart, AssistantContent, CallPosition,
     PresentedAssistantContent, ReasoningPart, TextFragment,
 )
 

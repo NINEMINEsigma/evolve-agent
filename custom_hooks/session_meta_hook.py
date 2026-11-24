@@ -23,12 +23,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from interface.session_manager import ISessionManager
     from entity.puretype import SessionInfo
+    from entity.messages import ContextExtensionBlock
 
 logger = logging.getLogger(__name__)
-
-
-def hook_tag_name(**kwargs) -> str:
-    return "session_meta"
 
 
 def _get_session_title(sid: str, sm: ISessionManager) -> str:
@@ -220,7 +217,9 @@ def _format_visual_resources(session_id: str) -> str:
         return ""
 
 
-def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
+def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> "ContextExtensionBlock | None":
+    from entity.messages import ContextExtensionBlock
+
     try:
         from system.application import Application
 
@@ -228,7 +227,7 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
         sm = Application.current().get_system(ISessionManager)
         info = sm.get(session_id)
         if info is None:
-            return ""
+            return None
 
         # 会话身份处理：标题与完整 ID 使用统一格式
         identity = _format_session_identity(session_id, sm)
@@ -256,7 +255,7 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
         if nav_text:
             parts.append(f"Navigation: {nav_text}")
 
-        return "\n".join(parts)
+        return ContextExtensionBlock.from_text(tag="session_meta", text="\n".join(parts))
     except Exception:
         logger.debug("session_meta_hook failed", exc_info=True)
-        return ""
+        return None

@@ -63,13 +63,13 @@
 
 History 读取流程：
 
-1. 运行时经 contains 先选 A1V1，再选早期名称 v6，最后依次选 v5 至 v1。离线 select_history_key 使用同一版本顺序。已选版本损坏时失败。
+1. 运行时经 contains 依次选择 A1V1、v3、v2、v1。离线 select_history_key 使用同一顺序。已选格式不合约时失败，不回退；v4～v6 不再支持。
 2. `load_history_file(path)` 在调用内部查询 FileSystem，使用逐版本配置解码。文件存在却无受支持 key 时明确失败。
 3. `normalize_loaded_history` 按 key 确认根类型，再交给当前版本的转换入口。各版本类型位于 `entity/history_type/` 下的同名目录，到 A1V1 的转换在 `A1V1/migration.py`。转换保留共享消息、媒体及末用户引用。v1 补入 mod 字段，v2 保留原值。
 4. 只解释明确的旧字典/尾部/字符串嵌入协议；冲突字段、未知块和遗留 `_user_blocks` 拒绝，不从普通正文猜测媒体。
-5. v4/v5 通过冻结的会话消息读取旧协议项，检查 v5 派生标记后转换到 AssistantContent。消息身份和末用户引用通过 memo 重连。A1V1 直接保存正式模型，旧 key 保留冻结快照。
+5. v1～v3 的固定和动态旧后缀分别迁移。None 和空串进入空列表；非空字符串原样保存为一个 `legacy_context` 标签的块，不拆分。消息身份和末用户引用通过 memo 重连。A1V1 只接受两类正式块列表，不兼容早期字符串格式；旧 key 保留冻结快照。
 
-easysave 通过 model_construct 和字段赋值还原对象，解码边界按各块声明的模型核对恢复值，保留原图身份。写盘入口确认块类型受存储格式支持、媒体 ID 唯一、本地调用位置与调用对应。
+easysave 通过 model_construct 和字段赋值还原对象，解码边界核对各块声明的字段。上下文扩展块以 `stored_tag` 和 `stored_text` 持久化，用 `tag:` / `text:` 前缀隔开 easysave 的引用语法，业务投影只去除一层对应前缀。读写两侧检查块类型、字段、前缀和内容；不改变恢复对象图身份。写盘入口还确认媒体 ID 唯一及本地调用位置与调用对应。
 
 加载不写盘、不做工具配对清理。纯转换不要求 Application；开发辅助单快照 `raw_load` 复用这些接口并严格处理未知字段，运行期仅 v1 允许忽略明确退役的未知字段。
 

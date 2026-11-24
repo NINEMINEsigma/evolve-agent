@@ -127,7 +127,7 @@ def _extract_content_with_suffix(msg: CharacterConversationMessage) -> str:
     suffix = msg.get_message_suffix(None)
     if suffix:
         text += suffix
-    dynamic_suffix = msg.dynamic_message_suffix
+    dynamic_suffix = msg.get_dynamic_message_suffix()
     if dynamic_suffix:
         text += dynamic_suffix
     return text

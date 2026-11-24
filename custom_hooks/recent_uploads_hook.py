@@ -25,16 +25,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     # 仅在类型检查时导入：hook 以 spec_from_file_location 动态加载，
     # 模块级导入内部模块会在 sys.path 尚未注入 agent 根目录时让整个文件加载失败。
+    from entity.messages import ContextExtensionBlock
     from system.context import RuntimeContext
 
 logger = logging.getLogger(__name__)
 
 # 只注入该时间窗口内上传的文件（秒）
 _RECENT_SECONDS = 300  # 5 分钟
-
-
-def hook_tag_name(**kwargs) -> str:
-    return "recent_uploads"
 
 
 def _upload_time_pattern() -> re.Pattern[str]:
@@ -62,15 +59,17 @@ def hook_message(
     workspace: str = "",
     runtime_ctx: "RuntimeContext | None" = None,
     **kwargs,
-) -> str:
+) -> "ContextExtensionBlock | None":
+    from entity.messages import ContextExtensionBlock
+
     if runtime_ctx is None:
-        return ""
+        return None
     try:
         agentspace: Path = runtime_ctx.agentspace
 
         upload_dir = agentspace / "uploads"
         if not upload_dir.is_dir():
-            return ""
+            return None
 
         upload_re = _upload_time_pattern()
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -102,13 +101,14 @@ def hook_message(
                 })
 
         if not recent:
-            return ""
+            return None
         recent.sort(key=lambda e: e["age_seconds"])
-        return json.dumps({
+        text = json.dumps({
             "recent_uploads": recent,
             "window_seconds": _RECENT_SECONDS,
             "count": len(recent),
         }, ensure_ascii=False)
+        return ContextExtensionBlock.from_text(tag="recent_uploads", text=text)
     except Exception:
         logger.debug("recent_uploads_hook failed", exc_info=True)
-        return ""
+        return None

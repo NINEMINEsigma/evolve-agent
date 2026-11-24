@@ -89,7 +89,7 @@ def messages_to_openai_list(
     """Convert a list of ``BaseMessage`` to a list of OpenAI protocol dicts.
 
     ``last_user_message`` 用于标记 ``is_last_user_message=True``，
-    使请求视图附加 dynamic_message_suffix。
+    使请求视图在既有门控下附加动态上下文扩展块的文本投影。
     传入的对象应与 ``messages`` 列表中的同一个对象引用匹配。
     """
     result: list[dict[str, Any]] = []
@@ -303,7 +303,7 @@ def messages_to_anthropic_list(
     返回 ``(anthropic_messages, system_text)``。
 
     ``last_user_message`` 用于标记 ``is_last_user_message=True``，
-    使请求视图附加 dynamic_message_suffix。
+    使请求视图在既有门控下附加动态上下文扩展块的文本投影。
 
     Anthropic 要求：
       - system 提示只能作为顶层 ``system`` 参数，不能穿插在 messages 中。

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from entity.history_type import v1, v2, v3, v4, v5
+from entity.constant import LEGACY_CONTEXT_EXTENSION_TAG
+from entity.context_extension import ContextExtensionBlock, require_context_extension_block
+from entity.history_type import v1, v2, v3
 from entity.puretype import JSONObject, Role, ToolCallMeta, AssistantContent, PresentedAssistantContent, CallPosition
 from .history import History
 from .messages import (
@@ -15,7 +17,6 @@ from .messages import (
     ImageBlock, AudioBlock, VideoBlock,
 )
 from util.json_value import validate_json_value
-from util.assistant_content import answer_text, reasoning_text
 
 
 def _json_object(value: object) -> JSONObject:
@@ -265,6 +266,18 @@ def _check_message_layout(message: BaseMessage) -> None:
             raise ValueError("Assistant call positions do not match local calls")
 
 
+def _validate_context_extension_lists(
+    message: CharacterConversationMessage, *, require_stored_fields: bool = False,
+) -> None:
+    if require_stored_fields and not {"message_suffix", "dynamic_message_suffix"} <= message.model_fields_set:
+        raise ValueError("Persisted conversation is missing context extension lists")
+    for blocks in (message.message_suffix, message.dynamic_message_suffix):
+        if type(blocks) is not list:
+            raise TypeError("Conversation context extensions must be lists")
+        for block in blocks:
+            require_context_extension_block(block)
+
+
 def check_history_links(history: History) -> None:
     """Check storage type support and links before publishing the graph."""
     from util.message_content import iter_message_blocks
@@ -272,12 +285,18 @@ def check_history_links(history: History) -> None:
     media_ids: set[str] = set()
     for message in history.messages:
         _check_message_layout(message)
+        if isinstance(message, CharacterConversationMessage):
+            _validate_context_extension_lists(message)
         for _, block in iter_message_blocks(message):
             _stored_block(block, media_ids)
         for fixator in message.mod_fixators:
             _stored_block(fixator, None)
-    if history.last_user_message is not None and history.last_user_message.role != Role.USER:
-        raise ValueError("History last_user_message must refer to a user message")
+    last_user = history.last_user_message
+    if last_user is not None:
+        if last_user.role != Role.USER:
+            raise ValueError("History last_user_message must refer to a user message")
+        if all(message is not last_user for message in history.messages):
+            _validate_context_extension_lists(last_user)
 
 
 def _validate_message(message: BaseMessage, media_ids: set[str] | None) -> None:
@@ -305,9 +324,9 @@ def _validate_message(message: BaseMessage, media_ids: set[str] | None) -> None:
     elif not isinstance(message.content, str):
         raise TypeError("Invalid persisted message content")
     if isinstance(message, CharacterConversationMessage):
-        for value in (message.reasoning, message.message_suffix, message.dynamic_message_suffix):
-            if value is not None and not isinstance(value, str):
-                raise TypeError("Invalid persisted conversation text")
+        _validate_context_extension_lists(message, require_stored_fields=True)
+        if message.reasoning is not None and not isinstance(message.reasoning, str):
+            raise TypeError("Invalid persisted conversation reasoning")
         _optional_names(message.visible_characters)
         _optional_names(message.response_characters)
         if message.tool_calls is not None:
@@ -365,6 +384,16 @@ def _validate_decoded_history(history: History) -> None:
             _validate_message(last_user, None)
 
 
+def _migrate_legacy_suffix(value: object, *, field_name: str) -> list[ContextExtensionBlock]:
+    if value is None:
+        return []
+    if not isinstance(value, str):
+        raise TypeError(f"Legacy {field_name} must be a string or None")
+    if not value:
+        return []
+    return [ContextExtensionBlock.from_text(tag=LEGACY_CONTEXT_EXTENSION_TAG, text=value)]
+
+
 def _convert_conversation(
     message: v1.CharacterConversationMessage,
     calls_by_identity: dict[int, ToolCall],
@@ -384,43 +413,12 @@ def _convert_conversation(
                 )
             calls.append(calls_by_identity[identity])
 
-    body = message.content
-    reasoning = message.reasoning
-    if isinstance(message, v4.CharacterConversationMessage):
-        if "responses_turn" not in message.model_fields_set:
-            raise ValueError("Legacy conversation is missing its replay field")
-        turn = message.responses_turn
-        if turn is not None:
-            from llm_clients.responses_codec import decode_items
-
-            if message.role != Role.ASSISTANT:
-                raise ValueError("Legacy replay on a non-assistant message")
-            expected = v5.StoredResponsesTurn if isinstance(message, v5.CharacterConversationMessage) else v4.ResponsesTurn
-            if type(turn) is not expected:
-                raise TypeError("Unexpected legacy replay version")
-            if not isinstance(turn.scope, str) or not isinstance(turn.items, list):
-                raise TypeError("Invalid legacy replay scope or output items")
-            output = decode_items("responses/" + turn.scope, turn.items)
-            derive_text = derive_reasoning = False
-            if isinstance(turn, v5.StoredResponsesTurn):
-                if type(turn.derive_content) is not bool or type(turn.derive_reasoning) is not bool:
-                    raise TypeError("Invalid legacy projection flags")
-                derive_text, derive_reasoning = turn.derive_content, turn.derive_reasoning
-                if (derive_text and body != "") or (derive_reasoning and reasoning is not None):
-                    raise ValueError("Conflicting legacy display projections")
-            if derive_text or body == answer_text(output):
-                body = output
-            else:
-                body = PresentedAssistantContent(source=output.source, parts=output.parts, presentation=body)
-            if derive_reasoning or reasoning == reasoning_text(output):
-                reasoning = None
-            elif reasoning is None:
-                reasoning = ""  # Preserve the explicitly empty legacy display.
-
     return CharacterConversationMessage.model_construct(
-        role=message.role, character_name=message.character_name, content=body, reasoning=reasoning,
+        role=message.role, character_name=message.character_name, content=message.content, reasoning=message.reasoning,
         visible_characters=message.visible_characters, response_characters=message.response_characters,
-        tool_calls=calls, message_suffix=message.message_suffix, dynamic_message_suffix=message.dynamic_message_suffix,
+        tool_calls=calls,
+        message_suffix=_migrate_legacy_suffix(message.message_suffix, field_name="message_suffix"),
+        dynamic_message_suffix=_migrate_legacy_suffix(message.dynamic_message_suffix, field_name="dynamic_message_suffix"),
         mod_fixators=message.mod_fixators if isinstance(message, v2.CharacterConversationMessage) else [],
         mod_keywords_processed=message.mod_keywords_processed if isinstance(message, v2.CharacterConversationMessage) else True,
     )
@@ -430,7 +428,7 @@ def normalize_history(history: object) -> History:
     if isinstance(history, History):
         _validate_decoded_history(history)
         return history
-    if not isinstance(history, (v1.History, v2.History, v3.History, v4.History, v5.History)):
+    if not isinstance(history, (v1.History, v2.History, v3.History)):
         raise TypeError("Unsupported History migration source")
     if not isinstance(history.messages, list):
         raise TypeError("Legacy History messages must be a list")

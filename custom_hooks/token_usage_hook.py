@@ -8,24 +8,26 @@ Token 使用量上下文扩展 hook。
 '''
 
 import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from entity.messages import ContextExtensionBlock
 
 logger = logging.getLogger(__name__)
 
 
-def hook_tag_name(**kwargs) -> str:
-    return "token_usage"
+def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> "ContextExtensionBlock | None":
+    from entity.messages import ContextExtensionBlock
 
-
-def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
     try:
         from system.application import Application
         from interface.session_manager import ISessionManager
         sm = Application.current().get_system(ISessionManager)
         if sm is None:
-            return ""
+            return None
         loop_wrap = sm.get_loop(session_id)
         if loop_wrap is None:
-            return ""
+            return None
         snapshot = loop_wrap.get_usage_snapshot()
         entries = []
         for name, usage in snapshot.agents.items():
@@ -36,13 +38,14 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
                     f"{name}: prompt_tokens={usage.prompt_tokens}, "
                     f"max_context_tokens={usage.max_context_tokens}, model={usage.model}"
                 )
-        return (
+        text = (
             f"Token usage: cumulative_session_total={snapshot.token_usage} "
             "(cumulative consumption, not context occupancy). "
             "Per-Agent recent-request snapshots (not a live History token estimate; "
             "unknown means no valid measurement, 0 means measured zero): "
             + "; ".join(entries)
         )
+        return ContextExtensionBlock.from_text(tag="token_usage", text=text)
     except Exception:
         logger.debug("token_usage_hook failed", exc_info=True)
-        return ""
+        return None

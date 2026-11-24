@@ -23,6 +23,7 @@ from entity.messages import (
     StructuredDataBlock, SystemStatusMessage, TextBlock, ToolResultMessage, VideoBlock,
 )
 from entity.puretype import MessageMetrics, SessionExportHistorySnapshot, ToolCallMeta
+from entity.context_extension import ContextExtensionBlock, require_context_extension_block
 from entity.puretype import AnswerPart, AssistantContent, PresentedAssistantContent, CallPosition, ReasoningPart, TextFragment
 from entity.error import (
     SessionExportBusyError,
@@ -208,6 +209,26 @@ def _copy_assistant(content: AssistantContent, budget: _CopyBudget) -> Generator
     return content.model_copy(update={"parts": parts})
 
 
+def _copy_context_extension_blocks(
+    blocks: list[ContextExtensionBlock], budget: _CopyBudget,
+) -> Generator[None, None, list[ContextExtensionBlock]]:
+    if type(blocks) is not list:
+        raise SessionExportError("unsupported_history", "Context extension blocks must be a list")
+    budget.visit(blocks, 0)
+    copied: list[ContextExtensionBlock] = []
+    for value in blocks:
+        try:
+            block = require_context_extension_block(value)
+        except (TypeError, ValueError):
+            raise SessionExportError("unsupported_history", "Invalid context extension block") from None
+        budget.visit(block, 1)
+        budget.visit(block.stored_tag, 2)
+        budget.visit(block.stored_text, 2)
+        copied.append(block.model_copy())
+        yield None
+    return copied
+
+
 def _copy_messages(messages: tuple[BaseMessage, ...]) -> Generator[None, None, tuple[BaseMessage, ...]]:
     budget = _CopyBudget()
     result: list[BaseMessage] = []
@@ -254,13 +275,14 @@ def _copy_messages(messages: tuple[BaseMessage, ...]) -> Generator[None, None, t
                     args = yield from _copy_value(call.arguments, budget)
                     calls.append(call.model_copy(update={"arguments": args}))
                     yield None
+            fixed = yield from _copy_context_extension_blocks(message.message_suffix, budget)
+            dynamic = yield from _copy_context_extension_blocks(message.dynamic_message_suffix, budget)
             copied = copied.model_copy(update={
                 "visible_characters": visible, "response_characters": response,
-                "tool_calls": calls,
+                "tool_calls": calls, "message_suffix": fixed, "dynamic_message_suffix": dynamic,
             })
-            for text in (message.reasoning, message.message_suffix, message.dynamic_message_suffix):
-                if text:
-                    budget.visit(text, 0)
+            if message.reasoning:
+                budget.visit(message.reasoning, 0)
         result.append(copied)
         yield None
     return tuple(result)

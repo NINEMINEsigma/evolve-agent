@@ -16,6 +16,10 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from entity.messages import ContextExtensionBlock
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +29,6 @@ _RUNTIME_FLAG_NAME = "flag.json"
 _SESSION_CACHE_DIR_NAME = "session_cache"
 # 调用间隔超过该秒数时改用小时和分钟展示，不表示会话中断。
 _LONG_GAP_SECONDS = 3600
-
-
-def hook_tag_name(**kwargs) -> str:
-    return "turn_time"
 
 
 def hook_system_prompt(session_id: str = "", workspace: str = "", **kwargs) -> str:
@@ -57,8 +57,10 @@ def hook_system_prompt(session_id: str = "", workspace: str = "", **kwargs) -> s
     )
 
 
-def hook_fixator(**kwargs) -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+def hook_fixator(**kwargs) -> "ContextExtensionBlock | None":
+    from entity.messages import ContextExtensionBlock
+
+    return ContextExtensionBlock.from_text(tag="turn_time", text=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def _read_runtime_flag(runtime_flag_path: Path) -> dict | None:
@@ -86,7 +88,9 @@ def _mark_hook_started(runtime_flag_path: Path, runtime_flag: dict) -> None:
         logger.warning("Failed to write runtime flag file: %s", runtime_flag_path, exc_info=True)
 
 
-def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
+def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> "ContextExtensionBlock | None":
+    from entity.messages import ContextExtensionBlock
+
     # 这个cache文件会始终持久化
     cache_path: Path = Path(workspace) / _SESSION_CACHE_DIR_NAME / session_id / "time_hook.json"
     now = datetime.now()
@@ -134,4 +138,5 @@ def hook_message(session_id: str = "", workspace: str = "", **kwargs) -> str:
                 f"Time since the previous recorded invocation of this hook for this session: {interval_seconds} seconds."
             )
 
-    return " ".join(parts)
+    text = " ".join(parts)
+    return ContextExtensionBlock.from_text(tag="turn_time", text=text) if text else None

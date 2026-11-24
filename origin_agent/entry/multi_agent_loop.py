@@ -33,6 +33,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
+from entity.context_extension import render_context_extension_blocks
 from entity.history_type import (
     History,
     CharacterConversationMessage,
@@ -210,8 +211,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             content=str(content),
             visible_characters=_visible,
             response_characters=response_characters,
-            message_suffix=fixator_context or None,
-            dynamic_message_suffix=hooks_context or None,
+            message_suffix=fixator_context,
+            dynamic_message_suffix=hooks_context,
         )
         idx = self._history.add_message(msg)
         self.save_history(self.session_id)
@@ -223,8 +224,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             visible_characters=_visible,
             response_characters=response_characters,
             client_message_id=client_message_id,
-            message_suffix=fixator_context or None,
-            dynamic_message_suffix=hooks_context or None,
+            message_suffix=render_context_extension_blocks(fixator_context, fixed=True),
+            dynamic_message_suffix=msg.get_dynamic_message_suffix(),
         )
         logger.info(
             "Appended user message | session=%s index=%d content=%s",
@@ -590,11 +591,11 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         response = item.response_characters
         if response == [ALL_AGENTS_CHARACTER_REF_NAME]:
             response = list(self._agent_names)
-        hooks, fixator = self._collect_hooks_context() if item.source == "ws" else (None, None)
+        hooks, fixator = self._collect_hooks_context() if item.source == "ws" else ([], [])
         return CharacterConversationMessage(
             role=Role.USER, character_name=item.character_name, content=content,
             visible_characters=visible, response_characters=response,
-            message_suffix=fixator or None, dynamic_message_suffix=hooks or None,
+            message_suffix=fixator, dynamic_message_suffix=hooks,
         )
 
     async def run_pending_round(self, *, reservation_id: str) -> bool:
@@ -1058,7 +1059,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 response_characters=response if response else None,
                 reasoning=None if result.assistant_content else result.parsed_json.reasoning,
                 tool_calls=None,
-                message_suffix=None,
             )
 
             if result.stream_id:

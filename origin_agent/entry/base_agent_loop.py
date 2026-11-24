@@ -69,6 +69,7 @@ from entity.puretype import (
     SessionRegenerateResult,
     SessionToolResources,
 )
+from entity.context_extension import ContextExtensionBlock, render_context_extension_blocks
 from entity.history_type import (
     History,
     BaseMessage,
@@ -335,7 +336,7 @@ def _serialize_message_entry(
         visible_characters = msg.visible_characters or None
         response_characters = msg.response_characters or None
         message_suffix = msg.get_message_suffix(None)
-        dynamic_message_suffix = msg.dynamic_message_suffix or None
+        dynamic_message_suffix = msg.get_dynamic_message_suffix()
         reasoning_content = msg.get_reasoning() or None
         if msg.tool_calls:
             tool_calls = [
@@ -1260,8 +1261,8 @@ class BaseAgentLoop(ABC):
                 visible_characters=message.visible_characters,
                 response_characters=message.response_characters,
                 client_message_id=delivery.payload.client_message_id,
-                message_suffix=message.message_suffix,
-                dynamic_message_suffix=message.dynamic_message_suffix,
+                message_suffix=render_context_extension_blocks(message.message_suffix, fixed=True),
+                dynamic_message_suffix=message.get_dynamic_message_suffix(),
             )
 
     async def _commit_input_deliveries(self, items: list[InputDelivery[QueuedMessage]]) -> None:
@@ -1606,8 +1607,8 @@ class BaseAgentLoop(ABC):
         if isinstance(last_user_msg, CharacterConversationMessage):
             updated = last_user_msg.model_copy(update={
                 "mod_keywords_processed": False,
-                "message_suffix": fixator_context or None,
-                "dynamic_message_suffix": hooks_context or None,
+                "message_suffix": fixator_context,
+                "dynamic_message_suffix": hooks_context,
             })
             self._history.set_message(last_user_idx, updated)
             self.save_history(self.session_id)
@@ -1624,7 +1625,7 @@ class BaseAgentLoop(ABC):
             remaining_count=self._history.count,
             message_index=last_user_idx,
             message_suffix=last_user_msg.get_message_suffix(None),
-            dynamic_message_suffix=hooks_context or None,
+            dynamic_message_suffix=render_context_extension_blocks(hooks_context, fixed=False),
             visible_characters=(
                 last_user_msg.visible_characters
                 if isinstance(last_user_msg, CharacterConversationMessage)
@@ -1823,13 +1824,8 @@ class BaseAgentLoop(ABC):
     def _collect_hooks_context(
         self,
         session_id: str | None = None,
-    ) -> tuple[str, str]:
-        """收集 custom_hooks 的实时上下文。
-
-        返回 (hooks_context, fixator_context)。hooks_context 只应作非持久化注入；
-        fixator_context 应持久化为用户消息的 message_suffix。
-        通过 collect_all_hooks_context 只遍历一次 hooks，避免重复调用 tag_fn。
-        """
+    ) -> tuple[list[ContextExtensionBlock], list[ContextExtensionBlock]]:
+        """Collect the dynamic and fixed context extension blocks in that order."""
         sid = session_id or self.session_id
         hooks = self._load_message_hooks()
         workspace = self._get_workspace()
@@ -1868,19 +1864,6 @@ class BaseAgentLoop(ABC):
             visible_characters=[self.current_character_agent],
         )
         return self.extend_summary_message_context(message, session_id)
-
-    def _set_dynamic_suffix(
-        self,
-        history: History,
-        hooks_context: str,
-        ) -> None:
-        """把非持久化的 hooks_context 设置到 History 最后一条 user 消息。
-
-        由 CharacterConversationMessage.as_content 在 is_last_user_message=True 时自动附加。
-        """
-        if history.last_user_message is None:
-            return
-        history.last_user_message.dynamic_message_suffix = hooks_context or None
 
 
 # ---------------------------------------------------------------------------

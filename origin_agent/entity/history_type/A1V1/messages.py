@@ -1,12 +1,14 @@
 """History A1V1 and its formal message types."""
 
+from __future__ import annotations
 import json
-from typing import Any, Literal, override
+from typing import * # type: ignore
 
 from pydantic import BaseModel, ConfigDict, Field, InstanceOf, PrivateAttr, StrictBool
 
 from entity.constant import ALL_AGENTS_CHARACTER_REF_NAME, TOOL_CALL_META_PREFIX
 from entity.content_block import MessageBlock
+from entity.context_extension import ContextExtensionBlock, render_context_extension_blocks
 from entity.history_type.v1.blocks import AudioBlock, ImageBlock, MediaBlock, TextBlock, VideoBlock
 from entity.history_type.v2.blocks import ModTextBlock
 from entity.history_type.v3.blocks import EmbeddedUserMessage, FormalBlock, StructuredDataBlock
@@ -25,9 +27,15 @@ class BaseMessage(BaseModel):
     mod_keywords_processed: bool = False
 
     def get_content(self) -> str | dict[str, Any] | list[MessageBlock]:
-        if isinstance(self.content, PresentedAssistantContent):
-            return self.content.presentation
-        return answer_text(self.content) if isinstance(self.content, AssistantContent) else self.content
+        """Project the message body, shallow-copying stored formal block lists."""
+        content = self.content
+        if isinstance(content, PresentedAssistantContent):
+            return content.presentation
+        if isinstance(content, AssistantContent):
+            return answer_text(content)
+        if isinstance(content, list):
+            return cast(list[MessageBlock], content)
+        return content
 
     def get_message_suffix(self, current_character_agent: str | None = None) -> str | None:
         if self.role != Role.USER:
@@ -98,14 +106,8 @@ class CharacterConversationMessage(CharacterMessage):
     '''
     工具调用列表
     '''
-    message_suffix: str|None = None
-    '''
-    消息后缀
-    '''
-    dynamic_message_suffix: str|None = None
-    '''
-    动态消息后缀
-    '''
+    message_suffix: list[ContextExtensionBlock] = Field(default_factory=list)
+    dynamic_message_suffix: list[ContextExtensionBlock] = Field(default_factory=list)
 
     _display_stream_id: str | None = PrivateAttr(default=None)
 
@@ -140,16 +142,14 @@ class CharacterConversationMessage(CharacterMessage):
         self._display_stream_id = stream_id
 
     def get_message_suffix(self, current_character_agent: str | None = None) -> str | None:
-        parts = [self.message_suffix, super().get_message_suffix(current_character_agent)]
+        parts = (
+            render_context_extension_blocks(self.message_suffix, fixed=True),
+            super().get_message_suffix(current_character_agent),
+        )
         return "\n".join(part for part in parts if part) or None
 
-    def with_suffix(
-        self, 
-        message_suffix: str | None) -> "CharacterConversationMessage":
-        """返回带新 message_suffix, dynamic_positive_suffix, dynamic_negative_suffix 的副本（不影响原对象）. """
-        return self.model_copy(update={
-            "message_suffix": message_suffix, 
-            })
+    def get_dynamic_message_suffix(self) -> str | None:
+        return render_context_extension_blocks(self.dynamic_message_suffix, fixed=False)
 
     def is_visible_to(self, current_character_agent: str) -> bool:
         # 自己始终可见
@@ -162,17 +162,18 @@ class CharacterConversationMessage(CharacterMessage):
         return (current_character_agent in self.visible_characters or
                 ALL_AGENTS_CHARACTER_REF_NAME in self.visible_characters)
 
+
 class ToolResultMessage(CharacterMessage):
     """A formal tool body, independent call metadata and embedded user inputs."""
 
     model_config = ConfigDict(strict=True, extra="forbid", revalidate_instances="never")
 
-    role: Literal[Role.TOOL]
-    content: list[FormalBlock]
-    tool_call_id: str = Field(min_length=1, description="The id of the tool call")
-    is_error: StrictBool
-    call_meta: InstanceOf[ToolCallMeta] | None
-    embedded_messages: list[InstanceOf[EmbeddedUserMessage]]
+    role:               Literal[Role.TOOL] = Role.TOOL # type: ignore
+    content:            list[FormalBlock] # type: ignore
+    tool_call_id:       str = Field(min_length=1, description="The id of the tool call")
+    is_error:           StrictBool
+    call_meta:          InstanceOf[ToolCallMeta] | None
+    embedded_messages:  list[InstanceOf[EmbeddedUserMessage]]
 
     def get_content(self) -> list[MessageBlock]:
         blocks: list[MessageBlock] = list(self.content)

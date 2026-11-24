@@ -4,10 +4,11 @@ from collections.abc import Callable
 
 from pydantic import BaseModel
 
+from entity.context_extension import ContextExtensionBlock
+
 
 class MessageHookDefinition(BaseModel):
     source_name: str
-    tag_fn: Callable[..., str]
-    msg_fn: Callable[..., str | None] | None = None
-    fixator_fn: Callable[..., str | None] | None = None
+    msg_fn: Callable[..., ContextExtensionBlock | None] | None = None
+    fixator_fn: Callable[..., ContextExtensionBlock | None] | None = None
     system_prompt_fn: Callable[..., str | None] | None = None
