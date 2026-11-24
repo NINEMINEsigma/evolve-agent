@@ -9,9 +9,10 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any, cast
 
 from abstract.llm.client import BaseLLMClient
-from abstract.llm.loader import create_llm_client
+from llm_clients.factory import create_llm_client
 from entity.error import LifecycleFailure
-from entity.messages import BaseMessage, CharacterConversationMessage
+from abstract.llm.history_context import HistoryContext
+from entity.history_type import History
 from entity.puretype import LLMProfile, LLMResponse, StreamChunk
 from interface.runtime_system import IRuntimeSystem
 from system.lifecycle import requires_lifecycle_propagation
@@ -184,6 +185,10 @@ class ManagedLLMClient(BaseLLMClient):
     def matches_profile(self, profile: LLMProfile) -> bool:
         return not self._retired and same_profile_graph(self._profile, profile)
 
+    async def prepare_context(self, history: History, character: str, context: HistoryContext | None) -> History:
+        self._require_open()
+        return await self._client.prepare_context(history, character, context)
+
     def _require_open(self) -> None:
         if asyncio.get_running_loop() is not self._runtime.loop:
             raise LifecycleFailure("LLM client used from a foreign event loop")
@@ -209,18 +214,18 @@ class ManagedLLMClient(BaseLLMClient):
 
     async def chat(
         self,
-        messages: list[BaseMessage],
+        history: History,
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, str] | None = None,
         character: str = "",
         *,
-        last_user_message: CharacterConversationMessage | None = None,
+        context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> LLMResponse:
         self._require_open()
         coroutine = self._client.chat(
-            messages, tools=tools, response_format=response_format, character=character,
-            last_user_message=last_user_message, require_tool_call=require_tool_call,
+            history, tools=tools, response_format=response_format, character=character,
+            context=context, require_tool_call=require_tool_call,
         )
         try:
             task = asyncio.create_task(coroutine, name="llm-chat")
@@ -240,20 +245,20 @@ class ManagedLLMClient(BaseLLMClient):
 
     def chat_stream(
         self,
-        messages: list[BaseMessage],
+        history: History,
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, str] | None = None,
         character: str = "",
         *,
-        last_user_message: CharacterConversationMessage | None = None,
+        context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> ManagedLLMStream:
         self._require_open()
         reservation = self._runtime.llm_cleanup_producer.reserve()
         try:
             raw = cast(AsyncGenerator[StreamChunk, None], self._client.chat_stream(
-                messages, tools=tools, response_format=response_format, character=character,
-                last_user_message=last_user_message, require_tool_call=require_tool_call,
+                history, tools=tools, response_format=response_format, character=character,
+                context=context, require_tool_call=require_tool_call,
             ))
             stream = ManagedLLMStream(
                 self._runtime, raw, reservation, owner=self._owner,
@@ -344,7 +349,7 @@ class LLMClientScope:
         snapshot = clone_profile_graph([profile])[0]
         reservation = self._runtime.llm_cleanup_producer.reserve()
         try:
-            client = create_llm_client(snapshot.llm_client_name, self._runtime.context, snapshot)
+            client = create_llm_client(snapshot)
         except BaseException:
             reservation.release()
             raise

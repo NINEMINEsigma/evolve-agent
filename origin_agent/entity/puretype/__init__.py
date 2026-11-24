@@ -150,6 +150,8 @@ from .llm import (
     Usage,
     MessageMetrics,
     LLMResponse,
+    ReplyDisplayPart,
+    ReplyTextPart,
     ToolCallDeltaPhase,
     ToolCallDelta,
     StreamChunk,
@@ -163,6 +165,7 @@ from .llm import (
     SessionLlmProfileState,
     ModalityCapability,
 )
+from .assistant import AnswerPart, AssistantContent, PresentedAssistantContent, CallPosition, ReasoningPart, TextFragment
 from .skills import (
     SkillPayload,
     SkillInfo,
@@ -451,6 +454,10 @@ __all__ = [
     "Usage",
     "MessageMetrics",
     "LLMResponse",
+    "AnswerPart", "AssistantContent", "CallPosition", "ReasoningPart", "TextFragment",
+    "PresentedAssistantContent",
+    "ReplyDisplayPart",
+    "ReplyTextPart",
     "ToolCallDeltaPhase",
     "ToolCallDelta",
     "StreamChunk",

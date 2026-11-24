@@ -6,7 +6,7 @@ Use this guidance for an authorized request to evolve the Evolve Agent runtime, 
 
 The origin repository is the persistent source from which runtime copies are initialized. The fast repository is the current running copy. The slow repository is the evolution target available through `fork:` in fast mode. The fallback repository retains a previous runtime for recovery.
 
-There is no `self:` namespace. Use `fork:` for evolution changes, not the currently executing fast repository. Read-only namespaces such as `third:`, `custom_hooks:`, `custom_llm_client:`, and `custom_tools:` can be inspected within their permissions, but loading this guidance does not make them writable.
+There is no `self:` namespace. Use `fork:` for evolution changes, not the currently executing fast repository. Read-only namespaces such as `third:`, `custom_hooks:`, and `custom_tools:` can be inspected within their permissions, but loading this guidance does not make them writable.
 
 ## Workflow
 

@@ -16,7 +16,9 @@ from typing import Any, Awaitable, Callable, TYPE_CHECKING
 
 from system.llm_clients import ManagedLLMClient
 from entity.puretype import LLMResponse, Usage, ToolCallRequest, MessageMetrics
-from entity.messages import BaseMessage, CharacterConversationMessage
+from abstract.llm.history_context import HistoryContext
+from entity.history_type import History
+from util.assistant_content import answer_text, reasoning_text, reply_display_parts
 from entity.constant import (
     LLM_STREAM_IDLE_TIMEOUT,
     STREAM_READ_CANCEL_CLEANUP_TIMEOUT,
@@ -48,13 +50,13 @@ class StreamConsumer:
     async def consume(
         self,
         session_id: str,
-        messages: list[BaseMessage],
+        history: History,
         tools: list[dict[str, Any]] | None,
         stream_id: str,
         *,
         character_name: str,
         llm: ManagedLLMClient,
-        last_user_message: CharacterConversationMessage | None = None,
+        context: HistoryContext | None = None,
         on_first_chunk: Callable[[str], Awaitable[None]] | None = None,
         require_tool_call: bool = False
         ) -> tuple[LLMResponse, bool]:
@@ -67,6 +69,8 @@ class StreamConsumer:
         finish_reason: str = "stop"
         usage: Usage | None = None
         stream_finished = False
+        completed_response: LLMResponse | None = None
+        assistant_content = None
         first_chunk_seen: bool = False
 
         # 计时变量 — 基于 time.monotonic() 增量到达时间记录
@@ -77,8 +81,8 @@ class StreamConsumer:
 
         self._last_partial = None
         stream = llm.chat_stream(
-            messages, tools=tools, character=character_name,
-            last_user_message=last_user_message,
+            history, tools=tools, character=character_name,
+            context=context,
             require_tool_call=require_tool_call,
         )
         idle_timeout = LLM_STREAM_IDLE_TIMEOUT
@@ -136,26 +140,36 @@ class StreamConsumer:
                                 exc_info=True,
                             )
 
-                if chunk.content_delta:
+                content_delta = chunk.content_delta
+                reasoning_delta = chunk.reasoning_delta
+                if chunk.completed_response is not None:
+                    completed_response = chunk.completed_response
+                    # Terminal-only providers and citations can add text at completion.
+                    # The terminal display snapshot below restores order and annotations.
+                    if completed_response.content.startswith(content):
+                        content_delta = completed_response.content[len(content):]
+                    summary = completed_response.reasoning_content or ""
+                    if summary.startswith(reasoning_content):
+                        reasoning_delta = summary[len(reasoning_content):]
+
+                if content_delta:
                     if content_start_ts is None:
                         content_start_ts = time.monotonic()
                     content_end_ts = time.monotonic()
-                    content += chunk.content_delta
-                    await self._sink.emit_stream_delta(
-                        session_id, stream_id,
-                        delta=chunk.content_delta,
-                        character_name=character_name,
-                    )
+                    content += content_delta
 
-                if chunk.reasoning_delta:
+                if reasoning_delta:
                     if reasoning_start_ts is None:
                         reasoning_start_ts = time.monotonic()
                     reasoning_end_ts = time.monotonic()
-                    reasoning_content += chunk.reasoning_delta
+                    reasoning_content += reasoning_delta
+
+                if chunk.completed_response is None and (
+                    content_delta or reasoning_delta or chunk.reply_part is not None
+                ):
                     await self._sink.emit_stream_delta(
-                        session_id, stream_id,
-                        reasoning_delta=chunk.reasoning_delta,
-                        character_name=character_name,
+                        session_id, stream_id, delta=content_delta or "", reasoning_delta=reasoning_delta or "",
+                        character_name=character_name, reply_part=chunk.reply_part,
                     )
 
                 if chunk.tool_call_delta:
@@ -165,16 +179,21 @@ class StreamConsumer:
                         character_name=character_name,
                     )
 
-                if chunk.tool_call:
-                    tool_calls.append(chunk.tool_call)
+                calls = chunk.completed_response.tool_calls if chunk.completed_response else []
+                if chunk.tool_call is not None:
+                    calls = [chunk.tool_call]
+                for call in calls:
+                    tool_calls.append(call)
                     await self._sink.emit_stream_delta(
                         session_id, stream_id,
-                        tool_call=chunk.tool_call,
+                        tool_call=call,
                         character_name=character_name,
                     )
 
                 if chunk.usage is not None:
                     usage = chunk.usage
+                if chunk.assistant_content is not None:
+                    assistant_content = chunk.assistant_content
 
                 if chunk.finish_reason:
                     finish_reason = chunk.finish_reason
@@ -252,16 +271,24 @@ class StreamConsumer:
             tokens_per_second=tokens_per_second,
         )
 
-        response = LLMResponse(
-            content=content,
-            tool_calls=tool_calls,
-            finish_reason=finish_reason,
-            reasoning_content=reasoning_content or None,
-            usage=response_usage,
-            metrics=metrics,
-        )
+        if completed_response is not None and stream_finished and not ev.is_set():
+            response = completed_response.model_copy(update={"metrics": metrics})
+        else:
+            if stream_finished and not ev.is_set() and assistant_content is not None:
+                content = answer_text(assistant_content)
+                reasoning_content = reasoning_text(assistant_content) or ""
+            response = LLMResponse(
+                content=content, tool_calls=tool_calls, finish_reason=finish_reason,
+                assistant_content=assistant_content if stream_finished and not ev.is_set() else None,
+                reasoning_content=reasoning_content or None, usage=response_usage, metrics=metrics,
+            )
         # 保存本轮快照供取消路径取回（只包含完整 tool_call）。
         self._last_partial = response
+        reply_parts = reply_display_parts(response.assistant_content)
+        if reply_parts is not None:
+            await self._sink.emit_stream_delta(
+                session_id, stream_id, character_name=character_name, reply_parts=reply_parts,
+            )
         return response, stream_finished and usage is not None
 
     def partial_result(self, *, finish_reason: str = "cancelled") -> LLMResponse | None:

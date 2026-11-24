@@ -69,7 +69,7 @@ from entity.puretype import (
     SessionRegenerateResult,
     SessionToolResources,
 )
-from entity.messages import (
+from entity.history_type import (
     History,
     BaseMessage,
     ToolResultMessage,
@@ -88,7 +88,6 @@ from entity.constant import (
     DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS,
 )
 from entry.agent_support.messages import (
-    build_full_history_messages,
     collect_all_hooks_context,
     collect_hook_system_prompts,
     load_message_hooks,
@@ -337,15 +336,15 @@ def _serialize_message_entry(
         response_characters = msg.response_characters or None
         message_suffix = msg.get_message_suffix(None)
         dynamic_message_suffix = msg.dynamic_message_suffix or None
-        reasoning_content = msg.reasoning or None
+        reasoning_content = msg.get_reasoning() or None
         if msg.tool_calls:
             tool_calls = [
                 {
                     "id": tc.id,
-                    "type": tc.type,
+                    "type": "function",
                     "function": {
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments,
+                        "name": tc.name,
+                        "arguments": tc.arguments_text(),
                     },
                 }
                 for tc in msg.tool_calls
@@ -1452,6 +1451,8 @@ class BaseAgentLoop(ABC):
             )
         updates: dict = {}
         if content is not None:
+            # An explicit edit replaces the signed turn, retaining its readable reasoning.
+            updates["reasoning"] = msg.get_reasoning()
             if isinstance(content, list):
                 replacement_blocks = blocks_from_dicts(content)
                 updates["content"] = (
@@ -1635,7 +1636,7 @@ class BaseAgentLoop(ABC):
                 else None
             ),
         )
-        logger.info("Regenerate ok | session=%s index=%d remaining=%d", self.session_id, last_user_idx, self._history.count)
+        logger.info("Regeneration input prepared | session=%s index=%d remaining=%d", self.session_id, last_user_idx, self._history.count)
         return result
 
     def get_tool_resources(self) -> SessionToolResources:
@@ -1810,7 +1811,7 @@ class BaseAgentLoop(ABC):
         """返回当前 loop 使用的 workspace 路径。"""
         return str(self.app.get_system(IRuntimeSystem).context.workspace)
 
-    def _collect_hook_system_prompts(self) -> list[str]:
+    def collect_system_prompt_extensions(self) -> list[str]:
         """Collect hook instructions for this Loop without collecting message suffixes."""
         return collect_hook_system_prompts(
             hooks=self._load_message_hooks(),
@@ -2393,7 +2394,6 @@ class BasePrivateChatAgentLoop(BaseAgentLoop):
     - _get_context() → Any
     - _get_tool_definitions() → list[dict]
     - _on_context_over_limit() → None
-    - _build_system_prompt() → list[str]
     """
 
     def __init__(
@@ -2420,11 +2420,6 @@ class BasePrivateChatAgentLoop(BaseAgentLoop):
         """上下文超限时的处理策略。"""
         ...
 
-    @abstractmethod
-    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
-        """构建系统提示词段落列表。"""
-        ...
-
     # -- 历史管理 ---------------------------------------------------------
 
     def _get_history(self) -> History:
@@ -2433,17 +2428,3 @@ class BasePrivateChatAgentLoop(BaseAgentLoop):
     def _append_history(self, message: BaseMessage) -> None:
         self._history.add_message(message)
 
-    def _build_history_messages(
-        self, *, profile: LLMProfile | None
-    ) -> list[BaseMessage]:
-        """构建发送给 LLM 的完整历史消息列表（含 system prompt）。
-
-        hooks_context 已在追加用户消息时通过
-        History.last_user_message.dynamic_message_suffix 注入，本函数不再处理。
-        """
-        system_prompts = self._build_system_prompt(profile=profile)
-        return build_full_history_messages(
-            system_prompts=system_prompts,
-            history=self._history,
-            current_character_agent=self.current_character_agent,
-        )

@@ -16,9 +16,8 @@ import os
 from typing import Any, Optional
 
 from entity.puretype import LLMProfile
-from system.context import RuntimeContext
 
-from custom_llm_client.openai_client import OpenAILLMClient
+from llm_clients.openai_client import OpenAILLMClient
 
 
 # ---------------------------------------------------------------------------
@@ -90,15 +89,9 @@ class LMStudioLLMClient(OpenAILLMClient):
 # ---------------------------------------------------------------------------
 
 
-def create_llm_client(
-    runtime_context: RuntimeContext,
-    profile: LLMProfile | None = None,
-) -> LMStudioLLMClient:
+def create_llm_client(profile: LLMProfile) -> LMStudioLLMClient:
     """按 profile 构造 LMStudio LLM 客户端。
     """
-    if profile is None:
-        raise ValueError("create_llm_client requires a non-None profile for the main model path ")
-
     return LMStudioLLMClient(
         api_key=profile.api_key or os.environ.get("OPENAI_API_KEY", ""),
         base_url=profile.base_url,
@@ -108,4 +101,5 @@ def create_llm_client(
         reasoning_effort=profile.reasoning_effort,
         default_headers=profile.default_headers,
         client_kwargs=profile.client_kwargs,
+        profile_name=profile.name,
     )

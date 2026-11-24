@@ -176,6 +176,8 @@ class ToolRegistry(IToolRegistry):
                 discarded.append(tool_call)
                 continue
             accepted.append(tool_call)
+            if tool_call.dispatch_error is not None:
+                continue
             tool = self.get_tool(tool_call.name)
             if tool is not None and not tool.accepts_following_calls:
                 accepting = False

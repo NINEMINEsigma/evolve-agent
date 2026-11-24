@@ -1,4 +1,5 @@
 import type { HistoryContentRowDto } from "../chat/types";
+import { isReplyDisplayPartList } from "../chat/replyParts";
 import type {
   ExportResourceProof, ExportResourceReadResult, ExportResourceSource, ExportVerifyRequest,
   SessionExportSnapshotDto, SessionExportStamp,
@@ -68,6 +69,7 @@ function assertRow(value: unknown): asserts value is HistoryContentRowDto {
   if (row.row_kind !== "message" && row.row_kind !== "tool_card") throw new Error("Invalid export row kind");
   if (typeof row.is_system_status !== "boolean") throw new Error("Invalid status row");
   content(row.content);
+  if (row.reply_parts != null && !isReplyDisplayPartList(row.reply_parts)) throw new Error("Invalid assistant reply parts");
   for (const key of ["character_name", "message_suffix", "dynamic_message_suffix", "reasoning_content", "tool_name", "tool_args_raw"]) nullableString(row[key]);
   if (row.visible_characters != null) strings(row.visible_characters);
   if (row.response_characters != null) strings(row.response_characters);

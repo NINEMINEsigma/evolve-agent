@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from entity.constant import APPROVAL_MAX_OUTPUT_TOKENS, APPROVAL_TEMPERATURE
-from entity.messages import BaseMessage
+from entity.history_type import BaseMessage, History
 from entity.puretype import LLMProfile
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
@@ -71,5 +71,5 @@ class ProfileApprovalBackend(ApprovalBackend):
 
     async def chat(self, messages: list[BaseMessage]) -> str:
         client = self._get_client()
-        response = await client.chat(messages)
+        response = await client.chat(History(messages=messages))
         return response.content or ""

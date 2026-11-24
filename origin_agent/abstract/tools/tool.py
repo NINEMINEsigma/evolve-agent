@@ -13,7 +13,7 @@ from entity.error import LifecycleFailure
 from entity.messages import ToolResultMessage
 from entity.puretype import ToolAvailability, ToolDangerLevel
 from entity.puretype_after import ToolOutput
-from util.tool_results import validate_tool_output
+from util.tool_results import check_error_result_effects
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -277,9 +277,7 @@ class TypedToolExecution(ToolExecution, Generic[S]):
         self._accept_result(result)
 
     def _accept_result(self, result: ToolHandlerResult[S]) -> None:
-        if not isinstance(result, ToolHandlerResult):
-            raise TypeError(f"Tool {self.tool.name} must return a typed ToolHandlerResult")
-        validate_tool_output(result.output)
+        check_error_result_effects(result.output)
         state = result.state
         if state is not None and type(state) is not self.typed_tool.state_type:
             raise TypeError(f"Tool {self.tool.name} returned an incompatible state type")

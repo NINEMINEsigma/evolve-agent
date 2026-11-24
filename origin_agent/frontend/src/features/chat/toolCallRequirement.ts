@@ -1,13 +1,7 @@
 import type { ChatRuntimeState } from "./chatRuntimeStore";
 import labels from "./toolCallRequirementLabels.json";
 
-export const TOOL_CALL_REQUIREMENT_LABELS = {
-  label: labels.label,
-  idleHint: labels.idleHint,
-  busyHint: labels.busyHint,
-  subagentHint: labels.subagentHint,
-  busyRegenerateNotice: labels.busyRegenerateNotice,
-};
+export const TOOL_CALL_REQUIREMENT_LABELS = labels;
 
 export function isMainSessionBusyForToolCall(
   state: Pick<ChatRuntimeState, "processing" | "mainSessionActivity">,

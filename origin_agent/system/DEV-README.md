@@ -73,7 +73,7 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 
 `session_profile_selection.resolve_saved_session_profile`在同一Profile锁下读取会话/全局名称，仅对ProfileNotFoundError返回None并记录warning，保留失效名；真正存储/类型错误传播。Parent与Multi主配置恢复复用它，显式选择仍精确拒绝不存在名称。已加载Loop不自动采用后来出现的同名配置；冷加载/重启按名称正常重解析，无自动补跑回复。
 
-`llm_profiles.es` 写 v2.2，根稳定名 `v2.2::LLMProfileData`；按 contains 依次选择 v2.2、v2.1、v2，所选版本损坏不回退。旧缺省 `force_read_media_as_user=false`，新字段 default_headers/client_kwargs 各自默认为独立空对象。load 后和 save 前检查真正 bool、JSON结构/有限数字及所有引用必须属于根列表；旧异常根外引用也明确失败，不自动修复。新v2.2加载还逐Profile检查model_fields_set，防止缺失新字段被默认值掩盖。缺文件可初始化，已有文件无支持key不伪空。保存直接写模型、仅更新v2.2，旧key保留冻结快照，加载不写盘；旧程序回滚读取旧快照不会获得新版本修改。
+`llm_profiles.es` 写 v2.2，根稳定名 `v2.2::LLMProfileData`。按 contains 依次选择 v2.2、v2.1、v2，所选版本损坏即失败。旧配置按版本补齐缺省的 force_read_media_as_user 和 SDK 选项。load 后和 save 前检查字段类型、JSON/有限数字和根引用归属。按所选版本检查新增字段确实写入。保存直接写模型并保留旧 key 的冻结快照，内存迁移在下一次正常保存时写入新版。
 
 Store在投影、创建和候选/最终提交前隔离可变选项；update在写盘前准备commit_payload及全部原根引用，成功后仅赋值，不再深复制或查找。default_headers是字符串字典，client_kwargs是SDK初始化JSON对象；只校验结构，不校验SDK关键字或重名。工厂向SDK传独立深副本，图比较使用严格JSON语义，bool不同于number。Scope及请求/实例生命周期不变；模态缓存仍按model+base_url，不随选项另建缓存。
 
@@ -91,7 +91,7 @@ Store在投影、创建和候选/最终提交前隔离可变选项；update在�
 
 头像服务接收已应用 `MainAgentIdentity` 和必需 session_id，线程不回查 Loop；通过 Sandbox 绑定读取并执行 5 MiB 上限。身份在请求准备边界更新，头像按会话 owner/revision 发布。详细交接规则见 entry。
 
-`prompt.py` 组装人格、GENE、身份、工具/角色目录、动态命名空间和模态事实；可选功能正文由 mod 按需提供，不能依赖加载 mod 才成立的权限与 fallback 协议保持常驻。委派提示词仅在当前 scope 允许时适用，不扩大工具、审批或沙盒授权。
+`prompt.py` 组装主会话系统提示，包含 GENE、所选 SOUL、运行时基础说明、命名空间、模态信息和本地工具目录。fallback 模式保留修复任务指令。History 的角色可见性、媒体准备和实际可执行的工具由原有执行路径控制。
 
 ## History、元数据与目标
 
@@ -101,7 +101,7 @@ SessionStore的read_context_limit/write_context_limit管理每会话context_limi
 
 SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段version/revision/token_usage/agents必须完整，角色值为最近请求的prompt_tokens/max_context_tokens/model或null。计数严格为非负JavaScript安全整数，拒绝bool/字符串/浮点，保存前重验嵌套模型；未知版本、坏文件、缺字段与混合格式为TokenUsageStorageError。缺文件只返回空记录，不创建文件；合法无版本旧格式只在内存保留累计，不猜旧占用归属，下一正式提交才写新版。写入继续原子替换并保留null，不自动恢复备份或降级为空。计数候选保存后才发布，History与用量并非跨文件事务。
 
-`SessionStore.read_history` 先共享版本化读取/内存迁移，再做未配对工具调用清理。写入先验证正式模型，再直接保存 History v3；v1/v2 冻结，不加载即写盘或自动恢复备份。辅助读取不做配对清理。
+`SessionStore.read_history` 先共享版本化读取/内存迁移，接收还原后的正式图，再清理未配对本地调用及相应 CallPosition。写入时核对媒体 ID 和 CallPosition 的关联后直接保存 A1V1 History。旧 key 保留冻结快照。
 
 `SessionStore.write_session_profile_name`只原子写会话名称；write_active_profile_name继续同时更新全局最近名称。Gateway创建/继承用前者固定本次缺省选择，无配置写空字符串；显式选择在初始化完成后更新全局。指针JSON结构、审批模式存储、History及Profile key均不变；这些分步写入无跨文件回滚保证。
 

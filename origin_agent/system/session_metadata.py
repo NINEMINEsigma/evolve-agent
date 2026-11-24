@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from framework import AsyncSystem
-from abstract.llm.formats import to_summary_dict
+from llm_clients.formats import to_summary_dict
 from system.llm_clients import LLMClientScope, ManagedLLMClient
 from entity.constant import (
     AUTO_TAGS_CONTENT_MAX,
@@ -19,7 +19,7 @@ from entity.constant import (
     SESSION_TITLE_UPDATED_ACTION,
     SYSTEM_QUIESCE_TIMEOUT_SECONDS,
 )
-from entity.messages import BaseMessage, CharacterConversationMessage, History
+from entity.history_type import BaseMessage, CharacterConversationMessage, History
 from entity.puretype import LLMProfile, MetadataProfileState, Role, ToolchainSummaryProfileState
 from entry.agent_support.history_summary import summarize_history
 from entity.error import (
@@ -381,10 +381,10 @@ class SessionMetadataService(ISessionMetadataService):
         try:
             client = self._create_client(session_id, scope)
             response = await client.chat(
-                [
+                History(messages=[
                     BaseMessage(role=Role.SYSTEM, content=read_template("auto_title.txt")),
                     BaseMessage(role=Role.USER, content=user_prompt),
-                ],
+                ]),
                 character=META_EXTRACTOR_CHARACTER,
             )
         except (SessionMetadataError, ApplicationStoppingError) as error:
@@ -432,10 +432,10 @@ class SessionMetadataService(ISessionMetadataService):
         try:
             client = self._create_client(session_id, scope)
             response = await client.chat(
-                [
+                History(messages=[
                     BaseMessage(role=Role.SYSTEM, content=read_template("auto_title.txt")),
                     BaseMessage(role=Role.USER, content=user_prompt),
-                ],
+                ]),
                 character=META_EXTRACTOR_CHARACTER,
             )
         except (SessionMetadataError, ApplicationStoppingError) as error:
@@ -499,10 +499,10 @@ class SessionMetadataService(ISessionMetadataService):
         try:
             client = self._create_client(session_id, scope)
             response = await client.chat(
-                [
+                History(messages=[
                     BaseMessage(role=Role.SYSTEM, content=system_prompt),
                     BaseMessage(role=Role.USER, content=user_prompt),
-                ],
+                ]),
                 character=META_EXTRACTOR_CHARACTER,
                 response_format={"type": "json_object"},
             )
@@ -620,10 +620,10 @@ class SessionMetadataService(ISessionMetadataService):
         try:
             client = self._create_toolchain_summary_client(session_id, scope)
             response = await client.chat(
-                [
+                History(messages=[
                     BaseMessage(role=Role.SYSTEM, content=read_template("toolchain_summary.txt")),
                     BaseMessage(role=Role.USER, content=user_prompt),
-                ],
+                ]),
                 character=META_EXTRACTOR_CHARACTER,
             )
         except (SessionMetadataError, ApplicationStoppingError) as error:

@@ -13,11 +13,10 @@ from pydantic import BaseModel
 
 from entity.constant import (
     AUDIO_FORMAT_MIME_SUBTYPE,
-    SESSION_MEDIA_ID_PATTERN,
     SESSION_MEDIA_LABEL_MAX_CHARS,
     SESSION_MEDIA_PREVIEW_MIME_TYPES,
 )
-from entity.messages import (
+from entity.history_type import (
     AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage, History, ImageBlock,
     MediaBlock, MessageBlock, ToolResultMessage, VideoBlock,
 )
@@ -71,15 +70,9 @@ def ensure_history_media_identity(history: History) -> bool:
     unregistered_objects: set[int] = set()
     for occurrence in occurrences:
         block = occurrence.block
-        if type(block.send_multimodal) is not bool or type(block.forward_result_verified) is not bool:
-            raise TypeError("Invalid History media control fields")
-        if not isinstance(block.media_id, str):
-            raise TypeError("Invalid History media identity type")
         if not block.media_id:
             unregistered_objects.add(id(block))
             continue
-        if re.fullmatch(SESSION_MEDIA_ID_PATTERN, block.media_id) is None:
-            raise ValueError("Invalid persisted History media identity")
         if block.media_id in registered:
             raise ValueError("Duplicate persisted History media identity")
         registered.add(block.media_id)

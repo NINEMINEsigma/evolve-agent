@@ -4,6 +4,7 @@ import type {
   HistorySkeletonResponseDto,
 } from "./types";
 import { chatTelemetry } from "./chatTelemetry";
+import { isReplyDisplayPartList } from "./replyParts";
 import type { ClientDiagnosticPhase, HistoryRowLink } from "../../types";
 import { TIMING } from "../../constants/timing";
 import { RequestTimeoutError } from "../../services/fetchWithTimeout";
@@ -160,6 +161,7 @@ export function fetchHistoryPage(
         || (data.end_index as number) > (data.history_count as number) || (data.end_index as number) > startIndex + limit) throw new Error("Invalid history page range");
       for (const raw of data.rows as Record<string, unknown>[]) {
         if (typeof raw.content !== "string" && !Array.isArray(raw.content)) throw new Error("Invalid history page content");
+          if (raw.reply_parts != null && !isReplyDisplayPartList(raw.reply_parts)) throw new Error("Invalid assistant reply parts");
       }
       return data as unknown as HistoryPageResponseDto;
     },

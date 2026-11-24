@@ -1,5 +1,7 @@
 """easysave 类型稳定名版本常量。"""
 
+from .base import History_Version
+
 # ============================================================================
 # easysave 类型稳定名版本
 # ============================================================================
@@ -8,7 +10,7 @@
 # 后旧文件仍可通过 namespace 别名加载。命名以 _Type_Version 结尾避免与
 # ES key 常量混淆。
 
-History_Type_Version = "v3"  # 正式多模态工具结果的 History 根稳定名。
+History_Type_Version = History_Version  # History 根稳定名使用写盘版本。
 ToolResultMessage_Type_Version = "v3"  # 正式工具正文、元信息与嵌入消息。
 StructuredDataBlock_Type_Version = "v3"  # 结构化 JSON 数据块稳定名。
 EmbeddedUserMessage_Type_Version = "v3"  # 工具结果内嵌入用户消息稳定名。

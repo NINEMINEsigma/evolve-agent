@@ -185,6 +185,11 @@ def build_subagent_catalog_block() -> str:
     return "\n".join(lines)
 
 
+def _mode_prompt(mode: str, fix_fork_path: str, fix_log_path: str) -> str:
+    template = read_template(f"modes/{mode}.txt")
+    return template.replace("{{fix_fork_path}}", fix_fork_path).replace("{{fix_log_path}}", fix_log_path)
+
+
 def build_system_prompt(
     mode: str = "fast",
     extra_blocks: list[str] | None = None,
@@ -289,10 +294,8 @@ def build_system_prompt(
         blocks.append(namespaces)
 
     # 2. 模式特定
-    mode_block: str = read_template(f"modes/{mode}.txt")
+    mode_block = _mode_prompt(mode, fix_fork_path, fix_log_path)
     if mode_block:
-        mode_block = mode_block.replace(r"{{fix_fork_path}}", fix_fork_path)
-        mode_block = mode_block.replace(r"{{fix_log_path}}", fix_log_path)
         blocks.append(mode_block)
 
     # 3. 工具
@@ -302,14 +305,12 @@ def build_system_prompt(
             tools = tools.replace("{{gateway_port}}", str(runtime_ctx.gateway_port))
         blocks.append(tools)
 
-    # 3a. 工具集目录 — 有已加载工具集时注入
     if loaded_toolsets is not None:
         from entry.agent_support.messages import build_toolset_catalog_block
         catalog_block = build_toolset_catalog_block(loaded_toolsets, tool_availability_scope)
         if catalog_block:
             blocks.append(catalog_block)
 
-    # 3b. Sub-agent 工具说明 — 仅在 MAIN scope 下注入
     if tool_availability_scope & ToolAvailability.MAIN:
         subagent_catalog = build_subagent_catalog_block()
         if subagent_catalog:

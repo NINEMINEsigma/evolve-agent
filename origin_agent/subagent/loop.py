@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import * # type: ignore
 
 from abstract.tools.tool import BaseTool
+from util.assistant_content import reply_display_parts
 from system.llm_clients import LLMClientScope
 from entity.puretype import (
     ApprovalResult,
@@ -39,11 +40,11 @@ from entity.puretype import (
     ShutdownInputReport,
     JSONObject,
 )
-from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME, History_Version as __History_Version__, InputDeliveryState
-from entity.messages import (
+from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME, InputDeliveryState
+from entity.history_type import (
+    HISTORY_KEY,
     History,
     CharacterConversationMessage,
-    FunctionCall,
     StructuredDataBlock,
     ToolResultMessage,
     ToolCall as HistoryToolCall,
@@ -53,7 +54,7 @@ from entity.puretype import SubRuntimeContext
 from interface.agent_sink import IAgentSink
 from entry.agent_sink import ParentAgentSink
 from entry.base_agent_loop import BasePrivateChatAgentLoop, UserMessage, ToolContext
-from entry.agent_support.multimodal import prepare_tool_media_request
+from llm_clients.context import AgentHistoryContext
 from entry.history_media import ensure_history_media_identity, find_history_media
 from entity.error import HistoryMediaNotFoundError
 from util.message_content import message_to_plain_text
@@ -62,7 +63,6 @@ from abstract.tools.tool import ToolExecution
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
 from entry.tool_executor import _interrupted_result, cancel_tool_wait
 from system.lifecycle import requires_lifecycle_propagation
-from system.prompt import build_dynamic_sandbox_spaces_block
 from util.time_format import format_unix_milliseconds
 
 logger = logging.getLogger(__name__)
@@ -199,23 +199,6 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
 
     def _get_tool_definitions(self) -> list[dict[str, Any]]:
         return self._get_effective_tool_definitions()
-
-    def _build_system_prompt(self, *, profile: LLMProfile | None) -> list[str]:
-        prompts = list(self._ctx.system_prompts)
-        dynamic_spaces_block = build_dynamic_sandbox_spaces_block(self.app.get_system(ISandbox))
-        if dynamic_spaces_block:
-            prompts.append(dynamic_spaces_block)
-        # 注入工具集目录
-        from entry.agent_support.messages import build_toolset_catalog_block
-        catalog = build_toolset_catalog_block(self._loaded_toolsets, self.get_tool_availability_scope())
-        if catalog:
-            prompts.append(catalog)
-        from system.mods import load_mod_catalog_block
-        mod_catalog = load_mod_catalog_block()
-        if mod_catalog:
-            prompts.append(mod_catalog)
-        prompts.extend(self._collect_hook_system_prompts())
-        return prompts
 
     async def _on_context_over_limit(self) -> None:
         """子 Agent 上下文超限时通知父 Agent，不自动旋转。"""
@@ -402,22 +385,19 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 turn += 1
                 self._round_active = True  # 新一轮响应开始
 
-                # 调用 LLM（基类 _build_history_messages 统一处理 system prompt + hooks）
                 await self.prepare_mod_context()
-                messages = self._build_history_messages(profile=self._ctx.llm_profile)
-                prepared_request = await prepare_tool_media_request(
-                    messages,
+                request = AgentHistoryContext.for_agent(
                     ToolContext(
                         loop=self, session_id=self.session_id, round_id=active_round_id,
                         character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
                     ),
-                    last_user_message=self._history.last_user_message,
+                    role_prompts=tuple(self._ctx.system_prompts), mode="child",
                 )
                 # 工具定义按已加载工具集动态计算（loaded ∩ SUBAGENT ∩ check_fn），
                 # LoadToolset 后下一轮 LLM 调用即见新工具，与执行期口径一致。
                 resp: LLMResponse = await client.chat(
-                    prepared_request.messages, self._get_tool_definitions(), character=self.current_character_agent,
-                    last_user_message=prepared_request.last_user_message,
+                    self._history, self._get_tool_definitions(), character=self.current_character_agent,
+                    context=request,
                 )
 
                 if self._cancel_event.is_set():
@@ -431,13 +411,14 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                     assistant_msg = CharacterConversationMessage(
                         role=Role.ASSISTANT,
                         character_name=self.current_character_agent,
-                        content=text,
-                        reasoning=reasoning_text,
+                        content=resp.assistant_content or text,
+                        reasoning=None if resp.assistant_content else reasoning_text,
                     )
                     self._history.add_message(assistant_msg)
                     if self._last_message_from_parent:
                         self.append_feedback(text)
                     self._emit("assistant", content=text, reasoning=reasoning_text,
+                               reply_parts=reply_display_parts(resp.assistant_content),
                                character_name=self.current_character_agent)
                     # LLM 给出纯文本即视作本轮对话结束，释放文件锁后等待新消息。
                     self._round_active = False
@@ -452,8 +433,9 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                     continue
 
                 # 推送 assistant 文本（若与 tool_calls 同帧）
-                if resp.content:
+                if resp.content or reasoning_text:
                     self._emit("assistant", content=resp.content, reasoning=reasoning_text,
+                               reply_parts=reply_display_parts(resp.assistant_content),
                                character_name=self.current_character_agent)
 
                 # 子会话保留原审批出口，仅先截断声明不接受的同批后续调用。
@@ -462,22 +444,15 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
 
                 # 存储带 tool_calls 的 assistant 消息
                 tool_calls_data: list[HistoryToolCall] = [
-                    HistoryToolCall(
-                        id=tc.id,
-                        type="function",
-                        function=FunctionCall(
-                            name=tc.name,
-                            arguments=json.dumps(tc.arguments, ensure_ascii=False),
-                        ),
-                    )
+                    HistoryToolCall.from_request(tc)
                     for tc in resp.tool_calls
                 ]
                 assistant_msg = CharacterConversationMessage(
                     role=Role.ASSISTANT,
                     character_name=self.current_character_agent,
-                    content=resp.content or "",
+                    content=resp.assistant_content or resp.content or "",
                     tool_calls=tool_calls_data,
-                    reasoning=reasoning_text,
+                    reasoning=None if resp.assistant_content else reasoning_text,
                 )
                 self._history.add_message(assistant_msg)
 
@@ -502,7 +477,9 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                             tool_args=dict(tc.arguments) if tc.arguments else {},
                         )
 
-                        if self._is_auto_executable(tc.name) or self._is_auto_approved_tool(tc.name, dict(tc.arguments) if tc.arguments else {}):
+                        if tc.dispatch_error is not None:
+                            prepared = self._make_tool_msg(tc.id, {"error": tc.dispatch_error})
+                        elif self._is_auto_executable(tc.name) or self._is_auto_approved_tool(tc.name, dict(tc.arguments) if tc.arguments else {}):
                             prepared = await self._execute_approved_tool(tc)
                         else:
                             prepared = await self._queue_for_approval(tc)
@@ -529,7 +506,6 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                         # 检测工具失败并放入 outbox，让父 Agent 知道（防止默认成功假设）
                         self._maybe_record_tool_failure(tc.name, tool_msg)
 
-                        messages.append(tool_msg)
                         _executed_tool_results.append(prepared)
 
                     # 延迟注入 follow_up 消息
@@ -730,13 +706,13 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
     def save_history(self, session_id: str | Path) -> None:
         """将 History 实例以 easysave 多态序列化写入磁盘。"""
         from entity.typeref import make_config
-        from util.history_storage import validate_current_history
+        from util.history_storage import check_history_links
         path = Path(session_id)
         filesystem = self.app.get_system(IFileSystem)
         filesystem.mkdir(path.parent, parents=True, exist_ok=True)
         try:
-            validate_current_history(self._history)
-            filesystem.save(__History_Version__, make_config(path), self._history)
+            check_history_links(self._history)
+            filesystem.save(HISTORY_KEY, make_config(path), self._history)
         except Exception as exc:
             logger.exception("Failed to save subagent history to %s: %s", path, exc)
             raise

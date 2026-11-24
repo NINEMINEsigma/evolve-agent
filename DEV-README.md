@@ -28,7 +28,8 @@ DEV文档是当前设计说明，不是更新日志。行为变更直接改写�
 | workspace/sessions/ | 聊天索引/History/目标/用量等存储，与ws:sessions不同 |
 | workspace/logs/ | 运行日志与evolution.status |
 | third/ | easysave、framework只读子模块 |
-| custom_hooks/、custom_llm_client/、custom_tools/、custom_mods/ | 宿主扩展入口 |
+| custom_hooks/、custom_tools/、custom_mods/ | 宿主扩展入口 |
+| origin_agent/llm_clients/ | [内置客户端、协议编解码器与请求上下文](origin_agent/llm_clients/DEV-README.md) |
 | custom_models/ | 保留模型目录，无运行时自动接入 |
 | pre-skills/、skills/ | 预置技能源与首次启动复制生成的运行技能 |
 | desktop/ | 独立Electron启动器，详见[桌面文档](desktop/DEV-README.md) |
@@ -119,7 +120,7 @@ flowchart LR
 
 工具采用before→handle→History commit→after。TypedTool[S]/TypedToolExecution[S]保留具体调用状态，ToolOutput分有序blocks/is_error/user_blocks；ToolResultMessage把正文、call_meta、embedded_messages分开。共享工具不保存调用材料；批次accepts_following_calls在审批执行前截断。主体异常不运行after，正常业务错误仍运行；after替换正文保元信息，不额外产生follow-up。
 
-已知会话在WS接受后即可读取History。骨架和同次投影的实时行映射一起安装，尾页与可见页独立加载，成功页按会话和代际即时发布。前端只凭后端索引/links完成live→正典关联，用稳定renderId统一同一行。history_sync用于追加与状态，完整assistant回显提示补读尾部，history_updated用于已保存的非追加变更，regenerate_trim用于确认的局部截断，tool_calls_discarded只撤未执行实时卡片。骨架的关联只属传输，History v3存储格式不变。
+已知会话在WS接受后即可读取History。骨架和同次投影的实时行映射一起安装，尾页与可见页独立加载，成功页按会话和代际即时发布。前端只凭后端索引/links完成live→正典关联，用稳定renderId统一同一行。history_sync用于追加与状态，完整assistant回显提示补读尾部，history_updated用于已保存的非追加变更，regenerate_trim用于确认的局部截断，tool_calls_discarded只撤未执行实时卡片。骨架的关联只属传输。
 
 ## 会话、配置、身份与协作
 
@@ -160,7 +161,7 @@ CreateSession缺省统一取调用开始时全局最近配置名，继承也不�
 | ws: | RuntimeContext.agentspace，两个模式rw |
 | skills: | 项目生成技能目录，rw |
 | third: | 只读第三方库 |
-| custom_hooks: / custom_llm_client: / custom_tools: / custom_mods: | 各宿主扩展目录，ro |
+| custom_hooks: / custom_tools: / custom_mods: | 各宿主扩展目录，ro |
 
 没有self:。namespace_bases是有效映射来源，动态空间仅fast启用，名称/根冲突严格拒绝。逻辑路径必须前缀+相对路径，不允许裸绝对路径、..或反斜杠；目录示例末尾/不是工具实参。只读是标准Sandbox API权限，不是OS ACL，也不授权Shell绕过。Copy源可读/目标可写，Move两端可写且在建目标父目录前拒绝只读源。
 
@@ -190,9 +191,11 @@ SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭
 
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
-easysave直接保存BaseModel并保留类型/引用，不先model_dump。持久结构或语义变化升级key，load前contains；未知格式不能伪空。History当前v3，缺新key才依次读v2/v1冻结类型并内存转换；Profile当前v2.2，缺才依次读v2.1/v2，保旧冻结快照。损坏新格式不回退，旧备份冲突按明确策略处理。原子替换不保证多文件事务，Windows共享删除读取不解决其他独占句柄。
+easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。版本目录为 v1 至 v5 和 A1V1。读取时先选 A1V1，再选同一结构早期使用的 v6，最后按 v5 至 v1 的顺序选择。选中 key 后按对应类型解码，损坏即失败。主会话和子会话写入 A1V1，保留旧 key 的冻结快照。通过测试的格式作为版本基线，后续格式变更新建版本目录，在读取表登记并切换包入口。A1V1 使用通用回复部件保存文本、密文、签名和本地调用位置。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
-工具模块导出固定TOOLSET对象，导入只建无连接实例，AST发现后注册/preheat；自定义工具同协议，不用register_tools/全局注册副作用。API组件按类型发现、确定优先级绑定/display；单次请求状态不放组件。自定义LLM客户端导出create_llm_client并实现正式BaseLLMClient（包括aclose）；模型专属错误在适配边界归一化。现存OpenAI、Anthropic、LMStudio客户端读取Profile的default_headers和client_kwargs，分别作为SDK初始化Header及额外关键字参数；重复或未知关键字正常报错，不做覆盖合并。模型配置Tab用两个JSON文本框编辑，非每次请求参数。KSCC专用模块已移除，旧配置名称不自动迁移；用户须手动调整配置并在部署宿主文件时实际删除旧模块、完整重启。Header与额外参数可能含凭据，不新增整配置日志或浏览器存储。
+模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。
+
+工具模块导出固定 TOOLSET 对象，AST 发现后显式注册/preheat。API 组件按类型发现并绑定。内置 LLM 客户端由 llm_clients.factory 注册，Profile 的 default_headers 与 client_kwargs 在 SDK 初始化时传递。模型配置 Tab 使用 JSON 文本框编辑，Header 与额外参数可能含凭据。未知客户端名在工厂边界报错。
 
 ## 开发与部署边界
 

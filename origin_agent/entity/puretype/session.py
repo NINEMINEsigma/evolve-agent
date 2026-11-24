@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from entity.constant.session_goals import SESSION_GOAL_ID_PATTERN
 from ._base import MessageContent, TypedMessageContent
-from .llm import MessageMetrics
+from .llm import MessageMetrics, ReplyDisplayPart
 from .session_visual import SessionVisualResources
 from .token_usage import TokenUsageRecord
 from .ws import HistoryRowLink
@@ -248,6 +248,7 @@ class SessionHistorySkeletonResponse(BaseModel):
 
 
 class SessionHistoryContentRow(SessionHistorySkeletonRow):
+    reply_parts: list[ReplyDisplayPart] | None = None
     content: str | list[dict[str, Any]]
     visible_characters: list[str] | None = None
     response_characters: list[str] | None = None

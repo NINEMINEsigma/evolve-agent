@@ -23,7 +23,7 @@ import logging
 from pathlib import Path
 from typing import Callable, TYPE_CHECKING
 
-from entity.messages import History, CharacterConversationMessage
+from entity.history_type import History, CharacterConversationMessage
 from entity.puretype import (
     Role,
     LLMProfile,
@@ -484,7 +484,7 @@ async def terminate_and_rotate_session(
     """确保摘要并完整初始化延续会话后，才归档旧会话。"""
     from entity.constant import INHERIT_LAST_ROUNDS, USER_CHARACTER_NAME
     from entry.agent_support.history_summary import extract_last_rounds, messages_to_text
-    from entity.messages import History, CharacterConversationMessage
+    from entity.history_type import History, CharacterConversationMessage
     from entity.error import MetadataGenerationError
 
     info = session_manager.get(session_id)

@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import * # type: ignore
 
 from system.prompt import build_system_prompt
-from entity.puretype import Role, ToolAvailability, LLMProfile, MainAgentIdentity, MessageHookDefinition
-from entity.messages import History, BaseMessage, CharacterSystemMessage, CharacterConversationMessage
+from entity.puretype import ToolAvailability, LLMProfile, MainAgentIdentity, MessageHookDefinition
+from entity.messages import CharacterConversationMessage
 
 if TYPE_CHECKING:
     from system.context import RuntimeContext
@@ -253,27 +253,6 @@ def collect_skill_prompts(skills_dir: Path | None = None) -> list[str]:
         return []
 
 
-def build_full_history_messages(
-    system_prompts: list[str],
-    history: History,
-    current_character_agent: str
-    ) -> list[BaseMessage]:
-    """构建包含 system prompts 和完整历史的消息列表。
-
-    假设调用方已经把 hooks_context 等非持久化内容通过
-    history.last_user_message.dynamic_message_suffix 注入；本函数只负责
-    system prompt 与 History.get_messages 的拼接。
-    """
-    messages: list[BaseMessage] = [
-        CharacterSystemMessage(role=Role.SYSTEM, character_name=current_character_agent, content=sp) for sp in system_prompts
-    ]
-    # 发送前强制配对：清理上次中断/异常残留的无配对 tool_calls，避免 LLM 400。
-    # 幂等——仅剔除无对应 ToolResultMessage 的 tool_calls，不影响正常配对消息。
-    history.remove_unpaired_tool_calls()
-    messages.extend(history.get_messages(current_character_agent=current_character_agent))
-    return messages
-
-
 def build_toolset_catalog_block(
     loaded_toolsets: set[str],
     scope: ToolAvailability,
@@ -289,7 +268,7 @@ def build_toolset_catalog_block(
     if not catalog:
         return ""
     lines: list[str] = [
-        "Toolsets (use LoadToolset to load a toolset before calling its tools):",
+        "Local toolsets (use LoadToolset before calling members of an unloaded set):",
         "",
     ]
     for ts in catalog:

@@ -40,3 +40,5 @@ class AgentRequestSnapshot(BaseModel):
     character_name: str
     llm_profile: LLMProfile | None
     system_prompts: list[str]
+    main_identity: MainAgentIdentity | None = None
+    final_round: bool = False

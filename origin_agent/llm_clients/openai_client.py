@@ -24,13 +24,15 @@ import httpx
 import openai
 
 from abstract.llm.client import BaseLLMClient
-from entity.error import LLMAPIStatusError
-from abstract.llm.formats import messages_to_openai_list, to_openai_message
+from entity.error import LLMAPIStatusError, LLMStreamInterrupted
+from llm_clients.formats import messages_to_openai_list, to_openai_message
+from abstract.llm.history_context import HistoryContext
+from llm_clients.chat_reasoning import chat_content, merge_detail_deltas
+from util.assistant_content import reasoning_text, source_identity
 from system.templates import read_template
-from entity.messages import BaseMessage, CharacterConversationMessage
+from entity.history_type import History
 from entity.puretype import JSONObject, LLMProfile, LLMResponse, StreamChunk, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
 from entity.constant import TOOL_RESULT_PREVIEW_CHARS, LLM_RETRY_COUNT, BACKOFF_BASE, LLM_DEFAULT_REASONING_EFFORT
-from system.context import RuntimeContext
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,7 @@ class OpenAILLMClient(BaseLLMClient):
         *,
         default_headers: dict[str, str] | None = None,
         client_kwargs: JSONObject | None = None,
+        profile_name: str = "",
     ) -> None:
         if not api_key:
             logger.warning(
@@ -77,6 +80,7 @@ class OpenAILLMClient(BaseLLMClient):
             **sdk_kwargs,
         )
         self._model: str = model
+        self._source = source_identity("chat", str(self._client.base_url), model, profile_name)
         self._temperature: float = temperature
         self._max_tokens: int = max_output_tokens
         self._reasoning_effort: str = reasoning_effort or LLM_DEFAULT_REASONING_EFFORT
@@ -119,12 +123,12 @@ class OpenAILLMClient(BaseLLMClient):
 
     async def chat(
         self,
-        messages: list[BaseMessage],
+        history: History,
         tools: Optional[list[dict[str, Any]]] = None,
         response_format: Optional[dict[str, str]] = None,
         character: str = "",
         *,
-        last_user_message: CharacterConversationMessage | None = None,
+        context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> LLMResponse:
         """发送聊天请求，返回结构化响应。
@@ -132,14 +136,16 @@ class OpenAILLMClient(BaseLLMClient):
         对 transient 网络错误（连接中断、超时、限流、5xx）
         自动进行指数退避重试，最多 ``LLM_RETRY_COUNT`` 次。
 
-        *messages* 为 ``BaseMessage`` 对象列表，在内部转换为 OpenAI 协议格式后发送。
+        客户端从 History 构造角色视图，在 SDK 边界编码为 Chat Completions 请求。
         *tools* 为可选的 OpenAI 格式工具 schema 列表。
 
         返回包含 assistant 内容和工具调用的 :class:`LLMResponse`。
         """
+        view = await self.prepare_context(history, character, context)
         messages_dict = messages_to_openai_list(
-            messages, current_character_agent=character,
-            last_user_message=last_user_message,
+            view.messages, current_character_agent=character,
+            last_user_message=view.last_user_message,
+            source=self._source,
             template_reader=read_template,
         )
         # _log_multimodal_content(messages_dict)
@@ -158,11 +164,14 @@ class OpenAILLMClient(BaseLLMClient):
                 msg: Any = choice.message
 
                 reasoning_value = _extract_reasoning(msg)
+                calls = _extract_tool_calls(msg)
+                text = _extract_content(msg)
+                rich = chat_content(self._source, text, reasoning_value, (msg.model_extra or {}).get("reasoning_details") or [], calls)
                 return LLMResponse(
-                    content=_extract_content(msg),
-                    tool_calls=_extract_tool_calls(msg),
+                    content=text,
+                    assistant_content=rich, tool_calls=calls,
                     finish_reason=_extract_finish_reason(choice, "stop") or "stop",
-                    reasoning_content=reasoning_value,
+                    reasoning_content=reasoning_text(rich) if rich else reasoning_value,
                     usage=_extract_usage(completion),
                 )
             except (
@@ -190,12 +199,12 @@ class OpenAILLMClient(BaseLLMClient):
 
     async def chat_stream(
         self,
-        messages: list[BaseMessage],
+        history: History,
         tools: Optional[list[dict[str, Any]]] = None,
         response_format: Optional[dict[str, str]] = None,
         character: str = "",
         *,
-        last_user_message: CharacterConversationMessage | None = None,
+        context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> AsyncIterator[StreamChunk]:
         """发送流式聊天请求，逐块返回增量内容。
@@ -206,14 +215,17 @@ class OpenAILLMClient(BaseLLMClient):
         当底层连接在流传输过程中中断时，会尝试把已收到的内容拼回 prompt
         并重新发起请求，让 LLM 从断点继续生成（应用层伪续传）。
         """
+        view = await self.prepare_context(history, character, context)
         messages_dict = messages_to_openai_list(
-            messages, current_character_agent=character,
-            last_user_message=last_user_message,
+            view.messages, current_character_agent=character,
+            last_user_message=view.last_user_message,
+            source=self._source,
             template_reader=read_template,
         )
         # _log_multimodal_content(messages_dict)
         original_messages: list[dict[str, Any]] = list(messages_dict)
         state: dict[str, Any] = {
+            "details": {},
             "content": "",
             "reasoning": "",
             "completed_tool_calls": [],
@@ -224,7 +236,7 @@ class OpenAILLMClient(BaseLLMClient):
         for attempt in range(LLM_RETRY_COUNT):
             resume_messages = (
                 original_messages
-                if attempt == 0
+                if not (state["content"] or state["reasoning"] or state["completed_tool_calls"])
                 else _build_resume_messages(original_messages, state)
             )
             try:
@@ -237,7 +249,7 @@ class OpenAILLMClient(BaseLLMClient):
                     async for chunk in self._consume_one_stream(stream, state):
                         yield chunk
                 return
-            except _StreamInterruptedError:
+            except LLMStreamInterrupted:
                 logger.warning(
                     "LLM stream interrupted (attempt %d/%d), resuming from breakpoint...",
                     attempt + 1,
@@ -293,7 +305,7 @@ class OpenAILLMClient(BaseLLMClient):
     ) -> AsyncIterator[StreamChunk]:
         """消费单条流，更新状态并产出增量。
 
-        遇到可恢复网络错误时抛出 ``_StreamInterruptedError``，由 ``chat_stream``
+        遇到可恢复网络错误时抛出 ``LLMStreamInterrupted``，由 ``chat_stream``
         外层决定是否续传；正常结束时 yield finish chunk。
 
         tool_call 增量语义：
@@ -327,6 +339,10 @@ class OpenAILLMClient(BaseLLMClient):
 
                 content_delta = _extract_content(delta)
                 reasoning_delta = _extract_reasoning(delta) or ""
+                details = (delta.model_extra or {}).get("reasoning_details") or []
+                merge_detail_deltas(state["details"], details)
+                if not reasoning_delta:
+                    reasoning_delta = "".join(part.get("text") or part.get("summary") or "" for part in details)
 
                 if content_delta:
                     content_buffer += content_delta
@@ -376,6 +392,8 @@ class OpenAILLMClient(BaseLLMClient):
 
         except Exception as exc:
             if _is_retriable_stream_error(exc):
+                if state["details"]:
+                    raise RuntimeError("Stream interrupted within a structured reasoning turn") from exc
                 # 把已经完整累积的 tool_call 固化为已完成，未完成的丢弃
                 for idx, buf in tool_buffers.items():
                     if idx in completed_tool_indices:
@@ -391,7 +409,7 @@ class OpenAILLMClient(BaseLLMClient):
                         )
                 state["pending_tool_buffers"] = tool_buffers
                 state["finish_reason"] = pending_finish_reason
-                raise _StreamInterruptedError(state) from exc
+                raise LLMStreamInterrupted() from exc
             raise
 
         # 流正常结束：先 yield DONE 增量，再 yield 所有未完成的 tool_call，再 yield finish_reason
@@ -422,8 +440,12 @@ class OpenAILLMClient(BaseLLMClient):
             )
             yield StreamChunk(
                 finish_reason=pending_finish_reason,
+                assistant_content=chat_content(self._source, state["content"], state["reasoning"],
+                                               list(state["details"].values()), state["completed_tool_calls"]),
                 usage=finish_usage,
             )
+        elif state["details"]:
+            raise RuntimeError("Structured reasoning stream ended without a finish reason")
 
 
 # ---------------------------------------------------------------------------
@@ -440,13 +462,6 @@ def _convert_status_error(exc: Exception) -> Exception:
     if isinstance(exc, openai.APIStatusError):
         return LLMAPIStatusError(f"{exc}", status_code=exc.status_code)
     return exc
-
-
-class _StreamInterruptedError(Exception):
-    """流式响应因可恢复网络错误中断，携带当前已累积状态。"""
-
-    def __init__(self, state: dict[str, Any]) -> None:
-        self.state = state
 
 
 def _is_retriable_stream_error(exc: Exception) -> bool:
@@ -480,19 +495,12 @@ def _build_resume_messages(
     completed_tool_calls: list[ToolCallRequest] = state.get("completed_tool_calls", [])
 
     # Build assistant message via entity + formatter instead of raw dict
-    from entity.messages import ToolCall as MsgToolCall, FunctionCall as MsgFunctionCall
+    from entity.messages import ToolCall as MsgToolCall
     from entity.messages import CharacterConversationMessage as EntityCharConvMsg
     from entity.puretype import Role
 
     msg_tool_calls: list[MsgToolCall] = [
-        MsgToolCall(
-            id=tc.id,
-            type="function",
-            function=MsgFunctionCall(
-                name=tc.name,
-                arguments=json.dumps(tc.arguments, ensure_ascii=False),
-            ),
-        )
+        MsgToolCall.from_request(tc)
         for tc in completed_tool_calls
     ] if completed_tool_calls else []
 
@@ -715,16 +723,10 @@ def _iter_delta_tool_calls(
 # ---------------------------------------------------------------------------
 
 
-def create_llm_client(
-    runtime_context: RuntimeContext,
-    profile: LLMProfile | None = None,
-) -> OpenAILLMClient:
+def create_llm_client(profile: LLMProfile) -> OpenAILLMClient:
     """
     按 profile 构造 OpenAI 兼容 LLM 客户端。
     """
-    if profile is None:
-        raise ValueError("create_llm_client requires a non-None profile for the main model path ")
-
     return OpenAILLMClient(
         api_key=profile.api_key or os.environ.get("OPENAI_API_KEY", ""),
         base_url=profile.base_url,
@@ -734,4 +736,5 @@ def create_llm_client(
         reasoning_effort=profile.reasoning_effort,
         default_headers=profile.default_headers,
         client_kwargs=profile.client_kwargs,
+        profile_name=profile.name,
     )

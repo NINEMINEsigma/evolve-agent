@@ -14,7 +14,7 @@
 
 | 模块 | 职责与代表类型 |
 |---|---|
-| `abstract.py` | LLM/MCP/mod：UnsupportedModalityError、LLMEmptyResponseError、LLMAPIStatusError、InvalidMcpUrlError、OAuthNonInteractiveError，以及 ModConfiguration/Request/BudgetExceeded/SourceChanged/TemplateError |
+| `abstract.py` | LLM/MCP/mod：UnsupportedModalityError、LLMEmptyResponseError、LLMAPIStatusError、LLMStreamInterrupted、InvalidMcpUrlError、OAuthNonInteractiveError，以及 ModConfiguration/Request/BudgetExceeded/SourceChanged/TemplateError |
 | `entry.py` | History 兼容、ToolInterrupted、媒体访问/冲突/预览/转发和 MainAgentIdentityConflictError |
 | `gateway.py` | GatewayPortBusyError、AgentspaceSendTimeout、AgentspaceConnectionClosed、SessionAccessError、SessionOperationError、SessionArchiveEffectsError |
 | `session_export.py` | 唯一 SessionExportError 及其公共子类、私有 _SourceUnavailable |
@@ -33,6 +33,7 @@ SessionContextLimitStorageError同样定义于system.py并继承LifecycleFailure
 | 场景 | 处理契约 |
 |---|---|
 | 主Agent身份冲突 | `MainAgentIdentityConflictError(ValueError)` 表示候选主名称与独立参与者冲突，保留原角色表；名单必要保存失败仍是 LifecycleFailure |
+| 重新生成 | `RegenerationFailedError` 与 `RegenerationInterruptedError` 区分新回复失败与会话主动中断，由重新生成端点映射 HTTP 状态。失败可标明同一原因已作为系统状态提交 |
 | 动态端点 | InputError/ConflictError/NotFoundError 分别表示身份地址拒绝、完整归属重复、归属缺失；不靠通用 ValueError/LookupError 猜测业务原因，不包装格式/I/O意外失败 |
 | 主会话访问 | SessionAccessError携code/session_id，表示缺失、归档写入、旋转或终结中队列/History变更等已知拒绝；HTTP/MCP按明确code转换 |
 | 主会话业务操作 | SessionOperationError(ValueError)携code及可选session_id/sources/profile_name，供HTTP/MCP共用创建、继承、终结的明确拒绝；来源列表独立复制，不包含完整Profile或任意请求材料，不按错误文字分类 |

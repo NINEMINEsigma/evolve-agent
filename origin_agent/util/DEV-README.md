@@ -30,7 +30,7 @@
 | `tool_result_metadata.py` | 模型可读的工具时间元信息副本 |
 | `message_content.py` | 正式内容转换、位置遍历、隔离复制和纯文本投影 |
 | `tool_results.py` | 正式工具输出、错误、验证和工具消息构造 |
-| `history_storage.py` | History 版本选择、读取、内存迁移与当前格式验证 |
+| `history_storage.py` | 选择磁盘 key，按版本读取，交由 entity.history_type 转为当前 History |
 | `json_value.py` | 有限、无环JSON校验与类型敏感值比较；类型别名仍归entity/puretype/json_value.py |
 | `llm_client_options.py` | Header字符串字典与SDK初始化JSON对象结构校验，不解释参数名称或SDK语义 |
 | `llm_profile_graph.py` | 保留环、共享节点与根顺序的完整 Profile 图复制和比较 |
@@ -53,21 +53,23 @@
 
 双方显式选择入口，不根据 Application 是否存在动态回退。路径基准使用 `util.pathutils.__file__`，`get_agent_dir()` 指当前代码副本根。纯 `render_multi_agent_prompt` 和 `package_manager_candidates()` 可共用；包管理器优先 pnpm、回退 npm，Windows 使用 `.cmd` 名称。
 
-消息模型默认使用离线模板 reader；运行期客户端显式传入 `template_reader` 业务回调。回调不携带 FileSystem，不进入模型字段、持久化或普通格式化 kwargs，消息层不导入 Application。
+角色修饰与模板读取由 llm_clients.message_view 处理。运行期客户端提供 template_reader，同一次请求内复用模板内容，回调不进入消息或持久化。
 
 `local_fonts.resolve_local_font(..., strict_reparse=False)` 与 `reject_reparse_components(path)` 在纯参数检查后查询 FileSystem。在线字体保留相对路径规则；导出要求绝对路径并拒绝链接/reparse。字体格式白名单仍归 `LOCAL_FONT_ALLOWED_EXTENSIONS`，MIME 使用 `guess_file_media_type` 统一推断。HANDLE、流等物理资源规则见 [FileSystem](../system/filesystem/DEV-README.md)。本包不提供原子 I/O 的另一套实现。
 
 ## 正式内容与 History
 
-`message_content` 严格转换四种 wire 内容，按正文后接嵌入内容的顺序遍历位置，提供隔离复制/替换与无媒体载荷的 `message_to_plain_text`。不递归业务 JSON 猜测媒体，不访问运行期 System。`tool_results` 构造和验证 `ToolOutput`、单结构化正文及正式工具消息，不依赖 Application。
+外部 wire 内容在解析时转换为消息块。块字段约束属于构造它的模型。message_content 遍历、复制和投影已有实例，tool_results 将已有工具输出组装成正式消息。一个操作若要求恰好一个结构化块，只在该操作检查这个前提。
 
 History 读取流程：
 
-1. `select_history_key` 经 contains 按 v3、v2、v1 选择；高版本存在但损坏时失败，不降级、不恢复备份、不伪空。
+1. 运行时经 contains 先选 A1V1，再选早期名称 v6，最后依次选 v5 至 v1。离线 select_history_key 使用同一版本顺序。已选版本损坏时失败。
 2. `load_history_file(path)` 在调用内部查询 FileSystem，使用逐版本配置解码。文件存在却无受支持 key 时明确失败。
-3. `normalize_loaded_history` / `migrate_legacy_history` 只在内存转换冻结旧模型，memo 保留共享消息、媒体及末用户引用。v1 重置新增 mod 字段，v2 保留。
+3. `normalize_loaded_history` 按 key 确认根类型，再交给当前版本的转换入口。各版本类型位于 `entity/history_type/` 下的同名目录，到 A1V1 的转换在 `A1V1/migration.py`。转换保留共享消息、媒体及末用户引用。v1 补入 mod 字段，v2 保留原值。
 4. 只解释明确的旧字典/尾部/字符串嵌入协议；冲突字段、未知块和遗留 `_user_blocks` 拒绝，不从普通正文猜测媒体。
-5. `validate_current_history` 检查正式字段、JSON/bool、mod、嵌入内容和媒体身份。保存方直接写 v3 模型，保留旧 key 的冻结快照。
+5. v4/v5 通过冻结的会话消息读取旧协议项，检查 v5 派生标记后转换到 AssistantContent。消息身份和末用户引用通过 memo 重连。A1V1 直接保存正式模型，旧 key 保留冻结快照。
+
+easysave 通过 model_construct 和字段赋值还原对象，解码边界按各块声明的模型核对恢复值，保留原图身份。写盘入口确认块类型受存储格式支持、媒体 ID 唯一、本地调用位置与调用对应。
 
 加载不写盘、不做工具配对清理。纯转换不要求 Application；开发辅助单快照 `raw_load` 复用这些接口并严格处理未知字段，运行期仅 v1 允许忽略明确退役的未知字段。
 
@@ -75,7 +77,7 @@ History 读取流程：
 
 `clone_profile_graph(Sequence[LLMProfile])` 先为可达节点建立清空三个引用的独立副本，深复制普通字段，再按身份重连 image/audio/video 引用。保持顺序、重复根、自引用、互引用和共享节点，不改变源图。
 
-`same_profile_graph(left, right)` 使用双向身份配对及清空引用后的模型值比较，client_kwargs另用same_json_value明确区分布尔与数字，忽略对象键顺序、保留数组顺序；禁止直接比较带环根或dump/JSON降级。default_headers/client_kwargs随普通字段深复制，不共享请求、候选或SDK可变材料。Store独立负责根成员约束；未来新增Profile引用字段必须同步图协议。模块不持有缓存或运行期服务。
+`same_profile_graph(left, right)` 使用双向身份配对及清空引用后的模型值比较，client_kwargs 按 JSON 内容区分布尔与数字，忽略对象键顺序并保留数组顺序。default_headers 和 client_kwargs 随快照深复制。Store 独立负责根成员约束，未来新增 Profile 引用字段须同步图协议。
 
 `validate_json_value`从消息层迁出，StructuredDataBlock复用它且保留原TypeError/ValueError与接受范围；允许共享非环容器，拒绝非有限数字和非JSON值，不引入额度或超深数据的特殊降级。`same_json_value`只比较已验证JSON，将int/float作为number但bool独立。类型模块只定义JSONValue/JSONObject，不反向导入这些方法。
 

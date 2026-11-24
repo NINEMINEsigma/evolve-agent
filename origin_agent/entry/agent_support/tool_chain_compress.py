@@ -29,7 +29,6 @@ from entity.messages import (
     AudioBlock,
     BaseMessage,
     CharacterConversationMessage,
-    FunctionCall,
     ImageBlock,
     ToolCall,
     ToolResultMessage,
@@ -71,7 +70,7 @@ def _message_size(message: BaseMessage) -> int:
         if block.forward_result_content is not None:
             size += len(block.forward_result_content)
     if isinstance(message, CharacterConversationMessage) and message.tool_calls:
-        size += sum(len(tc.function.arguments) for tc in message.tool_calls)
+        size += sum(len(tc.arguments_text()) for tc in message.tool_calls)
     return size
 
 
@@ -109,7 +108,7 @@ def detect_compressible_chains(
             if isinstance(current, CharacterConversationMessage) and current.tool_calls:
                 call_ids.extend(tc.id for tc in current.tool_calls)
                 has_real_call = has_real_call or any(
-                    tc.function.name != COMPRESSED_TOOL_CHAIN_CALL_NAME
+                    tc.name != COMPRESSED_TOOL_CHAIN_CALL_NAME
                     for tc in current.tool_calls
                 )
             size += _message_size(current)
@@ -151,14 +150,10 @@ def build_compressed_chain_messages(
     for message in chain_messages:
         if isinstance(message, CharacterConversationMessage) and message.tool_calls:
             for tool_call in message.tool_calls:
-                tool_names.append(tool_call.function.name)
+                tool_names.append(tool_call.name)
                 call_count += 1
 
     call_id = f"compressed_chain_{uuid.uuid4().hex}"
-    arguments = json.dumps(
-        {"tool_calls": call_count, "tools": tool_names},
-        ensure_ascii=False,
-    )
     assistant_message = CharacterConversationMessage(
         role=Role.ASSISTANT,
         character_name=first.character_name,
@@ -167,11 +162,7 @@ def build_compressed_chain_messages(
         tool_calls=[
             ToolCall(
                 id=call_id,
-                type="function",
-                function=FunctionCall(
-                    name=COMPRESSED_TOOL_CHAIN_CALL_NAME,
-                    arguments=arguments,
-                ),
+                name=COMPRESSED_TOOL_CHAIN_CALL_NAME, arguments={"tool_calls": call_count, "tools": tool_names},
             )
         ],
     )

@@ -814,7 +814,7 @@ class SessionManager(ISessionManager):
         if ss is not None:
             history = ss.read_history(session_id)
 
-        from entity.messages import History
+        from entity.history_type import History
         if history is None:
             history = History()
 

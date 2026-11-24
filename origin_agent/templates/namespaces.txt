@@ -13,7 +13,6 @@ File tools require canonical logical paths: `namespace:relative/path`, using `/`
 
 - `third:`: bundled third-party libraries.
 - `custom_hooks:`: context-extension hook sources.
-- `custom_llm_client:`: LLM client implementations.
 - `custom_tools:`: custom tool sources. Tools declare module-level TOOLSET objects and are registered by discovery, not by import-time registry.register calls.
 - `custom_mods:`: raw feature-guidance files under the project-root custom_mods directory, read-only in fast and fallback modes.
 

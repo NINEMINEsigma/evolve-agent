@@ -14,7 +14,7 @@ from entity.error import (
     LifecycleFailure, ProfileNotFoundError, SessionAccessError, SessionMetadataError,
     SessionOperationError, SessionVariableCleanupFailure, SessionVariableError,
 )
-from entity.messages import CharacterConversationMessage, History
+from entity.history_type import CharacterConversationMessage, History
 from entity.puretype import (
     ApprovalMode, CreatedMainSession, InitialSessionProfile, Loop, Role,
     SessionMergeResult, SessionStatus, SessionTerminationResult, SessionVariableInheritanceData,

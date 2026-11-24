@@ -12,6 +12,18 @@ class IncompatibleHistoryError(Exception):
         super().__init__(f"Session {session_id} history format is incompatible")
 
 
+class RegenerationFailedError(Exception):
+    """The selected turn was trimmed but its replacement could not finish."""
+
+    def __init__(self, message: str, *, history_status_written: bool = False) -> None:
+        super().__init__(message)
+        self.history_status_written = history_status_written
+
+
+class RegenerationInterruptedError(Exception):
+    """Regeneration was interrupted by the session."""
+
+
 class ToolInterrupted(Exception):
     """内部中断信号：可中断等待被 cancel_event 打断时抛出。
 

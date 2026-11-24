@@ -54,6 +54,10 @@ useInputTargetSelection在useWebSocket组合层唯一持有按会话保存的三
 
 一次强制工具由chatRuntimeStore.requireToolCall持有，不持久化。空闲主发送成功即消费，send=false/同步异常保留；重生成发出Promise后消费，后续失败不恢复。忙碌补充、仅子、resume/ask/confirm不消费。真切会话重置，同sid重载/重连保留；服务端可能因状态延迟按普通补充处理，前端不据此恢复开关。
 
+`stream_done.discard` 在提交缓冲增量后立即移除对应临时 Agent 行，失败原因沿正式系统消息显示。
+
+重新生成失败且 `history_status_written` 为 true 时，前端主动同步已提交的 History，从系统状态显示错误。其他失败继续使用操作提示。
+
 ## WebSocket、HTTP与活动
 
 useSessionStore唯一持有带sid的usage快照，ref与state同步发布；useWebSocket是HISTORY_SYNC、SYSTEM、重生成截断和历史修改HTTP的唯一用量接收入口，统一严格守卫后按sid/revision准入。相同修订幂等，迟到快照拒绝；真切会话/旋转同步清空，同sid重连保留。坏统计不阻断合法History同步，不落聊天气泡；修改HTTP坏成功响应保留已知值并报告，不自动重放写请求。
@@ -103,6 +107,8 @@ tool_result必含is_error:boolean，正文原生块保序，parseToolResult显�
 MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式规范化不改行内/围栏代码，未闭合公式保留文字，未知命令降级，长块公式局部横滚。HTML走既有SafeHtml隔离边界；目标报告等安全Markdown不启用raw HTML。
 
 ## 会话列表、终结与Profile
+
+`stream_delta.reply_part` 按位置追加文字，`reply_parts` 交付完整终态。History、子会话和离线阅读器用同一展示组件按顺序排列正文与思考。
 
 命令菜单提供“超限处理：旋转/原地压缩”，随意聊聊显示固定原地压缩且禁用，归档只读；活动回复期间可切换。useSessionContextLimit只在Layout持有一份，首次ready、重连ready上升沿和菜单打开读取GET /api/sessions/{id}/context-limit；不轮询、不落浏览器存储、不依赖聊天高频store。切sid当次render隐藏旧状态，异步成功/失败/finally按sid/generation/token复核；StrictMode清理成对，菜单关闭不取消在途保存，写入中重开在结算后补一次读取。
 

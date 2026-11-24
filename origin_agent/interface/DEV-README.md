@@ -4,6 +4,10 @@
 
 ## 继承与生命周期
 
+IAgentSink.emit_stream_delta 的 `reply_part` 传递某个输出位置的正文或思考增量，`reply_parts` 传递正式终态的公开展示投影。完整 Provider 输出信息由 History 持有，本地函数沿 tool_call 与 tool_call_delta 传输。
+
+`emit_stream_done` 的 `discard` 表示该流结束后移除临时 Agent 行。已另行提交的正式系统状态通过既有消息路径展示。
+
 | 契约 | 基类与用途 |
 |---|---|
 | `ILoggerSystem` | 直接继承 framework `AsyncSystem`，日志根槽位 |

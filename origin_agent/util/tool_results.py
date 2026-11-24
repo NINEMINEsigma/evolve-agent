@@ -11,7 +11,6 @@ from entity.messages import (
     ModTextBlock,
     StructuredDataBlock,
     ToolResultMessage,
-    validate_formal_blocks,
 )
 from entity.puretype import JSONObject, JSONValue, Role, ToolCallMeta
 from entity.puretype_after import ToolOutput
@@ -30,15 +29,8 @@ def error_output(message: str, **extra: JSONValue) -> ToolOutput:
     return ToolOutput(blocks=(StructuredDataBlock(data=data),), is_error=True)
 
 
-def validate_tool_output(output: ToolOutput) -> None:
-    if not isinstance(output, ToolOutput):
-        raise TypeError("Tools must return a ToolOutput")
-    if type(output.is_error) is not bool:
-        raise TypeError("Tool error status must be a boolean")
-    if not isinstance(output.blocks, tuple) or not isinstance(output.user_blocks, tuple):
-        raise TypeError("Tool output block sequences must be tuples")
-    validate_formal_blocks(output.blocks)
-    validate_formal_blocks(output.user_blocks)
+def check_error_result_effects(output: ToolOutput) -> None:
+    """Check the effect contract when a tool supplies a new result."""
     if output.is_error and (
         output.user_blocks or any(isinstance(block, ModTextBlock) for block in output.blocks)
     ):
@@ -46,7 +38,6 @@ def validate_tool_output(output: ToolOutput) -> None:
 
 
 def require_single_data(output: ToolOutput) -> JSONObject:
-    validate_tool_output(output)
     if len(output.blocks) != 1 or not isinstance(output.blocks[0], StructuredDataBlock):
         raise TypeError("This operation requires exactly one structured data block")
     return output.blocks[0].data
@@ -67,12 +58,8 @@ def make_tool_result_message(
     call_meta: ToolCallMeta | None,
     embedded_messages: Sequence[EmbeddedUserMessage] = (),
 ) -> ToolResultMessage:
-    validate_tool_output(output)
     copied_embedded: list[EmbeddedUserMessage] = []
     for embedded in embedded_messages:
-        if not isinstance(embedded, EmbeddedUserMessage):
-            raise TypeError("Embedded inputs must be formal user messages")
-        validate_formal_blocks(embedded.content)
         copied_embedded.append(embedded.model_copy(update={
             "content": [_copy_result_block(block, tool_call_id) for block in embedded.content],
             "visible_characters": list(embedded.visible_characters) if embedded.visible_characters is not None else None,

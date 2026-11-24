@@ -44,6 +44,7 @@ from entity.puretype import (
 from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError
 from entry.agent_support.multimodal import content_to_text, project_message_display_content
 from system.templates import read_template
+from util.assistant_content import reply_display_parts
 from interface.frontend_sink import IFrontendSink
 from interface.filesystem import IFileSystem
 from interface.approval_system import IApprovalSystem
@@ -66,9 +67,9 @@ from .taskloop import TaskAgentLoop
 logger = logging.getLogger(__name__)
 
 
-def _parse_tool_arguments(arguments: str) -> dict[str, Any]:
+def _parse_tool_arguments(arguments: str | dict[str, Any]) -> dict[str, Any]:
     """解析 History 中的工具参数；非法 JSON 或非对象参数直接抛出异常。"""
-    parsed = json.loads(arguments)
+    parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
     if not isinstance(parsed, dict):
         raise ValueError("Tool arguments must be a JSON object")
     return parsed
@@ -353,7 +354,7 @@ class _OrchestratorContext:
             raise LookupError(f"Sub-agent does not exist: {session_id}")
         if sub.completed or sub.terminated or sub.inbox.frozen:
             raise ApplicationStoppingError(f"Sub-agent no longer accepts input: {session_id}")
-        content = message.content if isinstance(message.content, str) else str(message.content)
+        content = str(message.get_content())
         from entry.base_agent_loop import UserMessage
         return sub.enqueue_inbox_message(
             UserMessage(
@@ -552,14 +553,16 @@ class _OrchestratorContext:
                         character_name=character_name or USER_CHARACTER_NAME,
                     ))
                 elif msg.role == Role.ASSISTANT:
-                    content = str(msg.content)
-                    reasoning = msg.reasoning if isinstance(msg, CharacterConversationMessage) else None
+                    content = str(msg.get_content())
+                    reasoning = msg.get_reasoning() if isinstance(msg, CharacterConversationMessage) else None
                     if content:
                         feedback.append(SubAgentFeedback(
                             role="assistant",
                             content=content,
                             character_name=character_name,
                             reasoning=str(reasoning) if reasoning else None,
+                            reply_parts=reply_display_parts(msg.content)
+                            if isinstance(msg, CharacterConversationMessage) and msg.reasoning is None else None,
                         ))
                     elif reasoning:
                         feedback.append(SubAgentFeedback(
@@ -572,8 +575,8 @@ class _OrchestratorContext:
                             feedback.append(SubAgentFeedback(
                                 role="tool_call",
                                 tool_call_id=tc.id,
-                                tool_name=tc.function.name,
-                                tool_args=_parse_tool_arguments(tc.function.arguments),
+                            tool_name=tc.name,
+                            tool_args=_parse_tool_arguments(tc.arguments),
                                 character_name=character_name,
                             ))
                 elif msg.role == Role.TOOL and isinstance(msg, ToolResultMessage):
@@ -802,7 +805,7 @@ class _OrchestratorContext:
         history_events: list[dict[str, Any]] = []
         if history_path:
             from util.history_storage import load_history_file
-            from entity.messages import History, CharacterConversationMessage, ToolResultMessage
+            from entity.history_type import History, CharacterConversationMessage, ToolResultMessage
 
             path = Path(history_path)
             loaded_history = load_history_file(path)
@@ -820,19 +823,23 @@ class _OrchestratorContext:
                         "content": content_to_text(project_message_display_content(msg)) + ("\n" + msg.get_message_suffix(None) if msg.get_message_suffix(None) else ""),
                     })
                 elif msg.role == Role.ASSISTANT:
-                    content = str(msg.content)
-                    if content:
+                    content = str(msg.get_content())
+                    reasoning = msg.get_reasoning() if isinstance(msg, CharacterConversationMessage) else None
+                    if content or reasoning:
                         history_events.append({
                             "role": "assistant",
                             "content": content,
+                            "reasoning": reasoning,
+                            "reply_parts": reply_display_parts(msg.content)
+                            if isinstance(msg, CharacterConversationMessage) and msg.reasoning is None else None,
                         })
                     if isinstance(msg, CharacterConversationMessage) and msg.tool_calls:
                         for tc in msg.tool_calls:
                             history_events.append({
                                 "role": "tool_call",
                                 "tool_call_id": tc.id,
-                                "tool_name": tc.function.name,
-                                "tool_args": _parse_tool_arguments(tc.function.arguments),
+                                "tool_name": tc.name,
+                                "tool_args": _parse_tool_arguments(tc.arguments),
                             })
                 elif msg.role == Role.TOOL and isinstance(msg, ToolResultMessage):
                     history_events.append({

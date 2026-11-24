@@ -11,6 +11,7 @@ import type { ChatMessage } from "../../../types";
 import MessageBody from "../../../components/MessageBody";
 import MessageAttachments from "../../../components/MessageAttachments";
 import ToolCallCard from "../../../components/ToolCallCard";
+import AssistantReplyParts from "../../../components/AssistantReplyParts";
 import EmbeddedToolMessages from "../../../components/EmbeddedToolMessages";
 import { contentToText, isLongChatMessage, toolCallSummary } from "../../chat/messageCollapse";
 import { useMessageRenderEnvironment } from "../../../components/primitives/MessageRenderEnvironment";
@@ -54,9 +55,11 @@ const OfflineMessage = memo(function OfflineMessage({ message, onImageClick }: {
   }
 
   return (
+    <AssistantReplyParts message={m}>
+    {(body, primary) => (
     <div
       className={`message message-${m.role}`}
-      data-message-id={m.id}
+      data-message-id={body.id}
       data-chat-scope="message"
       data-message-role={m.role}
       data-character-name={displayName}
@@ -110,12 +113,12 @@ const OfflineMessage = memo(function OfflineMessage({ message, onImageClick }: {
           </div>
         ) : (
           <div className={`message-content${isLong && contentCollapsed ? " message-content-collapsed" : ""}`} data-chat-scope="content">
-            <MessageBody message={m} onImageClick={onImageClick} />
-            <MessageAttachments message={m} onImageClick={onImageClick} resolveResource={environment.resolveResource} />
+            <MessageBody message={body} onImageClick={onImageClick} />
+            {primary && <MessageAttachments message={m} onImageClick={onImageClick} resolveResource={environment.resolveResource} />}
           </div>
         )}
 
-        {!isTool && isLong && (
+        {primary && !isTool && isLong && (
           <div className="message-toolbar" data-chat-scope="toolbar">
             <div className="message-actions">
               <button type="button" onClick={() => setContentCollapsed((value) => !value)}>
@@ -126,6 +129,8 @@ const OfflineMessage = memo(function OfflineMessage({ message, onImageClick }: {
         )}
       </div>
     </div>
+    )}
+    </AssistantReplyParts>
   );
 });
 

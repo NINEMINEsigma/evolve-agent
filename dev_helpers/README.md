@@ -15,7 +15,7 @@ python dev_helpers/reformat_signatures.py
 
 ## History辅助读取
 
-`read_history.py` 复用 `third/easysave.raw_load()`、`entity.typeref.make_history_read_config(path, key)` 与 `util.history_storage.normalize_loaded_history()`，读取指定 `.es`（或显式指定的 `.es.bak`）。按key将v1/v2解码为冻结旧根，只在内存转换成正式v3 History，再通过BaseModel公开迭代接口生成媒体占位JSON；make_config仅提供输出稳定类型名。不复制模型字段表，不重写easysave引用/容器/枚举协议。依赖项目现有Python环境（包含Pydantic），不是纯标准库脚本。
+`read_history.py` 复用 raw_load、make_history_read_config 和 normalize_loaded_history 读取指定受信任的存档。还原正式 History 后按有序 parts 展示消息，密文和签名只显示长度，媒体保留占位符。依赖项目现有 Python 环境（含 Pydantic）。
 
 内存转换之后，占位投影不修改正式History或媒体块；磁盘始终不写入，也不调用配对清理。占位符只出现在新生成的输出字典中，该字典不能回写历史。`load_history()` 返回正式History，其媒体仍是原载荷，不要直接打印返回模型；应调用 `build_view()` 或命令行。
 
@@ -42,7 +42,7 @@ python dev_helpers/read_history.py --path "D:\__TEMP__\evolve-agent\workspace\se
 - `range` 使用原消息的 0-based 半开区间 `[start, stop)`，`remaining` 是该区间后的消息数。`--summary` 不输出正文；它仍统计全历史媒体。
 - 默认 `--start 0 --limit 10`。每个文字字段默认最多4000字符，可通过 `--max-text-chars` 调整；超限追加明确标记，并在 `truncated_fields` 列出字段位置。工具参数/结果中的JSON字符串被截断后不能作为完整JSON使用。需要全文时显式提高有限上限并缩小消息范围。
 - 总JSON输出默认最多24000字符，由 `--max-output-chars` 调整；超预算直接失败，不打印正文，也不截出无效JSON。媒体清单过大时摘要也可能超预算，需明确提高上限。
-- `source` 包含输入路径、实际磁盘key、读取字节数及SHA-256；`history_type` 表示转换后的 `v3::History`，两者版本可以不同。默认优先v3/v2/v1，显式 `--key` 必须存在且受支持；坏v3不回退，未知key不伪空。旧根经共享规范化返回正式History；辅助读取各版本均拒绝未知字段，运行期仅v1保留忽略退役未知字段的兼容政策，诊断失败不等于运行时一定无法读取。
+- `source` 包含输入路径、实际磁盘 key、读取字节数及 SHA-256；`history_type` 表示转换后的 `A1V1::History`。默认优先选择 A1V1，显式 `--key` 必须存在且受支持，损坏版本直接报错。
 
 ### 安全与失败行为
 

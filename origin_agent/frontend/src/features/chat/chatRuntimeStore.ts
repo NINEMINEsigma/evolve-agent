@@ -27,6 +27,7 @@ import type {
 import { generateUUID } from "../../utils";
 import { CHAT_MEASUREMENT_EPSILON_PX } from "../../constants/history";
 import { isLongChatMessage } from "./messageCollapse";
+import { applyReplyPartUpdates } from "./replyParts";
 import { mergeToolCard, preferKnownHistoryToolResult, projectLinkedToolCard, toolCardLiveId } from "./toolCards";
 import { STORAGE_KEYS } from "../../constants/storage";
 import { isMessageVisible } from "./messageVisibility";
@@ -95,7 +96,7 @@ export interface ChatRuntimeState {
   discardLiveToolCalls: (toolCallIds: string[], sessionId: string) => void;
   applyStreamBatch: (batch: StreamBatch) => void;
   queueStreamFinish: (streamId: string, content?: string, metrics?: import("../../types").MessageMetrics, finishReason?: string) => void;
-  finishStream: (streamId: string, content?: string, metrics?: import("../../types").MessageMetrics, visibleAtFinish?: boolean, finishReason?: string) => void;
+  finishStream: (streamId: string, content?: string, metrics?: import("../../types").MessageMetrics, visibleAtFinish?: boolean, finishReason?: string, options?: { discard?: boolean }) => void;
   clearLive: () => void;
   beginOptimisticMainSessionActivity: (localId: string, source: MainSessionActivitySource) => void;
   placeProvisionalActivityAfterUser: () => void;
@@ -1178,10 +1179,18 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
           return result;
         }, { ...(base.toolArgsRawMap || {}) })
       : base.toolArgsRawMap;
+    const replyParts = batch.replyPartUpdates
+      ? applyReplyPartUpdates(batch.replyParts ?? base.replyParts, batch.replyPartUpdates)
+      : batch.replyParts ?? base.replyParts;
     const nextMessage: ChatMessage = {
       ...base,
-      content: content + batch.delta,
-      reasoningContent: ((base.reasoningContent || "") + batch.reasoningDelta) || undefined,
+      content: batch.replyParts
+        ? replyParts?.map((part) => part.kind === "answer" ? part.text : "").join("") ?? ""
+        : content + batch.delta,
+      reasoningContent: (batch.replyParts
+        ? replyParts?.map((part) => part.kind === "reasoning" || part.kind === "summary" ? part.text : "").join("")
+        : (base.reasoningContent || "") + batch.reasoningDelta) || undefined,
+      replyParts,
       characterName: batch.characterName ?? base.characterName,
       toolName: batch.toolName ?? base.toolName,
       toolArgs: batch.toolArgs ?? base.toolArgs,
@@ -1208,12 +1217,15 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
         [streamId]: { streamId, content, metrics, finishReason },
       },
       liveRows: state.liveRows.map((row) => row.id === streamId
-        ? { ...row, message: { ...row.message, content: content || row.message.content } }
+        ? { ...row, message: {
+            ...row.message, content: content || row.message.content,
+            replyParts: finishReason === "error" && content ? undefined : row.message.replyParts,
+          } }
         : row),
     };
   }),
 
-  finishStream: (streamId, content, metrics, visibleAtFinish = false, finishReason) => {
+  finishStream: (streamId, content, metrics, visibleAtFinish = false, finishReason, options) => {
     set((state) => {
       const queuedFinish = state.pendingStreamFinishes[streamId];
       const effectiveFinishReason = finishReason ?? queuedFinish?.finishReason ?? "stop";
@@ -1234,6 +1246,7 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
         const message = {
           ...row.message,
           content: content || row.message.content,
+          replyParts: effectiveFinishReason === "error" && content ? undefined : row.message.replyParts,
           reasoningDuration: metrics?.reasoning_duration_ms ?? row.message.reasoningDuration,
           contentDuration: metrics?.content_duration_ms ?? row.message.contentDuration,
           completionTokens: metrics?.completion_tokens ?? row.message.completionTokens,
@@ -1242,7 +1255,7 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
         const completedRow: LiveChatRow = { ...row, message };
         const removeEmptyActivityStream = effectiveFinishReason.length > 0
           && isSemanticallyEmptyActivityRow(completedRow);
-        if (removeEmptyActivityStream) {
+        if (options?.discard || removeEmptyActivityStream) {
           delete rowHeights[row.renderId || row.id];
           delete streamHistoryLinks[row.id];
           continue;

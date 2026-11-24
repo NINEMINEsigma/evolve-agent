@@ -5,6 +5,7 @@ from .abstract import (
     ModSourceChangedError, ModTemplateError,
     InvalidMcpUrlError,
     LLMAPIStatusError,
+    LLMStreamInterrupted,
     LLMEmptyResponseError,
     OAuthNonInteractiveError,
     UnsupportedModalityError,
@@ -16,6 +17,8 @@ from .entry import (
     IncompatibleHistoryError,
     MainAgentIdentityConflictError,
     ModalityForwardUnavailableError,
+    RegenerationFailedError,
+    RegenerationInterruptedError,
     ToolInterrupted,
 )
 from .gateway import (
@@ -126,6 +129,7 @@ __all__ = [
     "InvalidMcpUrlError",
     "LifecycleFailure",
     "LLMAPIStatusError",
+    "LLMStreamInterrupted",
     "LLMEmptyResponseError",
     "LocalFontAccessError",
     "MainAgentIdentityConflictError",
@@ -138,6 +142,8 @@ __all__ = [
     "ProfileConflictError",
     "ProfileNotFoundError",
     "ResourceCleanupPendingError",
+    "RegenerationFailedError",
+    "RegenerationInterruptedError",
     "ResourceCleanupTimeout",
     "RipgrepFatalError",
     "RipgrepRecoverableError",

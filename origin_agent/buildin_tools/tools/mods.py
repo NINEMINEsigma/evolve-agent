@@ -81,7 +81,7 @@ class RecallModTool(TypedTool[None]):
         transient = make_tool_result_message(
             output, character_name=character, tool_call_id=execution.tool_call_id, call_meta=None,
         )
-        content = transient.as_content(character)
+        content = [block.as_object() for block in transient.get_content()]
         size = len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
         if size > MOD_MAX_RENDERED_BYTES:
             raise ModBudgetExceededError("Complete mod result exceeds its encoded content budget")

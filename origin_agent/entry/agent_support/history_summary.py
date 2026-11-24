@@ -13,14 +13,14 @@ import logging
 from typing import Any, TYPE_CHECKING
 
 from entity.puretype import Role
-from entity.messages import BaseMessage
+from entity.history_type import BaseMessage, History
 from system.templates import read_template
 from util.message_content import message_to_plain_text
 from entity.constant import SUMMARY_INPUT_MAX_CHARS, INHERIT_LAST_ROUNDS, TOOL_RESULT_PREVIEW_CHARS, META_EXTRACTOR_CHARACTER
 
 if TYPE_CHECKING:
     from abstract.llm.client import BaseLLMClient
-    from entity.messages import History, MessageBlock
+    from entity.messages import MessageBlock
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +61,8 @@ def messages_to_text(messages: list[BaseMessage]) -> str:
                 lines.append(f"## {character_str}")
                 lines.append(content_text)
             for tc in msg.tool_calls:
-                args_excerpt = tc.function.arguments[:200]
-                lines.append(f"[tool_call: {tc.function.name}({args_excerpt})]")
+                args_excerpt = tc.arguments_text()[:200]
+                lines.append(f"[tool_call: {tc.name}({args_excerpt})]")
             lines.append("")
             continue
 
@@ -167,10 +167,10 @@ async def summarize_history(
     system_prompt: str = read_template("compress.txt")
     user_prompt: str = read_template("compress_input.txt").replace("{{old_text}}", text)
 
-    resp = await llm.chat([
+    resp = await llm.chat(History(messages=[
         BaseMessage(role=Role.SYSTEM, content=system_prompt),
         BaseMessage(role=Role.USER, content=user_prompt),
-    ], character=character)
+    ]), character=character)
     result = (resp.content or "").strip()
     # 兼容旧版模板输出的 "Summary:" 前缀
     prefix = "Summary:"

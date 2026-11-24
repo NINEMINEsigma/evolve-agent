@@ -184,24 +184,11 @@ TOOLSET = BaseToolSet(name="custom", tools=(TranslateTool(),))
 
 > 工具 schema 的 `description` 用英文, 紧邻其上的注释用中文. 上面的工具仅为接口教学示例, 不代表当前已安装扩展.
 
-有状态工具使用具体BaseModel并令handle/after共用同一泛型，状态只属于单次调用；错误结果不能携带状态。正式媒体可以和文字、StructuredDataBlock混合返回，不需要Base64 JSON正文。History正常保存使用v3，v1/v2只读解码后在内存转换；旧key保留冻结快照。升级须备份会话、配套更新全部工具扩展及前后端并重启；回滚旧软件不能读取v3新增消息，完整回滚须恢复升级前备份。
+有状态工具使用具体BaseModel并令handle/after共用同一泛型，状态只属于单次调用；错误结果不能携带状态。正式媒体可以和文字、StructuredDataBlock混合返回。History 正常保存使用 v6，v1 至 v5 只读解码并在内存转换，旧 key 保留冻结快照。请配套部署后端、前端并重启。
 
-### custom_llm_client
+### 模型客户端
 
-在 `custom_llm_client/` 目录下编写 `.py` 文件, 暴露 `create_llm_client(runtime_context, profile)` 工厂函数, 返回 `BaseLLMClient` 子类实例.启动时由 `abstract/llm/loader.py` 动态加载.
-
-```python
-from abstract.llm.client import BaseLLMClient
-
-class MyClient(BaseLLMClient):
-    async def chat(self, messages, tools=None, response_format=None, character=""):
-        ...
-    async def chat_stream(self, messages, tools=None, response_format=None, character=""):
-        ...
-
-def create_llm_client(runtime_context, profile=None):
-    return MyClient(...)
-```
+模型配置 Tab 提供 `openai_client`、`responses_client`、`anthropic_client` 和 `lmstudio_client`。实现与工厂由 origin 仓库的 `origin_agent/llm_clients/` 提供。接口直接接收正式 History，客户端为当前角色构建一次请求视图并编码。更多实现细节见[客户端文档](origin_agent/llm_clients/DEV-README.md)。
 
 ### custom_models
 

@@ -8,7 +8,7 @@ import type { PreviewCatalog } from "../types";
 
 function createProfile(name: string, model: string): LlmProfile {
   return {
-    name, llm_client_name: "OpenAI", base_url: "https://preview.invalid/v1",
+    name, llm_client_name: "openai_client", base_url: "https://preview.invalid/v1",
     model, api_key: "", temperature: 0.7, max_output_tokens: 16384,
     reasoning_effort: "high", max_context_tokens: 128000,
     default_headers: {}, client_kwargs: {},

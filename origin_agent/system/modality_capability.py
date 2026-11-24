@@ -46,7 +46,8 @@ from entity.constant import (
     SESSION_MEDIA_UNSUPPORTED_ERROR_PATTERNS,
 )
 from entity.puretype import Role, ModalityCapability, LLMProfile, LLMProfileData, ModalityType, ModalityDescriptionResult
-from entity.messages import (
+from entity.history_type import (
+    History,
     BaseMessage,
     ImageBlock,
     AudioBlock,
@@ -57,7 +58,6 @@ from entity.messages import (
     CharacterConversationMessage,
     ToolResultMessage,
     ToolCall,
-    FunctionCall,
 )
 from abstract.llm.client import BaseLLMClient
 from entity.error import UnsupportedModalityError, LLMAPIStatusError
@@ -250,7 +250,7 @@ async def _request_media_description(
         messages = [BaseMessage(role=Role.USER, content=[
             block.model_copy(), TextBlock(text=_media_description_prompt(media_type)),
         ])]
-        response = await client.chat(messages)
+        response = await client.chat(History(messages=messages))
         return response.content or ""
     except BaseException as error:
         primary_error = error
@@ -321,9 +321,9 @@ async def _forward_modality_to_ref_profile(
     try:
         if block is None:
             empty_client = empty_scope.get_client(ref_profile)
-            response = await empty_client.chat([BaseMessage(
+            response = await empty_client.chat(History(messages=[BaseMessage(
                 role=Role.USER, content=[TextBlock(text=_media_description_prompt(media_type))],
-            )])
+            )]))
             description = response.content or ""
         else:
             if not isinstance(block, MediaBlock):
@@ -695,8 +695,7 @@ def _build_tool_probe_messages(blocks: list[MessageBlock]) -> list[BaseMessage]:
             tool_calls=[
                 ToolCall(
                     id="probe_tool_1",
-                    type="function",
-                    function=FunctionCall(name="Read", arguments='{"path": "probe://media"}'),
+                    name="Read", arguments={"path": "probe://media"},
                 ),
             ],
         ),
@@ -747,7 +746,7 @@ async def _probe_single_modality(
 
     try:
         system.runtime.require_running()
-        await client.chat(probe_messages)
+        await client.chat(History(messages=probe_messages))
         logger.info(
             "probe_modality | session=%s model=%s %s=True source=single_probe(tool)",
             session_id, model_name, modality,
@@ -799,7 +798,7 @@ async def _probe_single_user_modality(
 
     try:
         system.runtime.require_running()
-        await client.chat(probe_messages)
+        await client.chat(History(messages=probe_messages))
         logger.info(
             "probe_modality | session=%s model=%s %s=True source=single_probe(user)",
             session_id, model_name, modality,

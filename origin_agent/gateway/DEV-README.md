@@ -133,7 +133,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 
 ## History、媒体与变量视图
 
-History REST是整体History的读取投影。完整骨架和追加后缀都带live_history_links，仅包含本次骨架中身份明确的行。assistant流身份随正式消息存在于进程内，重启后旧消息仍按History行ID读取。tool_call_id配对工具请求/结果，结果可从下一页更新上一页的锚点卡，正文页仅声明本页覆盖范围。孤立结果降级。修改在活动时409，保存后的history_updated使前端取消旧页并重取。媒体正文与嵌入正文的block_index连续编号，嵌入显示发送者，承载工具保留Role/调用ID。History v3和持久化key保持原格式，正式前后端与预览成组部署可获得乱序下的完整行关联。
+History REST是整体History的读取投影。完整骨架和追加后缀都带live_history_links，仅包含本次骨架中身份明确的行。assistant流身份随正式消息存在于进程内，重启后旧消息仍按History行ID读取。tool_call_id配对本地请求/结果，结果可从下一页更新上一页的锚点卡，正文页仅声明本页覆盖范围。assistant行的 `reply_parts` 按顺序投影正文和思考。修改在活动时409，保存后的history_updated使前端取消旧页并重取。媒体正文与嵌入正文的block_index连续编号，嵌入显示发送者，承载工具保留Role/调用ID。
 
 媒体页默认100、最多500，不带Base64/描述正文；六个enabled/disabled数量、inline字符及未知载荷数量是全History聚合。PUT必须真实bool的send_multimodal与expected_send_multimodal，严格保存候选后返回权威状态；处理中允许修改，仅影响下一请求。已加载归档GET可补旧身份，用户PUT403；无Loop/旋转409，缺失404。补身份可能严格写盘并传播失败，不能声称所有GET纯读。
 
@@ -149,7 +149,7 @@ History REST是整体History的读取投影。完整骨架和追加后缀都带l
 
 缺文件默认rotate，随意聊聊固定compress；新建、继续/合并、MCP创建和自动后继不继承，同sid模式切换保留。动作在超限处理开始前固定，终结期间对来源保存新选择不能撤销本次旋转或带到后继。设置无WS广播，前端菜单打开/重连读取最新值，未知写入不自动重试，重读后依revision防止迟到写覆盖。持久化细则见[system](../system/DEV-README.md)。
 
-Profile写v2.2，缺新key才依次兼容v2.1/v2。HTTP扁平DTO必含真实bool force_read_media_as_user、default_headers字符串字典与client_kwargs JSON对象；旧持久数据默认值不等于允许旧写请求省略。POST/PUT在任何Store写入前复核选项结构/有限数字，不创建SDK或校验关键字名称。专用ProfileConfigurationRoute继承GatewayAPIRoute，在handler外捕获框架字段校验失败，仅投影loc/type/固定msg，不回显input/ctx/url/body；此保护仅覆盖这两个配置写接口，不宣称全网关统一脱敏。重名或未知SDK参数可以保存，初始化时正常报错。Profile完整图、引用与客户端作用域见 [system](../system/DEV-README.md)。
+Profile写v2.2。HTTP扁平DTO必含真实bool force_read_media_as_user、default_headers字符串字典和client_kwargs JSON对象。POST/PUT在Store写入前复核 JSON 结构及有限数字。ProfileConfigurationRoute 的 422 仅投影字段位置、类型和错误说明。Profile完整图、旧版本和客户端作用域见 [system](../system/DEV-README.md)。
 
 USER_MESSAGE/重新生成只传llm_profile_name；空字符串明确无配置。持久指针GET的null表示无会话/全局指针，available只表示注册存在，不保证连接。浏览器待用选择仅发送主目标或重生成时提交，resume不更新选择。
 
@@ -171,7 +171,7 @@ SessionExportService为Gateway叶服务，无History缓存，只读已恢复空�
 
 ## 持久化与维护
 
-默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json；history.es当前v3；summary.txt、token_usage.json、context_limit.es及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。context_limit.es使用独立v1 key，缺文件默认rotate/0，坏key/字段/备份失败；不复制到新会话。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略，不能混用。
+默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json、history.es（A1V1）、summary.txt、token_usage.json、context_limit.es及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。context_limit.es使用独立v1 key，缺文件默认rotate/0，坏key/字段/备份失败，不复制到新会话。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略。
 
 固定随意聊聊 ID 或实际/索引类型为 colloquy 的会话不能归档、参与自动旋转。SessionManager.archive 在目标、索引与端点效果前拒绝；rotate_session 在移除来源 Loop、改 ID 和资源交接前同时检查来源/目的；chat.SessionManager.archive 在 strict/non-strict 的任何写入前再次保护。使用既有 COLLOQUY_OPERATION_FORBIDDEN/SessionAccessError，不新增协议。ensure_colloquy_session 不自动解归档、拼接历史或迁回资源；已错误归档的固定会话与随机后继须在另行核实后恢复，源码升级本身不代表已解锁。
 

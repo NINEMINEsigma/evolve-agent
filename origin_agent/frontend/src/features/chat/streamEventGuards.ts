@@ -1,4 +1,5 @@
 import { WS_IN } from "../../constants/ws";
+import { isReplyDisplayPart, isReplyDisplayPartList } from "./replyParts";
 import type {
   HistoryUpdatedEvent,
   MessageMetrics,
@@ -57,11 +58,12 @@ function isStringRecord(value: unknown): value is Record<string, unknown> {
 const STREAM_DELTA_KEYS = new Set([
   "type", "session_id", "stream_id", "delta", "reasoning_delta",
   "character_name", "tool_call", "tool_call_delta",
+  "reply_part", "reply_parts",
 ]);
 
 /** StreamDoneEvent 约定的可选键；其余键一律拒绝。 */
 const STREAM_DONE_KEYS = new Set([
-  "type", "session_id", "stream_id", "finish_reason", "content", "metrics",
+  "type", "session_id", "stream_id", "finish_reason", "content", "metrics", "discard",
 ]);
 
 function hasNoExtraKeys(value: Record<string, unknown>, allowed: Set<string>): boolean {
@@ -127,6 +129,8 @@ export function isStreamDeltaEvent(value: unknown): value is StreamDeltaEvent {
   if (!isOptionalString(character_name)) return false;
   if (tool_call !== undefined && !isValidToolCall(tool_call)) return false;
   if (tool_call_delta !== undefined && !isValidToolCallDelta(tool_call_delta)) return false;
+  if (value.reply_part !== undefined && !isReplyDisplayPart(value.reply_part)) return false;
+  if (value.reply_parts !== undefined && !isReplyDisplayPartList(value.reply_parts)) return false;
   return true;
 }
 
@@ -144,6 +148,7 @@ export function isStreamDoneEvent(value: unknown): value is StreamDoneEvent {
   if (typeof finish_reason !== "string") return false;
   if (!isOptionalString(content)) return false;
   if (metrics !== undefined && !isValidMetrics(metrics)) return false;
+  if (value.discard !== undefined && typeof value.discard !== "boolean") return false;
   return true;
 }
 

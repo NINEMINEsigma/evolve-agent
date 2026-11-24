@@ -38,6 +38,8 @@ TaskAgent 在工具执行时通过父主会话公开接口捕获最新完整 Pro
 
 ## 启动、输入与反馈
 
+子会话反馈、刷新快照和存档回放复用正式回复部件的公开展示投影，按位置呈现正文和思考。
+
 启动先登记状态，完成配置、显式历史恢复、回放和初始输入准备，再创建 run task 与 waiter；失败回滚登记和任务，不降级为空历史。启动状态推送为 running 与空 feedback，不产生伪聊天消息 `role=status/content=started`。
 
 Inbox 使用 InputDeliveryBuffer：初始 prompt、父消息和人类直投均登记 sequence，再追加内存 History。发送者显式使用实际父角色；省略时用构造记录的 _parent_character_agent 或默认角色，不读取 Runtime 全局主名称。注入同时唤醒 Inbox 与 Loop 的 _wake_event，纯文本回复后仍可继续接收。
@@ -48,13 +50,15 @@ user_direct_unavailable_reason 只查询已有上下文；启动中、缺失、�
 
 ## 工具权限与审批
 
-每个子Loop从 core 开始，拥有独立加载集合；加载状态不持久化。LLM 工具表、ShowTool 和执行授权必须一致：普通子Agent使用已加载工具集 ∩ SUBAGENT ∩ check_fn，临时Agent使用已加载工具集 ∩ TASKAGENT ∩ safe。构造期静态全量授权清单仅作为额外闸门，不能替代动态可见范围；启动日志的工具数表示静态清单长度。
+每个子Loop从 core 开始，拥有独立加载集合；加载状态不持久化。本地工具表、ShowTool 和执行授权必须一致：普通子Agent使用已加载工具集 ∩ SUBAGENT ∩ check_fn，临时Agent使用已加载工具集 ∩ TASKAGENT ∩ safe。构造期静态全量授权清单仅作为额外闸门，启动日志的工具数表示静态清单长度。
 
 LoadToolset 只改变已加载集合，不扩大 scope 或危险等级。临时Agent不进入审批，伪造/陈旧越权调用返回失败工具结果。普通子Agent使用父主会话模式：YOLO、safe 或白名单命中直接执行；手动模式其余调用进入 _pending_approvals，由父Agent调用 ApprovalSubAgent；脱手模式经审批模型。白名单匹配工具及规范化参数。
 
 SUB_SESSION_POLICY 将 write/dangerous/critical 都列为需审批。自定义 critical 若开放给普通子Agent，仍走父Agent或审批模型路径，不能套用主会话 critical 强制用户弹窗规则。Multi 参与者使用主会话策略。共享策略见 [approval](../system/approval/DEV-README.md)。
 
 工具均为对象 TOOLSET，按 before → handle → History commit → after 执行。批次声明先截断，再保存 assistant；丢弃调用不审批、不执行、不补结果。子Loop使用 Registry 与 ToolPostprocessor，不调用主会话 ToolExecutor.execute。主体异常产生错误结果并跳过 after，正常返回的业务错误仍运行 after；after 内部异常继续传播。
+
+普通子 Agent 与临时 Agent 在审批或工具授权前处理请求级 dispatch_error，将错误与接受的 function_call 按 call_id 配对后继续工具循环。
 
 正式 ToolOutput/ToolResultMessage 将正文、call_meta、embedded_messages 分开。子/临时Agent在审批后执行前采一次 application_time_ms，本地时间由同值生成；不能称为父Agent审批申请时间。耗时与偏移使用单调时钟。Read user_blocks 在原批次末尾交付一次；取消只配对已接受但未执行的调用。
 
@@ -64,7 +68,7 @@ Registry 持有真实异步任务、同步 Future 与线程池，取消等待不
 
 普通子Agent每次从 _ctx.system_prompts 的局部副本组装角色、身份/投递协议、动态沙盒空间事实、工具集及 mod 名称简介目录；功能细则按 mod 读取，不把旧 site/stage/variables/chat-style 全文重复固定注入。主Agent的可运行角色目录动态扫描，无效角色只在 ListSubAgents 显示错误。
 
-普通子Agent在目录后追加 _collect_hook_system_prompts：使用自身 session_id、RuntimeContext.workspace 和 runtime_ctx，不能换成父资源 ID。Loop 只缓存回调声明，说明不写回档案/History，不调用 tag/message/fixator，不更新首次或时间状态。None/空白略过，非空 str 独立注入；声明错误按加载边界处理，执行异常/非法返回真实失败。只读组装也可执行，回调必须无副作用。TaskAgent 始终 system=[]。
+普通子Agent的客户端请求上下文通过 collect_system_prompt_extensions 取得本实例的系统说明，使用自身 session_id、RuntimeContext.workspace 和 runtime_ctx。Loop 只缓存回调声明，非空 str 独立注入，执行异常/非法返回真实失败。TaskAgent 始终 system=[]。
 
 实际请求前 prepare_mod_context 处理未评估的正式顶层 user 原文，父Agent或人类来源均适用；工具内嵌输入不触发。get_resource_session_id 返回真实 parent_session_id。去重依据当前可见 ModTextBlock；不自动继承父History已读全文，不维护永久加载集合。
 
@@ -84,7 +88,7 @@ Shell 所有权为父主会话 ID + 自身角色名，不是子会话 ID。回�
 
 停止先等真实 run/tool 收尾，再按顺序把未消费 Inbox 落内存 History，最后严格保存普通子Agent到 `ws:tmp/<session_id>.es`。长期保留由Agent自行移动。只有显式 history_path 才恢复，失败拒绝启动。保存通过 IFileSystem，验证正式 History 后直接保存 BaseModel，不 model_dump，不额外声称跨文件原子性。
 
-History 当前写 v3；加载按 v3/v2/v1 选择，旧类型冻结解码并内存归一化，坏新 key 不回退，未知格式不当空数据。TaskAgent 完全不持久化。全局 max_tool_turns 每次条件检查读取，默认90；普通子Agent在整个 run 累计，空闲不重置，配置变化不唤醒等待者；在途请求/审批/整批工具先完成。
+History 写 A1V1。普通子Agent和TaskAgent把自身 History 和实例 Profile 对应的请求上下文交给客户端。客户端按角色构造上下文并交付正式回复，只有本地调用进入权限与配对流程。普通子Agent停止时保存，TaskAgent 只保留本次运行内存。全局 max_tool_turns 每次条件检查读取，默认90。
 
 ## 开发要求
 

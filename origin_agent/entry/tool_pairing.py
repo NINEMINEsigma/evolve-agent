@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from entity.messages import CharacterConversationMessage, History, ToolResultMessage
+from entity.history_type import CharacterConversationMessage, History, ToolResultMessage
 from entity.puretype import ToolCallRequest
 from util.tool_results import error_output, make_tool_result_message
 

@@ -11,13 +11,12 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from entity.messages import History
+from entity.history_type import HISTORY_KEY, History
 from entity.puretype import (
     TokenUsageRecord, LegacyTokenUsageRecord, MessageMetrics,
     ContextLimitMode, SessionContextLimitData,
 )
 from entity.constant import (
-    History_Version as __SessionStore_Version__,
     SESSION_LLM_PROFILE_FILENAME,
     GLOBAL_LLM_PROFILE_FILENAME,
     LOADED_TOOLSETS_FILENAME,
@@ -28,7 +27,7 @@ from entity.constant import (
 from entity.typeref import make_config
 
 from interface.filesystem import IFileSystem
-from util.history_storage import validate_current_history
+from util.history_storage import check_history_links
 from entity.error import (
     HistoryPersistenceError,
     LifecycleFailure,
@@ -187,9 +186,9 @@ class SessionStore:
         """
         path = self.history_path(session_id)
         try:
-            validate_current_history(history)
+            check_history_links(history)
             self._filesystem.mkdir(path.parent, parents=True, exist_ok=True)
-            self._filesystem.save(__SessionStore_Version__, make_config(path), history)
+            self._filesystem.save(HISTORY_KEY, make_config(path), history)
         except Exception as exc:
             logger.exception("Failed to save history for session %s: %s", session_id, exc)
             raise HistoryPersistenceError(session_id, exc) from exc

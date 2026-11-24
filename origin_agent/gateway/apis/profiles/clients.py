@@ -2,7 +2,7 @@
 
 from typing import Any
 from fastapi import APIRouter
-from abstract.llm.loader import list_llm_clients
+from llm_clients.factory import list_llm_clients
 from interface.api_component import APIComponent
 
 
