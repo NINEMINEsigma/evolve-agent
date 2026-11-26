@@ -73,7 +73,7 @@ from entry.session_manager import LoopSessionManager
 from entry.tool_executor import ToolExecutor, _interrupted_result
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
-from entry.stream_consumer import StreamConsumer
+from entry.stream_consumer import StreamConsumer, report_stream_failure
 from entry.history_projection import history_row_id, has_visible_history_message_row
 from entry.stream_history_link import emit_history_links, emit_stream_history_link, tool_card_live_id
 from system.templates import read_template
@@ -639,9 +639,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 except Exception as llm_exc:
                     if requires_lifecycle_propagation(llm_exc):
                         raise
-                    logger.exception("LLM call failed for session=%s", sid)
-                    # 此边界也包含本地解析和流消费错误。持久化系统状态并保留实际原因。
-                    err_text = f"Model request failed: {llm_exc}"
+                    reason = report_stream_failure(
+                        llm_exc, session_id=sid, character_name=request_character_name, stream_id=stream_id,
+                    )
+                    err_text = f"Model request failed: {reason}"
                     await self._emit_persisted_system_status(sid, err_text)
                     await self._emit_stream_done(
                         sid, stream_id, "error", content="", metrics=None,

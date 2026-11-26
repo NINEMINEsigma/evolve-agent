@@ -7,22 +7,24 @@ class LLMEmptyResponseError(RuntimeError):
 
 
 class LLMAPIStatusError(RuntimeError):
-    """客户端 API 状态错误的统一 abstract 层表达，携带 HTTP ``status_code``。
-
-    客户端把各自 SDK 的 ``APIStatusError`` 归一化为本异常：非流式路径由
-    客户端直接转换抛出（``raise ... from`` 保留原始异常链）；流式回退
-    收集路径（如 ``chat()`` 的流式回退分支）经 ``StreamChunk.error`` +
-    ``StreamChunk.error_code`` 重建。上层（探针/转发）只需识别本类型，
-    不依赖任何具体 SDK 的异常族。
-    """
+    """Provider HTTP failure with structured diagnostics and a chained SDK cause."""
 
     def __init__(
         self,
         message: str,
-        status_code: int
-        ) -> None:
+        status_code: int,
+        *,
+        request_id: str | None = None,
+        provider_code: str | None = None,
+        provider_type: str | None = None,
+        param: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.request_id = request_id
+        self.provider_code = provider_code
+        self.provider_type = provider_type
+        self.param = param
 
 
 class LLMStreamInterrupted(Exception):

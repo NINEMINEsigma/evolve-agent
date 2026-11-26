@@ -16,7 +16,7 @@ from abstract.llm.client import BaseLLMClient
 from llm_clients.responses_format import responses_input
 from llm_clients.responses_codec import decode_items
 from abstract.llm.history_context import HistoryContext
-from entity.error import LLMAPIStatusError
+from llm_clients.api_errors import api_status_error
 from entity.history_type import History
 from entity.puretype import (
     JSONObject, LLMProfile, LLMResponse, StreamChunk,
@@ -202,7 +202,9 @@ class ResponsesClient(BaseLLMClient):
         try:
             response = await self._client.responses.create(**request, stream=False)
         except openai.APIStatusError as exc:
-            raise LLMAPIStatusError(str(exc), status_code=exc.status_code) from exc
+            raise api_status_error(
+                exc, status_code=exc.status_code, body=exc.body, request_id=exc.request_id,
+            ) from exc
         return _completed(response, self._scope, tools)
 
     async def chat_stream(
@@ -272,7 +274,9 @@ class ResponsesClient(BaseLLMClient):
                 else:
                     raise RuntimeError("Responses stream ended before response.completed")
         except openai.APIStatusError as exc:
-            raise LLMAPIStatusError(str(exc), status_code=exc.status_code) from exc
+            raise api_status_error(
+                exc, status_code=exc.status_code, body=exc.body, request_id=exc.request_id,
+            ) from exc
 
         if streamed_text and not final.content:
             raise ValueError("Responses terminal output is missing streamed text")

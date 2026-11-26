@@ -32,6 +32,7 @@ import json
 
 from abstract.llm.client import BaseLLMClient
 from entity.error import LLMAPIStatusError, LLMStreamInterrupted
+from llm_clients.api_errors import api_status_error
 from llm_clients.formats import messages_to_anthropic_list
 from abstract.llm.history_context import HistoryContext
 from llm_clients.anthropic_codec import decode_block, encode_blocks
@@ -249,9 +250,7 @@ class AnthropicLLMClient(BaseLLMClient):
                         exc,
                     )
                     raise
-            except Exception as exc:
-                # 非 transient 异常（如认证失败、BadRequestError 等）立即抛出；
-                # SDK 状态错误归一化为 abstract 层异常，上层不依赖 SDK 异常族。
+            except anthropic.APIStatusError as exc:
                 raise _convert_status_error(exc) from exc
 
         # 所有代码路径都已 return 或 raise，此处不可达（保留以安抚类型检查器）
@@ -310,42 +309,25 @@ class AnthropicLLMClient(BaseLLMClient):
                     await asyncio.sleep(wait)
                 else:
                     logger.error("Anthropic stream resume attempts exhausted")
-                    yield StreamChunk(
-                        error="Anthropic stream interrupted and resume attempts exhausted."
-                    )
-                    return
+                    raise
             except (
                 anthropic.APIConnectionError,
                 anthropic.APITimeoutError,
                 anthropic.RateLimitError,
                 anthropic.InternalServerError,
             ) as exc:
-                if attempt < LLM_RETRY_COUNT - 1:
-                    wait = BACKOFF_BASE * (2 ** attempt)
-                    logger.warning(
-                        "Anthropic stream transient error (attempt %d/%d): %s. Retrying in %.1fs...",
-                        attempt + 1,
-                        LLM_RETRY_COUNT,
-                        exc,
-                        wait,
-                    )
-                    await asyncio.sleep(wait)
-                else:
-                    logger.error(
-                        "Anthropic stream transient error exhausted all %d retries: %s",
-                        LLM_RETRY_COUNT,
-                        exc,
-                    )
-                    yield StreamChunk(error=f"{exc}")
-                    return
+                if attempt >= LLM_RETRY_COUNT - 1:
+                    if isinstance(exc, anthropic.APIStatusError):
+                        raise _convert_status_error(exc) from exc
+                    raise
+                wait = BACKOFF_BASE * (2 ** attempt)
+                logger.warning(
+                    "Anthropic stream transient error (attempt %d/%d): %s. Retrying in %.1fs...",
+                    attempt + 1, LLM_RETRY_COUNT, type(exc).__name__, wait,
+                )
+                await asyncio.sleep(wait)
             except anthropic.APIStatusError as exc:
-                logger.error("Anthropic stream API status error: %s", exc)
-                yield StreamChunk(error=f"{exc}", error_code=exc.status_code)
-                return
-            except Exception as exc:
-                logger.exception("Anthropic stream unexpected error")
-                yield StreamChunk(error=f"{exc}")
-                return
+                raise _convert_status_error(exc) from exc
 
     async def _consume_one_stream(
         self, stream: Any, state: dict[str, Any],
@@ -426,7 +408,7 @@ class AnthropicLLMClient(BaseLLMClient):
             if tools or any(isinstance(part, ReasoningPart) for part in parts.values()):
                 raise RuntimeError("Anthropic stream interrupted during a reasoning or tool turn") from exc
             state["parts"].extend(parts[index] for index in sorted(parts))
-            raise LLMStreamInterrupted() from exc
+            raise LLMStreamInterrupted("Anthropic stream interrupted") from exc
         if not stopped or not finish_reason or open_blocks:
             raise RuntimeError("Anthropic stream ended before all blocks and the message completed")
         state["parts"].extend(parts[index] for index in sorted(parts))
@@ -462,15 +444,11 @@ def _is_streaming_required_error(exc: Exception) -> bool:
     return "streaming is required" in str(exc).lower()
 
 
-def _convert_status_error(exc: Exception) -> Exception:
-    """把 Anthropic SDK 的 APIStatusError 归一化为 abstract 层 LLMAPIStatusError。
-
-    非 SDK 状态异常原样返回，由上层按原生异常处理。transient（连接/超时/
-    限流/5xx）重试耗尽路径不经此转换，原生上抛。
-    """
-    if isinstance(exc, anthropic.APIStatusError):
-        return LLMAPIStatusError(f"{exc}", status_code=exc.status_code)
-    return exc
+def _convert_status_error(exc: anthropic.APIStatusError) -> LLMAPIStatusError:
+    return api_status_error(
+        exc, status_code=exc.status_code, body=exc.body,
+        request_id=exc.response.headers.get("request-id"),
+    )
 
 
 def _build_resume_messages(

@@ -25,6 +25,7 @@ import openai
 
 from abstract.llm.client import BaseLLMClient
 from entity.error import LLMAPIStatusError, LLMStreamInterrupted
+from llm_clients.api_errors import api_status_error
 from llm_clients.formats import messages_to_openai_list, to_openai_message
 from abstract.llm.history_context import HistoryContext
 from llm_clients.chat_reasoning import chat_content, merge_detail_deltas
@@ -190,9 +191,7 @@ class OpenAILLMClient(BaseLLMClient):
                 else:
                     logger.error("LLM transient error exhausted all %d retries: %s", LLM_RETRY_COUNT, exc)
                     raise exc
-            except Exception as exc:
-                # 非 transient 异常（如认证失败、BadRequestError 等）立即抛出；
-                # SDK 状态错误归一化为 abstract 层异常，上层不依赖 SDK 异常族。
+            except openai.APIStatusError as exc:
                 raise _convert_status_error(exc) from exc
         # 所有代码路径都已 return 或 raise，此处不可达（保留以安抚类型检查器）
         raise AssertionError("unreachable")
@@ -260,43 +259,25 @@ class OpenAILLMClient(BaseLLMClient):
                     await asyncio.sleep(wait)
                 else:
                     logger.error("LLM stream resume attempts exhausted")
-                    yield StreamChunk(
-                        error="LLM stream interrupted and resume attempts exhausted."
-                    )
-                    return
+                    raise
             except (
                 openai.APIConnectionError,
                 openai.APITimeoutError,
                 openai.RateLimitError,
                 openai.InternalServerError,
             ) as exc:
-                if attempt < LLM_RETRY_COUNT - 1:
-                    wait = BACKOFF_BASE * (2 ** attempt)
-                    logger.warning(
-                        "LLM stream transient error (attempt %d/%d): %s. Retrying in %.1fs...",
-                        attempt + 1,
-                        LLM_RETRY_COUNT,
-                        exc,
-                        wait,
-                    )
-                    await asyncio.sleep(wait)
-                else:
-                    logger.error(
-                        "LLM stream transient error exhausted all %d retries: %s",
-                        LLM_RETRY_COUNT,
-                        exc,
-                    )
-                    yield StreamChunk(error=f"{exc}")
-                    return
+                if attempt >= LLM_RETRY_COUNT - 1:
+                    if isinstance(exc, openai.APIStatusError):
+                        raise _convert_status_error(exc) from exc
+                    raise
+                wait = BACKOFF_BASE * (2 ** attempt)
+                logger.warning(
+                    "LLM stream transient error (attempt %d/%d): %s. Retrying in %.1fs...",
+                    attempt + 1, LLM_RETRY_COUNT, type(exc).__name__, wait,
+                )
+                await asyncio.sleep(wait)
             except openai.APIStatusError as exc:
-                # 非 transient 的 HTTP 状态错误（如 400、401）立即报告
-                logger.error("LLM stream API status error: %s", exc)
-                yield StreamChunk(error=f"{exc}")
-                return
-            except Exception as exc:
-                logger.exception("LLM stream unexpected error")
-                yield StreamChunk(error=f"{exc}")
-                return
+                raise _convert_status_error(exc) from exc
 
     async def _consume_one_stream(
         self,
@@ -409,7 +390,7 @@ class OpenAILLMClient(BaseLLMClient):
                         )
                 state["pending_tool_buffers"] = tool_buffers
                 state["finish_reason"] = pending_finish_reason
-                raise LLMStreamInterrupted() from exc
+                raise LLMStreamInterrupted("LLM stream interrupted") from exc
             raise
 
         # 流正常结束：先 yield DONE 增量，再 yield 所有未完成的 tool_call，再 yield finish_reason
@@ -453,15 +434,10 @@ class OpenAILLMClient(BaseLLMClient):
 # ---------------------------------------------------------------------------
 
 
-def _convert_status_error(exc: Exception) -> Exception:
-    """把 openai SDK 的 APIStatusError 归一化为 abstract 层 LLMAPIStatusError。
-
-    非 SDK 状态异常原样返回，由上层按原生异常处理。transient（连接/超时/
-    限流/5xx）重试耗尽路径不经此转换，原生上抛。
-    """
-    if isinstance(exc, openai.APIStatusError):
-        return LLMAPIStatusError(f"{exc}", status_code=exc.status_code)
-    return exc
+def _convert_status_error(exc: openai.APIStatusError) -> LLMAPIStatusError:
+    return api_status_error(
+        exc, status_code=exc.status_code, body=exc.body, request_id=exc.request_id,
+    )
 
 
 def _is_retriable_stream_error(exc: Exception) -> bool:

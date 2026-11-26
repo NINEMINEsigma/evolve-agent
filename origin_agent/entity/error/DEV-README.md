@@ -26,6 +26,8 @@
 
 ## 错误分类边界
 
+`LLMAPIStatusError` 保留 HTTP 状态及可选的请求 ID、服务商错误码/类型和参数名；客户端用 `raise ... from` 保留原始 SDK 异常。诊断标识符与对用户显示的简短状态分开；聊天流日志不直接输出 SDK 响应正文。
+
 TokenUsageStorageError定义于system.py，继承LifecycleFailure并保留session_id、operation（read/write）、cause与异常链。未知用量JSON版本、字段/数值损坏、读取与必要保存失败均传播，不回退为空或转换成普通模型错误；明确缺文件由Store返回空初始记录。该异常不进入easysave/typeref。
 
 SessionContextLimitStorageError同样定义于system.py并继承LifecycleFailure，保留session_id、operation（read/write）和BaseException cause。超限设置坏key/字段/类型、正式备份冲突及必要存取失败不回退rotate；缺文件默认由SessionStore明确返回。修订号达到安全整数上限的写入也以该错误失败，不溢出。该异常不进入easysave/typeref。修订比较失败为SessionAccessError(CONTEXT_LIMIT_REVISION_CONFLICT)，HTTP明确409，与存储失败区分。

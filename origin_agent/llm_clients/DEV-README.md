@@ -12,7 +12,9 @@ History A1V1 的结构化回复存为 AssistantContent。文本和引用属于 A
 
 来源标识由协议和 Profile 名称、端点、模型的摘要组成。普通记录直接从各部件投影正文。旧存档若明确保存了与原始回复不同的展示值，迁移保留该展示值和原始凭据。重新编辑正文会使旧签名回放失效，仍可显示原有的可读推理。
 
-Responses 编解码器重建有序 output/input 项及 encrypted_content。Profile 显式启用推理深度时，流式与非流式请求都发送 `reasoning.summary="auto"`。流式摘要增量进入前端思考区，完成回复中的摘要保存到 `ReasoningPart.summary`，重新打开会话时由该字段恢复展示。Anthropic 编解码器按顺序回传 thinking/signature、redacted_thinking/data 及工具使用块。Chat Completions 端点提供 reasoning_details 时，客户端保存 text、summary、encrypted 的顺序、索引和凭据；只返回普通 reasoning_content 的端点沿纯文本路径。凭据只按端点实际提供的内容保存。SDK 错误保留到请求边界，部分签名不用于伪续传。
+Responses 编解码器重建有序 output/input 项及 encrypted_content。Profile 显式启用推理深度时，流式与非流式请求都发送 `reasoning.summary="auto"`。流式摘要增量进入前端思考区，完成回复中的摘要保存到 `ReasoningPart.summary`，重新打开会话时由该字段恢复展示。Anthropic 编解码器按顺序回传 thinking/signature、redacted_thinking/data 及工具使用块。Chat Completions 端点提供 reasoning_details 时，客户端保存 text、summary、encrypted 的顺序、索引和凭据；只返回普通 reasoning_content 的端点沿纯文本路径。凭据只按端点实际提供的内容保存。部分签名不用于伪续传。
+
+流式请求中的 SDK HTTP 状态错误由客户端直接抛出 `LLMAPIStatusError`，保留原始 SDK 异常链，并从响应提取可用的短标识符字段（请求 ID、错误类型、错误码和参数名）。Chat Completions 和 Anthropic 的流式路径不把最终失败转换成文本块，不改变重试次数和退避；非重试 HTTP 错误（如 400）立即抛出，其他最终失败保留原异常。Anthropic 的非流式入口回退到流式收集时，原样传递流抛出的异常。
 
 ## Responses 协议
 

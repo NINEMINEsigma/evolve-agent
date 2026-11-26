@@ -101,6 +101,8 @@ Parent在每条带metrics的assistant保存后、下一await前立即交付计�
 
 读取与取消竞速，Managed 流负责真实读取结束后的唯一关闭，外部不能并发 aclose 或取消登记器关闭 task。逻辑请求 Scope 在 finally 独立尝试退役、metrics、文件锁释放，单失败原样，多失败并组。
 
+内置客户端抛出的流式失败沿读取路径传递，不重建为通用错误。普通主会话（含随意聊聊）和多Agent模式对单独的 `LLMAPIStatusError` 记录会话、角色、流、HTTP 状态和可用的短诊断标识符，不格式化原始 SDK 响应正文或异常链；前端和系统状态显示 HTTP 状态。其他流失败仍记录异常堆栈，生命周期失败和组合清理错误沿既有边界处理。
+
 FrontendSink 是 IFrontendSink System，持 WS、确认/提问 Future 和 TaskOwner；ParentAgentSink 是普通 IAgentSink 实现，转发子反馈/审批。新交互仅 RUNNING，STOPPING 保留旧输出直到关闭发送，关闭发送观察限1秒。网络断线/明确超时可放弃网络输出，不回滚 History；明确断线包括ConnectionResetError、ConnectionAbortedError、BrokenPipeError及框架WebSocketDisconnect；发送/关闭和终局观察按异常组逐叶拆分，FrontendSink的请求Owner声明相同预期类型，避免取消交接后再次升级。构造/序列化错误传播。
 
 StreamDeltaEvent/StreamDoneEvent 只在发送边界一次 JSON 序列化，工具增量是顶层模型字段，不在 content 内嵌 JSON；None 与空串语义区分，finish_reason 开放。流结束前刷新增量。永久删除关闭4004，应用退出1001；等待真实发送交接后关连接，不让同一 Owner 任务等待自己。

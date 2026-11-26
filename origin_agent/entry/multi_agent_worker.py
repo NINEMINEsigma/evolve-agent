@@ -48,7 +48,7 @@ from entity.constant import (
     DYNAMIC_SANDBOX_MANAGEMENT_TOOL_NAMES,
 )
 from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop, ToolContext
-from entry.stream_consumer import StreamConsumer
+from entry.stream_consumer import StreamConsumer, report_stream_failure
 from entry.history_projection import history_row_id, has_visible_history_message_row
 from entry.stream_history_link import emit_history_links, emit_stream_history_link, tool_card_live_id
 from entry.tool_executor import ToolExecutor, _interrupted_result
@@ -398,12 +398,12 @@ class MultiAgentWorker:
             except Exception as exc:
                 if requires_lifecycle_propagation(exc):
                     raise
-                logger.exception(
-                    "LLM error for agent=%s: %s",
-                    self.character_name, exc,
+                reason = report_stream_failure(
+                    exc, session_id=self._loop.loop.session_id,
+                    character_name=self.character_name, stream_id=stream_id,
                 )
                 return await self._error_result(
-                    f"LLM error: {exc}",
+                    f"LLM error: {reason}",
                     stream_id=stream_id,
                     started_at=stream_started_at,
                 )

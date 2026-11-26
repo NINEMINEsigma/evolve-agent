@@ -15,6 +15,7 @@ import time
 from typing import Any, Awaitable, Callable, TYPE_CHECKING
 
 from system.llm_clients import ManagedLLMClient
+from entity.error import LLMAPIStatusError
 from entity.puretype import LLMResponse, Usage, ToolCallRequest, MessageMetrics
 from abstract.llm.history_context import HistoryContext
 from entity.history_type import History
@@ -28,6 +29,25 @@ if TYPE_CHECKING:
     from interface.agent_sink import IAgentSink
 
 logger = logging.getLogger(__name__)
+
+
+def report_stream_failure(
+    error: Exception, *, session_id: str, character_name: str, stream_id: str,
+) -> str:
+    if isinstance(error, LLMAPIStatusError):
+        # SDK 异常链仍可供调用方检查，但响应正文可能回显私有输入，不进入聊天日志或 History。
+        logger.error(
+            "LLM request rejected | session=%s character=%s stream=%s http_status=%d "
+            "provider_type=%s provider_code=%s param=%s request_id=%s",
+            session_id, character_name, stream_id, error.status_code,
+            error.provider_type, error.provider_code, error.param, error.request_id,
+        )
+        return f"HTTP {error.status_code}"
+    logger.error(
+        "LLM stream failed | session=%s character=%s stream=%s",
+        session_id, character_name, stream_id, exc_info=error,
+    )
+    return str(error) or type(error).__name__
 
 
 class StreamConsumer:
@@ -125,6 +145,8 @@ class StreamConsumer:
                     break
 
                 if chunk.error:
+                    if chunk.error_code is not None:
+                        raise LLMAPIStatusError(chunk.error, status_code=chunk.error_code)
                     raise RuntimeError(chunk.error)
 
                 if not first_chunk_seen:

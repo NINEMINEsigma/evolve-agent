@@ -668,9 +668,9 @@ def _is_modality_rejection(exc: Exception) -> bool:
     """判断异常是否为 provider 的 HTTP 400 模态拒绝信号。
 
     客户端负责把各自 SDK 的 APIStatusError 归一化为 abstract 层
-    ``LLMAPIStatusError``——openai/anthropic 协议的非流式路径直接转换抛出，
-    流式回退路径经 ``StreamChunk.error_code`` 重建——本函数只识别这一
-    单一 abstract 来源，不依赖任何具体 SDK 的异常族。
+    ``LLMAPIStatusError``——由客户端直接抛出，保留 SDK 异常链；Anthropic
+    的流式回退收集不改变异常类型。本函数只识别这一公共类型，
+    不依赖任何具体 SDK 的异常族。
 
     ``UnsupportedModalityError`` 不在此处理——由调用方 except 链首单独分支
     处理，以保留 ``reason=unsupported_modality`` 与 ``reason=http_400`` 的

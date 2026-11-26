@@ -23,7 +23,7 @@
 
 `require_tool_call=False` 是两个请求入口的 keyword-only 参数。true 用 Provider 原生能力要求该逻辑请求至少一个任意工具调用，内部重试/续传保留值，不添加响应修复、专门重试或执行成功保证。reasoning effort 按完整 Profile 的客户端政策传递，不在共享层擅自改写。
 
-媒体必须忠实发送；协议无法表达时明确 UnsupportedModalityError，不能静默删块或用普通文字代替。客户端将 API 状态错误归一为 LLMAPIStatusError，保留 cause；流式通过 StreamChunk.error/error_code 传递，非流式回退收集重建同一类型。上层不依赖 SDK 异常族。
+媒体必须忠实发送；协议无法表达时明确 UnsupportedModalityError，不能静默删块或用普通文字代替。内置客户端直接抛出请求异常；流式 SDK HTTP 状态错误归一为 LLMAPIStatusError，并以 cause 保留 SDK 原始异常。Anthropic 非流式入口回退到流式收集时沿用直接抛出的异常。兼容旧式 `StreamChunk.error/error_code` 的消费路径仍保留。上层不依赖 SDK 异常族。
 
 llm_clients.factory 用 Profile 标识选择内置实现，包装 EmptyResponseRetryClient。system.llm_clients 的 Scope 持有返回实例。Provider 流支持 aclose，外层由消费侧关闭，装饰器关闭自己持有的内层流。
 
