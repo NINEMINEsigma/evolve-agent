@@ -55,6 +55,7 @@ from entity.constant import (
     INPUT_TARGETS_UNAVAILABLE_STATUS, INPUT_TARGETS_EMPTY_STATUS,
 )
 from system.paths import get_templates_dir
+from util.message_content import text_content_blocks
 from util.templates import render_multi_agent_prompt
 from system.session_store import SessionStore
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -66,7 +67,7 @@ from entry.session_message_queue import SessionMessageQueue, activity_source_for
 from entry.session_manager import assert_termination_target
 from entry.input_routing import dynamic_endpoint_target
 from entry.stream_history_link import emit_stream_history_link
-from entry.agent_support.multimodal import content_to_text, summarize_message_for_log, blocks_from_dicts
+from entry.agent_support.multimodal import blocks_from_dicts, message_body_text, summarize_message_for_log
 from entry.context_compression import compress_main_session_history
 
 if TYPE_CHECKING:
@@ -194,6 +195,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     async def append_user_message(
         self,
+        # TODO:
+        # BAD: content被恶性声明为未知的Any
         content: Any,
         *,
         display_content: Any | None = None,
@@ -208,7 +211,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         msg = CharacterConversationMessage(
             role=Role.USER,
             character_name=USER_CHARACTER_NAME,
-            content=str(content),
+            content=text_content_blocks(str(content)),
             visible_characters=_visible,
             response_characters=response_characters,
             message_suffix=fixator_context,
@@ -550,7 +553,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     for msg in self._history.iter_messages():
                         if isinstance(msg, CharacterConversationMessage) and msg.role == Role.ASSISTANT:
                             if msg.character_name in self._agents:
-                                text = str(msg.get_content())
+                                text = message_body_text(msg)
                                 responses.append(f"[{msg.character_name}]: {text}")
 
                     logger.info(
@@ -584,7 +587,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         return self._message_queue.new_tool_reservation(character_name=character_name)
 
     def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
-        content = blocks_from_dicts(item.content) if isinstance(item.content, list) else item.content
+        content = (
+            blocks_from_dicts(item.content) if isinstance(item.content, list)
+            else text_content_blocks(item.content)
+        )
         visible = item.visible_characters or list(self._agent_names)
         if visible == [ALL_AGENTS_CHARACTER_REF_NAME]:
             visible = list(self._agent_names)
@@ -1054,7 +1060,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             msg = CharacterConversationMessage(
                 role=Role.ASSISTANT,
                 character_name=result.character_name,
-                content=result.assistant_content or str(content_text),
+                content=result.assistant_content or text_content_blocks(str(content_text)),
                 visible_characters=visible if visible else None,
                 response_characters=response if response else None,
                 reasoning=None if result.assistant_content else result.parsed_json.reasoning,

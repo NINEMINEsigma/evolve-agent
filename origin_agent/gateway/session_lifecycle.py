@@ -33,6 +33,7 @@ from system.session_profile_selection import resolve_saved_session_profile
 from system.session_store import SessionStore
 from system.soul import read_main_agent_identity
 from system.templates import read_template
+from util.message_content import text_content_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ def _initialize_main_session(
                         runtime_context.agentspace, profile, owner_id=new_sid, revision=0,
                     )
                     summary = CharacterConversationMessage(
-                        role=Role.USER, character_name=SYSTEM_CHARACTER_NAME, content=context,
+                        role=Role.USER, character_name=SYSTEM_CHARACTER_NAME, content=text_content_blocks(context),
                         visible_characters=[identity.character_name],
                     )
                     hooks = load_message_hooks(gateway.get_system(ISandbox).get_base(Namespace.CUSTOM_HOOKS), logger)

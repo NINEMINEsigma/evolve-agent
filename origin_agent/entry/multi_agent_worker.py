@@ -55,6 +55,7 @@ from entry.tool_executor import ToolExecutor, _interrupted_result
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
 from llm_clients.context import AgentHistoryContext
+from util.message_content import text_content_blocks
 import asyncio
 
 if TYPE_CHECKING:
@@ -460,7 +461,7 @@ class MultiAgentWorker:
                 assistant_msg = CharacterConversationMessage(
                     role=Role.ASSISTANT,
                     character_name=self.character_name,
-                    content=resp.assistant_content or resp.content or "",
+                    content=resp.assistant_content or text_content_blocks(resp.content or ""),
                     tool_calls=history_tool_calls,
                     visible_characters=[self.character_name],
                     reasoning=None if resp.assistant_content else resp.reasoning_content,

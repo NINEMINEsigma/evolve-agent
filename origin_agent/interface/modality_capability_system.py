@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from entity.messages import MediaBlock, MessageBlock
+from entity.messages import FormalBlock, MediaBlock
 from entity.puretype import LLMProfile, ModalityCapability, ModalityDescriptionResult
 from system.lifecycle import TaskOwner
 
@@ -46,7 +46,7 @@ class IModalityCapabilitySystem(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def modality_blocks(self, modality: str) -> list[MessageBlock]:
+    def modality_blocks(self, modality: str) -> list[FormalBlock]:
         """Build the deterministic probe blocks for one modality."""
         ...
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import * # type: ignore
 
 from entity.constant import LEGACY_CONTEXT_EXTENSION_TAG
 from entity.context_extension import ContextExtensionBlock, require_context_extension_block
@@ -12,7 +12,7 @@ from entity.puretype import JSONObject, Role, ToolCallMeta, AssistantContent, Pr
 from .history import History
 from .messages import (
     BaseMessage, CharacterConversationMessage, CharacterMessage, CharacterSystemMessage,
-    EmbeddedUserMessage, MediaBlock, MessageBlock, ModTextBlock,
+    EmbeddedUserMessage, FormalBlock, MediaBlock, MessageBlock, ModTextBlock,
     StructuredDataBlock, SystemStatusMessage, TextBlock, ToolCall, ToolResultMessage,
     ImageBlock, AudioBlock, VideoBlock,
 )
@@ -306,23 +306,21 @@ def _validate_message(message: BaseMessage, media_ids: set[str] | None) -> None:
         raise TypeError("Invalid persisted mod processing fields")
     if any(type(block) is not ModTextBlock for block in message.mod_fixators):
         raise TypeError("Invalid persisted mod fixator type")
-    _validate_loaded_blocks(message.mod_fixators, None)
+    _validate_loaded_blocks(cast(list[MessageBlock], message.mod_fixators), None)
     if isinstance(message, CharacterMessage) and not isinstance(message.character_name, str):
         raise TypeError("Persisted character names must be strings")
-    if isinstance(message.content, list):
-        _validate_loaded_blocks(message.content, media_ids)
-    elif isinstance(message.content, dict):
-        _json_object(message.content)
-    elif isinstance(message.content, AssistantContent):
-        # easysave rebuilds models without validators. Verify nested fields without coercion.
-        if isinstance(message.content, PresentedAssistantContent):
-            PresentedAssistantContent.model_validate(message.content, strict=True)
-            if isinstance(message.content.presentation, list):
-                _validate_loaded_blocks(message.content.presentation, media_ids)
-        else:
-            AssistantContent.model_validate(message.content, strict=True)
-    elif not isinstance(message.content, str):
-        raise TypeError("Invalid persisted message content")
+    content = message.content
+    # easysave rebuilds models without validators. Verify nested fields without coercion.
+    if isinstance(content, PresentedAssistantContent):
+        PresentedAssistantContent.model_validate(content, strict=True)
+        if isinstance(content.presentation, list):
+            _validate_loaded_blocks(content.presentation, media_ids)
+    elif isinstance(content, AssistantContent):
+        AssistantContent.model_validate(content, strict=True)
+    elif isinstance(content, list):
+        _validate_loaded_blocks(cast(list[MessageBlock], content), media_ids)
+    else:
+        raise TypeError("Persisted A1V1 message content must be formal blocks or structured assistant output")
     if isinstance(message, CharacterConversationMessage):
         _validate_context_extension_lists(message, require_stored_fields=True)
         if message.reasoning is not None and not isinstance(message.reasoning, str):
@@ -394,6 +392,20 @@ def _migrate_legacy_suffix(value: object, *, field_name: str) -> list[ContextExt
     return [ContextExtensionBlock.from_text(tag=LEGACY_CONTEXT_EXTENSION_TAG, text=value)]
 
 
+def _convert_legacy_content(
+    content: str | dict[str, Any] | list[MessageBlock],
+) -> list[FormalBlock] | list[MessageBlock]:
+    from util.message_content import text_content_blocks
+
+    if isinstance(content, str):
+        return text_content_blocks(content)
+    if isinstance(content, dict):
+        return [StructuredDataBlock(data=_json_object(content))]
+    if isinstance(content, list):
+        return content
+    raise TypeError("Invalid legacy message content")
+
+
 def _convert_conversation(
     message: v1.CharacterConversationMessage,
     calls_by_identity: dict[int, ToolCall],
@@ -414,7 +426,8 @@ def _convert_conversation(
             calls.append(calls_by_identity[identity])
 
     return CharacterConversationMessage.model_construct(
-        role=message.role, character_name=message.character_name, content=message.content, reasoning=message.reasoning,
+        role=message.role, character_name=message.character_name,
+        content=_convert_legacy_content(message.content), reasoning=message.reasoning,
         visible_characters=message.visible_characters, response_characters=message.response_characters,
         tool_calls=calls,
         message_suffix=_migrate_legacy_suffix(message.message_suffix, field_name="message_suffix"),
@@ -462,17 +475,17 @@ def normalize_history(history: object) -> History:
             )
         elif isinstance(message, v1.BaseMessage):
             fields = dict(
-                role=message.role, content=message.content,
+                role=message.role, content=_convert_legacy_content(message.content),
                 mod_fixators=message.mod_fixators if isinstance(message, v2.BaseMessage) else [],
                 mod_keywords_processed=message.mod_keywords_processed if isinstance(message, v2.BaseMessage) else True,
             )
-            if type(message) in (v1.CharacterSystemMessage, v2.CharacterSystemMessage):
+            if isinstance(message, (v1.CharacterSystemMessage, v2.CharacterSystemMessage)):
                 result = CharacterSystemMessage.model_construct(character_name=message.character_name, **fields)
-            elif type(message) in (v1.CharacterMessage, v2.CharacterMessage):
+            elif isinstance(message, (v1.CharacterMessage, v2.CharacterMessage)):
                 result = CharacterMessage.model_construct(character_name=message.character_name, **fields)
-            elif type(message) in (v1.SystemStatusMessage, v2.SystemStatusMessage):
+            elif isinstance(message, (v1.SystemStatusMessage, v2.SystemStatusMessage)):
                 result = SystemStatusMessage.model_construct(**fields)
-            elif type(message) in (v1.BaseMessage, v2.BaseMessage):
+            elif isinstance(message, (v1.BaseMessage, v2.BaseMessage)):
                 result = BaseMessage.model_construct(**fields)
             else:
                 raise TypeError(f"Unsupported legacy message type: {type(message).__name__}")

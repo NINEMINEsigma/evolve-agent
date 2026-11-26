@@ -8,7 +8,9 @@ factory 按已有 Profile 标识选择 origin 仓库中的 Chat Completions、Re
 
 media.py 持有单次请求的媒体副本、能力检查和并发描述任务，向 Loop 提交有来源身份的描述。协议转换从正式文字、图像、音频、视频和结构化块开始。本地调用在 History 内使用 id、name 和参数对象；需要 JSON 字符串的编码器在请求边界序列化。
 
-History A1V1 的结构化回复存为 AssistantContent。文本和引用属于 AnswerPart，推理正文、摘要、密文及签名属于 ReasoningPart，本地调用的位置由 CallPosition 关联 ToolCall。简单消息可直接存文本或媒体块。客户端按来源标识判断能否原样回传不透明凭据；跨来源使用可见正文与正式本地调用和结果。
+History A1V1 的普通消息以正式块列表保存。`message_view` 将空列表投影为 `""`，将单个普通 `TextBlock` 投影为字符串并执行模板替换。多块正文、媒体、结构化数据块和 `ModTextBlock` 沿块列表路径处理；前后缀沿既有条件拼接，工具结果的独立投影不折叠。
+
+结构化回复存为 `AssistantContent` 或 `PresentedAssistantContent`。文本和引用属于 AnswerPart，推理正文、摘要、密文及签名属于 ReasoningPart，本地调用的位置由 CallPosition 关联 ToolCall。客户端按来源标识判断能否原样回传不透明凭据；跨来源使用可见正文与正式本地调用和结果。
 
 来源标识由协议和 Profile 名称、端点、模型的摘要组成。普通记录直接从各部件投影正文。旧存档若明确保存了与原始回复不同的展示值，迁移保留该展示值和原始凭据。重新编辑正文会使旧签名回放失效，仍可显示原有的可读推理。
 
@@ -21,7 +23,7 @@ Responses 编解码器重建有序 output/input 项及 encrypted_content。Profi
 内置 responses_client 使用 AsyncOpenAI 的 responses.create。Agent 轮次将本地函数列表传入 tools。省略工具列表的标题、审批、摘要和媒体请求保持无工具。请求发送显式配置的 reasoning.effort，在空值或 none 时附上配置的 temperature。JSON 输出模式映射到 text.format。SDK 状态错误保留原错误与状态码。客户端解析 message、reasoning 和 function_call，遇到未知输出项即报告类型。
 
 1. 以当前 Profile、角色、可见 History 构造 input。常规 Responses 请求使用 `store=false` 并请求 `reasoning.encrypted_content`。同一角色、配置名、端点和模型回放原生输出顺序。其他角色或模型沿既有可见性和正文规则投影。配置与会话均不依赖远端 response ID。
-2. 普通消息复用角色修饰、后缀与工具结果的嵌入内容规则。图片映射到 input_image，无法表达的音视频抛出 UnsupportedModalityError。本地函数使用扁平 schema，已有可选参数保持可选。强制调用工具使用 tool_choice=required。
+2. 普通消息复用角色修饰、后缀与工具结果的嵌入内容规则。通用编码中，助手正文投影为空字符串且有本地调用时，只发送函数调用项，不追加独立的空消息项；同来源的原生回放仍按原生项及其顺序发送。图片映射到 input_image，无法表达的音视频抛出 UnsupportedModalityError。本地函数使用扁平 schema，已有可选参数保持可选。强制调用工具使用 tool_choice=required。
 3. 流中的文本和推理按 output_index 展示。本地函数参数沿独立的工具事件发送。output_item.done 按 output_index 收集，遇到 response.completed 才结算。完整终态核对身份并补入 done 携带的加密推理。终态的 output 省略、为 null 或为空数组时，按从 0 开始的连续索引恢复已完成项，缺号时报告首个缺失位置。若没有已完成项，显式空数组表示空输出，省略或 null 则报告终态缺少输出。摘要按输出项 ID、输出位置和摘要位置归并，快照缺少的片段由完成事件或已收到的增量补入。同一片段有冲突时报告位置。消息 phase、引用和摘要随 History 保存。流关闭后交付完整结果，只有自然结束且实际收到 usage 才统计用量。非流式入口使用同一个终态解析器。
 4. 项目本地函数按 call_id 关联。Loop 截取接受批次，保存 assistant 和原生输出项，再审批/执行并提交正式 ToolResultMessage。下次 input 在对应位置展开放行的 function_call，随后以同一个 call_id 发送 function_call_output。
 

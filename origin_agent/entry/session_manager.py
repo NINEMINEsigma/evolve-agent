@@ -38,6 +38,7 @@ from entity.error import LifecycleFailure, SessionAccessError, SessionMetadataEr
 from system.lifecycle import requires_lifecycle_propagation
 from system.templates import read_template
 from system.session_store import SessionStore
+from util.message_content import text_content_blocks
 
 if TYPE_CHECKING:
     from entry.parent_agent_loop import ParentAgentLoop
@@ -570,7 +571,7 @@ async def terminate_and_rotate_session(
             summary_message = CharacterConversationMessage(
                 role=Role.USER,
                 character_name=USER_CHARACTER_NAME,
-                content=context,
+                content=text_content_blocks(context),
                 visible_characters=(
                     [current_character_agent] if current_character_agent else None
                 ),

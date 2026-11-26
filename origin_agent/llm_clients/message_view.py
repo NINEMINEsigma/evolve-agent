@@ -7,6 +7,7 @@ from typing import Any
 
 from entity.constant import USER_CHARACTER_NAME
 from entity.messages import BaseMessage, CharacterConversationMessage, MessageBlock, ModTextBlock, TextBlock, ToolResultMessage
+from util.message_content import single_text_block_text
 from util.templates import read_template
 
 
@@ -32,6 +33,10 @@ def render_message(message: BaseMessage, character: str, *, is_last_user_message
         result = substitute(content)
     elif isinstance(content, dict):
         result = json.dumps({**content, **values}, ensure_ascii=False)
+    elif not content:
+        result = ""
+    elif (text := single_text_block_text(content)) is not None:
+        result = substitute(text)
     else:
         result = [
             TextBlock(text=substitute(block.to_text()))

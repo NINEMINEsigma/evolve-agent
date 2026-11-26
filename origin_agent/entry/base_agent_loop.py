@@ -116,6 +116,7 @@ from entry.history_media import (
     reuse_unchanged_media_blocks,
 )
 from system.session_store import SessionStore
+from util.message_content import text_content_blocks
 from entity.error import ApplicationStoppingError, HistoryPersistenceError, LifecycleFailure, TokenUsageStorageError
 
 if TYPE_CHECKING:
@@ -1145,7 +1146,7 @@ class BaseAgentLoop(ABC):
         message = CharacterConversationMessage(
             role=Role.ASSISTANT,
             character_name=self.current_character_agent,
-            content=text,
+            content=text_content_blocks(text),
         )
         index = self._history.add_message(message)
         self.save_history(sid)
@@ -1169,7 +1170,7 @@ class BaseAgentLoop(ABC):
         sid = session_id or self.session_id
         message = SystemStatusMessage(
             role=Role.SYSTEM,
-            content=text,
+            content=text_content_blocks(text),
         )
         index = self._history.add_message(message)
         self.save_history(sid)
@@ -1461,7 +1462,7 @@ class BaseAgentLoop(ABC):
                     if isinstance(msg.content, list) else replacement_blocks
                 )
             else:
-                updates["content"] = content
+                updates["content"] = text_content_blocks(content)
         if visible_characters is not None:
             updates["visible_characters"] = visible_characters
         if msg.role == Role.USER:
@@ -1860,7 +1861,7 @@ class BaseAgentLoop(ABC):
         message = CharacterConversationMessage(
             role=Role.USER,
             character_name=SYSTEM_CHARACTER_NAME,
-            content=summary,
+            content=text_content_blocks(summary),
             visible_characters=[self.current_character_agent],
         )
         return self.extend_summary_message_context(message, session_id)

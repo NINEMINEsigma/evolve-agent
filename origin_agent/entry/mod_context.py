@@ -19,10 +19,8 @@ def user_message_texts(message: BaseMessage) -> tuple[str, ...]:
     if message.role != Role.USER:
         return ()
     content = message.content
-    if isinstance(content, str):
-        return (content,)
-    if isinstance(content, dict):
-        return (json.dumps(content, ensure_ascii=False, sort_keys=True),)
+    if not isinstance(content, list):
+        return ()
     return tuple(block.text for block in content
                  if isinstance(block, TextBlock) and not isinstance(block, ModTextBlock))
 

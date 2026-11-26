@@ -27,6 +27,8 @@
 
 InputDeliveryBuffer 是唯一输入登记表。同步准入先保存原 payload、sequence，再安排唤醒/准备；消费者在取得回复锁后预订 ready 输入，不提前承诺等锁批次。原始消息追加即标 APPENDED，严格保存后标 PERSISTED，再回显；APPENDED 失败不能退回重放。关闭按全局 sequence 串行只落 History，不执行模型或新钩子采集。
 
+Loop 构造正式消息时使用 `util.message_content.text_content_blocks()` 写入纯文本：非空文本为单个 `TextBlock`，空正文为空列表。输入和编辑接口仍可接收原有字符串或多模态传输块；多媒体编辑继续复用同位置、同载荷的媒体实例。普通正文中的空块列表或单个普通文本块在展示时投影为字符串，保留 Markdown 渲染；结构化数据块只在展示时过滤以 `_` 开头的顶层字段。
+
 Base._persist_input_deliveries 在回复锁内按 sequence 同步保存整批并返回局部回显材料，_emit_persisted_input_deliveries 只发送已保存消息；_commit_input_deliveries 先完成整批保存再 await 通知。回显被取消不会将批次重新入队，必要保存失败不承诺整批回滚。入轮超限处理被用户取消时，仍运行且未退役的 Parent 同步保存本批再传播取消；关闭时由原关闭刷新处理，不重复写入。
 
 普通输入可合批，批次最后非 None 的 Profile/响应字段按各自规则使用。require_tool_call=true、goal ticket、动态定向回调有独立批次/屏障，不能被普通工具注入越过。reserve_pending 先无副作用选择全部候选再统一改状态，谓词异常不留部分预订；未 ready 停止，硬屏障在跳过 RESERVED 前检查。
@@ -115,7 +117,7 @@ StreamDeltaEvent/StreamDoneEvent 只在发送边界一次 JSON 序列化，工�
 
 `hook_system_prompt` 每次适用 Loop 组装时独立调用，不调用消息回调、不落 History、不更新首次/计时状态；None/空白略过，非空 str 独立注入。不可调用/异步声明在加载边界 ERROR 后跳过模块，非法返回/执行异常真实失败。只读历史组装也可能调用说明，SDK 重试复用请求，说明函数必须无副作用。Task 无 system。具体契约见 [custom_hooks](../../custom_hooks/README.md)。
 
-mod 在请求前处理未评估顶层 Role.USER，只匹配原文字段。原输入先保存；候选准备不改正典，主会话候选保存成功后按身份发布，子会话仅发布内存。自动去重看当前可见 ModTextBlock 的名称/资源主会话/受众，不全文比较或永久 loaded 名单。删除/压缩后依据消失，编辑/重新生成重置评估标志，嵌入不触发而真正 follow-up 触发。详情见 custom_mods 文档。
+mod 在请求前处理未评估的顶层 Role.USER 消息，只匹配正文中普通 `TextBlock` 的文本，不扫描 `ModTextBlock`、结构化数据、媒体或后缀。原输入先保存；候选准备不改正典，主会话候选保存成功后按身份发布，子会话仅发布内存。自动去重看当前可见 ModTextBlock 的名称/资源主会话/受众，不全文比较或永久 loaded 名单。删除/压缩后依据消失，编辑/重新生成重置评估标志，嵌入不触发而真正 follow-up 触发。详情见 custom_mods 文档。
 
 ## 媒体准备与历史视图
 

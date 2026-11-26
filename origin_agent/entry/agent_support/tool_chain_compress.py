@@ -36,7 +36,7 @@ from entity.messages import (
 )
 from entity.puretype import Role, ToolChainSpan
 from entry.agent_support.history_summary import messages_to_text
-from util.message_content import iter_message_blocks, message_to_plain_text
+from util.message_content import iter_message_blocks, message_to_plain_text, text_content_blocks
 from util.tool_results import make_tool_result_message, output_from_data
 
 
@@ -157,7 +157,7 @@ def build_compressed_chain_messages(
     assistant_message = CharacterConversationMessage(
         role=Role.ASSISTANT,
         character_name=first.character_name,
-        content=f"[Compressed tool chain: {call_count} call(s)]",
+        content=text_content_blocks(f"[Compressed tool chain: {call_count} call(s)]"),
         visible_characters=first.visible_characters,
         tool_calls=[
             ToolCall(

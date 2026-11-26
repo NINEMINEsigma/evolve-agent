@@ -10,17 +10,16 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
-from entity.puretype import Role
-from entity.history_type import BaseMessage, History
+from entity.puretype import AssistantContent, PresentedAssistantContent, Role
+from entity.history_type import BaseMessage, FormalBlock, History
 from system.templates import read_template
-from util.message_content import message_to_plain_text
+from util.message_content import message_to_plain_text, text_content_blocks
 from entity.constant import SUMMARY_INPUT_MAX_CHARS, INHERIT_LAST_ROUNDS, TOOL_RESULT_PREVIEW_CHARS, META_EXTRACTOR_CHARACTER
 
 if TYPE_CHECKING:
     from abstract.llm.client import BaseLLMClient
-    from entity.messages import MessageBlock
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +145,7 @@ def _character_display(msg: BaseMessage) -> str | None:
         return "?"
 
 
-def _content_to_text(content: str | dict[str, Any] | list[MessageBlock] | None) -> str:
+def _content_to_text(content: list[FormalBlock] | PresentedAssistantContent | AssistantContent | None) -> str:
     """保留会话检索使用的内容入口，复用无媒体载荷的正式投影。"""
     if content is None:
         return ""
@@ -168,8 +167,8 @@ async def summarize_history(
     user_prompt: str = read_template("compress_input.txt").replace("{{old_text}}", text)
 
     resp = await llm.chat(History(messages=[
-        BaseMessage(role=Role.SYSTEM, content=system_prompt),
-        BaseMessage(role=Role.USER, content=user_prompt),
+        BaseMessage(role=Role.SYSTEM, content=text_content_blocks(system_prompt)),
+        BaseMessage(role=Role.USER, content=text_content_blocks(user_prompt)),
     ]), character=character)
     result = (resp.content or "").strip()
     # 兼容旧版模板输出的 "Summary:" 前缀

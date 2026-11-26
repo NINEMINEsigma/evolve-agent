@@ -54,7 +54,6 @@ from entity.history_type import (
     AudioBlock,
     ImageBlock,
     TextBlock,
-    MessageBlock,
     ToolResultMessage,
     ToolCall as HistoryToolCall,
 )
@@ -80,6 +79,7 @@ from system.templates import read_template
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
 from entry.input_routing import dynamic_endpoint_target
 from entry.context_compression import compress_main_session_history
+from util.message_content import text_content_blocks
 
 if TYPE_CHECKING:
     from system.application import Application
@@ -964,7 +964,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         return self._message_queue.new_tool_reservation(character_name=character_name)
 
     def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
-        content = blocks_from_dicts(item.content) if isinstance(item.content, list) else item.content
+        content = (
+            blocks_from_dicts(item.content) if isinstance(item.content, list)
+            else text_content_blocks(item.content)
+        )
         target = dynamic_endpoint_target(item)
         hooks, fixator = self._collect_hooks_context() if item.source == "ws" else ([], [])
         return CharacterConversationMessage(
@@ -1156,11 +1159,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 if role == Role.ASSISTANT
                 else USER_CHARACTER_NAME
             )
-        message_content: str | list[MessageBlock]
-        if isinstance(content, str):
-            message_content = content
-        else:
-            message_content = blocks_from_dicts(content)
+        message_content = text_content_blocks(content) if isinstance(content, str) else blocks_from_dicts(content)
         message = CharacterConversationMessage(
             role=role, character_name=character_name, content=assistant_content or message_content,
             visible_characters=[self.current_character_agent] if role == Role.USER else None,
@@ -1251,7 +1250,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         message = CharacterConversationMessage(
             role=Role.ASSISTANT,
             character_name=self.current_character_agent,
-            content=resp.assistant_content or resp.content or "",
+            content=resp.assistant_content or text_content_blocks(resp.content or ""),
             tool_calls=tool_calls_data,
             reasoning=None if resp.assistant_content else resp.reasoning_content,
         )

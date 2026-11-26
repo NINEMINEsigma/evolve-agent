@@ -19,6 +19,7 @@ from entry.base_agent_loop import IMainSessionLoop
 from interface.runtime_system import IRuntimeSystem
 from interface.session_metadata_service import ISessionMetadataService
 from system.templates import read_template
+from util.message_content import text_content_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ async def compress_main_session_history(
         return False
 
     summary_message = CharacterConversationMessage(
-        role=Role.USER, character_name=SYSTEM_CHARACTER_NAME, content=summary,
+        role=Role.USER, character_name=SYSTEM_CHARACTER_NAME, content=text_content_blocks(summary),
         visible_characters=(
             [ALL_AGENTS_CHARACTER_REF_NAME] if main_loop.loop_type == Loop.multi
             else [main_loop.primary_agent_name]

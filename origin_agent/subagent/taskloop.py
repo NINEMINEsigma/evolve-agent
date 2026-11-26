@@ -28,6 +28,7 @@ from entity.puretype import Role
 from entity.puretype import LLMProfile, SubRuntimeContext
 from system.llm_clients import LLMClientScope
 from util.assistant_content import reply_display_parts
+from util.message_content import text_content_blocks
 from entry.tool_post_dispatch import PreparedToolResult
 from entry.base_agent_loop import ToolContext, UserMessage
 from llm_clients.context import AgentHistoryContext
@@ -138,7 +139,7 @@ class TaskAgentLoop(SubAgentLoop):
                     assistant_msg = CharacterConversationMessage(
                         role=Role.ASSISTANT,
                         character_name=self.current_character_agent,
-                        content=resp.assistant_content or text,
+                        content=resp.assistant_content or text_content_blocks(text),
                         reasoning=None if resp.assistant_content else reasoning_text,
                     )
                     self._history.add_message(assistant_msg)
@@ -167,7 +168,7 @@ class TaskAgentLoop(SubAgentLoop):
                 assistant_msg = CharacterConversationMessage(
                     role=Role.ASSISTANT,
                     character_name=self.current_character_agent,
-                    content=resp.assistant_content or resp.content or "",
+                    content=resp.assistant_content or text_content_blocks(resp.content or ""),
                     tool_calls=tool_calls_data,
                     reasoning=None if resp.assistant_content else reasoning_text,
                 )
@@ -224,7 +225,7 @@ class TaskAgentLoop(SubAgentLoop):
                             if effect.completion_message:
                                 self._history.add_message(CharacterConversationMessage(
                                     role=Role.ASSISTANT, character_name=self.current_character_agent,
-                                    content=effect.completion_message,
+                                    content=text_content_blocks(effect.completion_message),
                                 ))
                                 self.append_feedback(effect.completion_message)
                             self._completed = True

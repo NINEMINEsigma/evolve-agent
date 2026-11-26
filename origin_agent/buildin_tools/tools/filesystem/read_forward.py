@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+from collections.abc import Iterable
 
 from abstract.tools.tool import (
     BaseToolSet,
@@ -22,7 +23,7 @@ from entity.error import (
     SandboxError,
     UnsupportedModalityError,
 )
-from entity.history_type import BaseMessage, History, MessageBlock, TextBlock
+from entity.history_type import BaseMessage, FormalBlock, History, MessageBlock, TextBlock
 from entity.puretype import ModalityType, Role, ToolAvailability, ToolDangerLevel
 from entity.puretype_after import ToolOutput
 from interface.llm_profile_store import ILLMProfileStore
@@ -42,7 +43,7 @@ def _base64_encoded_size(raw_size: int) -> int:
     return 4 * ((raw_size + 2) // 3)
 
 
-def _measure_content_payload(blocks: list[MessageBlock]) -> int:
+def _measure_content_payload(blocks: Iterable[MessageBlock]) -> int:
     """Measure the compact content-block JSON as UTF-8 bytes, one block at a time."""
     payload_size = 2  # JSON 数组的左右括号
     for index, block in enumerate(blocks):
@@ -176,7 +177,7 @@ async def _handle_read_forward(execution: TypedToolExecution[None]) -> ToolOutpu
                 f"Agentspace access lock failed: {exc}", index=index, path=path,
             )
 
-    blocks: list[MessageBlock] = []
+    blocks: list[FormalBlock] = []
     for index, path, read_access, mime_type, media_type, _, max_size in validated_files:
         try:
             raw_bytes = read_access.read_bytes()

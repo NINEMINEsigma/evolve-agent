@@ -37,6 +37,7 @@ from easysave import EasySaveConfig
 
 from system.llm_clients import LLMClientScope
 from util.llm_profile_graph import clone_profile_graph
+from util.message_content import text_content_blocks
 from entity.constant import (
     FORWARDED_AUDIO_TAG,
     FORWARDED_VISION_TAG,
@@ -53,6 +54,7 @@ from entity.history_type import (
     AudioBlock,
     VideoBlock,
     TextBlock,
+    FormalBlock,
     MessageBlock,
     MediaBlock,
     CharacterConversationMessage,
@@ -109,7 +111,7 @@ def _load_dummy_mp4_b64() -> str:
 def build_media_content_block(
     media_data: dict,
     media_type: str,
-) -> MessageBlock | None:
+) -> ImageBlock | AudioBlock | VideoBlock | None:
     """构造单个多模态内容块，不附加文本提示词。
 
     调用方掌握音频 MIME 映射时应传入规范 ``format``；仅在缺少
@@ -240,7 +242,7 @@ async def _request_media_description(
     system: IModalityCapabilitySystem,
     ref_profile: LLMProfile,
     media_type: ModalityType,
-    block: MediaBlock
+    block: ImageBlock | AudioBlock | VideoBlock
     ) -> str:
     """复用单跳描述请求；媒体 URL 由目标客户端处理，不由服务器抓取。"""
     scope = LLMClientScope(system.runtime, owner=f"media-description:{media_type}")
@@ -538,7 +540,7 @@ class ModalityCapabilitySystem(IModalityCapabilitySystem):
             self._probe_locks[key] = lock
         return lock
 
-    def modality_blocks(self, modality: str) -> list[MessageBlock]:
+    def modality_blocks(self, modality: str) -> list[FormalBlock]:
         return _build_modality_blocks(modality, self._wav, self._mp4)
 
     def resolve_effective_modality_reference_profile(
@@ -679,7 +681,7 @@ def _is_modality_rejection(exc: Exception) -> bool:
     return isinstance(exc, LLMAPIStatusError) and exc.status_code == 400
 
 
-def _build_tool_probe_messages(blocks: list[MessageBlock]) -> list[BaseMessage]:
+def _build_tool_probe_messages(blocks: list[FormalBlock]) -> list[BaseMessage]:
     """构造伪装成 Read 工具调用的探测消息序列。
 
     结构：user → assistant(tool_calls=[Read]) → tool(多模态 content block)。
@@ -687,11 +689,11 @@ def _build_tool_probe_messages(blocks: list[MessageBlock]) -> list[BaseMessage]:
     "工具消息中读多模态"的真实能力。
     """
     return [
-        BaseMessage(role=Role.USER, content="请读取并描述这个文件的内容"),
+        BaseMessage(role=Role.USER, content=text_content_blocks("请读取并描述这个文件的内容")),
         CharacterConversationMessage(
             role=Role.ASSISTANT,
             character_name="",
-            content="好的，我来读取",
+            content=text_content_blocks("好的，我来读取"),
             tool_calls=[
                 ToolCall(
                     id="probe_tool_1",
@@ -715,7 +717,7 @@ def _build_modality_blocks(
     modality: str,
     wav: str,
     mp4: str
-    ) -> list[MessageBlock]:
+    ) -> list[FormalBlock]:
     """按模态构造探测用 content block 列表（dummy 载荷 + 伪 path 元数据）。"""
     if modality == "vision":
         return [
@@ -774,7 +776,7 @@ async def _probe_single_modality(
         raise exc
 
 
-def _build_user_probe_messages(blocks: list[MessageBlock]) -> list[BaseMessage]:
+def _build_user_probe_messages(blocks: list[FormalBlock]) -> list[BaseMessage]:
     """构造普通 user 消息探测序列（不伪装工具调用）。
 
     与 _build_tool_probe_messages 不同，这里只发送一条 user 消息，

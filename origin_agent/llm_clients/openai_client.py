@@ -30,6 +30,7 @@ from llm_clients.formats import messages_to_openai_list, to_openai_message
 from abstract.llm.history_context import HistoryContext
 from llm_clients.chat_reasoning import chat_content, merge_detail_deltas
 from util.assistant_content import reasoning_text, source_identity
+from util.message_content import text_content_blocks
 from system.templates import read_template
 from entity.history_type import History
 from entity.puretype import JSONObject, LLMProfile, LLMResponse, StreamChunk, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
@@ -483,7 +484,7 @@ def _build_resume_messages(
     assistant_entity = EntityCharConvMsg(
         role=Role.ASSISTANT,
         character_name="",
-        content=assistant_content or " ",
+        content=text_content_blocks(assistant_content or " "),
         reasoning=assistant_reasoning,
         tool_calls=msg_tool_calls or None,
     )
@@ -497,7 +498,7 @@ def _build_resume_messages(
     from entity.messages import BaseMessage as EntityMsg
     user_entity = EntityMsg(
         role=Role.USER,
-        content=read_template("llm/stream_resume.txt"),
+        content=text_content_blocks(read_template("llm/stream_resume.txt")),
     )
     converted_user = to_openai_message(
         user_entity, current_character_agent="", template_reader=read_template,

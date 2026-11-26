@@ -17,8 +17,8 @@ from entity.constant import (
     SESSION_MEDIA_PREVIEW_MIME_TYPES,
 )
 from entity.history_type import (
-    AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage, History, ImageBlock,
-    MediaBlock, MessageBlock, ToolResultMessage, VideoBlock,
+    AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage, FormalBlock, History, ImageBlock,
+    MediaBlock, ToolResultMessage, VideoBlock,
 )
 from entity.error import (
     HistoryMediaConflictError,
@@ -237,8 +237,8 @@ def build_media_history_candidate(
 
 
 def reuse_unchanged_media_blocks(
-    existing: list[MessageBlock], replacement: list[MessageBlock],
-) -> list[MessageBlock]:
+    existing: list[FormalBlock], replacement: list[FormalBlock],
+) -> list[FormalBlock]:
     result = list(replacement)
     for index, new in enumerate(result):
         if index >= len(existing):

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
-from entity.messages import AudioBlock, BaseMessage, ImageBlock, MessageBlock, StructuredDataBlock, TextBlock, ToolResultMessage, VideoBlock
+from entity.messages import AudioBlock, BaseMessage, FormalBlock, ImageBlock, MessageBlock, StructuredDataBlock, TextBlock, ToolResultMessage, VideoBlock
 from entity.puretype import AssistantContent, PresentedAssistantContent, MessageContent
 from util.assistant_content import answer_text
+from util.message_content import single_text_block_text
 
 
 def _strip_internal_fields(text: str) -> str:
@@ -72,6 +74,12 @@ def content_to_text(content: MessageContent|dict[str, Any]|list[MessageBlock]|As
                 elif btype == "video_url":
                     parts.append("[video]")
         return "\n".join(parts)
+
+
+def message_body_text(message: BaseMessage) -> str:
+    """Project readable body text without interpreting literal text as JSON."""
+    content = message.get_content()
+    return content if isinstance(content, str) else content_to_text(content)
 
 
 def content_to_log_text(content: MessageContent | dict[str, Any] | list[MessageBlock] | AssistantContent | None) -> str:
@@ -152,9 +160,9 @@ def validate_content_blocks(blocks: list[Any]) -> str | None:
     return None
 
 
-def blocks_from_dicts(blocks: list[dict[str, Any]]) -> list[MessageBlock]:
-    """将 list[dict] 转换为 list[MessageBlock]，供 edit_session_message 和 _append 共用。"""
-    result: list[MessageBlock] = []
+def blocks_from_dicts(blocks: list[dict[str, Any]]) -> list[FormalBlock]:
+    """Convert wire blocks to formal blocks for message writes and edits."""
+    result: list[FormalBlock] = []
     for block in blocks:
         if not isinstance(block, dict):
             continue
@@ -232,14 +240,29 @@ def project_message_display_content(message: BaseMessage) -> MessageContent:
     return content_to_text(serialized) if isinstance(serialized, dict) else serialized
 
 
-def content_to_serializable(content: str | dict[str, Any] | list[MessageBlock] | AssistantContent) -> str | dict[str, Any] | list[dict[str, Any]]:
-    """将 content 序列化为前端可用的 str | dict | list[dict]，供编辑响应使用。"""
+def content_to_serializable(
+    content: list[FormalBlock] | PresentedAssistantContent | AssistantContent,
+) -> str | dict[str, Any] | list[dict[str, Any]]:
+    """Serialize the formal body for display and editing."""
+    blocks: Sequence[MessageBlock]
     if isinstance(content, PresentedAssistantContent):
-        return content_to_serializable(content.presentation)
-    if isinstance(content, AssistantContent):
+        presentation = content.presentation
+        if isinstance(presentation, (str, dict)):
+            return presentation
+        blocks = presentation
+    elif isinstance(content, AssistantContent):
         return answer_text(content)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, dict):
-        return content
-    return [b.as_object() if isinstance(b, MessageBlock) else b for b in content]
+    elif isinstance(content, list):
+        blocks = content
+    else:
+        raise TypeError("Unsupported stored message content")
+    if not blocks:
+        return ""
+    text = single_text_block_text(blocks)
+    if text is not None:
+        return text
+    return [
+        {"type": "text", "text": _structured_display_text(block)}
+        if isinstance(block, StructuredDataBlock) else block.as_object()
+        for block in blocks
+    ]

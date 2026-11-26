@@ -48,6 +48,8 @@ Parent/Multi终结通过entry.session_manager.assert_termination_target复核公
 
 `ILLMProfileStore.snapshot_profile` 校验根身份并复制完整图。主会话 `capture_active_llm_profile()` 返回请求快照，set_profile 不创建 SDK。`replace_loops_using_profile` 同步更新所有主选择，switched/pending 表达当前请求状态，不中途改变在途快照。`IRuntimeSystem.llm_cleanup_producer` 提供唯一 LLM 清理预约者；`BaseLLMClient.aclose` 是插件必需契约。
 
+`IModalityCapabilitySystem.modality_blocks()` 返回 `list[FormalBlock]`，供用户消息和工具结果的模态探针直接构造正式正文。
+
 ## 会话身份与模式接续
 
 主Loop提供get_usage_snapshot() -> TokenUsageRecord，Base按角色登记最近完整请求，快照含version=2/revision/token_usage/agents；get_context_tokens(character_name=None)保留数字兼容，未知返回0，正式快照以null区分未知。adopt_token_usage(record: TokenUsageRecord)仅接收来源完整结算后的深复制，不再次累计或写盘。IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord)由网络边界序列化，子Sink不改写为父会话ID。统计归属为会话+实际角色，查询不改缓存/文件，不提供新公开HTTP接口。

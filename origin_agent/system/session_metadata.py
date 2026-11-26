@@ -37,6 +37,7 @@ from interface.session_manager import ISessionManager
 from interface.session_metadata_service import ISessionMetadataService
 from system.session_store import SessionStore
 from system.templates import read_template
+from util.message_content import text_content_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -382,8 +383,8 @@ class SessionMetadataService(ISessionMetadataService):
             client = self._create_client(session_id, scope)
             response = await client.chat(
                 History(messages=[
-                    BaseMessage(role=Role.SYSTEM, content=read_template("auto_title.txt")),
-                    BaseMessage(role=Role.USER, content=user_prompt),
+                    BaseMessage(role=Role.SYSTEM, content=text_content_blocks(read_template("auto_title.txt"))),
+                    BaseMessage(role=Role.USER, content=text_content_blocks(user_prompt)),
                 ]),
                 character=META_EXTRACTOR_CHARACTER,
             )
@@ -433,8 +434,8 @@ class SessionMetadataService(ISessionMetadataService):
             client = self._create_client(session_id, scope)
             response = await client.chat(
                 History(messages=[
-                    BaseMessage(role=Role.SYSTEM, content=read_template("auto_title.txt")),
-                    BaseMessage(role=Role.USER, content=user_prompt),
+                    BaseMessage(role=Role.SYSTEM, content=text_content_blocks(read_template("auto_title.txt"))),
+                    BaseMessage(role=Role.USER, content=text_content_blocks(user_prompt)),
                 ]),
                 character=META_EXTRACTOR_CHARACTER,
             )
@@ -500,8 +501,8 @@ class SessionMetadataService(ISessionMetadataService):
             client = self._create_client(session_id, scope)
             response = await client.chat(
                 History(messages=[
-                    BaseMessage(role=Role.SYSTEM, content=system_prompt),
-                    BaseMessage(role=Role.USER, content=user_prompt),
+                    BaseMessage(role=Role.SYSTEM, content=text_content_blocks(system_prompt)),
+                    BaseMessage(role=Role.USER, content=text_content_blocks(user_prompt)),
                 ]),
                 character=META_EXTRACTOR_CHARACTER,
                 response_format={"type": "json_object"},
@@ -621,8 +622,8 @@ class SessionMetadataService(ISessionMetadataService):
             client = self._create_toolchain_summary_client(session_id, scope)
             response = await client.chat(
                 History(messages=[
-                    BaseMessage(role=Role.SYSTEM, content=read_template("toolchain_summary.txt")),
-                    BaseMessage(role=Role.USER, content=user_prompt),
+                    BaseMessage(role=Role.SYSTEM, content=text_content_blocks(read_template("toolchain_summary.txt"))),
+                    BaseMessage(role=Role.USER, content=text_content_blocks(user_prompt)),
                 ]),
                 character=META_EXTRACTOR_CHARACTER,
             )

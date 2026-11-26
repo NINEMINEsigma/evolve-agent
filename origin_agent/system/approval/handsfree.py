@@ -19,6 +19,7 @@ from entity.constant import (
 )
 from entity.messages import BaseMessage
 from entity.puretype import ApprovalResult, ApprovalMode, Role
+from util.message_content import text_content_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -166,10 +167,10 @@ async def _handsfree_confirm(
     }
 
     messages = [
-        BaseMessage(role=Role.SYSTEM, content=system_prompt),
+        BaseMessage(role=Role.SYSTEM, content=text_content_blocks(system_prompt)),
         BaseMessage(
             role=Role.USER,
-            content=json.dumps(user_prompt_data, ensure_ascii=False),
+            content=text_content_blocks(json.dumps(user_prompt_data, ensure_ascii=False)),
         ),
     ]
     from entity.error import ApplicationStoppingError

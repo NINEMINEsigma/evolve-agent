@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Sequence
-from copy import deepcopy
-from typing import Any
 
 from entity.constant import TOOL_CALL_META_PREFIX, TOOL_MEDIA_REFERENCE_TEMPLATE
 from entity.messages import (
@@ -13,9 +11,11 @@ from entity.messages import (
     BaseMessage,
     CharacterConversationMessage,
     EmbeddedUserMessage,
+    FormalBlock,
     ImageBlock,
     MediaBlock,
     MessageBlock,
+    ModTextBlock,
     StructuredDataBlock,
     TextBlock,
     ToolResultMessage,
@@ -23,6 +23,20 @@ from entity.messages import (
 )
 from entity.puretype import AssistantContent, PresentedAssistantContent, MessageContent
 from entity.puretype_after import MessageBlockLocation
+
+
+def text_content_blocks(text: str) -> list[FormalBlock]:
+    """Store nonempty plain text as a block and empty text as no blocks."""
+    return [TextBlock(text=text)] if text else []
+
+
+def single_text_block_text(blocks: Sequence[MessageBlock]) -> str | None:
+    """Read plain text only from a one-block body with no mod content."""
+    if len(blocks) == 1:
+        block = blocks[0]
+        if isinstance(block, TextBlock) and not isinstance(block, ModTextBlock):
+            return block.text
+    return None
 
 
 def _required_text(data: dict, key: str, *, nonempty: bool = True) -> str:
@@ -102,15 +116,13 @@ def _copy_embedded_message(message: EmbeddedUserMessage) -> EmbeddedUserMessage:
 def copy_message_content(message: BaseMessage) -> BaseMessage:
     """Copy mutable content while retaining every concrete formal block type."""
     content = message.content
-    copied_content: str | dict[str, Any] | list[MessageBlock] | AssistantContent
+    copied_content: list[MessageBlock] | AssistantContent
     if isinstance(content, list):
         copied_content = [block.model_copy(deep=True) for block in content]
-    elif isinstance(content, dict):
-        copied_content = deepcopy(content)
     elif isinstance(content, AssistantContent):
         copied_content = content.model_copy(deep=True)
     else:
-        copied_content = content
+        raise TypeError("Unsupported stored message content")
     copied = message.model_copy(update={
         "content": copied_content,
         "mod_fixators": [block.model_copy(deep=True) for block in message.mod_fixators],

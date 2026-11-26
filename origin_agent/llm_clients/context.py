@@ -6,6 +6,7 @@ from typing import Literal, TYPE_CHECKING
 from entity.history_type import BaseMessage, CharacterSystemMessage, History
 from entity.puretype import Role
 from entity.puretype.soul import MainAgentIdentity
+from util.message_content import text_content_blocks
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -88,7 +89,7 @@ class AgentHistoryContext:
         if self._view is None:
             from llm_clients.media import prepare_main_multimodal_request, prepare_tool_media_request
             messages: list[BaseMessage] = [
-                CharacterSystemMessage(role=Role.SYSTEM, content=text, character_name=character)
+                CharacterSystemMessage(role=Role.SYSTEM, content=text_content_blocks(text), character_name=character)
                 for text in self.system_prompts()
             ]
             messages.extend(history.get_messages(current_character_agent=character))

@@ -57,7 +57,7 @@ from entry.base_agent_loop import BasePrivateChatAgentLoop, UserMessage, ToolCon
 from llm_clients.context import AgentHistoryContext
 from entry.history_media import ensure_history_media_identity, find_history_media
 from entity.error import HistoryMediaNotFoundError
-from util.message_content import message_to_plain_text
+from util.message_content import message_to_plain_text, text_content_blocks
 from util.tool_results import error_output, make_tool_result_message, output_from_data
 from abstract.tools.tool import ToolExecution
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
@@ -216,7 +216,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         msg = CharacterConversationMessage(
             role=Role.USER,
             character_name=USER_CHARACTER_NAME,
-            content=content if isinstance(content, str) else str(content),
+            content=text_content_blocks(content if isinstance(content, str) else str(content)),
         )
         return self._history.add_message(msg)
 
@@ -411,7 +411,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                     assistant_msg = CharacterConversationMessage(
                         role=Role.ASSISTANT,
                         character_name=self.current_character_agent,
-                        content=resp.assistant_content or text,
+                        content=resp.assistant_content or text_content_blocks(text),
                         reasoning=None if resp.assistant_content else reasoning_text,
                     )
                     self._history.add_message(assistant_msg)
@@ -450,7 +450,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 assistant_msg = CharacterConversationMessage(
                     role=Role.ASSISTANT,
                     character_name=self.current_character_agent,
-                    content=resp.assistant_content or resp.content or "",
+                    content=resp.assistant_content or text_content_blocks(resp.content or ""),
                     tool_calls=tool_calls_data,
                     reasoning=None if resp.assistant_content else reasoning_text,
                 )
@@ -498,7 +498,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                             if effect.completion_message:
                                 self._history.add_message(CharacterConversationMessage(
                                     role=Role.ASSISTANT, character_name=self.current_character_agent,
-                                    content=effect.completion_message,
+                                    content=text_content_blocks(effect.completion_message),
                                 ))
                                 self.append_feedback(effect.completion_message)
                             return
@@ -764,7 +764,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                     CharacterConversationMessage(
                         role=Role.USER,
                         character_name=pending_message.character_name,
-                        content=pending_message.to_text(),
+                        content=text_content_blocks(pending_message.to_text()),
                         visible_characters=[self.current_character_agent],
                     )
                 )
@@ -790,7 +790,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                         CharacterConversationMessage(
                             role=Role.USER,
                             character_name=pending_message.character_name,
-                            content=pending_message.to_text(),
+                            content=text_content_blocks(pending_message.to_text()),
                             visible_characters=[self.current_character_agent],
                         )
                     )

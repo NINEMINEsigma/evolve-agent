@@ -216,7 +216,7 @@ TypedTool[S]声明具体状态类型，handle返回ToolHandlerResult[S]，无状
 
 ToolContext含当前session/round/stream/角色、完整请求或实例Profile、goal_guard与调用级进化意图。resource_session_id通过Loop公开方法取父主ID；不能拿子会话ID给长期资源建目录。EvolveCodeTool.after_handle仅在真实结果严格保存后消费进化意图并请求关闭，Loop处理停止轮次效果；模式切换也仅提交后的after提出。
 
-entity.puretype_after 使用正式消息，entity.messages 从 entity.history_type 转出当前类型；版本消息模型依赖 entity.puretype。History 的根类型按存储版本定义，业务代码从 entity.history_type 引用当前版本。A1V1 消息 content 可保存 AssistantContent，按顺序持有 AnswerPart、ReasoningPart 和 CallPosition，正式 ToolCall 唯一持有本地调用参数。StreamConsumer 交付终态并发送有序展示投影，History 和离线导出复用该投影。Multi 的最终内容经 WorkerResult 交给共享 History。密文和签名属于推理部件。`CharacterConversationMessage` 持有固定和动态两组 `ContextExtensionBlock`，两组都随 History 保存。块的定义不依赖正式消息；正式消息与 `MessageHookDefinition` 分别引用该定义。收集器取得独立块副本，Loop 只缓存回调声明；模型和展示消费文本投影。
+entity.puretype_after 使用正式消息，entity.messages 从 entity.history_type 转出当前类型；版本消息模型依赖 entity.puretype。History 的根类型按存储版本定义，业务代码从 entity.history_type 引用当前版本。A1V1 的 `BaseMessage.content` 持有 `list[FormalBlock]`、`PresentedAssistantContent` 或 `AssistantContent`；解码时拒绝裸字符串和字典。`get_content()` 是读取投影，不是存储类型，仍可返回字符串、字典或块列表。结构化回复按顺序持有 AnswerPart、ReasoningPart 和 CallPosition，正式 ToolCall 唯一持有本地调用参数；`PresentedAssistantContent` 仍独立保存展示值。StreamConsumer 交付终态并发送有序展示投影，History 和离线导出复用该投影。Multi 的最终内容经 WorkerResult 交给共享 History。密文和签名属于推理部件。`CharacterConversationMessage` 持有固定和动态两组 `ContextExtensionBlock`，两组都随 History 保存。块的定义不依赖正式消息；正式消息与 `MessageHookDefinition` 分别引用该定义。收集器取得独立块副本，Loop 只缓存回调声明；模型和展示消费文本投影。
 
 ## 配置与客户端作用域
 

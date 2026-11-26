@@ -59,15 +59,16 @@
 
 ## 正式内容与 History
 
-外部 wire 内容在解析时转换为消息块。块字段约束属于构造它的模型。message_content 遍历、复制和投影已有实例，tool_results 将已有工具输出组装成正式消息。一个操作若要求恰好一个结构化块，只在该操作检查这个前提。
+外部 wire 内容在解析时转换为消息块。块字段约束属于构造它的模型。`message_content.text_content_blocks()` 将非空纯文本转为单个 `TextBlock`，将空文本转为空列表，返回 `list[FormalBlock]`。`single_text_block_text()` 只读取恰好含一个普通 `TextBlock` 的列表，不折叠 `ModTextBlock`，供模型请求和展示共用。`copy_message_content()` 深复制正式正文块列表或结构化回复，保留具体类型，拒绝裸正文。`tool_results` 将已有工具输出组装成正式消息；如果某个操作要求恰好一个结构化块，只在该操作检查这个前提。
 
 History 读取流程：
 
 1. 运行时经 contains 依次选择 A1V1、v3、v2、v1。离线 select_history_key 使用同一顺序。已选格式不合约时失败，不回退；v4～v6 不再支持。
 2. `load_history_file(path)` 在调用内部查询 FileSystem，使用逐版本配置解码。文件存在却无受支持 key 时明确失败。
 3. `normalize_loaded_history` 按 key 确认根类型，再交给当前版本的转换入口。各版本类型位于 `entity/history_type/` 下的同名目录，到 A1V1 的转换在 `A1V1/migration.py`。转换保留共享消息、媒体及末用户引用。v1 补入 mod 字段，v2 保留原值。
-4. 只解释明确的旧字典/尾部/字符串嵌入协议；冲突字段、未知块和遗留 `_user_blocks` 拒绝，不从普通正文猜测媒体。
-5. v1～v3 的固定和动态旧后缀分别迁移。None 和空串进入空列表；非空字符串原样保存为一个 `legacy_context` 标签的块，不拆分。消息身份和末用户引用通过 memo 重连。A1V1 只接受两类正式块列表，不兼容早期字符串格式；旧 key 保留冻结快照。
+4. v1～v3 的非工具消息在迁移时将裸字符串转为文本块列表，将裸字典转为单个 `StructuredDataBlock`，已有块列表原样保留。旧工具结果只解释明确的字典、尾部和字符串嵌入格式；冲突字段、未知块和遗留 `_user_blocks` 拒绝，不从普通正文猜测媒体。
+5. v1～v3 的固定和动态旧后缀分别迁移。None 和空串进入空列表；非空字符串原样保存为一个 `legacy_context` 标签的块，不拆分。消息身份和末用户引用通过 memo 重连；旧 key 保留冻结快照。
+6. 已选 A1V1 时检查正式正文和两类上下文扩展块列表，正文为裸字符串或字典即失败，独立的 `last_user_message` 同样检查。不自动转换这些 A1V1 正文，也不回退到旧 key。
 
 easysave 通过 model_construct 和字段赋值还原对象，解码边界核对各块声明的字段。上下文扩展块以 `stored_tag` 和 `stored_text` 持久化，用 `tag:` / `text:` 前缀隔开 easysave 的引用语法，业务投影只去除一层对应前缀。读写两侧检查块类型、字段、前缀和内容；不改变恢复对象图身份。写盘入口还确认媒体 ID 唯一及本地调用位置与调用对应。
 

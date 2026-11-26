@@ -21,7 +21,7 @@ from util.tool_result_metadata import project_tool_result_time_metadata
 
 
 class BaseMessage(BaseModel):
-    content: str | dict[str, Any] | list[FormalBlock] | PresentedAssistantContent | AssistantContent = Field(description="The content of the message")
+    content: list[FormalBlock] | PresentedAssistantContent | AssistantContent = Field(description="The content of the message")
     role: Role = Field(description="The role of the message")
     mod_fixators: list[ModTextBlock] = Field(default_factory=list)
     mod_keywords_processed: bool = False
@@ -35,7 +35,7 @@ class BaseMessage(BaseModel):
             return answer_text(content)
         if isinstance(content, list):
             return cast(list[MessageBlock], content)
-        return content
+        raise TypeError("Unsupported stored message content")
 
     def get_message_suffix(self, current_character_agent: str | None = None) -> str | None:
         if self.role != Role.USER:

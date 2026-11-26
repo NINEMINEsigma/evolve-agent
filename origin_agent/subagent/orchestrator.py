@@ -42,7 +42,7 @@ from entity.puretype import (
     QueuedMessage,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError
-from entry.agent_support.multimodal import content_to_text, project_message_display_content
+from entry.agent_support.multimodal import content_to_text, message_body_text, project_message_display_content
 from system.templates import read_template
 from util.assistant_content import reply_display_parts
 from interface.frontend_sink import IFrontendSink
@@ -553,7 +553,7 @@ class _OrchestratorContext:
                         character_name=character_name or USER_CHARACTER_NAME,
                     ))
                 elif msg.role == Role.ASSISTANT:
-                    content = str(msg.get_content())
+                    content = message_body_text(msg)
                     reasoning = msg.get_reasoning() if isinstance(msg, CharacterConversationMessage) else None
                     if content:
                         feedback.append(SubAgentFeedback(
@@ -823,7 +823,7 @@ class _OrchestratorContext:
                         "content": content_to_text(project_message_display_content(msg)) + ("\n" + msg.get_message_suffix(None) if msg.get_message_suffix(None) else ""),
                     })
                 elif msg.role == Role.ASSISTANT:
-                    content = str(msg.get_content())
+                    content = message_body_text(msg)
                     reasoning = msg.get_reasoning() if isinstance(msg, CharacterConversationMessage) else None
                     if content or reasoning:
                         history_events.append({
