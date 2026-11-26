@@ -106,8 +106,8 @@ class CharacterConversationMessage(CharacterMessage):
     '''
     工具调用列表
     '''
-    message_suffix: list[ContextExtensionBlock] = Field(default_factory=list)
-    dynamic_message_suffix: list[ContextExtensionBlock] = Field(default_factory=list)
+    message_suffix: list[ContextExtensionBlock] = Field(default_factory=list, description="固着器上下文扩展")
+    dynamic_message_suffix: list[ContextExtensionBlock] = Field(default_factory=list, description="动态上下文扩展")
 
     _display_stream_id: str | None = PrivateAttr(default=None)
 

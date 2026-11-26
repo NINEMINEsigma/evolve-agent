@@ -168,10 +168,10 @@ class LLMProfile(BaseModel):
     api_key: str = ""
     default_headers: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     client_kwargs: JSONObject = Field(default_factory=dict)
-    temperature: float = 0.7
-    max_output_tokens: int = 4096
+    temperature: float = 1.0
+    max_output_tokens: int = 65536
     reasoning_effort: str = LLM_DEFAULT_REASONING_EFFORT
-    max_context_tokens: int = 128000
+    max_context_tokens: int = 1024000
     # 只约束新 Read 的媒体交付，不改变真实能力缓存或已有历史。
     force_read_media_as_user: StrictBool = False
     # 多模态分工直接引用根对象中的 LLMProfile 实例。
