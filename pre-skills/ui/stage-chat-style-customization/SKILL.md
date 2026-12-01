@@ -222,11 +222,13 @@ python <live2d_skill_dir>/scripts/install_live2d_stage.py \
 [data-chat-scope="tool-detail"]
 [data-chat-scope="toolbar"]
 [data-chat-scope="waiting"]
+audio[controls][data-chat-media="audio"]
+video[controls][data-chat-media="video"]
 ```
 
 当前 `code`、`attachments`、`meta` 没有稳定的 `data-chat-scope` 属性。代码块、附件和消息元数据如需调整，只能先读取实际 DOM，再谨慎使用当前版本的内部类名；不能把这些内部类名写成跨版本保证。
 
-宿主会给普通 CSS 规则自动添加 `.chat-area` 前缀，通常无需自行添加。
+宿主会给普通 CSS 规则自动添加 `.chat-area` 前缀，通常无需自行添加。精确使用上面的两个原生播放器选择器时，仅含声明或注释、无 CSS 嵌套的规则也能覆盖当前主会话的独立子会话。可在有效规则中设置 `--chat-style-media-*` 变量或直接声明 CSS 属性；普通聊天区样式不扩展。允许的选择器后缀、变量表及离线边界见[运行时契约](references/runtime-contract.md#agent-正文的原生播放器)。
 
 ### 实际 DOM 关系
 

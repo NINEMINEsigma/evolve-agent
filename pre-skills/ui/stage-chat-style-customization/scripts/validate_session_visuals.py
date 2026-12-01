@@ -11,6 +11,7 @@ from pathlib import Path
 MAX_CHAT_STYLE_BYTES = 256 * 1024
 PUBLIC_SELECTORS = (
     'data-chat-scope',
+    'data-chat-media',
     'data-message-role',
     'data-character-hovered',
 )

@@ -8,7 +8,8 @@
  * 进一步重写资源为本地引用，不重复实现作用域规则。
  */
 
-import { CHAT_STYLE } from "../constants/chatStyle";
+import type { AtRule, Rule } from "postcss";
+import { CHAT_STYLE, CHAT_STYLE_SELECTORS } from "../constants/chatStyle";
 import { exportLabels } from "../features/sessionExport/labels";
 import {
   rewriteChatStyleDeclarationValue,
@@ -26,6 +27,44 @@ function scopeRuleSelectors(rule: any): void {
       ? trimmed
       : `${CHAT_STYLE.SCOPE_SELECTOR} ${trimmed}`;
   });
+}
+
+function isPortableMediaLeafRule(rule: Rule): boolean {
+  if (!rule.nodes.every((node) => node.type === "decl" || node.type === "comment")) return false;
+
+  for (let ancestor = rule.parent; ancestor; ancestor = ancestor.parent) {
+    if (ancestor.type === "root") return true;
+    if (ancestor.type !== "atrule") return false;
+    const name = (ancestor as AtRule).name.toLowerCase();
+    if (name !== "media" && name !== "supports" && name !== "container") return false;
+  }
+  return false;
+}
+
+const portableMediaSelectors = new Set([
+  CHAT_STYLE_SELECTORS.audioPlayer,
+  `${CHAT_STYLE_SELECTORS.audioPlayer}:focus-visible`,
+  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-enclosure`,
+  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-panel`,
+  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-play-button`,
+  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-current-time-display`,
+  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-time-remaining-display`,
+  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-timeline`,
+  CHAT_STYLE_SELECTORS.videoPlayer,
+  `${CHAT_STYLE_SELECTORS.videoPlayer}:focus-visible`,
+].map((selector) => `${CHAT_STYLE.SCOPE_SELECTOR} ${selector}`));
+
+function extendMediaRuleScope(rule: Rule): void {
+  if (!isPortableMediaLeafRule(rule)) return;
+
+  let changed = false;
+  const selectors = rule.selectors.map((selector) => {
+    const trimmed = selector.trim();
+    if (!portableMediaSelectors.has(trimmed)) return selector;
+    changed = true;
+    return `${CHAT_STYLE.MEDIA_SCOPE_SELECTOR}${trimmed.slice(CHAT_STYLE.SCOPE_SELECTOR.length)}`;
+  });
+  if (changed) rule.selectors = selectors;
 }
 
 /**
@@ -73,6 +112,7 @@ export async function scopeSessionChatCss(
       if (rule.parent?.type === "atrule" && ["font-face", "keyframes", "-webkit-keyframes"].includes(rule.parent.name.toLowerCase())) return;
       scopeRuleSelectors(rule);
     });
+    root.walkRules(extendMediaRuleScope);
     root.walkDecls((decl: any) => {
       decl.value = rewriteChatStyleDeclarationValue(decl.value, stylesheetUrl, rewriteUrl);
     });

@@ -208,7 +208,13 @@ const MessageItem = memo(function MessageItem({
                 onCancel={() => setEditing(false)}
               />
             ) : (
-              <MessageBody message={body} streaming={bodyStreaming} onImageClick={onImageClick} onUserHeightMutation={onUserHeightMutation} />
+              <MessageBody
+                message={body}
+                streaming={bodyStreaming}
+                onImageClick={onImageClick}
+                onUserHeightMutation={onUserHeightMutation}
+                enableDirectMediaSkin
+              />
             )}
             {primary && <MessageAttachments message={m} onImageClick={onImageClick} resolveResource={environment.resolveResource} />}
           </div>

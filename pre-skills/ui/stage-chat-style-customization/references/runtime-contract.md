@@ -108,7 +108,41 @@ Agentspace 热加载：
 - 未以 `ChatStyle-` 开头的 `@font-face font-family`
 - 未知或不可安全处理的 at-rule
 
-注意：ChatStyleLayer 将处理后的样式注入 `document.head`，不是 ChatArea DOM 内；真正的隔离来自 `.chat-area` 前缀。
+注意：ChatStyleLayer 将处理后的样式注入 `document.head`，不是 ChatArea DOM 内。普通规则仍通过 `.chat-area` 前缀限定范围，只有下述公开播放器规则例外。
+
+### Agent 正文的原生播放器
+
+`audio[controls][data-chat-media="audio"]`、`video[controls][data-chat-media="video"]` 由宿主标记，只选中直接渲染在 Agent 消息 Markdown 正文中的原生控件，排除附件、用户消息、工具和审批及隔离网页。可在同一 `chat-style/index.css` 的有效规则中设置变量或直接声明属性：
+
+```css
+audio[controls][data-chat-media="audio"] {
+  --chat-style-media-audio-max-width: 400px;
+}
+video[controls][data-chat-media="video"] {
+  box-shadow: none;
+}
+```
+
+按上述精确拼写使用（含属性顺序和双引号），规则只含声明或注释且没有 CSS 嵌套时，会同时覆盖主聊天区和当前主会话的独立子会话。顶层或 `@media`、`@supports`、`@container` 内的叶子规则均可使用；可直接附加 `:focus-visible`，或仅在音频上附加 `::-webkit-media-controls-` 加 `enclosure`、`panel`、`play-button`、`current-time-display`、`time-remaining-display`、`timeline` 中任意一个。非标准伪元素分别写独立规则，其绘制因浏览器而异。其他选择器和仅设在 `.chat-area` 的祖先变量不会扩张到独立子会话。
+
+普通声明按浏览器默认、系统分层默认、未分层会话样式、在线同一节点同一属性的 Agent 内联样式由低到高；仍遵循 CSS 原有层叠与继承。离线只导出主 History，用同一默认皮肤和已归档的会话覆盖，不回源，仍净化媒体内联样式。旧 HTML 不会自动更新，部署后需重新导出。
+
+| 变量后缀（统一前缀 `--chat-style-media-`） | 默认值 | 用途 |
+|---|---|---|
+| `audio-max-width` | `440px` | 音频最大宽度 |
+| `audio-height` | `44px` | 音频高度 |
+| `video-max-width` | `760px` | 视频最大宽度 |
+| `video-max-height` | `75vh` | 视频限高与 16:9 宽度限制，使用非负 CSS 长度，不用百分比或 `none` |
+| `border-color` | `rgba(var(--accent-rgb), 0.46)` | 标准外框和 Chromium 音频 enclosure 边框 |
+| `radius` | `12px` | 外框和 Chromium 音频 enclosure 圆角 |
+| `shadow` | `0 8px 24px rgba(var(--accent-rgb), 0.13)` | 外层阴影 |
+| `audio-surface` | `transparent` | 非增强音频外层背景 |
+| `audio-panel` | `linear-gradient(135deg, rgba(var(--accent-rgb), 0.20), var(--bg-elevated) 68%)` | Chromium 音频 enclosure 背景 |
+| `video-background` | `#000` | 视频展示区和留边背景 |
+| `play-button-color` | `var(--accent)` | Chromium 音频播放按钮背景 |
+| `time-color` | `var(--text-white)` | Chromium 音频时间文字 |
+| `timeline-color` | `rgba(var(--accent-rgb), 0.24)` | Chromium 音频时间轴背景 |
+| `focus-color` | `var(--accent)` | 可见焦点轮廓 |
 
 ## 5. 字体行为
 

@@ -302,7 +302,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 |---|---|---|
 | Agent舞台层 | ws:sessions/<id>/stage透明穿透iframe背景，index.html为部署入口 | Agent stage layer |
 | 会话网页 | ws:sessions/<id>/site完整网页，与stage分离 | session site |
-| 会话聊天区自定义样式 | chat-style/index.css，仅作用.chat-area，作用域转换与URL重写 | Session Chat Style |
+| 会话聊天区自定义样式 | chat-style/index.css，普通规则以 `.chat-area` 为根；符合公开契约的原生播放器叶子规则也作用于独立子会话；共用作用域转换与URL重写 | Session Chat Style |
 | 会话视觉资源重定向 | 源stage/site/chat-style.meta的redirect单层目标目录，非法回原源，Read不跟随 | session visual resource redirect |
 | 会话视觉资源状态 | 入口/源/有效目录/重定向/错误非持久状态，不表示浏览器已渲染 | session visual resource state |
 | 会话视觉入口与更新检测 | entry签名先就绪，site/style目录版本独立；目录失败保有效入口，stage只看入口 | visual entry / update detection |

@@ -162,7 +162,7 @@ max-width
 }
 ```
 
-媒体查询内部仍会被宿主添加 `.chat-area` 作用域。保持选择器简单，避免不必要的特异性竞争。
+媒体查询中的普通规则仍会被宿主添加 `.chat-area` 作用域。例外是精确使用 `audio[controls][data-chat-media="audio"]` 或 `video[controls][data-chat-media="video"]` 的公开原生播放器叶子规则：只含声明或注释、无 CSS 嵌套的规则也作用于当前主会话的独立子会话。可在这样的规则中设置 `--chat-style-media-*` 变量或直接声明 CSS 属性；只设在 `.chat-area` 的变量不会扩展到独立子会话。完整拼写、允许的后缀及离线边界见[运行时契约](runtime-contract.md#agent-正文的原生播放器)。保持选择器简单，避免不必要的特异性竞争。
 
 ## 8. 排障流程
 

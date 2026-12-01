@@ -16,6 +16,7 @@ import "../../../styles/variables.css";
 import "../../../styles/base.css";
 import "../../../styles/chat.css";
 import "../../../styles/messages.css";
+import "../../../styles/agent-media.css";
 import "../../../styles/chat-style-scope.css";
 import "../../../styles/agent-stage.css";
 import "./viewer.css";

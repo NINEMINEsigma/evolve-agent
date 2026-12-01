@@ -16,6 +16,9 @@ export const CHAT_STYLE = {
   /** 聊天区作用域根选择器（公开契约） */
   SCOPE_SELECTOR: ".chat-area",
 
+  /** 仅供符合公开播放器选择器契约的叶子规则使用 */
+  MEDIA_SCOPE_SELECTOR: ":is(.chat-area, .subagent-chat)",
+
   /** 自定义 @font-face 的 font-family 前缀要求 */
   FONT_FAMILY_PREFIX: "ChatStyle-",
 
@@ -53,6 +56,8 @@ export const CHAT_STYLE_SELECTORS = {
   // 消息内部区域
   bubble: '[data-chat-scope="bubble"]',
   content: '[data-chat-scope="content"]',
+  audioPlayer: 'audio[controls][data-chat-media="audio"]',
+  videoPlayer: 'video[controls][data-chat-media="video"]',
   reasoning: '[data-chat-scope="reasoning"]',
   toolCall: '[data-chat-scope="tool-call"]',
   toolDetail: '[data-chat-scope="tool-detail"]',

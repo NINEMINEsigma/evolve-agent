@@ -106,6 +106,44 @@ tool_result必含is_error:boolean，正文原生块保序，parseToolResult显�
 
 MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式规范化不改行内/围栏代码，未闭合公式保留文字，未知命令降级，长块公式局部横滚。HTML走既有SafeHtml隔离边界；目标报告等安全Markdown不启用raw HTML。
 
+### Agent 正文原生媒体
+
+仅普通 Agent 消息字符串正文经 `MarkdownRenderer` 直接渲染的带控件 `<audio>` / `<video>` 使用 `agent-media.css`；主会话、多Agent、独立子会话和离线阅读器复用该皮肤。标记由渲染器写入，SafeHtml、用户消息、工具参数和结果、审批/Ask、附件及在线无 `controls` 的媒体不启用。保持原生控件、播放行为和资源解析不变。音频默认高 44px、最大宽 440px；视频在容器宽度、760px 和 75vh 的限制内保留 16:9 展示区，画面完整显示，非 16:9 内容可留边。Chromium 音频可在原生 enclosure 上绘制边框和渐变，非标准伪元素仅作增强；能识别选择器但未实际绘制时允许缺少强调边框或渐变，保留原生控件和标准尺寸、焦点等样式。
+
+在 `ws:sessions/<session_id>/chat-style/index.css` 中，可以在有效规则内设置变量或直接设置 CSS 属性：
+
+```css
+audio[controls][data-chat-media="audio"] {
+  --chat-style-media-audio-max-width: 400px;
+  --chat-style-media-play-button-color: #a78bfa;
+}
+
+video[controls][data-chat-media="video"] {
+  box-shadow: none;
+}
+```
+
+使用示例中的精确选择器（保留属性顺序和双引号；可直接附加 `:focus-visible`）时，只含声明或注释、无嵌套的规则也作用于当前主会话的独立子会话。音频选择器还支持附加 `::-webkit-media-controls-` 加 `enclosure`、`panel`、`play-button`、`current-time-display`、`time-remaining-display`、`timeline` 中的一个；分别写独立规则。顶层以及 `@media`、`@supports`、`@container` 内的上述叶子规则可用。其他选择器、规则内嵌套及仅设在 `.chat-area` 上的祖先变量不扩张到独立子会话。不新增会话样式请求或注入实例。
+
+普通声明按浏览器默认、系统默认层、未分层会话样式、在线同一节点同一属性的 Agent 内联 `style` 由低到高。标准 CSS 的 `!important`、变量继承和伪元素层叠仍适用，宿主内联声明不直接作用于控件伪元素。变量默认值在使用处回退，避免覆盖主聊天区的继承值。
+
+| 变量后缀（统一前缀 `--chat-style-media-`） | 默认值 | 用途 |
+|---|---|---|
+| `audio-max-width` | `440px` | 音频最大宽度 |
+| `audio-height` | `44px` | 音频高度 |
+| `video-max-width` | `760px` | 视频最大宽度 |
+| `video-max-height` | `75vh` | 视频限高及等比宽度上限；填非负 CSS 长度，不用 `none` 或百分比 |
+| `border-color` | `rgba(var(--accent-rgb), 0.46)` | 标准外框及 Chromium 音频 enclosure 边框 |
+| `radius` | `12px` | 外层和 Chromium 音频 enclosure 圆角 |
+| `shadow` | `0 8px 24px rgba(var(--accent-rgb), 0.13)` | 外层阴影 |
+| `audio-surface` | `transparent` | 未启用增强的音频外层背景 |
+| `audio-panel` | `linear-gradient(135deg, rgba(var(--accent-rgb), 0.20), var(--bg-elevated) 68%)` | Chromium 音频 enclosure 渐变 |
+| `video-background` | `#000` | 视频展示区和留边背景 |
+| `play-button-color` | `var(--accent)` | Chromium 音频播放按钮背景 |
+| `time-color` | `var(--text-white)` | Chromium 音频时间文字 |
+| `timeline-color` | `rgba(var(--accent-rgb), 0.24)` | Chromium 音频时间轴背景 |
+| `focus-color` | `var(--accent)` | 可见焦点轮廓 |
+
 ## 会话列表、终结与Profile
 
 `stream_delta.reply_part` 按位置追加文字，`reply_parts` 交付完整终态。History、子会话和离线阅读器用同一展示组件按顺序排列正文与思考。
@@ -167,6 +205,8 @@ sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_sty
 离线聚合工具卡片及普通孤立工具结果均复用同一嵌入小气泡组件和240px/640px样式，默认展示全部嵌入消息。媒体继续通过MessageRenderEnvironment解析归档资源和缺失占位，不导入在线store、不增加在线回源或新导出格式。已生成的离线归档不会追溯变化，用户重新构建阅读器并导出后取得新展示。
 
 只收内联及允许同源文件/字体，不代理跨源或自动回源；CSS/HTML/经典脚本有限静态依赖，不执行脚本发现。chat style即使在线暂停也收，stage重新运行不恢复内存。offline阅读器独立Vite固定viewer.js/css，复用渲染/公开样式，不导App/Router/chat store/Monaco；归档含index.html/manifest/README，file://可开，无CDN/Gateway依赖。受支持脚本无allow-same-origin隔离，CSP不宣称完整恶意代码沙盒。
+
+主 History 中直接渲染的原生媒体复用在线默认皮肤和归档后的会话覆盖；独立子会话不在导出范围。继续净化媒体内联 `style`，不放宽资源策略：直接 `src` 未归档时显示占位，不能解析的子 `<source>` 被移除但不替换整个播放器，不能解析的 `poster` 被省略。已导出的 HTML 内嵌旧阅读器和样式；部署后须重新导出才能看到新皮肤。
 
 预算：原History64MiB、响应96MiB、20,000消息/40,000行、单资源32MiB、资源128MiB/1,024项/16层、归档输入192MiB；单请求30秒、全程180秒。取消释放请求/队列/ZIP worker/Blob URL，专项source/proof验证后才做缺失占位。
 

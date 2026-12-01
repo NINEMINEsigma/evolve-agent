@@ -14,6 +14,7 @@ import "./styles/round-nav.css";
 import "./styles/agent-stage.css";
 import "./styles/chat-style-scope.css";
 import "./styles/messages.css";
+import "./styles/agent-media.css";
 import "./styles/lightbox.css";
 import "./styles/modal.css";
 import "./styles/dialogs.css";

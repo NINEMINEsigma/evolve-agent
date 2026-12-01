@@ -140,9 +140,10 @@ interface MessageBodyProps {
   rawToolJson?: boolean;
   onImageClick: (src: string) => void;
   onUserHeightMutation?: () => void;
+  enableDirectMediaSkin?: boolean;
 }
 
-export default function MessageBody({ message, streaming, rawToolJson = false, onImageClick, onUserHeightMutation }: MessageBodyProps) {
+export default function MessageBody({ message, streaming, rawToolJson = false, onImageClick, onUserHeightMutation, enableDirectMediaSkin = false }: MessageBodyProps) {
   const environment = useMessageRenderEnvironment();
   const m = message;
   const textContent = contentToText(m.content);
@@ -172,7 +173,12 @@ export default function MessageBody({ message, streaming, rawToolJson = false, o
           </details>
         )}
         {typeof m.content === "string" ? (
-          <MarkdownRenderer content={textContent} streaming={streaming} onImageClick={onImageClick} />
+          <MarkdownRenderer
+            content={textContent}
+            streaming={streaming}
+            onImageClick={onImageClick}
+            enableDirectMediaSkin={enableDirectMediaSkin}
+          />
         ) : (
           renderBlocksContent(m.content, m.role, m.id, onImageClick, environment.resolveResource, offlineLabel)
         )}

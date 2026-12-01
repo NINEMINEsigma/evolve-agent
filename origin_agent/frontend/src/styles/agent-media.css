@@ -1,0 +1,86 @@
+@layer agent-media-defaults {
+  audio[controls][data-chat-media="audio"],
+  video[controls][data-chat-media="video"] {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0.75em 0;
+    border: 1px solid var(--chat-style-media-border-color, rgba(var(--accent-rgb), 0.46));
+    border-radius: var(--chat-style-media-radius, 12px);
+    box-shadow: var(--chat-style-media-shadow, 0 8px 24px rgba(var(--accent-rgb), 0.13));
+    color-scheme: dark;
+  }
+
+  audio[controls][data-chat-media="audio"] {
+    max-width: var(--chat-style-media-audio-max-width, 440px);
+    height: var(--chat-style-media-audio-height, 44px);
+    background: var(--chat-style-media-audio-surface, transparent);
+  }
+
+  video[controls][data-chat-media="video"] {
+    height: auto;
+    aspect-ratio: 16 / 9;
+    max-width: min(
+      var(--chat-style-media-video-max-width, 760px),
+      calc(var(--chat-style-media-video-max-height, 75vh) * 16 / 9)
+    );
+    max-height: var(--chat-style-media-video-max-height, 75vh);
+    background: var(--chat-style-media-video-background, #000);
+    object-fit: contain;
+  }
+
+  audio[controls][data-chat-media="audio"]:focus-visible,
+  video[controls][data-chat-media="video"]:focus-visible {
+    outline: 2px solid var(--chat-style-media-focus-color, var(--accent));
+    outline-offset: 3px;
+  }
+
+  @supports selector(audio::-webkit-media-controls-enclosure) {
+    audio[controls][data-chat-media="audio"] {
+      border-color: transparent;
+      background: transparent;
+    }
+
+    audio[controls][data-chat-media="audio"]::-webkit-media-controls-enclosure {
+      box-sizing: border-box;
+      overflow: hidden;
+      border: 1px solid var(--chat-style-media-border-color, rgba(var(--accent-rgb), 0.46));
+      border-radius: var(--chat-style-media-radius, 12px);
+      background: var(
+        --chat-style-media-audio-panel,
+        linear-gradient(135deg, rgba(var(--accent-rgb), 0.20), var(--bg-elevated) 68%)
+      );
+    }
+
+    audio[controls][data-chat-media="audio"]::-webkit-media-controls-panel {
+      background: transparent;
+      border-radius: var(--chat-style-media-radius, 12px);
+    }
+
+    audio[controls][data-chat-media="audio"]::-webkit-media-controls-play-button {
+      background-color: var(--chat-style-media-play-button-color, var(--accent));
+      border-radius: 50%;
+    }
+
+    audio[controls][data-chat-media="audio"]::-webkit-media-controls-current-time-display {
+      color: var(--chat-style-media-time-color, var(--text-white));
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      text-shadow: none;
+    }
+
+    audio[controls][data-chat-media="audio"]::-webkit-media-controls-time-remaining-display {
+      color: var(--chat-style-media-time-color, var(--text-white));
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      text-shadow: none;
+    }
+
+    audio[controls][data-chat-media="audio"]::-webkit-media-controls-timeline {
+      background-color: var(--chat-style-media-timeline-color, rgba(var(--accent-rgb), 0.24));
+      border-radius: 999px;
+    }
+  }
+}

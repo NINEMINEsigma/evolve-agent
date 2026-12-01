@@ -113,7 +113,7 @@ const OfflineMessage = memo(function OfflineMessage({ message, onImageClick }: {
           </div>
         ) : (
           <div className={`message-content${isLong && contentCollapsed ? " message-content-collapsed" : ""}`} data-chat-scope="content">
-            <MessageBody message={body} onImageClick={onImageClick} />
+            <MessageBody message={body} onImageClick={onImageClick} enableDirectMediaSkin />
             {primary && <MessageAttachments message={m} onImageClick={onImageClick} resolveResource={environment.resolveResource} />}
           </div>
         )}

@@ -122,9 +122,10 @@ interface MarkdownRendererProps {
   content: string;
   streaming?: boolean;
   onImageClick?: (src: string) => void;
+  enableDirectMediaSkin?: boolean;
 }
 
-export default function MarkdownRenderer({ content, streaming, onImageClick }: MarkdownRendererProps) {
+export default function MarkdownRenderer({ content, streaming, onImageClick, enableDirectMediaSkin = false }: MarkdownRendererProps) {
   const environment = useMessageRenderEnvironment();
   const offline = environment.mode === "offline";
   const normalizedContent = useMemo(
@@ -200,15 +201,21 @@ export default function MarkdownRenderer({ content, streaming, onImageClick }: M
         return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
       },
       audio({ src, children, ...props }: React.AudioHTMLAttributes<HTMLAudioElement>) {
-        if (!offline) return <audio {...props} src={src}>{children}</audio>;
+        if (!offline) {
+          return <audio {...props} src={src} data-chat-media={enableDirectMediaSkin && props.controls === true ? "audio" : undefined}>{children}</audio>;
+        }
         const local = src ? environment.resolveResource(src, "audio") : null;
-        return src && !local ? <span>{environment.labels?.resourceUnavailable}</span> : <audio src={local || undefined} controls preload="metadata">{children}</audio>;
+        if (src && !local) return <span>{environment.labels?.resourceUnavailable}</span>;
+        return <audio src={local || undefined} controls preload="metadata" data-chat-media={enableDirectMediaSkin ? "audio" : undefined}>{children}</audio>;
       },
       video({ src, poster, children, ...props }: React.VideoHTMLAttributes<HTMLVideoElement>) {
-        if (!offline) return <video {...props} src={src} poster={poster}>{children}</video>;
+        if (!offline) {
+          return <video {...props} src={src} poster={poster} data-chat-media={enableDirectMediaSkin && props.controls === true ? "video" : undefined}>{children}</video>;
+        }
         const local = src ? environment.resolveResource(src, "video") : null;
         const preview = poster ? environment.resolveResource(poster, "image") : null;
-        return src && !local ? <span>{environment.labels?.resourceUnavailable}</span> : <video src={local || undefined} poster={preview || undefined} controls preload="metadata">{children}</video>;
+        if (src && !local) return <span>{environment.labels?.resourceUnavailable}</span>;
+        return <video src={local || undefined} poster={preview || undefined} controls preload="metadata" data-chat-media={enableDirectMediaSkin ? "video" : undefined}>{children}</video>;
       },
       source({ src, type, ...props }: React.SourceHTMLAttributes<HTMLSourceElement>) {
         if (!offline) return <source {...props} src={src} type={type} />;
@@ -222,7 +229,7 @@ export default function MarkdownRenderer({ content, streaming, onImageClick }: M
         return <IframeRenderer {...props} />;
       },
     }),
-    [environment, offline, onImageClick, streaming]
+    [environment, offline, onImageClick, streaming, enableDirectMediaSkin]
   );
 
   if (needsSandbox(normalizedContent)) {

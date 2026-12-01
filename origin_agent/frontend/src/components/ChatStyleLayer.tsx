@@ -1,9 +1,9 @@
 /**
  * 聊天区自定义样式层 — 会话级 CSS 作用域注入组件。
  *
- * 接收 useSessionChatStyle hook 产出的 cssText，以 <style> 标签注入
- * 到 ChatArea 根节点内部。作用域处理后的 CSS 只包含 .chat-area 前缀
- * 的选择器和全局 @font-face / @keyframes。
+ * 接收 useSessionChatStyle hook 产出的 cssText，以 <style> 标签注入 document.head。
+ * 普通选择器仍限定于 .chat-area；符合公开契约的播放器叶子规则也可作用于独立子会话。
+ * @font-face / @keyframes 继续保留全局声明。
  *
  * 状态为 error 或 missing 时不注入任何样式，聊天区使用默认样式。
  * 组件卸载时移除 <style> 标签。

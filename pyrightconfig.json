@@ -3,6 +3,9 @@
         "./origin_agent",
         "./third"
     ],
+    "exclude": [
+        "./workspace"
+    ],
     "reportOptionalMemberAccess": false,
     "reportOptionalOperand": false
 }
