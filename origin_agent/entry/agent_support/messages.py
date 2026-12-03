@@ -17,8 +17,8 @@ from typing import * # type: ignore
 from system.prompt import build_system_prompt
 from entity.puretype import ToolAvailability, LLMProfile, MainAgentIdentity, MessageHookDefinition
 from entity.constant import LEGACY_CONTEXT_EXTENSION_TAG
-from entity.context_extension import ContextExtensionBlock, require_context_extension_block
-from entity.messages import CharacterConversationMessage
+from entity.context_extension import ContextExtensionBlock as HookBlock, require_context_extension_block
+from entity.history_type import ContextExtensionBlock, ExtensionMode, UserMessage
 
 if TYPE_CHECKING:
     from system.context import RuntimeContext
@@ -107,14 +107,13 @@ def collect_all_hooks_context(
     session_id: str,
     workspace: str,
     runtime_ctx: RuntimeContext | None = None,
-) -> tuple[list[ContextExtensionBlock], list[ContextExtensionBlock]]:
-    """Collect dynamic and fixed blocks in module order, once per callback."""
-    dynamic_blocks: list[ContextExtensionBlock] = []
-    fixed_blocks: list[ContextExtensionBlock] = []
+) -> list[ContextExtensionBlock]:
+    """Collect each hook once and convert its public result to a stored extension."""
+    blocks: list[ContextExtensionBlock] = []
     for hook in hooks:
-        for name, callback, blocks in (
-            ("hook_message", hook.msg_fn, dynamic_blocks),
-            ("hook_fixator", hook.fixator_fn, fixed_blocks),
+        for name, callback, mode in (
+            ("hook_message", hook.msg_fn, ExtensionMode.Lastest),
+            ("hook_fixator", hook.fixator_fn, ExtensionMode.Fixator),
         ):
             if callback is None:
                 continue
@@ -125,7 +124,7 @@ def collect_all_hooks_context(
             else:
                 if value is None:
                     continue
-                if type(value) is not ContextExtensionBlock:
+                if type(value) is not HookBlock:
                     if isinstance(value, types.CoroutineType):
                         value.close()
                     category = "non-block return"
@@ -136,27 +135,24 @@ def collect_all_hooks_context(
                         category = "invalid block"
                     else:
                         if block.tag != LEGACY_CONTEXT_EXTENSION_TAG:
-                            blocks.append(block.model_copy())
+                            blocks.append(ContextExtensionBlock(tag=block.tag, text=block.text, mode=mode))
                             continue
                         category = "reserved tag"
             logger.warning("Failed to collect hook context | source=%s callback=%s category=%s", hook.source_name, name, category)
             break
-    logger.info("Collected all hooks context | dynamic=%d blocks, fixed=%d blocks", len(dynamic_blocks), len(fixed_blocks))
-    return dynamic_blocks, fixed_blocks
+    logger.info("Collected %d message context extensions", len(blocks))
+    return blocks
 
 
 def extend_summary_message_context(
-    message: CharacterConversationMessage, *, hooks: list[MessageHookDefinition],
+    message: UserMessage, *, hooks: list[MessageHookDefinition],
     session_id: str, workspace: str, runtime_ctx: RuntimeContext,
-) -> CharacterConversationMessage:
+) -> UserMessage:
     """为一个新摘要收集一次后缀，保留其正式身份与受众。"""
-    hooks_context, fixator_context = collect_all_hooks_context(
+    extensions = collect_all_hooks_context(
         hooks=hooks, session_id=session_id, workspace=workspace, runtime_ctx=runtime_ctx,
     )
-    return message.model_copy(update={
-        "message_suffix": fixator_context,
-        "dynamic_message_suffix": hooks_context,
-    })
+    return message.model_copy(update={"context_extensions": extensions})
 
 
 def collect_hook_system_prompts(

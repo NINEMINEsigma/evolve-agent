@@ -1,13 +1,11 @@
-"""Protocol-independent projections of ordered assistant content."""
+"""Project the ordered parts of a current assistant reply."""
 
-from urllib.parse import quote
+from collections.abc import Sequence
 import hashlib
 import json
 
-from entity.puretype import (
-    AnswerPart, AssistantContent, PresentedAssistantContent, ReasoningPart,
-    ReplyDisplayPart, ReplyTextPart,
-)
+from entity.history_type import ReasoningPart, ReplyBodyPart, ReplyPart, ReplyToolCallPart, TextBlock
+from entity.puretype import ReplyDisplayPart, ReplyTextPart, ToolCallRequest
 
 
 def source_identity(protocol: str, endpoint: str, model: str, profile: str = "") -> str:
@@ -15,51 +13,49 @@ def source_identity(protocol: str, endpoint: str, model: str, profile: str = "")
     return protocol + "/" + hashlib.sha256(namespace.encode()).hexdigest()
 
 
-def _answer_part_text(part: AnswerPart) -> str:
-    pieces: list[str] = []
-    files: dict[str, None] = {}
-    number = 0
-    for fragment in part.fragments:
-        links: list[tuple[int, str]] = []
-        for citation in fragment.annotations:
-            url, end = citation.get("url"), citation.get("end_index")
-            if isinstance(url, str) and type(end) is int:
-                number += 1
-                target = quote(url, safe=":/?#[]@!$&'()*+,;=%")
-                links.append((end, f" [{number}](<{target}>)"))
-            filename = citation.get("filename")
-            if isinstance(filename, str):
-                files[filename] = None
-        start = 0
-        for end, link in sorted(links, key=lambda entry: entry[0]):
-            pieces.extend((fragment.text[start:end], link))
-            start = end
-        pieces.append(fragment.text[start:])
-    if files:
-        pieces.append("\n\n" + "\n\n".join(files))
-    return part.separator + "".join(pieces)
+def _body_text(part: ReplyBodyPart) -> str:
+    text = "".join(block.text for block in part.blocks if isinstance(block, TextBlock))
+    return part.separator + text if text else ""
 
 
-def answer_text(content: AssistantContent) -> str:
-    return "".join(_answer_part_text(part) for part in content.parts if isinstance(part, AnswerPart))
+def reply_body_text(parts: Sequence[ReplyPart]) -> str:
+    return "".join(_body_text(part) for part in parts if isinstance(part, ReplyBodyPart))
 
 
-def reasoning_text(content: AssistantContent) -> str | None:
-    return "".join(fragment.text for part in content.parts if isinstance(part, ReasoningPart)
-                   for fragment in (part.summary or part.text)) or None
+def _reasoning_text(part: ReasoningPart) -> str:
+    return "".join(block.text for block in (part.summary or part.text))
 
 
-def reply_display_parts(content: object) -> list[ReplyDisplayPart] | None:
-    if not isinstance(content, AssistantContent) or isinstance(content, PresentedAssistantContent):
-        return None
-    parts: list[ReplyDisplayPart] = []
-    for index, part in enumerate(content.parts):
-        if isinstance(part, AnswerPart):
-            text = _answer_part_text(part)
-            if text:
-                parts.append(ReplyTextPart(index=index, kind="answer", text=text))
-        elif isinstance(part, ReasoningPart):
-            text = "".join(fragment.text for fragment in (part.summary or part.text))
-            if text:
-                parts.append(ReplyTextPart(index=index, kind="reasoning", text=text))
+def reply_reasoning_text(parts: Sequence[ReplyPart]) -> str | None:
+    return "".join(_reasoning_text(part) for part in parts if isinstance(part, ReasoningPart)) or None
+
+
+def build_reply_parts(
+    content: str, reasoning: str | None, calls: Sequence[ToolCallRequest] = (),
+) -> list[ReplyPart]:
+    parts: list[ReplyPart] = []
+    if reasoning:
+        parts.append(ReasoningPart(text=[TextBlock(text=reasoning)]))
+    if content:
+        parts.append(ReplyBodyPart(blocks=[TextBlock(text=content)]))
+    parts.extend(ReplyToolCallPart(id=call.id, name=call.name, arguments=call.arguments) for call in calls)
     return parts
+
+
+def reply_display_parts(parts: Sequence[ReplyPart] | None) -> list[ReplyDisplayPart] | None:
+    if parts is None or any(
+        isinstance(part, ReplyBodyPart) and any(not isinstance(block, TextBlock) for block in part.blocks)
+        for part in parts
+    ):
+        return None
+    result: list[ReplyDisplayPart] = []
+    for index, part in enumerate(parts):
+        if isinstance(part, ReplyBodyPart):
+            text = _body_text(part)
+            if text:
+                result.append(ReplyTextPart(index=index, kind="answer", text=text))
+        elif isinstance(part, ReasoningPart):
+            text = _reasoning_text(part)
+            if text:
+                result.append(ReplyTextPart(index=index, kind="reasoning", text=text))
+    return result

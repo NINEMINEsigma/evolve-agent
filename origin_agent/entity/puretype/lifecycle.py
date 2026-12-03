@@ -7,8 +7,6 @@ from typing import Any, Generic, TypeVar
 from pydantic import BaseModel, ConfigDict, Field
 
 from entity.constant.application import InputDeliveryState, TaskOwnership
-from ._base import MessageContent
-from .approval import ToolCallMeta
 
 PayloadT = TypeVar("PayloadT", bound=BaseModel)
 
@@ -66,16 +64,3 @@ class ShutdownInputReport(BaseModel):
     persisted: int = Field(default=0, ge=0)
     ephemeral: int = Field(default=0, ge=0)
 
-
-class ToolResultNotification(BaseModel):
-    """工具结果提交后的发送数据，与持久化工具消息分离。"""
-
-    tool_name: str
-    session_id: str
-    tool_call_id: str
-    character_name: str
-    display_content: MessageContent
-    is_error: bool
-    tool_call_meta: ToolCallMeta
-    embedded_messages: list[dict[str, Any]] | None = None
-    consumed_client_message_ids: list[str] | None = None

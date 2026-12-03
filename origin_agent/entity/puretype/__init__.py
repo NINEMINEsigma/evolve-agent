@@ -14,8 +14,8 @@ The original puretype.py module is split by responsibility:
     metadata    : MetadataProfileUpdateRequest, MetadataProfileState, MetadataProfileMutationResponse
     modality    : ModalityType, ModalityProfileState, ModalityProfileUpdateRequest,
                   ModalityProfileMutationResponse, ModalityProfileStates
-    llm         : ToolCallRequest, Usage, MessageMetrics, LLMResponse, ToolCallDeltaPhase,
-                  ToolCallDelta, StreamChunk, LLMProfile, LLMProfileData, LLMProfilePayload,
+    llm         : ToolCallRequest, Usage, MessageMetrics, ToolCallDeltaPhase,
+                  ToolCallDelta, LLMProfile, LLMProfileData, LLMProfilePayload,
                   LLMProfileUpdateRequest, LLMProfileDeleteRequest, LLMProfileMutationResponse,
                   LLMProfileDeleteResult, ModalityCapability
     skills      : SkillPayload, SkillInfo
@@ -69,7 +69,7 @@ from .tool_state import (
     EnterMultiAgentState, ExitMultiAgentState, GoalMutationToolState,
     HistoryCompressionState, RefreshIdentityState,
 )
-from .multi_agent import AgentResponse, WorkerResult
+from .multi_agent import AgentResponse
 from .mods import ModMetadata, ModCatalog, ModDocument, ModRenderContext, ModReadRequest
 from .http import HTTPErrorDetail
 from .agent_settings import (
@@ -127,7 +127,6 @@ from .lifecycle import (
     SyncToolCallRecord,
     InputDelivery,
     ShutdownInputReport,
-    ToolResultNotification,
 )
 from .metadata import (
     MetadataProfileUpdateRequest,
@@ -149,12 +148,10 @@ from .llm import (
     ToolCallRequest,
     Usage,
     MessageMetrics,
-    LLMResponse,
     ReplyDisplayPart,
     ReplyTextPart,
     ToolCallDeltaPhase,
     ToolCallDelta,
-    StreamChunk,
     LLMProfile,
     LLMProfileData,
     LLMProfilePayload,
@@ -165,7 +162,6 @@ from .llm import (
     SessionLlmProfileState,
     ModalityCapability,
 )
-from .assistant import AnswerPart, AssistantContent, PresentedAssistantContent, CallPosition, ReasoningPart, TextFragment
 from .skills import (
     SkillPayload,
     SkillInfo,
@@ -365,7 +361,7 @@ __all__ = [
     "JSONObject", "JSONValue",
     "EnterMultiAgentState", "ExitMultiAgentState", "GoalMutationToolState",
     "HistoryCompressionState", "RefreshIdentityState",
-    "AgentResponse", "WorkerResult",
+    "AgentResponse",
     "GoalExecutionTicket", "TodoStatus", "GoalStatus", "GoalJournalKind", "GoalTransferState",
     "SessionTodoItem", "GoalTodoSnapshot", "SessionGoalRecord", "GoalJournalEntry",
     "SessionGoalsData", "GoalTransferDeletionAuthorization", "GoalTransferRecord",
@@ -402,7 +398,6 @@ __all__ = [
     "SyncToolCallRecord",
     "InputDelivery",
     "ShutdownInputReport",
-    "ToolResultNotification",
     "SubAgentFeedbackDelivery",
     "SessionVisualKind",
     "SessionVisualProbeMode",
@@ -453,14 +448,10 @@ __all__ = [
     "ToolCallRequest",
     "Usage",
     "MessageMetrics",
-    "LLMResponse",
-    "AnswerPart", "AssistantContent", "CallPosition", "ReasoningPart", "TextFragment",
-    "PresentedAssistantContent",
     "ReplyDisplayPart",
     "ReplyTextPart",
     "ToolCallDeltaPhase",
     "ToolCallDelta",
-    "StreamChunk",
     "LLMProfile",
     "LLMProfileData",
     "LLMProfilePayload",

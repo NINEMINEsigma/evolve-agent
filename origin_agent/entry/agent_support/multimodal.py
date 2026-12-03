@@ -6,10 +6,9 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from entity.messages import AudioBlock, BaseMessage, FormalBlock, ImageBlock, MessageBlock, StructuredDataBlock, TextBlock, ToolResultMessage, VideoBlock
-from entity.puretype import AssistantContent, PresentedAssistantContent, MessageContent
-from util.assistant_content import answer_text
-from util.message_content import single_text_block_text
+from entity.history_type import AudioBlock, FormalBlock, HistoryMessage, ImageBlock, StructuredDataBlock, TextBlock, ToolResultMessage, VideoBlock
+from entity.puretype import MessageContent
+from util.message_content import block_as_object, message_body, single_text_block_text
 
 
 def _strip_internal_fields(text: str) -> str:
@@ -37,12 +36,8 @@ def _structured_display_text(block: StructuredDataBlock) -> str:
     )
 
 
-def content_to_text(content: MessageContent|dict[str, Any]|list[MessageBlock]|AssistantContent|None) -> str:
+def content_to_text(content: MessageContent | dict[str, Any] | Sequence[FormalBlock] | None) -> str:
     """Project formal text literally, structured data by display policy, and media by reference."""
-    if isinstance(content, PresentedAssistantContent):
-        return content_to_text(content.presentation)
-    if isinstance(content, AssistantContent):
-        return answer_text(content)
     if content is None:
         return ""
     if isinstance(content, str):
@@ -54,7 +49,7 @@ def content_to_text(content: MessageContent|dict[str, Any]|list[MessageBlock]|As
         parts: list[str] = []
         for block in content:
             if isinstance(block, TextBlock):
-                parts.append(block.to_text())
+                parts.append(block.text)
             elif isinstance(block, StructuredDataBlock):
                 parts.append(_structured_display_text(block))
             elif isinstance(block, ImageBlock):
@@ -76,18 +71,18 @@ def content_to_text(content: MessageContent|dict[str, Any]|list[MessageBlock]|As
         return "\n".join(parts)
 
 
-def message_body_text(message: BaseMessage) -> str:
+def message_body_text(message: HistoryMessage) -> str:
     """Project readable body text without interpreting literal text as JSON."""
-    content = message.get_content()
+    content = message_body(message)
     return content if isinstance(content, str) else content_to_text(content)
 
 
-def content_to_log_text(content: MessageContent | dict[str, Any] | list[MessageBlock] | AssistantContent | None) -> str:
+def content_to_log_text(content: MessageContent | dict[str, Any] | Sequence[FormalBlock] | None) -> str:
     """仅供日志使用的多模态文本视图；不改变前端或 LLM 的内容转换。"""
-    if content is None or isinstance(content, (str, AssistantContent)):
+    if content is None or isinstance(content, str):
         return content_to_text(content)
 
-    blocks = content if isinstance(content, list) else [content]
+    blocks = content if isinstance(content, (list, tuple)) else [content]
     parts: list[str] = []
     for block in blocks:
         if isinstance(block, (TextBlock, StructuredDataBlock, ImageBlock, AudioBlock, VideoBlock)):
@@ -110,7 +105,7 @@ def content_to_log_text(content: MessageContent | dict[str, Any] | list[MessageB
 
 
 def summarize_message_for_log(
-    content: MessageContent | dict[str, Any] | list[MessageBlock] | AssistantContent | None,
+    content: MessageContent | dict[str, Any] | Sequence[FormalBlock] | None,
     max_text_len: int | None = 300,
 ) -> str:
     """以占位符记录多模态块；默认保留原有的 300 字符预览长度。
@@ -216,7 +211,7 @@ def extract_tool_embedded_messages(
             "character_name": embedded.character_name,
             "source": embedded.source,
             "timestamp": embedded.timestamp,
-            "content": [block.as_object() for block in embedded.content],
+            "content": [_display_block(block) for block in embedded.content],
             "visible_characters": list(embedded.visible_characters) if embedded.visible_characters is not None else None,
             "response_characters": list(embedded.response_characters) if embedded.response_characters is not None else None,
         }
@@ -225,44 +220,29 @@ def extract_tool_embedded_messages(
     return messages or None
 
 
-def project_message_display_content(message: BaseMessage) -> MessageContent:
-    """Keep tool media intact and internal fields out of UI without changing Provider input."""
+def _display_block(block: FormalBlock) -> dict[str, Any]:
+    if isinstance(block, StructuredDataBlock):
+        return {"type": "text", "text": _structured_display_text(block)}
+    return block_as_object(block)
+
+
+def project_message_display_content(message: HistoryMessage) -> MessageContent:
+    """Keep media intact and internal fields out of the UI."""
     if isinstance(message, ToolResultMessage):
-        raw = message.content
-        if len(raw) == 1 and isinstance(raw[0], StructuredDataBlock):
-            return _structured_display_text(raw[0])
-        return [
-            {"type": "text", "text": _structured_display_text(block)}
-            if isinstance(block, StructuredDataBlock) else block.as_object()
-            for block in raw
-        ]
-    serialized = content_to_serializable(message.content)
-    return content_to_text(serialized) if isinstance(serialized, dict) else serialized
+        if len(message.content) == 1 and isinstance(message.content[0], StructuredDataBlock):
+            return _structured_display_text(message.content[0])
+        return [_display_block(block) for block in message.content]
+    return content_to_serializable(message_body(message))
 
 
-def content_to_serializable(
-    content: list[FormalBlock] | PresentedAssistantContent | AssistantContent,
-) -> str | dict[str, Any] | list[dict[str, Any]]:
-    """Serialize the formal body for display and editing."""
-    blocks: Sequence[MessageBlock]
-    if isinstance(content, PresentedAssistantContent):
-        presentation = content.presentation
-        if isinstance(presentation, (str, dict)):
-            return presentation
-        blocks = presentation
-    elif isinstance(content, AssistantContent):
-        return answer_text(content)
-    elif isinstance(content, list):
-        blocks = content
-    else:
-        raise TypeError("Unsupported stored message content")
-    if not blocks:
+def content_to_serializable(content: str | dict[str, Any] | Sequence[FormalBlock]) -> MessageContent:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        return content_to_text(content)
+    if not content:
         return ""
-    text = single_text_block_text(blocks)
+    text = single_text_block_text(content)
     if text is not None:
         return text
-    return [
-        {"type": "text", "text": _structured_display_text(block)}
-        if isinstance(block, StructuredDataBlock) else block.as_object()
-        for block in blocks
-    ]
+    return [_display_block(block) for block in content]

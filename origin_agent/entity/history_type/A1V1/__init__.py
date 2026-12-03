@@ -1,20 +1,21 @@
-"""Message graph for the A1V1 storage format."""
+"""Current A1V1 message graph and History migration entry points."""
 
-from .history import History
-from .messages import (
-    AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage,
-    CharacterSystemMessage, ContextExtensionBlock, EmbeddedUserMessage, FormalBlock, ImageBlock,
-    MediaBlock, MessageBlock, ModTextBlock, StructuredDataBlock, SystemStatusMessage,
-    TextBlock, ToolCall, ToolResultMessage, VideoBlock,
+from .history_tool_pairing import index_tool_pairs
+from .message_models import (
+    AssistantReplyMessage, AudioBlock, BaseTextBlock, CharacterContentMessage, CharacterConversationMessage,
+    ContentMessage, ContextExtensionBlock, EmbeddedUserMessage, ExtensionMode, FormalBlock, History,
+    HistoryMessage, ImageBlock, IMediaBlock, ModelMessage, ReasoningPart, ReplyBodyPart, ReplyPart,
+    ReplyToolCallPart, StructuredDataBlock, SystemPromptMessage, SystemStatusMessage, TextBlock, ToolCallMeta,
+    ToolResultMessage, UserMessage, VideoBlock, is_visible_to_model,
 )
 from .migration import check_history_links, normalize_history
 from .tokens import HISTORY_KEY, WRITE_NAMES
 
 __all__ = [
-    "AudioBlock", "BaseMessage", "CharacterConversationMessage", "CharacterMessage",
-    "CharacterSystemMessage", "ContextExtensionBlock", "EmbeddedUserMessage", "FormalBlock", "History", "ImageBlock",
-    "MediaBlock", "MessageBlock", "ModTextBlock", "StructuredDataBlock", "SystemStatusMessage",
-    "TextBlock", "ToolCall", "ToolResultMessage", "VideoBlock",
-    "check_history_links", "normalize_history",
-    "HISTORY_KEY", "WRITE_NAMES",
+    "AssistantReplyMessage", "AudioBlock", "BaseTextBlock", "CharacterContentMessage", "CharacterConversationMessage",
+    "ContentMessage", "ContextExtensionBlock", "EmbeddedUserMessage", "ExtensionMode", "FormalBlock", "History",
+    "HistoryMessage", "ImageBlock", "IMediaBlock", "ModelMessage", "ReasoningPart", "ReplyBodyPart", "ReplyPart",
+    "ReplyToolCallPart", "StructuredDataBlock", "SystemPromptMessage", "SystemStatusMessage", "TextBlock", "ToolCallMeta",
+    "ToolResultMessage", "UserMessage", "VideoBlock", "is_visible_to_model", "index_tool_pairs", "check_history_links",
+    "normalize_history", "HISTORY_KEY", "WRITE_NAMES",
 ]

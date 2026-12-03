@@ -15,7 +15,7 @@ from entity.constant import (
     READ_AUDIO_MAX_BYTES, READ_VIDEO_MAX_BYTES, READ_AUDIO_FORMAT_BY_MIME,
 )
 from entity.error import SandboxError
-from entity.messages import AudioBlock, ImageBlock, MessageBlock, StructuredDataBlock, VideoBlock
+from entity.messages import AudioBlock, ImageBlock, FormalBlock, StructuredDataBlock, VideoBlock
 from entity.puretype import JSONObject, ModalityCapability, ModalityType
 from entity.puretype_after import ToolOutput
 from system.modality_capability import (
@@ -74,7 +74,7 @@ def _select_read_media_route(
     return "forward"
 
 
-def _read_media_output(data: JSONObject, block: MessageBlock, *, as_user: bool) -> ToolOutput:
+def _read_media_output(data: JSONObject, block: FormalBlock, *, as_user: bool) -> ToolOutput:
     metadata = StructuredDataBlock(data=data)
     if as_user:
         return ToolOutput(blocks=(metadata,), user_blocks=(block,))

@@ -35,7 +35,7 @@ from entity.constant import (
 from entity.messages import (
     AudioBlock,
     ImageBlock,
-    MessageBlock,
+    FormalBlock,
     StructuredDataBlock,
     TextBlock,
     VideoBlock,
@@ -51,7 +51,7 @@ def _json_data(data: JSONObject) -> JSONObject:
         raise ValueError("MCP structured data must contain only valid JSON values") from None
 
 
-def _binary_block(data: str, mime_type: str, category: str) -> MessageBlock:
+def _binary_block(data: str, mime_type: str, category: str) -> FormalBlock:
     if not isinstance(data, str) or not data:
         raise ValueError("MCP binary content requires non-empty Base64 data")
     try:
@@ -72,7 +72,7 @@ def _binary_block(data: str, mime_type: str, category: str) -> MessageBlock:
 
 def mcp_resource_to_blocks(
     resource: TextResourceContents | BlobResourceContents,
-) -> tuple[MessageBlock, ...]:
+) -> tuple[FormalBlock, ...]:
     if not isinstance(resource, (TextResourceContents, BlobResourceContents)):
         raise TypeError(f"Unsupported MCP resource type: {type(resource).__name__}")
     source: JSONObject = {"uri": str(resource.uri)}
@@ -101,12 +101,12 @@ def _matches_structured_json(text: str, canonical_json: str) -> bool:
 
 def mcp_content_to_blocks(
     content: Sequence[ContentBlock], *, structured_content: JSONObject | None = None,
-) -> tuple[MessageBlock, ...]:
+) -> tuple[FormalBlock, ...]:
     canonical_json = (
         json.dumps(structured_content, sort_keys=True, ensure_ascii=False, allow_nan=False)
         if structured_content is not None else None
     )
-    blocks: list[MessageBlock] = []
+    blocks: list[FormalBlock] = []
     for index, item in enumerate(content):
         if not isinstance(item, (TextContent, ImageContent, AudioContent, ResourceLink, EmbeddedResource)):
             raise TypeError(f"Unsupported MCP content type: {type(item).__name__}")
@@ -152,7 +152,7 @@ def mcp_content_to_blocks(
     return tuple(blocks)
 
 
-def mcp_result_meta_blocks(meta: JSONObject | None) -> tuple[MessageBlock, ...]:
+def mcp_result_meta_blocks(meta: JSONObject | None) -> tuple[FormalBlock, ...]:
     if meta is None:
         return ()
     data: JSONObject = {MCP_RESULT_META_FIELD: _json_data(meta)}

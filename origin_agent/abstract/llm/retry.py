@@ -17,8 +17,9 @@ from entity.error import LLMEmptyResponseError
 from entity.constant import BACKOFF_BASE, LLM_EMPTY_RESPONSE_MAX_ATTEMPTS
 from abstract.llm.history_context import HistoryContext
 from entity.history_type import History
-from entity.puretype import LLMResponse, StreamChunk, Usage
-from util.assistant_content import answer_text
+from entity.puretype import Usage
+from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
+from util.assistant_content import reply_body_text
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,9 @@ class EmptyResponseRetryClient(BaseLLMClient):
     def __init__(self, client: BaseLLMClient) -> None:
         self._client = client
 
-    async def prepare_context(self, history: History, character: str, context: HistoryContext | None) -> History:
+    async def prepare_context(
+        self, history: History, character: str, context: HistoryContext | None,
+    ) -> PreparedMultimodalRequest:
         return await self._client.prepare_context(history, character, context)
 
     async def aclose(self) -> None:
@@ -131,8 +134,8 @@ class EmptyResponseRetryClient(BaseLLMClient):
 
                     if chunk.content_delta:
                         has_content = True
-                    if chunk.assistant_content is not None:
-                        has_content |= bool(answer_text(chunk.assistant_content))
+                    if chunk.reply_parts is not None:
+                        has_content |= bool(reply_body_text(chunk.reply_parts))
                     if chunk.tool_call is not None:
                         has_tool_call = True
                     if chunk.completed_response is not None:

@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel
 
-from entity.messages import BaseMessage
+from entity.messages import HistoryMessage
 
 
 class ToolChainReplacement(BaseModel):
@@ -10,4 +10,4 @@ class ToolChainReplacement(BaseModel):
 
     start: int
     end: int
-    messages: list[BaseMessage]
+    messages: list[HistoryMessage]

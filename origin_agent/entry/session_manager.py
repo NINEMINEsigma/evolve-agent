@@ -23,7 +23,7 @@ import logging
 from pathlib import Path
 from typing import Callable, TYPE_CHECKING
 
-from entity.history_type import History, CharacterConversationMessage
+from entity.history_type import ExtensionMode, History, UserMessage
 from entity.puretype import (
     Role,
     LLMProfile,
@@ -280,19 +280,16 @@ class LoopSessionManager:
                 "Colloquy sessions cannot rotate",
             )
 
-        moved_message: CharacterConversationMessage | None = None
+        moved_message: UserMessage | None = None
         if move_last_user_message and self._loop.history.count > 0:
-            last_message = self._loop.history.get_message(
-                self._loop.history.count - 1
-            )
-            if (
-                isinstance(last_message, CharacterConversationMessage)
-                and last_message.role == Role.USER
-            ):
-                removed = self._loop.history.remove_last_message()
-                if isinstance(removed, CharacterConversationMessage):
-                    moved_message = removed
-                    self._loop.save_history(session_id)
+            history = self._loop.history
+            last_message = history.get_message(history.count - 1)
+            if isinstance(last_message, UserMessage):
+                removed = history.remove_last_message()
+                if removed is not last_message:
+                    raise LifecycleFailure("History changed while moving the last user message")
+                moved_message = last_message
+                self._loop.save_history(session_id)
 
         loop_meta = None
         if info is not None:
@@ -332,7 +329,14 @@ class LoopSessionManager:
             else None
         ) or History()
         if moved_message is not None:
-            new_history.add_message(moved_message.model_copy(update={"mod_keywords_processed": False}))
+            # 新会话重新加载命中的功能指导，不沿用来源会话的扩展。
+            new_history.add_message(moved_message.model_copy(update={
+                "mod_keywords_processed": False,
+                "context_extensions": [
+                    extension for extension in moved_message.context_extensions
+                    if extension.mode is not ExtensionMode.Mod
+                ],
+            }))
         self._loop.load_history(new_history)
         self._loop.save_history(new_sid)
         # 通知前端之前，Loop 必须已经挂到延续会话，历史接口才能读到它。
@@ -478,14 +482,13 @@ async def terminate_and_rotate_session(
     session_store: SessionStore | None,
     session_manager: ISessionManager,
     metadata_service: ISessionMetadataService,
-    summary_context_extender: Callable[[CharacterConversationMessage, str], CharacterConversationMessage],
+    summary_context_extender: Callable[[UserMessage, str], UserMessage],
     loop_meta: LoopMeta | None = None,
     current_character_agent: str = ""
     ) -> str:
     """确保摘要并完整初始化延续会话后，才归档旧会话。"""
     from entity.constant import INHERIT_LAST_ROUNDS, USER_CHARACTER_NAME
     from entry.agent_support.history_summary import extract_last_rounds, messages_to_text
-    from entity.history_type import History, CharacterConversationMessage
     from entity.error import MetadataGenerationError
 
     info = session_manager.get(session_id)
@@ -568,8 +571,7 @@ async def terminate_and_rotate_session(
             session_store.copy_active_profile_name(old_sid, new_sid)
             session_store.copy_loaded_toolsets(old_sid, new_sid)
             summary_history = History()
-            summary_message = CharacterConversationMessage(
-                role=Role.USER,
+            summary_message = UserMessage(
                 character_name=USER_CHARACTER_NAME,
                 content=text_content_blocks(context),
                 visible_characters=(

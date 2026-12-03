@@ -5,12 +5,14 @@ entity.puretype package and the message definition layer must not import this
 package. Each phase explicitly exports its own types without a shared facade.
 """
 
+from .llm import LLMResponse, PreparedMultimodalRequest, StreamChunk, WorkerResult
 from .mods import ModMessageReplacement
 from .session import ToolChainReplacement
 from .session_export import SessionExportHistorySource
-from .tool import MessageBlockLocation, ReservedToolInputs, ToolOutput
+from .tool import MessageBlockLocation, ReservedToolInputs, ToolOutput, ToolResultNotification
 
 __all__ = [
     "ModMessageReplacement", "ToolChainReplacement", "SessionExportHistorySource",
-    "MessageBlockLocation", "ReservedToolInputs", "ToolOutput",
+    "MessageBlockLocation", "ReservedToolInputs", "ToolOutput", "ToolResultNotification",
+    "LLMResponse", "PreparedMultimodalRequest", "StreamChunk", "WorkerResult",
 ]

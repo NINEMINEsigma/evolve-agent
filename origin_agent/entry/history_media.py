@@ -16,10 +16,7 @@ from entity.constant import (
     SESSION_MEDIA_LABEL_MAX_CHARS,
     SESSION_MEDIA_PREVIEW_MIME_TYPES,
 )
-from entity.history_type import (
-    AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage, FormalBlock, History, ImageBlock,
-    MediaBlock, ToolResultMessage, VideoBlock,
-)
+from entity.history_type import AudioBlock, FormalBlock, History, HistoryMessage, ImageBlock, ToolResultMessage, VideoBlock
 from entity.error import (
     HistoryMediaConflictError,
     HistoryMediaNotFoundError,
@@ -34,8 +31,8 @@ class HistoryMediaOccurrence(BaseModel):
     history_index: int
     block_index: int
     location: MessageBlockLocation
-    message: BaseMessage
-    block: MediaBlock
+    message: HistoryMessage
+    block: AudioBlock | ImageBlock | VideoBlock
 
     @property
     def media_type(self) -> ModalityType:
@@ -79,7 +76,6 @@ def ensure_history_media_identity(history: History) -> bool:
 
     changed = False
     seen_objects: set[int] = set()
-    last_user = history.last_user_message
     for history_index, message in enumerate(history.iter_messages()):
         replacement_message = message
         for location, block in iter_message_blocks(message):
@@ -96,11 +92,6 @@ def ensure_history_media_identity(history: History) -> bool:
             changed = True
         if replacement_message is not message:
             history.set_message(history_index, replacement_message)
-            if last_user is message:
-                if not isinstance(replacement_message, CharacterConversationMessage):
-                    raise TypeError("Last user message must be a conversation message")
-                last_user = replacement_message
-    history.last_user_message = last_user
     return changed
 
 
@@ -116,7 +107,7 @@ def find_history_media(history: History, media_id: str) -> HistoryMediaOccurrenc
     return found
 
 
-def _safe_source_path(source: str | None) -> str | None:
+def safe_media_source_path(source: str | None) -> str | None:
     if not source or re.match(r"^[A-Za-z][A-Za-z0-9_-]*:", source) is None:
         return None
     if re.match(r"^[A-Za-z]:[\\/]", source) or source.lower().startswith(("http:", "https:", "data:")):
@@ -154,7 +145,7 @@ def project_media_item(occurrence: HistoryMediaOccurrence) -> SessionMediaItem:
     else:
         raise TypeError("Unknown History media block")
     message = occurrence.message
-    character_name = message.character_name if isinstance(message, CharacterMessage) else None
+    character_name = message.character_name
     embedded_index = occurrence.location.embedded_message_index
     if embedded_index is not None:
         if not isinstance(message, ToolResultMessage):
@@ -167,7 +158,7 @@ def project_media_item(occurrence: HistoryMediaOccurrence) -> SessionMediaItem:
         media_type=occurrence.media_type,
         role=message.role,
         character_name=character_name,
-        source_path=_safe_source_path(block.source_path),
+        source_path=safe_media_source_path(block.source_path),
         tool_call_id=message.tool_call_id if isinstance(message, ToolResultMessage) else block.source_tool_call_id,
         send_multimodal=block.send_multimodal,
         has_forward_description=bool(block.forward_result_verified and block.forward_result_content and block.forward_result_content.strip()),
@@ -227,13 +218,12 @@ def project_history_media(
 def build_media_history_candidate(
     history: History,
     occurrence: HistoryMediaOccurrence,
-    replacement: MediaBlock
+    replacement: AudioBlock | ImageBlock | VideoBlock
     ) -> History:
     message = replace_message_block(occurrence.message, occurrence.location, replacement)
     messages = list(history.iter_messages())
     messages[occurrence.history_index] = message
-    last_user = message if history.last_user_message is occurrence.message else history.last_user_message
-    return history.model_copy(update={"messages": messages, "last_user_message": last_user})
+    return history.model_copy(update={"messages": messages})
 
 
 def reuse_unchanged_media_blocks(
@@ -256,7 +246,7 @@ def reuse_unchanged_media_blocks(
     return result
 
 
-def decode_media_preview(block: MediaBlock) -> tuple[bytes, str]:
+def decode_media_preview(block: AudioBlock | ImageBlock | VideoBlock) -> tuple[bytes, str]:
     if isinstance(block, AudioBlock):
         mime_type = f"audio/{AUDIO_FORMAT_MIME_SUBTYPE.get(block.format, block.format)}"
         data = block.data

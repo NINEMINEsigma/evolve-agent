@@ -96,7 +96,7 @@ from typing import IO, Any, Callable, Coroutine, TYPE_CHECKING
 from urllib.parse import urlparse
 
 from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
-from entity.messages import MessageBlock, StructuredDataBlock, TextBlock
+from entity.messages import FormalBlock, StructuredDataBlock, TextBlock
 from entity.puretype import JSONObject, JSONValue
 from interface.filesystem import IFileSystem
 from entity.puretype_after import ToolOutput
@@ -2660,7 +2660,7 @@ def _make_read_resource_handler(
         async def _call() -> ToolOutput:
             async with server._rpc_lock:
                 result = await server.require_session().read_resource(uri)
-            blocks: list[MessageBlock] = []
+            blocks: list[FormalBlock] = []
             try:
                 for resource in result.contents:
                     blocks.extend(mcp_resource_to_blocks(resource))
@@ -2794,7 +2794,7 @@ def _make_get_prompt_handler(
         async def _call() -> ToolOutput:
             async with server._rpc_lock:
                 result = await server.require_session().get_prompt(name, arguments=arguments)
-            blocks: list[MessageBlock] = []
+            blocks: list[FormalBlock] = []
             if result.description:
                 blocks.append(StructuredDataBlock(data={"description": result.description}))
             try:

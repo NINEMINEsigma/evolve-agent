@@ -2,21 +2,21 @@
 
 factory 按已有 Profile 标识选择 origin 仓库中的 Chat Completions、Responses、Anthropic 或 LMStudio 实现，按需导入 SDK。abstract/llm 定义客户端契约、请求上下文接口与空响应重试。system/llm_clients 负责 SDK 生命周期。
 
-每次 chat/chat_stream 的首个业务实参都是 History。Loop 提供本次身份、角色材料、工具权限和媒体处置能力。AgentHistoryContext 在首次准备时收集系统段落和钩子，选择该角色可见的消息，处理媒体和末用户后缀，清理视图中的孤立调用。已准备视图由单次逻辑请求复用。临时 Agent 无 system 段。辅助请求构造自己的小型 History。message_view 与各协议编码器负责角色修饰、消息拼装、工具关联与 SDK 参数。
+每次 chat/chat_stream 的首个业务实参都是 History。Loop 提供本次身份、角色材料、工具权限和媒体处置能力。AgentHistoryContext 在首次准备时收集系统段落和钩子，选择该角色可见的消息，处理媒体和末用户后缀，清理视图中的孤立调用。已准备视图由单次逻辑请求复用。Responses 和 Anthropic 在预处理和正式请求时使用同一个客户端提供的回复来源，确保对原始正文与展示覆盖的选择一致；Chat Completions 与 LMStudio 继续按通用正文准备视图。临时 Agent 无 system 段。辅助请求构造自己的小型 History。message_view 与各协议编码器负责角色修饰、消息拼装、工具关联与 SDK 参数。
 
 固定和动态上下文扩展块都随 History 保存。`message_view` 在原有角色可见性和末用户消息条件下将这些块投影为文本，保留原标签及拼接顺序；动态后缀不因此进入多Agent模式的请求。辅助标题、标签和摘要的纯正文投影不附加后缀。
 
 media.py 持有单次请求的媒体副本、能力检查和并发描述任务，向 Loop 提交有来源身份的描述。协议转换从正式文字、图像、音频、视频和结构化块开始。本地调用在 History 内使用 id、name 和参数对象；需要 JSON 字符串的编码器在请求边界序列化。
 
-History A1V1 的普通消息以正式块列表保存。`message_view` 将空列表投影为 `""`，将单个普通 `TextBlock` 投影为字符串并执行模板替换。多块正文、媒体、结构化数据块和 `ModTextBlock` 沿块列表路径处理；前后缀沿既有条件拼接，工具结果的独立投影不折叠。
+History A1V1 的普通消息以正式块列表保存。`message_view` 将空列表投影为 `""`，将单个 `TextBlock` 投影为字符串并执行模板替换。多块正文、媒体和结构化数据沿块列表路径处理；mod 固着器从用户消息的上下文扩展投影，工具结果的独立投影不折叠。
 
-结构化回复存为 `AssistantContent` 或 `PresentedAssistantContent`。文本和引用属于 AnswerPart，推理正文、摘要、密文及签名属于 ReasoningPart，本地调用的位置由 CallPosition 关联 ToolCall。客户端按来源标识判断能否原样回传不透明凭据；跨来源使用可见正文与正式本地调用和结果。
+助手回复以有序的 `ReplyPart` 保存正文、推理和 `ReplyToolCallPart`。`ReasoningPart` 保留推理正文、摘要、密文及签名，工具调用部件持有本地调用 ID、名称和参数。内置客户端只消费当前 `History` 和消息后响应类型；v1～v3 只在 History 读取时迁移。客户端依据来源标识和角色判断能否回放原生回复；跨来源只使用可见正文与正式本地调用和结果。
 
-来源标识由协议和 Profile 名称、端点、模型的摘要组成。普通记录直接从各部件投影正文。旧存档若明确保存了与原始回复不同的展示值，迁移保留该展示值和原始凭据。重新编辑正文会使旧签名回放失效，仍可显示原有的可读推理。
+来源标识由协议和 Profile 名称、端点、模型的摘要组成。普通回复直接从各部件投影正文；当前 A1V1 可用 `presentation` 覆盖展示正文，而同来源原生回放仍读取原始部件。重新编辑正文会使旧签名回放失效，仍可显示原有的可读推理。
 
 Responses 编解码器重建有序 output/input 项及 encrypted_content。Profile 显式启用推理深度时，流式与非流式请求都发送 `reasoning.summary="auto"`。流式摘要增量进入前端思考区，完成回复中的摘要保存到 `ReasoningPart.summary`，重新打开会话时由该字段恢复展示。Anthropic 编解码器按顺序回传 thinking/signature、redacted_thinking/data 及工具使用块。Chat Completions 端点提供 reasoning_details 时，客户端保存 text、summary、encrypted 的顺序、索引和凭据；只返回普通 reasoning_content 的端点沿纯文本路径。凭据只按端点实际提供的内容保存。部分签名不用于伪续传。
 
-流式请求中的 SDK HTTP 状态错误由客户端直接抛出 `LLMAPIStatusError`，保留原始 SDK 异常链，并从响应提取可用的短标识符字段（请求 ID、错误类型、错误码和参数名）。Chat Completions 和 Anthropic 的流式路径不把最终失败转换成文本块，不改变重试次数和退避；非重试 HTTP 错误（如 400）立即抛出，其他最终失败保留原异常。Anthropic 的非流式入口回退到流式收集时，原样传递流抛出的异常。
+Chat Completions 与 LMStudio 仍用 SDK 参数片段组装完整调用；前端展示从取得调用 ID 时开始，不补发先到的片段。流式请求中的 SDK HTTP 状态错误由客户端直接抛出 `LLMAPIStatusError`，保留原始 SDK 异常链，并从响应提取可用的短标识符字段（请求 ID、错误类型、错误码和参数名）。Chat Completions 和 Anthropic 的流式路径不把最终失败转换成文本块，不改变重试次数和退避；非重试 HTTP 错误（如 400）立即抛出，其他最终失败保留原异常。Anthropic 的非流式入口回退到流式收集时，原样传递流抛出的异常。
 
 ## Responses 协议
 
@@ -24,7 +24,7 @@ Responses 编解码器重建有序 output/input 项及 encrypted_content。Profi
 
 1. 以当前 Profile、角色、可见 History 构造 input。常规 Responses 请求使用 `store=false` 并请求 `reasoning.encrypted_content`。同一角色、配置名、端点和模型回放原生输出顺序。其他角色或模型沿既有可见性和正文规则投影。配置与会话均不依赖远端 response ID。
 2. 普通消息复用角色修饰、后缀与工具结果的嵌入内容规则。通用编码中，助手正文投影为空字符串且有本地调用时，只发送函数调用项，不追加独立的空消息项；同来源的原生回放仍按原生项及其顺序发送。图片映射到 input_image，无法表达的音视频抛出 UnsupportedModalityError。本地函数使用扁平 schema，已有可选参数保持可选。强制调用工具使用 tool_choice=required。
-3. 流中的文本和推理按 output_index 展示。本地函数参数沿独立的工具事件发送。output_item.done 按 output_index 收集，遇到 response.completed 才结算。完整终态核对身份并补入 done 携带的加密推理。终态的 output 省略、为 null 或为空数组时，按从 0 开始的连续索引恢复已完成项，缺号时报告首个缺失位置。若没有已完成项，显式空数组表示空输出，省略或 null 则报告终态缺少输出。摘要按输出项 ID、输出位置和摘要位置归并，快照缺少的片段由完成事件或已收到的增量补入。同一片段有冲突时报告位置。消息 phase、引用和摘要随 History 保存。流关闭后交付完整结果，只有自然结束且实际收到 usage 才统计用量。非流式入口使用同一个终态解析器。
+3. 流中的文本和推理按 output_index 展示。本地函数的展示增量只在输出位置已有调用 ID 时发送；无法关联的展示片段略过，不暂存或补发，完整参数仍取自原生完成输出。output_item.done 按 output_index 收集，遇到 response.completed 才结算。完整终态核对身份并补入 done 携带的加密推理。终态的 output 省略、为 null 或为空数组时，按从 0 开始的连续索引恢复已完成项，缺号时报告首个缺失位置。若没有已完成项，显式空数组表示空输出，省略或 null 则报告终态缺少输出。摘要按输出项 ID、输出位置和摘要位置归并，快照缺少的片段由完成事件或已收到的增量补入。同一片段有冲突时报告位置。消息 phase、引用和摘要随 History 保存。流关闭后交付完整结果，只有自然结束且实际收到 usage 才统计用量。非流式入口使用同一个终态解析器。
 4. 项目本地函数按 call_id 关联。Loop 截取接受批次，保存 assistant 和原生输出项，再审批/执行并提交正式 ToolResultMessage。下次 input 在对应位置展开放行的 function_call，随后以同一个 call_id 发送 function_call_output。
 
    带工具循环的请求若收到格式完整、名称却未在本轮本地函数表声明的 function_call，客户端为该调用标记拒绝原因。接受前缀内的拒绝项按原 call_id 提交失败结果，审批、执行和 after 均跳过，模型在正常续轮可见该错误；同批其他调用继续按既有规则处理。无工具请求意外收到调用、缺少调用身份、参数损坏或重复 call_id 仍属于响应错误。

@@ -70,7 +70,7 @@ Registry 持有真实异步任务、同步 Future 与线程池，取消等待不
 
 普通子Agent的客户端请求上下文通过 collect_system_prompt_extensions 取得本实例的系统说明，使用自身 session_id、RuntimeContext.workspace 和 runtime_ctx。Loop 只缓存回调声明，非空 str 独立注入，执行异常/非法返回真实失败。TaskAgent 始终 system=[]。
 
-实际请求前 prepare_mod_context 处理未评估的正式顶层 user 原文，父Agent或人类来源均适用；工具内嵌输入不触发。get_resource_session_id 返回真实 parent_session_id。去重依据当前可见 ModTextBlock；不自动继承父History已读全文，不维护永久加载集合。
+实际请求前 `prepare_mod_context` 处理未评估的正式顶层 user 原文，父 Agent 或人类来源均适用；工具内嵌输入不触发。`get_resource_session_id` 返回真实 `parent_session_id`。关联加载按自己的 `History.mod_load` 去重，不继承父 History 的已加载登记或正文。
 
 每次 chat 用实例 Profile 和当前 round_id 构造 ToolContext，对工具正文/嵌入媒体准备隔离的 messages 和对应 last_user_message。媒体身份/可信描述仅提交匹配子History内存，不调用主会话 persist。普通子Agent停止时保存，TaskAgent不保存。
 

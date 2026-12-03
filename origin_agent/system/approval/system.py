@@ -11,7 +11,7 @@ from system.approval.allowlist import ToolAllowlistStore
 from system.approval.manager import ApprovalBackendManager
 from system.approval.mode_store import ApprovalModeStore
 from entity.constant import SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS
-from entity.messages import BaseMessage
+from entity.messages import ModelMessage
 from entity.error import ApplicationStoppingError
 from system.lifecycle import TaskOwner
 from interface.approval_system import IApprovalSystem
@@ -57,13 +57,13 @@ class ApprovalSystem(IApprovalSystem):
                 raise ApplicationStoppingError("Approval request admission is closed")
             yield
 
-    async def chat(self, messages: list[BaseMessage]) -> str:
+    async def chat(self, messages: list[ModelMessage]) -> str:
         return await self._requests.run_request(
             lambda: self._chat(messages), name="approval-model-request",
             admission=self._admit_request,
         )
 
-    async def _chat(self, messages: list[BaseMessage]) -> str:
+    async def _chat(self, messages: list[ModelMessage]) -> str:
         backend = self._backend_manager.get_backend()
         if backend is None:
             raise RuntimeError("Approval Profile is not available")

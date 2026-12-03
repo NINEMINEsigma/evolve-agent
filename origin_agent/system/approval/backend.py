@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from entity.constant import APPROVAL_MAX_OUTPUT_TOKENS, APPROVAL_TEMPERATURE
-from entity.history_type import BaseMessage, History
+from entity.history_type import ModelMessage, History
 from entity.puretype import LLMProfile
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
@@ -14,7 +14,7 @@ from system.llm_clients import LLMClientScope, ManagedLLMClient
 
 class ApprovalBackend(ABC):
     @abstractmethod
-    async def chat(self, messages: list[BaseMessage]) -> str:
+    async def chat(self, messages: list[ModelMessage]) -> str:
         ...
 
     @abstractmethod
@@ -69,7 +69,7 @@ class ProfileApprovalBackend(ApprovalBackend):
     def close(self) -> None:
         self._scope.close()
 
-    async def chat(self, messages: list[BaseMessage]) -> str:
+    async def chat(self, messages: list[ModelMessage]) -> str:
         client = self._get_client()
         response = await client.chat(History(messages=messages))
         return response.content or ""

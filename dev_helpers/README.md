@@ -15,7 +15,7 @@ python dev_helpers/reformat_signatures.py
 
 ## History辅助读取
 
-`read_history.py` 复用 raw_load、make_history_read_config 和 normalize_loaded_history 读取指定受信任的存档。还原正式 History 后按有序 parts 展示消息，密文和签名只显示长度，媒体保留占位符。依赖项目现有 Python 环境（含 Pydantic）。
+`read_history.py` 复用 `decode_history_snapshot` 读取指定的受信任存档。还原正式 History 后按有序 parts 展示消息，密文和签名只显示长度，媒体保留占位符。`--resource-session-id` 可为旧格式的 mod 归属判定指定主会话 ID；省略时不猜测归属。依赖项目现有 Python 环境（含 Pydantic）。
 
 内存转换之后，占位投影不修改正式History或媒体块；磁盘始终不写入，也不调用配对清理。占位符只出现在新生成的输出字典中，该字典不能回写历史。`load_history()` 返回正式History，其媒体仍是原载荷，不要直接打印返回模型；应调用 `build_view()` 或命令行。
 
@@ -35,15 +35,15 @@ python dev_helpers/read_history.py --path "D:\__TEMP__\evolve-agent\workspace\se
 
 ### 输出约定
 
-- easysave负责还原共享引用、容器和枚举；项目类型映射负责稳定名解析。输出类型名也复用easysave的 `type_format()`（当前定义于 `private.util`），不维护第二套类型格式逻辑。保留消息/块的 `__type`，保持磁盘消息顺序及未配对工具调用。`last_user_message` 以消息索引输出，避免重复正文。
+- easysave 负责还原共享引用、容器和枚举；项目类型映射负责稳定名解析。输出复用 `type_format()`，保留消息、块的 `__type`、磁盘消息顺序和未配对调用。最后一条用户消息的索引由 `messages` 推导，不是独立持久字段。
 - `ImageBlock.image_url`、`VideoBlock.video_url`、`AudioBlock.data` 均替换为占位对象，包括媒体类型、编码、MIME类型及原载荷字符数；普通远程媒体URL同样不输出。`media_id`、来源、工具关联、发送开关、可信描述标记及文字描述仍保留。
 - 普通文本中的内联 data URL 也替换为短标记。它不是通用秘密脱敏器：任意文本/字典中的无前缀Base64、密钥和用户正文不保证被识别，输出仍可能含敏感信息。
-- `media_counts` / `media_inventory` 描述整份 History中的媒体块出现位置，不按URL或内容去重，也不再次计算 `last_user_message` 的引用。库存不包含图片/音视频的真实载荷。
+- `media_counts` / `media_inventory` 描述整份 History 的媒体块出现位置，不按 URL 或内容去重，不输出真实载荷。
 - `range` 使用原消息的 0-based 半开区间 `[start, stop)`，`remaining` 是该区间后的消息数。`--summary` 不输出正文；它仍统计全历史媒体。
 - 默认 `--start 0 --limit 10`。每个文字字段默认最多4000字符，可通过 `--max-text-chars` 调整；超限追加明确标记，并在 `truncated_fields` 列出字段位置。工具参数/结果中的JSON字符串被截断后不能作为完整JSON使用。需要全文时显式提高有限上限并缩小消息范围。
 - 总JSON输出默认最多24000字符，由 `--max-output-chars` 调整；超预算直接失败，不打印正文，也不截出无效JSON。媒体清单过大时摘要也可能超预算，需明确提高上限。
 - `source` 包含输入路径、实际磁盘 key、读取字节数及 SHA-256；`history_type` 表示转换后的 `A1V1::History`。默认依次选择 A1V1、v3、v2、v1；显式 `--key` 必须存在且受支持。选中不合约的格式直接报错，不回退。
-- 上下文扩展块在诊断输出中展示原持久字段：`stored_tag` 带 `tag:`，`stored_text` 带 `text:`；模型与聊天投影不包含这两个存储前缀。
+- 上下文扩展的诊断输出使用解码后的 `tag`、`text` 和 `mode`，不包含序列化转义前缀。
 
 ### 安全与失败行为
 
@@ -51,7 +51,7 @@ python dev_helpers/read_history.py --path "D:\__TEMP__\evolve-agent\workspace\se
 
 **只读取受信任的本地项目历史。** 官方easysave会按存储类型导入模块并重建实例，因此该工具不是处理任意外来 `.es` 的安全沙盒。预期History类型的导入不创建Application或启动服务；不要把文件扩展名和加载后的根类型检查误当作反序列化安全隔离。
 
-脚本会完整读取并还原输入对象图，降低的是开发助手AI的上下文占用，不是文件读取量或内存占用。`last_user_message` 与messages中的共享引用由easysave保留；若待展示消息字段存在循环，展示逻辑明确失败，避免无限展开。遇到新增、不受支持的 `MediaBlock` 子类会快速失败，必须显式定义其载荷占位规则后才能输出，不能静默泄漏媒体。
+脚本完整读取并还原输入对象图，减少的是开发助手 AI 需要阅读的正文和载荷，不是文件读取量或内存占用。若待展示字段存在循环，读取明确失败。新增媒体类型必须显式实现占位规则，不得静默输出原始载荷。
 
 开发助手AI执行本脚本仍须遵守用户授权与运行时目录保护规则：不得借此扫描 `workspace/` 或读取代码文件。用户授权读取具体会话时，输入应限定到该会话非代码持久化文件；自动化校验、构建与应用启动仍需单独授权。
 

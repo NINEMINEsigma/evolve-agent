@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from interface.tool_registry import IToolRegistry
-from entity.puretype import LLMResponse
+from entity.history_type.A1V1.message_models import retain_tool_call_parts
+from entity.puretype_after import LLMResponse
+from util.assistant_content import build_reply_parts
 from interface.agent_sink import IAgentSink
 
 
@@ -20,4 +22,11 @@ async def accept_tool_batch(
         await sink.emit_tool_calls_discarded(
             session_id, stream_id, [call.id for call in decision.discarded],
         )
-    return response.model_copy(update={"tool_calls": decision.accepted})
+    parts = response.reply_parts
+    if parts is None:
+        parts = build_reply_parts(response.content, response.reasoning_content, response.tool_calls)
+    accepted = {call.id for call in decision.accepted}
+    return response.model_copy(update={
+        "tool_calls": decision.accepted,
+        "reply_parts": retain_tool_call_parts(parts, accepted),
+    })

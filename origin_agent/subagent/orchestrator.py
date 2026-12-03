@@ -15,7 +15,7 @@ import json
 import logging
 import uuid
 from pathlib import Path
-from typing import Any, Coroutine
+from typing import Any, Coroutine, Iterator
 
 from entity.constant import (
     SYSTEM_CHARACTER_NAME,
@@ -23,9 +23,8 @@ from entity.constant import (
     SUBAGENT_TEMP_DIR_NAME,
     SUBAGENT_HISTORY_SUFFIX,
 )
-from entity.messages import CharacterMessage, CharacterConversationMessage, ToolResultMessage
+from entity.history_type import AssistantReplyMessage, HistoryMessage, ToolResultMessage, UserMessage
 from entity.puretype import (
-    Role,
     ToolAvailability,
     ToolDangerLevel,
     LLMProfile,
@@ -42,9 +41,10 @@ from entity.puretype import (
     QueuedMessage,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError
-from entry.agent_support.multimodal import content_to_text, message_body_text, project_message_display_content
+from entry.agent_support.multimodal import content_to_text, project_message_display_content
+from llm_clients.message_view import message_suffixes
 from system.templates import read_template
-from util.assistant_content import reply_display_parts
+from util.assistant_content import reply_display_parts, reply_reasoning_text
 from interface.frontend_sink import IFrontendSink
 from interface.filesystem import IFileSystem
 from interface.approval_system import IApprovalSystem
@@ -57,7 +57,7 @@ from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
 from interface.subagent_orchestrator import Decision, ISubAgentOrchestrator
 from interface.tool_registry import IToolRegistry
-from entry.base_agent_loop import IMainSessionLoop
+from entry.base_agent_loop import IMainSessionLoop, UserMessage as InboxUserMessage
 from entity.puretype import SubAgentFeedbackDelivery
 
 from .context import build_subagent_context, build_taskagent_context
@@ -73,6 +73,51 @@ def _parse_tool_arguments(arguments: str | dict[str, Any]) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError("Tool arguments must be a JSON object")
     return parsed
+
+
+def _history_feedback(
+    message: HistoryMessage, *, separate_reasoning: bool,
+) -> Iterator[SubAgentFeedback]:
+    """Project one History entry for a snapshot or startup replay."""
+    if isinstance(message, UserMessage):
+        fixed_suffix, _ = message_suffixes(message)
+        text = content_to_text(project_message_display_content(message))
+        yield SubAgentFeedback(
+            role="user",
+            content=f"{text}\n{fixed_suffix}" if fixed_suffix else text,
+            character_name=message.character_name or USER_CHARACTER_NAME,
+        )
+    elif isinstance(message, AssistantReplyMessage):
+        content = project_message_display_content(message)
+        reasoning = reply_reasoning_text(message.parts)
+        if content or (reasoning and not separate_reasoning):
+            yield SubAgentFeedback(
+                role="assistant",
+                content=content,
+                character_name=message.character_name,
+                reasoning=reasoning,
+                reply_parts=reply_display_parts(message.parts) if message.presentation is None else None,
+            )
+        elif reasoning:
+            yield SubAgentFeedback(
+                role="reasoning", reasoning=reasoning, character_name=message.character_name,
+            )
+        for call in message.get_tool_calls():
+            yield SubAgentFeedback(
+                role="tool_call",
+                tool_call_id=call.id,
+                tool_name=call.name,
+                tool_args=_parse_tool_arguments(call.arguments),
+                character_name=message.character_name,
+            )
+    elif isinstance(message, ToolResultMessage):
+        yield SubAgentFeedback(
+            role="tool_result",
+            tool_call_id=message.tool_call_id,
+            content=project_message_display_content(message),
+            is_error=message.is_error,
+            character_name=message.character_name,
+        )
 
 
 class _OrchestratorContext:
@@ -251,18 +296,18 @@ class _OrchestratorContext:
 
             # 推送 initial_prompt 到前端面板
             wrapped_initial = format_user_message(
-                self._require_agent_loop().current_character_agent, "direct", prompt,
+                loop.user_character_name, "direct", prompt,
             )
             await self._push_subagent_ws(
                 session_id,
                 "taskagent",
                 {"role": "user", "content": wrapped_initial,
-                 "character_name": self._require_agent_loop().current_character_agent},
+                 "character_name": loop.user_character_name},
                 interactive=False,
             )
 
             task = asyncio.create_task(
-                loop.run(prompt, self._require_agent_loop().current_character_agent, "direct"),
+                loop.run(prompt, loop.user_character_name, "direct"),
                 name=f"taskagent-{session_id[:16]}",
             )
             self._active_task[session_id] = task
@@ -354,11 +399,10 @@ class _OrchestratorContext:
             raise LookupError(f"Sub-agent does not exist: {session_id}")
         if sub.completed or sub.terminated or sub.inbox.frozen:
             raise ApplicationStoppingError(f"Sub-agent no longer accepts input: {session_id}")
-        content = str(message.get_content())
-        from entry.base_agent_loop import UserMessage
+        content = message.content
         return sub.enqueue_inbox_message(
-            UserMessage(
-                content=content,
+            InboxUserMessage(
+                content=content if isinstance(content, str) else content_to_text(content),
                 character_name=message.character_name or USER_CHARACTER_NAME,
             ),
             from_parent=message.source != "user",
@@ -541,52 +585,11 @@ class _OrchestratorContext:
         """返回所有活跃子会话的快照（供前端刷新时拉取）。"""
         snapshots: dict[str, SubAgentSnapshot] = {}
         for session_id, sub in self._active.items():
-            feedback: list[SubAgentFeedback] = []
-            for msg in sub.history.iter_messages():
-                if msg.role == Role.SYSTEM:
-                    continue
-                character_name = msg.character_name if isinstance(msg, CharacterMessage) else None
-                if msg.role == Role.USER:
-                    feedback.append(SubAgentFeedback(
-                        role="user",
-                        content=content_to_text(project_message_display_content(msg)) + ("\n" + msg.get_message_suffix(None) if msg.get_message_suffix(None) else ""),
-                        character_name=character_name or USER_CHARACTER_NAME,
-                    ))
-                elif msg.role == Role.ASSISTANT:
-                    content = message_body_text(msg)
-                    reasoning = msg.get_reasoning() if isinstance(msg, CharacterConversationMessage) else None
-                    if content:
-                        feedback.append(SubAgentFeedback(
-                            role="assistant",
-                            content=content,
-                            character_name=character_name,
-                            reasoning=str(reasoning) if reasoning else None,
-                            reply_parts=reply_display_parts(msg.content)
-                            if isinstance(msg, CharacterConversationMessage) and msg.reasoning is None else None,
-                        ))
-                    elif reasoning:
-                        feedback.append(SubAgentFeedback(
-                            role="reasoning",
-                            reasoning=str(reasoning),
-                            character_name=character_name,
-                        ))
-                    if isinstance(msg, CharacterConversationMessage) and msg.tool_calls:
-                        for tc in msg.tool_calls:
-                            feedback.append(SubAgentFeedback(
-                                role="tool_call",
-                                tool_call_id=tc.id,
-                            tool_name=tc.name,
-                            tool_args=_parse_tool_arguments(tc.arguments),
-                                character_name=character_name,
-                            ))
-                elif msg.role == Role.TOOL and isinstance(msg, ToolResultMessage):
-                    feedback.append(SubAgentFeedback(
-                        role="tool_result",
-                        tool_call_id=msg.tool_call_id,
-                        content=project_message_display_content(msg),
-                        is_error=msg.is_error,
-                        character_name=character_name,
-                    ))
+            feedback = [
+                entry
+                for message in sub.history.iter_messages()
+                for entry in _history_feedback(message, separate_reasoning=True)
+            ]
             status = (
                 SubAgentStatus.completed if sub.completed
                 else SubAgentStatus.terminated if sub.terminated
@@ -802,52 +805,20 @@ class _OrchestratorContext:
             name=name,
         )
 
-        history_events: list[dict[str, Any]] = []
+        history_events: list[SubAgentFeedback] = []
         if history_path:
             from util.history_storage import load_history_file
-            from entity.history_type import History, CharacterConversationMessage, ToolResultMessage
 
             path = Path(history_path)
-            loaded_history = load_history_file(path)
-            if not isinstance(loaded_history, History):
-                raise TypeError(
-                    f"Loaded subagent history must be History, got {type(loaded_history).__name__}"
-                )
+            loaded_history = load_history_file(path, resource_session_id=self._parent_session_id)
             loaded_history.remove_unpaired_tool_calls()
             loop.load_history(loaded_history)
 
-            for msg in loop.history.iter_messages():
-                if msg.role == Role.USER:
-                    history_events.append({
-                        "role": "user",
-                        "content": content_to_text(project_message_display_content(msg)) + ("\n" + msg.get_message_suffix(None) if msg.get_message_suffix(None) else ""),
-                    })
-                elif msg.role == Role.ASSISTANT:
-                    content = message_body_text(msg)
-                    reasoning = msg.get_reasoning() if isinstance(msg, CharacterConversationMessage) else None
-                    if content or reasoning:
-                        history_events.append({
-                            "role": "assistant",
-                            "content": content,
-                            "reasoning": reasoning,
-                            "reply_parts": reply_display_parts(msg.content)
-                            if isinstance(msg, CharacterConversationMessage) and msg.reasoning is None else None,
-                        })
-                    if isinstance(msg, CharacterConversationMessage) and msg.tool_calls:
-                        for tc in msg.tool_calls:
-                            history_events.append({
-                                "role": "tool_call",
-                                "tool_call_id": tc.id,
-                                "tool_name": tc.name,
-                                "tool_args": _parse_tool_arguments(tc.arguments),
-                            })
-                elif msg.role == Role.TOOL and isinstance(msg, ToolResultMessage):
-                    history_events.append({
-                        "role": "tool_result",
-                        "tool_call_id": msg.tool_call_id,
-                        "content": project_message_display_content(msg),
-                        "is_error": msg.is_error,
-                    })
+            history_events = [
+                entry
+                for message in loop.history.iter_messages()
+                for entry in _history_feedback(message, separate_reasoning=False)
+            ]
             logger.info(
                 "Subagent history loaded | session=%s entries=%d",
                 session_id, loop.history.count,
@@ -869,7 +840,7 @@ class _OrchestratorContext:
             initial_character_name = (
                 USER_CHARACTER_NAME
                 if message_type == "user_direct"
-                else self._require_agent_loop().current_character_agent
+                else loop.user_character_name
             )
             await self._push_subagent_ws(
                 session_id,

@@ -13,7 +13,8 @@ from llm_clients.factory import create_llm_client
 from entity.error import LifecycleFailure
 from abstract.llm.history_context import HistoryContext
 from entity.history_type import History
-from entity.puretype import LLMProfile, LLMResponse, StreamChunk
+from entity.puretype import LLMProfile
+from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
 from interface.runtime_system import IRuntimeSystem
 from system.lifecycle import requires_lifecycle_propagation
 from system.resource_cleanup import CleanupReservation, ResourceCleanupHandle
@@ -185,7 +186,9 @@ class ManagedLLMClient(BaseLLMClient):
     def matches_profile(self, profile: LLMProfile) -> bool:
         return not self._retired and same_profile_graph(self._profile, profile)
 
-    async def prepare_context(self, history: History, character: str, context: HistoryContext | None) -> History:
+    async def prepare_context(
+        self, history: History, character: str, context: HistoryContext | None,
+    ) -> PreparedMultimodalRequest:
         self._require_open()
         return await self._client.prepare_context(history, character, context)
 

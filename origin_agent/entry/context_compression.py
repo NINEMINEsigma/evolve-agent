@@ -12,8 +12,8 @@ from entity.constant import (
     CONTEXT_COMPRESSION_DONE_TEMPLATE, CONTEXT_COMPRESSION_BLOCKED_TEMPLATE,
 )
 from entity.error import SessionMetadataError
-from entity.history_type import CharacterConversationMessage, History
-from entity.puretype import Loop, Role
+from entity.history_type import History, UserMessage
+from entity.puretype import Loop
 from entry.agent_support.history_compression import select_sliding_window_cutoff
 from entry.base_agent_loop import IMainSessionLoop
 from interface.runtime_system import IRuntimeSystem
@@ -97,16 +97,18 @@ async def compress_main_session_history(
         )
         return False
 
-    summary_message = CharacterConversationMessage(
-        role=Role.USER, character_name=SYSTEM_CHARACTER_NAME, content=text_content_blocks(summary),
+    summary_message = UserMessage(
+        character_name=SYSTEM_CHARACTER_NAME, content=text_content_blocks(summary),
         visible_characters=(
             [ALL_AGENTS_CHARACTER_REF_NAME] if main_loop.loop_type == Loop.multi
             else [main_loop.primary_agent_name]
         ),
     )
     summary_message = loop.extend_summary_message_context(summary_message, session_id)
-    candidate = History(messages=[summary_message, *snapshot[cutoff:]])
-    candidate.update_last_user_message()
+    candidate = History(
+        messages=[summary_message, *snapshot[cutoff:]],
+        mod_load=deepcopy(original_history.mod_load),
+    )
     if not history_unchanged():
         await _report_compression_blocked(
             main_loop, session_id,

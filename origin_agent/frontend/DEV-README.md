@@ -96,7 +96,7 @@ system角色用户消息显示偏好仅过滤Role=user且角色名system，主/�
 
 ## 工具内容、子会话与渲染
 
-tool_result必含is_error:boolean，正文原生块保序，parseToolResult显式接收错误标志；embedded_messages只取独立字段，不从正文_queued_messages或尾JSON恢复。耗时来自call_meta，媒体/ModTextBlock/嵌入独立展示。JSON模式仅切请求/结果预览，不隐藏嵌入、附件、耗时，不额外取内部字段。工具本地日期文本不作为REST日期解析源：Shell/端点REST仍Unix秒，Cron仍带时区ISO，调用元信息数值仍number。
+tool_result必含is_error:boolean，正文原生块保序，parseToolResult显式接收错误标志；embedded_messages只取独立字段，不从正文_queued_messages或尾JSON恢复。耗时来自call_meta，媒体与嵌入输入独立展示；RecallMod 正文在结构化工具结果中展示，不使用独立的 mod 消息块。JSON模式仅切请求/结果预览，不隐藏嵌入、附件、耗时，不额外取内部字段。工具本地日期文本不作为REST日期解析源：Shell/端点REST仍Unix秒，Cron仍带时区ISO，调用元信息数值仍number。
 
 嵌入用户消息由EmbeddedToolMessages在工具详情之外唯一展示为小型气泡；ToolCallCard及普通孤立工具结果共用该组件，成功/失败均保留有效输入。每条气泡最大240px、含标题的整组最大640px，变量集中在variables.css；标题不收缩，整组列表和每条气泡分别滚动并可键盘聚焦，短内容不占满高度。每条完整content按原顺序交MessageBody，文字保持现有纯文本能力，图片/音频/视频随所属消息进入同一气泡，保留灯箱和原生控件，不自动播放。单条音频宽320px且不超过气泡宽度。发送者/source/timestamp保留并可折行，system用户消息沿现有偏好筛选，全隐藏时不留空组。
 

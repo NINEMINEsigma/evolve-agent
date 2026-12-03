@@ -27,7 +27,7 @@ from entity.constant import (
 from entity.typeref import make_config
 
 from interface.filesystem import IFileSystem
-from util.history_storage import check_history_links
+from util.history_storage import encode_history_for_storage
 from entity.error import (
     HistoryPersistenceError,
     LifecycleFailure,
@@ -170,7 +170,7 @@ class SessionStore:
         if not self._filesystem.exists(path):
             return None
         from util.history_storage import load_history_file
-        data = load_history_file(path)
+        data = load_history_file(path, resource_session_id=session_id)
         data.remove_unpaired_tool_calls()
         return data
 
@@ -186,9 +186,9 @@ class SessionStore:
         """
         path = self.history_path(session_id)
         try:
-            check_history_links(history)
+            encoded = encode_history_for_storage(history)
             self._filesystem.mkdir(path.parent, parents=True, exist_ok=True)
-            self._filesystem.save(HISTORY_KEY, make_config(path), history)
+            self._filesystem.save(HISTORY_KEY, make_config(path), encoded)
         except Exception as exc:
             logger.exception("Failed to save history for session %s: %s", session_id, exc)
             raise HistoryPersistenceError(session_id, exc) from exc

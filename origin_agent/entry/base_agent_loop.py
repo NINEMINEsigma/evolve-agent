@@ -18,6 +18,7 @@ from interface.session_manager import ISessionManager
 from interface.tool_registry import IToolRegistry
 
 import asyncio
+import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -69,20 +70,16 @@ from entity.puretype import (
     SessionRegenerateResult,
     SessionToolResources,
 )
-from entity.context_extension import ContextExtensionBlock, render_context_extension_blocks
+from llm_clients.message_view import message_suffixes
+from util.assistant_content import build_reply_parts, reply_reasoning_text
 from entity.history_type import (
-    History,
-    BaseMessage,
-    ToolResultMessage,
-    CharacterConversationMessage,
-    CharacterMessage,
-    MessageBlock,
-    MediaBlock,
-    TextBlock,
+    AssistantReplyMessage, CharacterConversationMessage, ContextExtensionBlock, ExtensionMode,
+    History, HistoryMessage, IMediaBlock as MediaBlock, ReplyBodyPart, TextBlock, ToolResultMessage,
+    UserMessage as HistoryUserMessage,
 )
 from entity.constant import (
     ApplicationState, InputDeliveryState, ShutdownReason,
-    USER_CHARACTER_NAME, SYSTEM_CHARACTER_NAME,
+    ALL_AGENTS_CHARACTER_REF_NAME, USER_CHARACTER_NAME, SYSTEM_CHARACTER_NAME,
     SYSTEM_QUIESCE_TIMEOUT_SECONDS,
     MAIN_SESSION_INTERRUPT_TIMEOUT,
     MAIN_SESSION_INTERRUPT_FORCE_CANCEL_TIMEOUT,
@@ -97,7 +94,6 @@ from entry.agent_support.messages import (
 from entry.agent_support.multimodal import (
     content_to_text,
     blocks_from_dicts,
-    content_to_serializable,
     project_message_display_content,
     extract_tool_call_meta,
     extract_tool_embedded_messages,
@@ -116,7 +112,7 @@ from entry.history_media import (
     reuse_unchanged_media_blocks,
 )
 from system.session_store import SessionStore
-from util.message_content import text_content_blocks
+from util.message_content import message_body, text_content_blocks
 from entity.error import ApplicationStoppingError, HistoryPersistenceError, LifecycleFailure, TokenUsageStorageError
 
 if TYPE_CHECKING:
@@ -306,7 +302,7 @@ class ToolContext(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _serialize_message_entry(
-    msg: BaseMessage,
+    msg: HistoryMessage,
     index: int,
     fallback_character: str = "assistant",
     metrics: MessageMetrics | None = None
@@ -318,17 +314,10 @@ def _serialize_message_entry(
     """
     content = project_message_display_content(msg)
 
-    # character_name: CharacterMessage 有角色名，否则回退到 fallback
-    character_name = (
-        msg.character_name
-        if isinstance(msg, CharacterMessage)
-        else fallback_character
-    )
-
-    # CharacterConversationMessage 专属字段
+    character_name = msg.character_name or fallback_character
     visible_characters: list[str] | None = None
     response_characters: list[str] | None = None
-    message_suffix: str | None = msg.get_message_suffix(None)
+    message_suffix: str | None = None
     dynamic_message_suffix: str | None = None
     reasoning_content: str | None = None
     tool_calls: list[dict[str, Any]] | None = None
@@ -336,21 +325,18 @@ def _serialize_message_entry(
     if isinstance(msg, CharacterConversationMessage):
         visible_characters = msg.visible_characters or None
         response_characters = msg.response_characters or None
-        message_suffix = msg.get_message_suffix(None)
-        dynamic_message_suffix = msg.get_dynamic_message_suffix()
-        reasoning_content = msg.get_reasoning() or None
-        if msg.tool_calls:
-            tool_calls = [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {
-                        "name": tc.name,
-                        "arguments": tc.arguments_text(),
-                    },
-                }
-                for tc in msg.tool_calls
-            ]
+    if isinstance(msg, HistoryUserMessage):
+        message_suffix, dynamic_message_suffix = message_suffixes(msg)
+    if isinstance(msg, AssistantReplyMessage):
+        reasoning_content = reply_reasoning_text(msg.parts)
+        tool_calls = [
+            {"id": call.id, "type": "function", "function": {
+                "name": call.name,
+                "arguments": call.arguments if isinstance(call.arguments, str) else json.dumps(
+                    call.arguments, ensure_ascii=False, allow_nan=False,
+                ),
+            }} for call in msg.get_tool_calls()
+        ] or None
 
     requires_response = True if msg.role == Role.USER else None
 
@@ -873,7 +859,7 @@ class BaseAgentLoop(ABC):
         from system.mods import get_mods_root, build_mod_render_context
 
         snapshot = tuple(self._history.iter_messages())
-        if not any(message.role == Role.USER and not message.mod_keywords_processed for message in snapshot):
+        if not any(isinstance(message, HistoryUserMessage) and not message.mod_keywords_processed for message in snapshot):
             return
         runtime = self.app.get_system(IRuntimeSystem)
         runtime.require_running()
@@ -881,10 +867,10 @@ class BaseAgentLoop(ABC):
             raise asyncio.CancelledError
         original_history = self._history
         root = get_mods_root()
-        replacements = prepare_mod_replacements(
+        replacements, mod_load = prepare_mod_replacements(
             snapshot, root=root, catalog=discover_mods(root),
             render_context=build_mod_render_context(runtime.context, self.get_resource_session_id()),
-            characters=self.get_mod_context_characters(),
+            characters=self.get_mod_context_characters(), mod_load=self._history.mod_load,
         )
         current_messages = tuple(self._history.iter_messages())
         if (self._history is not original_history or len(current_messages) != len(snapshot)
@@ -895,13 +881,13 @@ class BaseAgentLoop(ABC):
             if self._history.get_message(item.index) is not item.original:
                 raise RuntimeError("Mod preparation message identity changed")
             candidate_messages[item.index] = item.replacement
-        candidate = self._history.model_copy(update={"messages": candidate_messages})
-        candidate.update_last_user_message()
+        candidate = self._history.model_copy(update={"messages": candidate_messages, "mod_load": mod_load})
         if self._session_store is not None:
             self._persist_history_value(self.session_id, candidate)
         for item in replacements:
             self._history.set_message(item.index, item.replacement)
-        if any(len(item.replacement.mod_fixators) > len(item.original.mod_fixators) for item in replacements):
+        self._history.mod_load = mod_load
+        if any(len(item.replacement.context_extensions) > len(item.original.context_extensions) for item in replacements):
             await self.get_sink().emit_history_updated(self.session_id)
 
     def set_session_id(self, session_id: str) -> None:
@@ -1096,8 +1082,20 @@ class BaseAgentLoop(ABC):
             raise LifecycleFailure("Main session tool result requires a History store")
         try:
             index = self._history.add_message(prepared.message)
+            if index < 0:
+                raise ValueError("Tool result has no matching call in the current History batch")
             prepared.mark_appended(index)
-            self.save_history(self.session_id)
+            if prepared.loaded_mod_names:
+                ensure_history_media_identity(self._history)
+                candidate = self._history.model_copy(update={
+                    "mod_load": {name: list(mods) for name, mods in self._history.mod_load.items()},
+                })
+                for name in prepared.loaded_mod_names:
+                    candidate.record_mod_load(prepared.message.character_name, name)
+                self._persist_history_value(self.session_id, candidate)
+                self._history.mod_load = candidate.mod_load
+            else:
+                self.save_history(self.session_id)
             prepared.mark_persisted()
         except BaseException:
             prepared.abort()
@@ -1113,15 +1111,17 @@ class BaseAgentLoop(ABC):
         executed_tool_call_ids: set[str],
         character_name: str,
         phase: str
-        ) -> None:
-        """Pair accepted declarations only, preserving each Loop's storage policy."""
+        ) -> list[ToolResultMessage]:
+        """Commit missing results for the open batch and return the saved messages."""
         from entry.tool_pairing import collect_unexecuted_tool_results
         from entry.tool_post_dispatch import PreparedToolResult
 
-        for message in collect_unexecuted_tool_results(
+        messages = collect_unexecuted_tool_results(
             self.history, accepted_tool_calls, executed_tool_call_ids, character_name, phase,
-        ):
+        )
+        for message in messages:
             self.store_tool_result(PreparedToolResult(message=message))
+        return messages
 
     def _remove_last_user_message(self, session_id: str) -> None:
         """移除 History 中最后一条 user 消息并持久化。"""
@@ -1143,10 +1143,9 @@ class BaseAgentLoop(ABC):
         气泡显示的内容必进历史」（D6 不变量）。返回新消息的索引。
         """
         sid = session_id or self.session_id
-        message = CharacterConversationMessage(
-            role=Role.ASSISTANT,
+        message = AssistantReplyMessage(
             character_name=self.current_character_agent,
-            content=text_content_blocks(text),
+            parts=build_reply_parts(text, None),
         )
         index = self._history.add_message(message)
         self.save_history(sid)
@@ -1168,10 +1167,7 @@ class BaseAgentLoop(ABC):
         """
         from entity.messages import SystemStatusMessage
         sid = session_id or self.session_id
-        message = SystemStatusMessage(
-            role=Role.SYSTEM,
-            content=text_content_blocks(text),
-        )
+        message = SystemStatusMessage(content=text_content_blocks(text))
         index = self._history.add_message(message)
         self.save_history(sid)
         return index
@@ -1222,21 +1218,21 @@ class BaseAgentLoop(ABC):
         if self._message_queue is not None:
             self._message_queue.freeze_inputs()
 
-    def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
+    def build_queued_message(self, item: QueuedMessage) -> HistoryUserMessage:
         """主会话子类构造消息；不执行模型或在构造时追加History。"""
         raise NotImplementedError("Only main session loops construct queued input messages")
 
     def _persist_input_deliveries(
         self,
         items: list[InputDelivery[QueuedMessage]],
-    ) -> list[tuple[InputDelivery[QueuedMessage], CharacterConversationMessage, int]]:
+    ) -> list[tuple[InputDelivery[QueuedMessage], HistoryUserMessage, int]]:
         """Persist the entire reserved batch before any cancellable notification."""
         queue = self._message_queue
         if queue is None or self._session_store is None:
             raise LifecycleFailure("Main session input requires a queue and History store")
         if self._history_failure is not None:
             raise self._history_failure
-        persisted: list[tuple[InputDelivery[QueuedMessage], CharacterConversationMessage, int]] = []
+        persisted: list[tuple[InputDelivery[QueuedMessage], HistoryUserMessage, int]] = []
         for delivery in sorted(items, key=lambda item: item.sequence):
             if delivery.state is InputDeliveryState.PERSISTED:
                 continue
@@ -1253,17 +1249,18 @@ class BaseAgentLoop(ABC):
 
     async def _emit_persisted_input_deliveries(
         self,
-        persisted: list[tuple[InputDelivery[QueuedMessage], CharacterConversationMessage, int]],
+        persisted: list[tuple[InputDelivery[QueuedMessage], HistoryUserMessage, int]],
     ) -> None:
         """Echo already persisted inputs without repeating their History commits."""
         for delivery, message, index in persisted:
+            fixed, dynamic = message_suffixes(message)
             await self.get_sink().emit_user_message(
-                self.session_id, delivery.payload.content, message.character_name, index,
+                self.session_id, delivery.payload.content, message.character_name or USER_CHARACTER_NAME, index,
                 visible_characters=message.visible_characters,
                 response_characters=message.response_characters,
                 client_message_id=delivery.payload.client_message_id,
-                message_suffix=render_context_extension_blocks(message.message_suffix, fixed=True),
-                dynamic_message_suffix=message.get_dynamic_message_suffix(),
+                message_suffix=fixed or None,
+                dynamic_message_suffix=dynamic or None,
             )
 
     async def _commit_input_deliveries(self, items: list[InputDelivery[QueuedMessage]]) -> None:
@@ -1451,32 +1448,49 @@ class BaseAgentLoop(ABC):
                 session_id=self.session_id,
                 error="message type not editable",
             )
-        updates: dict = {}
+        updates: dict[str, Any] = {}
         if content is not None:
-            # An explicit edit replaces the signed turn, retaining its readable reasoning.
-            updates["reasoning"] = msg.get_reasoning()
-            if isinstance(content, list):
-                replacement_blocks = blocks_from_dicts(content)
-                updates["content"] = (
-                    reuse_unchanged_media_blocks(msg.content, replacement_blocks)
-                    if isinstance(msg.content, list) else replacement_blocks
-                )
+            old_body = message_body(msg)
+            replacement_blocks = blocks_from_dicts(content) if isinstance(content, list) else text_content_blocks(content)
+            if isinstance(old_body, list):
+                replacement_blocks = reuse_unchanged_media_blocks(old_body, replacement_blocks)
+            if isinstance(msg, AssistantReplyMessage):
+                parts = build_reply_parts("", reply_reasoning_text(msg.parts))
+                if replacement_blocks:
+                    parts.append(ReplyBodyPart(blocks=replacement_blocks))
+                parts.extend(msg.get_tool_calls())
+                updates.update(parts=parts, source=None, presentation=None)
             else:
-                updates["content"] = text_content_blocks(content)
+                updates["content"] = replacement_blocks
         if visible_characters is not None:
             updates["visible_characters"] = visible_characters
-        if msg.role == Role.USER:
+        if isinstance(msg, HistoryUserMessage):
             updates["mod_keywords_processed"] = False
+            if visible_characters is not None:
+                before = msg.visible_characters
+                was_global = (before is None and msg.character_name is None) or ALL_AGENTS_CHARACTER_REF_NAME in (before or ())
+                expanded = not was_global and (
+                    ALL_AGENTS_CHARACTER_REF_NAME in visible_characters
+                    or any(not msg.is_visible_to(name) for name in visible_characters)
+                )
+                if expanded:
+                    updates["context_extensions"] = [
+                        extension for extension in msg.context_extensions if extension.mode is not ExtensionMode.Mod
+                    ]
         updated_msg = msg.model_copy(update=updates)
-        self._history.set_message(index, updated_msg)
-        self.save_history(self.session_id)
+        candidate_messages = list(self._history.iter_messages())
+        candidate_messages[index] = updated_msg
+        candidate = self._history.model_copy(update={"messages": candidate_messages})
+        ensure_history_media_identity(candidate)
+        self._persist_history_value(self.session_id, candidate)
+        self._history.replace_range(0, self._history.count, list(candidate.iter_messages()))
         self.reset_context_tokens()
         result = SessionMessageEditResult(
             updated=True,
             session_id=self.session_id,
             index=index,
             role=msg.role.value,
-            content=content_to_serializable(updated_msg.content),
+            content=project_message_display_content(candidate.get_message(index)),
             visible_characters=visible_characters,
         )
         logger.info("Edit message ok | session=%s index=%d role=%s", self.session_id, index, msg.role.value)
@@ -1556,8 +1570,8 @@ class BaseAgentLoop(ABC):
 
         NOTE: 双路径解析目标消息——
           - 显式路径（message_index 非 None）：由前端按钮携带所点消息的索引，
-            校验 0 <= idx < count 且该处 role == Role.USER。命中精确、不会
-            误取 cron/动态端点等非人类 user 消息。失败返回 400 类错误。
+            按索引取正式用户消息。命中精确、不会误取 cron/动态端点等其他
+            用户消息。索引或目标类型不符时返回 400 类错误。
           - 兜底路径（message_index 为 None）：旧式无参调用，取
             find_last_user_message_index(count=1)，可能命中非人类 user 消息，
             仅为兼容保留。后续前端全面携带 message_index 后可移除。
@@ -1574,14 +1588,6 @@ class BaseAgentLoop(ABC):
                     session_id=self.session_id,
                     error="message index out of range",
                 )
-            target_msg = self._history.get_message(message_index)
-            if target_msg.role != Role.USER:
-                logger.warning("Regenerate fail | session=%s index=%s not a user message", self.session_id, message_index)
-                return SessionRegenerateResult(
-                    regenerate=False,
-                    session_id=self.session_id,
-                    error="target message is not a user message",
-                )
             last_user_idx = message_index
         else:
             # 兜底路径
@@ -1595,29 +1601,24 @@ class BaseAgentLoop(ABC):
                 )
 
         last_user_msg = self._history.get_message(last_user_idx)
+        if not isinstance(last_user_msg, HistoryUserMessage):
+            logger.warning("Regenerate fail | session=%s index=%s not a user message", self.session_id, last_user_idx)
+            return SessionRegenerateResult(
+                regenerate=False,
+                session_id=self.session_id,
+                error="target message is not a user message",
+            )
         last_user_content = content_to_text(last_user_msg.content)
-
-        # ── 截断到目标 user 消息（含）之后 ──
+        updated = last_user_msg.model_copy(update={
+            "mod_keywords_processed": False,
+            "context_extensions": self._collect_hooks_context(),
+        })
+        candidate = self._history.model_copy(update={"messages": [*tuple(self._history.iter_messages())[:last_user_idx], updated]})
+        self._persist_history_value(self.session_id, candidate)
         self._history.truncate_to(last_user_idx + 1)
-        self.save_history(self.session_id)
+        self._history.set_message(last_user_idx, updated)
         self.reset_context_tokens()
-
-        # ── 刷新上下文扩展块（重新生成 ≡ 重新发送）──
-        # 重新收集 hooks，同时覆写动态块与固定块并持久化
-        hooks_context, fixator_context = self._collect_hooks_context()
-        if isinstance(last_user_msg, CharacterConversationMessage):
-            updated = last_user_msg.model_copy(update={
-                "mod_keywords_processed": False,
-                "message_suffix": fixator_context,
-                "dynamic_message_suffix": hooks_context,
-            })
-            self._history.set_message(last_user_idx, updated)
-            self.save_history(self.session_id)
-            last_user_msg = updated
-        else:
-            last_user_msg = last_user_msg.model_copy(update={"mod_keywords_processed": False})
-            self._history.set_message(last_user_idx, last_user_msg)
-            self.save_history(self.session_id)
+        fixed, dynamic = message_suffixes(updated)
 
         result = SessionRegenerateResult(
             regenerate=True,
@@ -1625,18 +1626,10 @@ class BaseAgentLoop(ABC):
             last_user_content=last_user_content,
             remaining_count=self._history.count,
             message_index=last_user_idx,
-            message_suffix=last_user_msg.get_message_suffix(None),
-            dynamic_message_suffix=render_context_extension_blocks(hooks_context, fixed=False),
-            visible_characters=(
-                last_user_msg.visible_characters
-                if isinstance(last_user_msg, CharacterConversationMessage)
-                else None
-            ),
-            response_characters=(
-                last_user_msg.response_characters
-                if isinstance(last_user_msg, CharacterConversationMessage)
-                else None
-            ),
+            message_suffix=fixed or None,
+            dynamic_message_suffix=dynamic or None,
+            visible_characters=updated.visible_characters,
+            response_characters=updated.response_characters,
         )
         logger.info("Regeneration input prepared | session=%s index=%d remaining=%d", self.session_id, last_user_idx, self._history.count)
         return result
@@ -1825,8 +1818,8 @@ class BaseAgentLoop(ABC):
     def _collect_hooks_context(
         self,
         session_id: str | None = None,
-    ) -> tuple[list[ContextExtensionBlock], list[ContextExtensionBlock]]:
-        """Collect the dynamic and fixed context extension blocks in that order."""
+    ) -> list[ContextExtensionBlock]:
+        """Collect the context extensions for one user message."""
         sid = session_id or self.session_id
         hooks = self._load_message_hooks()
         workspace = self._get_workspace()
@@ -1839,9 +1832,9 @@ class BaseAgentLoop(ABC):
 
     def extend_summary_message_context(
         self,
-        message: CharacterConversationMessage,
+        message: HistoryUserMessage,
         session_id: str,
-    ) -> CharacterConversationMessage:
+    ) -> HistoryUserMessage:
         """为新摘要收集一次扩展，保留原消息身份且不修改原对象。"""
         return extend_summary_message_context(
             message, hooks=self._load_message_hooks(), session_id=session_id,
@@ -1853,13 +1846,12 @@ class BaseAgentLoop(ABC):
         summary: str,
         *,
         session_id: str,
-    ) -> CharacterConversationMessage:
+    ) -> HistoryUserMessage:
         """构造压缩摘要时收集一次钩子，不修改或保存 History。
 
         动态后缀仍仅在摘要是最后用户消息时发送，不强制重置钩子自身状态。
         """
-        message = CharacterConversationMessage(
-            role=Role.USER,
+        message = HistoryUserMessage(
             character_name=SYSTEM_CHARACTER_NAME,
             content=text_content_blocks(summary),
             visible_characters=[self.current_character_agent],
@@ -2409,6 +2401,6 @@ class BasePrivateChatAgentLoop(BaseAgentLoop):
     def _get_history(self) -> History:
         return self._history
 
-    def _append_history(self, message: BaseMessage) -> None:
+    def _append_history(self, message: HistoryMessage) -> None:
         self._history.add_message(message)
 

@@ -19,7 +19,7 @@
 
 ## LLM 客户端契约
 
-`BaseLLMClient(ABC)` 定义 `chat(history, …)`、`chat_stream(history, …)` 与 async aclose。两条请求入口直接接收正式 History，context 是本次请求的可选上下文，character 是角色身份。客户端持有准备后的隔离视图，按协议翻译。具体实现、工厂和编解码器见[内置 LLM 客户端](../llm_clients/DEV-README.md)。
+`BaseLLMClient(ABC)` 定义 `chat(history, …)`、`chat_stream(history, …)` 与 async aclose。两条请求入口直接接收正式 History，context 是本次请求的可选上下文，character 是角色身份。客户端通过 `prepare_context` 按协议准备隔离视图，再将其编码为对应请求。需要用原始回复正文回放时，具体客户端提供回复来源；预处理、正式请求和重试复用同一来源，调用方和客户端包装层不传入来源。具体实现、工厂和编解码器见[内置 LLM 客户端](../llm_clients/DEV-README.md)。
 
 `require_tool_call=False` 是两个请求入口的 keyword-only 参数。true 用 Provider 原生能力要求该逻辑请求至少一个任意工具调用，内部重试/续传保留值，不添加响应修复、专门重试或执行成功保证。reasoning effort 按完整 Profile 的客户端政策传递，不在共享层擅自改写。
 
@@ -55,7 +55,7 @@ OpenAI 转换器逐消息按类型/角色可见性转换，批量接口复用单
 
 `BaseTool.create_execution` 创建公共执行对象。`TypedTool[S]` 将具体状态与 `TypedToolExecution[S]` 的 before/handle/after 关联；handle 返回 `ToolHandlerResult[S](output=ToolOutput(...), state=...)`。无状态为 None；有状态必须是声明的具体模型，构造和发布均验证，错误输出不能携带状态。Registry 只调公共 invoke，不读取具体 state。
 
-四阶段为 before_handle → handle → Loop 提交正式工具结果 → after_handle。`ToolOutput` 属于消息后纯类型，包含有序正式 blocks、is_error、Read 专用 user_blocks；普通 JSON 用 StructuredDataBlock，文字/媒体/ModTextBlock 直接作为块。后处理 replacement_result 同为 ToolOutput。旧正文暗字段只允许在冻结旧 History 迁移边界处理。
+四阶段为 before_handle → handle → Loop 提交正式工具结果 → after_handle。`ToolOutput` 属于消息后纯类型，包含有序正式块、`is_error`、Read 的 `user_blocks` 和 RecallMod 的 `loaded_mod_names`。后两者是执行材料，不随工具结果字段持久化。普通 JSON 由 `StructuredDataBlock` 持有，文本和媒体使用正式块；后处理可替换结果正文，但不能新增后续用户消息或登记。旧正文暗字段只允许在旧 History 迁移边界处理。
 
 工具交付结果时检查业务效果，错误结果不能发布功能指导或后续用户消息。后处理若另行提供替换结果，在接收替换时检查其效果。已构造的块在复制、提交准备和展示时直接使用。
 
@@ -89,7 +89,7 @@ ToolDiscoverySystem 保存唯一已注册模块集合，正常模块缓存不替
 
 skills 解析 SKILL.md YAML frontmatter，加载/编辑技能和 references/templates/scripts/assets；根由 Sandbox 选择，运行期 I/O 查询 FileSystem。插件扫描按目录优先级、同名首个获胜，要求插件初始化文件并解析简化 plugin.yaml，按既定类型模式识别，不建立运行期业务单例。
 
-mod 使用独立严格协议，不复用技能的宽松路径、脚本展开或未知变量置空；正文是正式 ModTextBlock，目录不是工具权限，读取不会自动 LoadToolset。规范见 [mods](mods/DEV-README.md) 和 [custom_mods](../../custom_mods/DEV-README.md)。
+mod 使用独立严格协议，不复用技能的宽松路径、脚本展开或未知变量置空；正文通过 `StructuredDataBlock` 或带模式的用户上下文扩展传递。目录不是工具权限，读取不会自动 LoadToolset。规范见 [mods](mods/DEV-README.md) 和 [custom_mods](../../custom_mods/DEV-README.md)。
 
 ## MCP 内容、schema 与生命周期
 

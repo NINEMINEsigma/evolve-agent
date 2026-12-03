@@ -1,15 +1,10 @@
-"""工具链压缩共享逻辑：准备替换材料与收集待删除调用，均不修改 History。
-
-``prepare_tool_chain_replacements`` 在调用方取得历史快照后准备全部替换材料；
-``collect_tool_call_ids`` 收集被替换/截断区间内的真实工具调用 ID，供前端移除
-已消失的实时工具卡片。两者都不触碰 History，也不访问运行时服务。
-"""
+"""Prepare tool chain replacements and collect removed call IDs from a History snapshot."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from entity.messages import BaseMessage, CharacterConversationMessage
+from entity.history_type import AssistantReplyMessage, HistoryMessage, ToolResultMessage
 from entity.puretype_after import ToolChainReplacement
 from entry.agent_support.tool_chain_compress import (
     build_compressed_chain_messages,
@@ -22,7 +17,7 @@ if TYPE_CHECKING:
 
 
 async def prepare_tool_chain_replacements(
-    messages: list[BaseMessage],
+    messages: list[HistoryMessage],
     *,
     session_id: str,
     metadata_service: ISessionMetadataService,
@@ -36,28 +31,29 @@ async def prepare_tool_chain_replacements(
     全历史扫描包含本次调用自身（CompressToolChains）。
     """
     replacements: list[ToolChainReplacement] = []
-    for span in detect_compressible_chains(
-        messages[start_index:],
-        excluded_tool_call_ids=excluded_tool_call_ids,
-    ):
-        start = start_index + span.start
-        end = start_index + span.end
-        chain_messages = messages[start:end]
+    spans = detect_compressible_chains(
+        messages, start_index=start_index, excluded_tool_call_ids=excluded_tool_call_ids,
+    )
+    if not spans:
+        return replacements
+
+    reserved_ids = set(collect_tool_call_ids(messages, [(0, len(messages))]))
+    reserved_ids.update(message.tool_call_id for message in messages if isinstance(message, ToolResultMessage))
+    for span in spans:
+        chain_messages = messages[span.start:span.end]
         summary = await metadata_service.generate_tool_chain_summary(
             session_id, chain_to_summary_input(chain_messages),
         )
-        replacements.append(
-            ToolChainReplacement(
-                start=start,
-                end=end,
-                messages=build_compressed_chain_messages(chain_messages, summary),
-            )
+        assistant, result = build_compressed_chain_messages(
+            chain_messages, summary, reserved_tool_call_ids=reserved_ids,
         )
+        reserved_ids.add(result.tool_call_id)
+        replacements.append(ToolChainReplacement(start=span.start, end=span.end, messages=[assistant, result]))
     return replacements
 
 
 def collect_tool_call_ids(
-    messages: list[BaseMessage],
+    messages: list[HistoryMessage],
     ranges: list[tuple[int, int]],
 ) -> tuple[str, ...]:
     """收集给定半开区间 [start, end) 内 assistant 消息携带的全部 tool_call_id。
@@ -68,6 +64,6 @@ def collect_tool_call_ids(
     collected: list[str] = []
     for start, end in ranges:
         for message in messages[start:end]:
-            if isinstance(message, CharacterConversationMessage) and message.tool_calls:
-                collected.extend(call.id for call in message.tool_calls)
+            if isinstance(message, AssistantReplyMessage):
+                collected.extend(call.id for call in message.get_tool_calls())
     return tuple(collected)

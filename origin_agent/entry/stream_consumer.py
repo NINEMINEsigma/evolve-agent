@@ -16,10 +16,11 @@ from typing import Any, Awaitable, Callable, TYPE_CHECKING
 
 from system.llm_clients import ManagedLLMClient
 from entity.error import LLMAPIStatusError
-from entity.puretype import LLMResponse, Usage, ToolCallRequest, MessageMetrics
+from entity.puretype import MessageMetrics, ToolCallDelta, ToolCallRequest, Usage
+from entity.puretype_after import LLMResponse
 from abstract.llm.history_context import HistoryContext
-from entity.history_type import History
-from util.assistant_content import answer_text, reasoning_text, reply_display_parts
+from entity.history_type import History, ReplyPart, ReplyToolCallPart, index_tool_pairs
+from util.assistant_content import reply_body_text, reply_reasoning_text, reply_display_parts
 from entity.constant import (
     LLM_STREAM_IDLE_TIMEOUT,
     STREAM_READ_CANCEL_CLEANUP_TIMEOUT,
@@ -50,6 +51,70 @@ def report_stream_failure(
     return str(error) or type(error).__name__
 
 
+class _StreamToolCalls:
+    def __init__(self, occupied: frozenset[str]) -> None:
+        self.occupied = occupied
+        self.by_index: dict[int, str] = {}
+        self.by_id: dict[str, int] = {}
+        self.discarded: set[int] = set()
+        self.completed: dict[str, ToolCallRequest] = {}
+        self.published: dict[str, None] = {}
+
+    def _check_id(self, call_id: str) -> None:
+        if not call_id.strip() or call_id in self.occupied:
+            raise ValueError(f"Invalid or occupied streamed tool call ID: {call_id!r}")
+
+    def accept_delta(self, delta: ToolCallDelta) -> ToolCallDelta | None:
+        index = delta.index
+        if index in self.discarded:
+            raise ValueError(f"Tool update at discarded stream index {index}")
+        call_id = delta.id or self.by_index.get(index)
+        if not call_id:
+            return None
+        self._check_id(call_id)
+        if self.by_index.get(index, call_id) != call_id or self.by_id.get(call_id, index) != index:
+            raise ValueError(f"Conflicting streamed tool call ID at index {index}")
+        self.by_index[index] = call_id
+        self.by_id[call_id] = index
+        return delta if delta.id else delta.model_copy(update={"id": call_id})
+
+    def accept_call(self, call: ToolCallRequest) -> bool:
+        self._check_id(call.id)
+        index = self.by_id.get(call.id)
+        if index is not None and index in self.discarded:
+            raise ValueError(f"Discarded tool call returned as completed: {call.id!r}")
+        previous = self.completed.get(call.id)
+        if previous is not None:
+            if previous != call:
+                raise ValueError(f"Conflicting completed tool call: {call.id!r}")
+            return False
+        self.completed[call.id] = call
+        return True
+
+    def discard_attempt(self, indices: tuple[int, ...]) -> list[str]:
+        ids: list[str] = []
+        for index in indices:
+            if index in self.discarded:
+                raise ValueError(f"Tool index already discarded: {index}")
+            call_id = self.by_index.get(index)
+            if call_id is not None and call_id in self.completed:
+                raise ValueError(f"Cannot discard completed tool call: {call_id!r}")
+            self.discarded.add(index)
+            if call_id is not None and call_id in self.published:
+                self.published.pop(call_id)
+                ids.append(call_id)
+        return ids
+
+    def finish(self, calls: list[ToolCallRequest], parts: list[ReplyPart] | None) -> None:
+        call_ids = [call.id for call in calls]
+        if len(set(call_ids)) != len(call_ids) or set(call_ids) != self.completed.keys():
+            raise ValueError("Terminal tool calls do not match completed stream calls")
+        if any(call_id not in self.completed for index, call_id in self.by_index.items() if index not in self.discarded):
+            raise ValueError("Model stream ended with an unresolved tool call")
+        if parts is not None and [part.id for part in parts if isinstance(part, ReplyToolCallPart)] != call_ids:
+            raise ValueError("Terminal tool call parts do not match completed stream calls")
+
+
 class StreamConsumer:
     """消费一条 LLM 流式响应，边收边推送增量到前端。
 
@@ -78,19 +143,24 @@ class StreamConsumer:
         llm: ManagedLLMClient,
         context: HistoryContext | None = None,
         on_first_chunk: Callable[[str], Awaitable[None]] | None = None,
-        require_tool_call: bool = False
+        require_tool_call: bool = False,
+        occupied_tool_call_ids: frozenset[str] | None = None,
         ) -> tuple[LLMResponse, bool]:
         """Return the aggregated response and whether it has complete usage to record."""
         ev = self._cancel_event
 
         content: str = ""
         reasoning_content: str = ""
-        tool_calls: list[ToolCallRequest] = []
+        stream_calls = _StreamToolCalls(
+            frozenset(index_tool_pairs(tuple(history.iter_messages())))
+            if occupied_tool_call_ids is None else occupied_tool_call_ids
+        )
         finish_reason: str = "stop"
         usage: Usage | None = None
         stream_finished = False
         completed_response: LLMResponse | None = None
-        assistant_content = None
+        parts: list[ReplyPart] | None = None
+        reply_source: str | None = None
         first_chunk_seen: bool = False
 
         # 计时变量 — 基于 time.monotonic() 增量到达时间记录
@@ -142,6 +212,10 @@ class StreamConsumer:
                     chunk = next_task.result()
                 except StopAsyncIteration:
                     stream_finished = True
+                    stream_calls.finish(
+                        completed_response.tool_calls if completed_response is not None else list(stream_calls.completed.values()),
+                        completed_response.reply_parts if completed_response is not None else parts,
+                    )
                     break
 
                 if chunk.error:
@@ -194,28 +268,35 @@ class StreamConsumer:
                         character_name=character_name, reply_part=chunk.reply_part,
                     )
 
-                if chunk.tool_call_delta:
-                    await self._sink.emit_stream_delta(
-                        session_id, stream_id,
-                        tool_call_delta=chunk.tool_call_delta,
-                        character_name=character_name,
-                    )
+                discarded = stream_calls.discard_attempt(chunk.discarded_tool_call_indices)
+                if discarded:
+                    await self._sink.emit_tool_calls_discarded(session_id, stream_id, discarded)
 
-                calls = chunk.completed_response.tool_calls if chunk.completed_response else []
+                if chunk.tool_call_delta is not None:
+                    delta = stream_calls.accept_delta(chunk.tool_call_delta)
+                    if delta is not None:
+                        stream_calls.published[delta.id] = None
+                        await self._sink.emit_stream_delta(
+                            session_id, stream_id, tool_call_delta=delta, character_name=character_name,
+                        )
+
+                calls = list(chunk.completed_response.tool_calls) if chunk.completed_response else []
                 if chunk.tool_call is not None:
-                    calls = [chunk.tool_call]
-                for call in calls:
-                    tool_calls.append(call)
+                    calls.append(chunk.tool_call)
+                new_calls = [call for call in calls if stream_calls.accept_call(call)]
+                if chunk.completed_response is not None:
+                    stream_calls.finish(chunk.completed_response.tool_calls, chunk.completed_response.reply_parts)
+                for call in new_calls:
+                    stream_calls.published[call.id] = None
                     await self._sink.emit_stream_delta(
-                        session_id, stream_id,
-                        tool_call=call,
-                        character_name=character_name,
+                        session_id, stream_id, tool_call=call, character_name=character_name,
                     )
 
                 if chunk.usage is not None:
                     usage = chunk.usage
-                if chunk.assistant_content is not None:
-                    assistant_content = chunk.assistant_content
+                if chunk.reply_parts is not None:
+                    parts = chunk.reply_parts
+                    reply_source = chunk.source
 
                 if chunk.finish_reason:
                     finish_reason = chunk.finish_reason
@@ -223,7 +304,7 @@ class StreamConsumer:
             primary_error = error
             self._last_partial = LLMResponse(
                 content=content,
-                tool_calls=list(tool_calls),
+                tool_calls=[],
                 finish_reason="cancelled",
                 reasoning_content=reasoning_content or None,
                 usage=usage if usage is not None else Usage(),
@@ -255,6 +336,11 @@ class StreamConsumer:
                 except BaseException as error:
                     if all(error is not item for item in failures):
                         failures.append(error)
+            if (primary_error is not None or failures or ev.is_set()) and stream_calls.published:
+                try:
+                    await self._sink.emit_tool_calls_discarded(session_id, stream_id, list(stream_calls.published))
+                except BaseException as error:
+                    failures.append(error)
             if failures:
                 if primary_error is not None and all(primary_error is not item for item in failures):
                     failures.insert(0, primary_error)
@@ -296,17 +382,19 @@ class StreamConsumer:
         if completed_response is not None and stream_finished and not ev.is_set():
             response = completed_response.model_copy(update={"metrics": metrics})
         else:
-            if stream_finished and not ev.is_set() and assistant_content is not None:
-                content = answer_text(assistant_content)
-                reasoning_content = reasoning_text(assistant_content) or ""
+            clean_terminal = stream_finished and not ev.is_set()
+            if clean_terminal and parts is not None:
+                content = reply_body_text(parts)
+                reasoning_content = reply_reasoning_text(parts) or ""
             response = LLMResponse(
-                content=content, tool_calls=tool_calls, finish_reason=finish_reason,
-                assistant_content=assistant_content if stream_finished and not ev.is_set() else None,
+                content=content, tool_calls=list(stream_calls.completed.values()) if clean_terminal else [],
+                finish_reason=finish_reason, reply_parts=parts if clean_terminal else None,
+                source=reply_source if clean_terminal else None,
                 reasoning_content=reasoning_content or None, usage=response_usage, metrics=metrics,
             )
-        # 保存本轮快照供取消路径取回（只包含完整 tool_call）。
-        self._last_partial = response
-        reply_parts = reply_display_parts(response.assistant_content)
+        # 部分回复不保留未提交的工具调用或可用于回放的签名。
+        self._last_partial = response.model_copy(update={"tool_calls": [], "reply_parts": None, "source": None})
+        reply_parts = reply_display_parts(response.reply_parts)
         if reply_parts is not None:
             await self._sink.emit_stream_delta(
                 session_id, stream_id, character_name=character_name, reply_parts=reply_parts,

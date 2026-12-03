@@ -186,7 +186,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | 访问方 | 内部入口 | 用途与限制 |
 |---|---|---|
 | MultiAgentWorker | BaseAgentLoop._push_usage_update | 流自然结束且清理成功、确有用量时先登记再顺序await推送；记录通过公开record_request_usage/get_usage_snapshot访问，不创建后台统计任务 |
-| TaskAgentLoop | entry.tool_executor._interrupted_result | 中断/异常时正式工具配对占位；私有模块函数复用，不代表普通工具错误可吞生命周期失败 |
+| Parent、Multi、普通子会话、临时 Agent | BaseAgentLoop.complete_unexecuted_tool_calls | 只补当前开放批次的未提交调用，沿各 Loop 的结果提交边界；生命周期失败仍传播 |
 
 以上清单覆盖主要协作者，不宣称源代码不存在其他局部实现耦合。维护跨类契约时同时核对定义、调用方与此表，已改为公开接口的旧protected访问不继续登记为当前事实。
 
@@ -204,8 +204,11 @@ classDiagram
     ToolHandlerResult *-- ToolOutput
     ToolExecution --> PreparedToolResult : prepare and commit
     PreparedToolResult --> ToolResultMessage
-    History o-- BaseMessage
-    BaseMessage <|-- ToolResultMessage
+    History o-- HistoryMessage
+    HistoryMessage --> ContentMessage : union member
+    HistoryMessage --> AssistantReplyMessage : union member
+    ContentMessage --> ToolResultMessage : union member
+    AssistantReplyMessage *-- ReplyToolCallPart
     ToolResultMessage o-- EmbeddedUserMessage
     ToolResultMessage o-- ToolCallMeta
 ```
@@ -216,7 +219,7 @@ TypedTool[S]声明具体状态类型，handle返回ToolHandlerResult[S]，无状
 
 ToolContext含当前session/round/stream/角色、完整请求或实例Profile、goal_guard与调用级进化意图。resource_session_id通过Loop公开方法取父主ID；不能拿子会话ID给长期资源建目录。EvolveCodeTool.after_handle仅在真实结果严格保存后消费进化意图并请求关闭，Loop处理停止轮次效果；模式切换也仅提交后的after提出。
 
-entity.puretype_after 使用正式消息，entity.messages 从 entity.history_type 转出当前类型；版本消息模型依赖 entity.puretype。History 的根类型按存储版本定义，业务代码从 entity.history_type 引用当前版本。A1V1 的 `BaseMessage.content` 持有 `list[FormalBlock]`、`PresentedAssistantContent` 或 `AssistantContent`；解码时拒绝裸字符串和字典。`get_content()` 是读取投影，不是存储类型，仍可返回字符串、字典或块列表。结构化回复按顺序持有 AnswerPart、ReasoningPart 和 CallPosition，正式 ToolCall 唯一持有本地调用参数；`PresentedAssistantContent` 仍独立保存展示值。StreamConsumer 交付终态并发送有序展示投影，History 和离线导出复用该投影。Multi 的最终内容经 WorkerResult 交给共享 History。密文和签名属于推理部件。`CharacterConversationMessage` 持有固定和动态两组 `ContextExtensionBlock`，两组都随 History 保存。块的定义不依赖正式消息；正式消息与 `MessageHookDefinition` 分别引用该定义。收集器取得独立块副本，Loop 只缓存回调声明；模型和展示消费文本投影。
+entity.puretype_after 使用当前消息模型，entity.messages 从 entity.history_type 转出正式类型，并保留宿主钩子原有输入契约。`UserMessage`、工具结果和系统消息分别保存正式块；`AssistantReplyMessage.parts` 按顺序持有 `ReplyBodyPart`、`ReasoningPart` 和 `ReplyToolCallPart`，本地调用参数只保存在调用部件。`presentation` 可覆盖前端展示，但不替代同来源回放的部件。`StreamConsumer` 交付正式响应和有序展示投影，History 页面与离线导出复用投影；Multi 的最终回复经 `WorkerResult` 交给共享 History。密文和签名不进入公开展示。钩子收集器将宿主返回值转成带模式的 `UserMessage.context_extensions`；末用户从当前历史推导，不存独立引用。
 
 ## 配置与客户端作用域
 

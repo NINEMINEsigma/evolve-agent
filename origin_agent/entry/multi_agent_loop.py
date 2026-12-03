@@ -33,11 +33,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
-from entity.context_extension import render_context_extension_blocks
-from entity.history_type import (
-    History,
-    CharacterConversationMessage,
-)
+from llm_clients.message_view import message_suffixes
+from util.assistant_content import build_reply_parts
+from entity.history_type import AssistantReplyMessage, History, UserMessage
 from entity.puretype import (
     InputDelivery, LoopContinuationState, SessionStatus,
     Role, ToolAvailability, AgentContextLimit, AgentProfile, LoopMeta, Loop,
@@ -62,7 +60,7 @@ from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
 from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
 from entry.multi_agent_worker import MultiAgentWorker
-from entity.puretype import WorkerResult
+from entity.puretype_after import WorkerResult
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
 from entry.session_manager import assert_termination_target
 from entry.input_routing import dynamic_endpoint_target
@@ -207,16 +205,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         ) -> int:
         """追加用户消息到 History 并回显到前端。"""
         _visible = visible_characters if visible_characters else self._agent_names
-        hooks_context, fixator_context = self._collect_hooks_context()
-        msg = CharacterConversationMessage(
-            role=Role.USER,
+        msg = UserMessage(
             character_name=USER_CHARACTER_NAME,
             content=text_content_blocks(str(content)),
             visible_characters=_visible,
             response_characters=response_characters,
-            message_suffix=fixator_context,
-            dynamic_message_suffix=hooks_context,
+            context_extensions=self._collect_hooks_context(),
         )
+        fixed, dynamic = message_suffixes(msg)
         idx = self._history.add_message(msg)
         self.save_history(self.session_id)
         await self._sink.emit_user_message(
@@ -227,8 +223,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
             visible_characters=_visible,
             response_characters=response_characters,
             client_message_id=client_message_id,
-            message_suffix=render_context_extension_blocks(fixator_context, fixed=True),
-            dynamic_message_suffix=msg.get_dynamic_message_suffix(),
+            message_suffix=fixed or None,
+            dynamic_message_suffix=dynamic or None,
         )
         logger.info(
             "Appended user message | session=%s index=%d content=%s",
@@ -551,7 +547,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
                     responses: list[str] = []
                     for msg in self._history.iter_messages():
-                        if isinstance(msg, CharacterConversationMessage) and msg.role == Role.ASSISTANT:
+                        if isinstance(msg, AssistantReplyMessage):
                             if msg.character_name in self._agents:
                                 text = message_body_text(msg)
                                 responses.append(f"[{msg.character_name}]: {text}")
@@ -586,7 +582,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         """Bind tool input delivery to the actual executing participant."""
         return self._message_queue.new_tool_reservation(character_name=character_name)
 
-    def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
+    def build_queued_message(self, item: QueuedMessage) -> UserMessage:
         content = (
             blocks_from_dicts(item.content) if isinstance(item.content, list)
             else text_content_blocks(item.content)
@@ -597,11 +593,10 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         response = item.response_characters
         if response == [ALL_AGENTS_CHARACTER_REF_NAME]:
             response = list(self._agent_names)
-        hooks, fixator = self._collect_hooks_context() if item.source == "ws" else ([], [])
-        return CharacterConversationMessage(
-            role=Role.USER, character_name=item.character_name, content=content,
+        return UserMessage(
+            character_name=item.character_name, content=content,
             visible_characters=visible, response_characters=response,
-            message_suffix=fixator, dynamic_message_suffix=hooks,
+            context_extensions=self._collect_hooks_context() if item.source == "ws" else [],
         )
 
     async def run_pending_round(self, *, reservation_id: str) -> bool:
@@ -1057,14 +1052,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 visible, response,
             )
 
-            msg = CharacterConversationMessage(
-                role=Role.ASSISTANT,
+            parts = result.reply_parts
+            msg = AssistantReplyMessage(
                 character_name=result.character_name,
-                content=result.assistant_content or text_content_blocks(str(content_text)),
+                parts=parts if parts is not None else build_reply_parts(str(content_text), result.reasoning),
+                source=result.source,
+                presentation=str(content_text) if parts is not None and str(content_text) != result.raw_json else None,
                 visible_characters=visible if visible else None,
                 response_characters=response if response else None,
-                reasoning=None if result.assistant_content else result.parsed_json.reasoning,
-                tool_calls=None,
             )
 
             if result.stream_id:

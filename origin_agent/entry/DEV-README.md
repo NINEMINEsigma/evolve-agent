@@ -35,7 +35,7 @@ Base._persist_input_deliveries 在回复锁内按 sequence 同步保存整批并
 
 动态回调有三条接收路径：目标角色工具结果、既有级联中该角色执行前、空闲新轮次。预订捕获真实 character_name，不匹配的 ready 回调保留且可继续找本角色消息；同目标 sequence 顺序保持。级联先严格提交回调再构造 Worker，await 后复查取消/Runtime/目标，不重排角色、不新增步骤。入队后失效保存原消息并写正式状态，不自动改投。
 
-互联投递的发送方角色名和来源说明沿现有队列内容进入顶层消息或 EmbeddedUserMessage，受众和响应仍定向接收方。SessionManager在所属循环按需恢复主会话；归档冷加载只恢复读取能力，冻结新输入并跳过Cron、goal绑定和Multi名单写回。互联ReadSession同步投影当前History，展开嵌入输入并纳入已保存SystemStatusMessage（role=system、character_name=null），保留对话适用后缀，媒体仅投影占位文本；不公开CharacterSystemMessage的模型提示词，不改变状态消息对模型不可见的规则。
+互联投递的发送方角色名和来源说明沿现有队列内容进入顶层消息或 EmbeddedUserMessage，受众和响应仍定向接收方。SessionManager在所属循环按需恢复主会话；归档冷加载只恢复读取能力，冻结新输入并跳过Cron、goal绑定和Multi名单写回。互联ReadSession同步投影当前History，展开嵌入输入并纳入已保存SystemStatusMessage（role=system、character_name=null），保留对话适用后缀，媒体仅投影占位文本；不公开SystemPromptMessage的模型提示词，不改变状态消息对模型不可见的规则。
 
 run_pending_round(reservation_id=...) 的 bool 表示是否取得输入，不表示模型一定运行；空批不建立活动。consumer 先清唤醒再查记录，False 后不再次清除新事件。
 
@@ -45,7 +45,7 @@ Parent 队列通过 _check_over_limit_before_process 多态入口处理超限，
 
 ## 回复、中断与活动
 
-重新生成的主 Agent 和 Multi 将模型失败或会话中断交回 Gateway。已经提交的工具结果和 History 截断由原提交方保有。普通聊天与工具续轮沿各自入口收尾。
+重新生成按目标索引读取 History 中的正式 `UserMessage`，不使用 Inbox 的同名输入类。无效索引或非用户消息按既有方式拒绝，不截断 History。重新生成的主 Agent 和 Multi 将模型失败或会话中断交回 Gateway。已经提交的工具结果和 History 截断由原提交方保有。普通聊天与工具续轮沿各自入口收尾。
 
 reply_scope 在等待处理锁前登记回复请求，覆盖消息、队列轮次和 resume。活动轮次注册只包含已取得处理锁的单次 task，不包含长期 consumer/等锁 child；重叠为生命周期错误。
 
@@ -99,6 +99,8 @@ IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord) 传正式模�
 
 StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，返回响应及用量是否可登记。首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。同时观察到取消和迭代结束时，仍可登记已消费的用量；普通数据块与取消同时就绪时优先取消。每次清空 partial 快照，强制取消时该快照仅用于回复收尾，未完成的工具调用不会进入快照。流自然结束但缺少 usage 时记录告警，正文仍可交付。
 
+工具展示增量只在调用 ID 已确认且未与完整 History 或本流已有绑定冲突时发布。尚无绑定的展示片段直接略过，不暂存或补发；完整工具调用仍以原有 `tool_call` 事件交付。失败或续传只撤销本流实际发布、尚未提交的卡片，不影响已有 History。
+
 Parent在每条带metrics的assistant保存后、下一await前立即交付计时；Multi工具assistant同样即时提交，最终纯文本由级联正式保存后提交last_metrics，不保留collected_metrics或在异常收尾回写旧索引。普通merge_message_metrics仍为best-effort。Base.commit_prefix_compression保存新History并在原容器发布后，按保留消息新索引严格重映射现存metrics、失效用量，再由共享函数通知重载；重映射失败属于必要失败。
 
 读取与取消竞速，Managed 流负责真实读取结束后的唯一关闭，外部不能并发 aclose 或取消登记器关闭 task。逻辑请求 Scope 在 finally 独立尝试退役、metrics、文件锁释放，单失败原样，多失败并组。
@@ -107,21 +109,23 @@ Parent在每条带metrics的assistant保存后、下一await前立即交付计�
 
 FrontendSink 是 IFrontendSink System，持 WS、确认/提问 Future 和 TaskOwner；ParentAgentSink 是普通 IAgentSink 实现，转发子反馈/审批。新交互仅 RUNNING，STOPPING 保留旧输出直到关闭发送，关闭发送观察限1秒。网络断线/明确超时可放弃网络输出，不回滚 History；明确断线包括ConnectionResetError、ConnectionAbortedError、BrokenPipeError及框架WebSocketDisconnect；发送/关闭和终局观察按异常组逐叶拆分，FrontendSink的请求Owner声明相同预期类型，避免取消交接后再次升级。构造/序列化错误传播。
 
+主会话与 Multi 遇到强制取消或普通工具异常时，统一只补齐当前开放批次中已接受且未提交的工具调用；已被后处理移出 History 的已提交结果不补回。补写沿 `store_tool_result` 提交，只有保存成功的结果才发布历史行关联。
+
 StreamDeltaEvent/StreamDoneEvent 只在发送边界一次 JSON 序列化，工具增量是顶层模型字段，不在 content 内嵌 JSON；None 与空串语义区分，finish_reason 开放。流结束前刷新增量。永久删除关闭4004，应用退出1001；等待真实发送交接后关连接，不让同一 Owner 任务等待自己。
 
 ## 钩子与功能指导
 
 合法消息钩子提供至少一个 `hook_message` 或 `hook_fixator`，可选同步 `hook_system_prompt`。回调返回一个带标签和正文的 `ContextExtensionBlock` 或 `None`。收集按文件顺序，同模块先动态后固定；块通过检查后立即复制，Loop 只缓存 `MessageHookDefinition` 回调声明。调用优先关键字 session_id/workspace/runtime_ctx，仅参数绑定 TypeError 回退两位置参数；workspace 是运行时根，不是 agentspace。消息收集失败只记录文件、回调与静态错误分类，跳过同模块剩余回调，继续下一模块，不记录异常内容或正文。
 
-消息扩展在前端顶层输入、显式重新生成、新建压缩/旋转/继承 user 摘要的既有入口收集。固定和动态列表都随 History 保存；动态块仅从适用的最后用户消息路径发给模型。实时回显、历史页、重新生成及离线导出继续使用文本。Cron/动态端点/恢复/工具续轮/嵌入输入不因此采集。`agent_support.messages.extend_summary_message_context` 对新摘要只收集一次，保留正文、角色及可见性；Loop 传自己的回调声明，Gateway 继承使用新会话 ID，不逐父重复，链摘要不收集。
+消息扩展在前端顶层输入、显式重新生成、新建压缩/旋转/继承 user 摘要的既有入口收集。固定、动态和 mod 扩展同存在 `UserMessage.context_extensions`，按 `mode` 区分；动态块仅从适用的最后用户消息路径发给模型。实时回显、历史页、重新生成及离线导出继续使用文本。Cron/动态端点/恢复/工具续轮/嵌入输入不因此采集。`agent_support.messages.extend_summary_message_context` 对新摘要只收集一次，保留正文、角色及可见性；Loop 传自己的回调声明，Gateway 继承使用新会话 ID，不逐父重复，链摘要不收集。
 
 `hook_system_prompt` 每次适用 Loop 组装时独立调用，不调用消息回调、不落 History、不更新首次/计时状态；None/空白略过，非空 str 独立注入。不可调用/异步声明在加载边界 ERROR 后跳过模块，非法返回/执行异常真实失败。只读历史组装也可能调用说明，SDK 重试复用请求，说明函数必须无副作用。Task 无 system。具体契约见 [custom_hooks](../../custom_hooks/README.md)。
 
-mod 在请求前处理未评估的顶层 Role.USER 消息，只匹配正文中普通 `TextBlock` 的文本，不扫描 `ModTextBlock`、结构化数据、媒体或后缀。原输入先保存；候选准备不改正典，主会话候选保存成功后按身份发布，子会话仅发布内存。自动去重看当前可见 ModTextBlock 的名称/资源主会话/受众，不全文比较或永久 loaded 名单。删除/压缩后依据消失，编辑/重新生成重置评估标志，嵌入不触发而真正 follow-up 触发。详情见 custom_mods 文档。
+mod 在请求前处理未评估的顶层 Role.USER 消息，只匹配正文中的 `TextBlock`，不扫描结构化数据、媒体或后缀。原输入先保存；候选正文和 `History.mod_load` 一并提交，主会话成功保存后发布，子会话按原有内存提交边界发布。关联加载按角色登记去重，不比较全文；编辑或重新生成重置关键词评估标志，扩大用户消息受众时清除原 mod 扩展。嵌入输入不触发关键词处理，顶层后续输入可以触发。详情见 custom_mods 文档。
 
 ## 媒体准备与历史视图
 
-history_media 使用正式正文/嵌入两层位置，不扫描 Markdown 或业务 JSON。身份补齐、开关、描述先保存候选再更新原块，保留 live 引用；编辑仅同位置同载荷沿用实例。迟到描述复核 sid/History/实例，采用最新开关，成功缓存 first-success-wins，不恢复已删实例。
+history_media 遍历正式消息正文、嵌入输入正文、助手回复部件正文与 `presentation` 块列表，不扫描 Markdown 或业务 JSON。身份补齐、开关、描述先保存候选再更新原块，保留 live 引用；编辑仅同位置同载荷沿用实例。迟到描述复核 sid/History/实例，采用最新开关，成功缓存 first-success-wins，不恢复已删实例。
 
 主请求首个 await 前捕获开关、媒体身份和末用户引用，必要能力探测后用请求级 TaskGroup 并发处理全部可见媒体，无固定并发上限；按原位置组装，不把文字副本写回正典。直传/可信缓存不额外请求，关闭媒体优先可信描述、单跳转发或明确不可用占位；全关闭不探测主模型，嵌入媒体按 TOOL 能力，不改 user 规避。
 

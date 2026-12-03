@@ -104,7 +104,7 @@ def make_config(path: str | Path) -> EasySaveConfig:
 
 
 def make_history_read_config(path: str | Path, stored_key: str) -> EasySaveConfig:
-    """Decode each History version into its own shape without changing save mappings."""
+    """Use the declared type table for the selected History key only."""
     return EasySaveConfig(
-        path=str(path), typespace=typespace, namespace=namespace | read_namespace(stored_key),
+        path=str(path), typespace=WRITE_NAMES, namespace=read_namespace(stored_key),
     )

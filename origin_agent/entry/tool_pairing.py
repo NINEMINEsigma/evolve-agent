@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from entity.history_type import CharacterConversationMessage, History, ToolResultMessage
+from entity.history_type import AssistantReplyMessage, History, ToolResultMessage, index_tool_pairs
 from entity.puretype import ToolCallRequest
 from util.tool_results import error_output, make_tool_result_message
 
@@ -31,17 +31,20 @@ def collect_unexecuted_tool_results(
     phase: str
     ) -> list[ToolResultMessage]:
     """Return interruption results for accepted calls without a stored result."""
-    stored_ids: set[str] = set()
-    declared_ids: set[str] = set()
-    for message in history.iter_messages():
-        if isinstance(message, ToolResultMessage):
-            stored_ids.add(message.tool_call_id)
-        elif isinstance(message, CharacterConversationMessage) and message.tool_calls:
-            declared_ids.update(call.id for call in message.tool_calls)
+    messages = tuple(history.iter_messages())
+    pairs = index_tool_pairs(messages)
+    open_reply_index = next(
+        (index for index in range(len(messages) - 1, -1, -1) if not isinstance(messages[index], ToolResultMessage)),
+        None,
+    )
+    if open_reply_index is None:
+        return []
+    reply = messages[open_reply_index]
+    if not isinstance(reply, AssistantReplyMessage) or reply.character_name != character_name:
+        return []
     return [
         interrupted_tool_result(tool_call, character_name, phase)
         for tool_call in accepted_tool_calls
-        if tool_call.id in declared_ids
+        if pairs.get(tool_call.id) == (open_reply_index, None)
         and tool_call.id not in executed_tool_call_ids
-        and tool_call.id not in stored_ids
     ]

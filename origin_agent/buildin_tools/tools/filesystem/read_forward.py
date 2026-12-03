@@ -23,8 +23,9 @@ from entity.error import (
     SandboxError,
     UnsupportedModalityError,
 )
-from entity.history_type import BaseMessage, FormalBlock, History, MessageBlock, TextBlock
-from entity.puretype import ModalityType, Role, ToolAvailability, ToolDangerLevel
+from entity.history_type import FormalBlock, History, TextBlock, UserMessage
+from entity.puretype import ModalityType, ToolAvailability, ToolDangerLevel
+from util.message_content import block_as_object
 from entity.puretype_after import ToolOutput
 from interface.llm_profile_store import ILLMProfileStore
 from interface.runtime_system import IRuntimeSystem
@@ -43,14 +44,14 @@ def _base64_encoded_size(raw_size: int) -> int:
     return 4 * ((raw_size + 2) // 3)
 
 
-def _measure_content_payload(blocks: Iterable[MessageBlock]) -> int:
+def _measure_content_payload(blocks: Iterable[FormalBlock]) -> int:
     """Measure the compact content-block JSON as UTF-8 bytes, one block at a time."""
     payload_size = 2  # JSON 数组的左右括号
     for index, block in enumerate(blocks):
         if index:
             payload_size += 1  # 块间逗号
         serialized = json.dumps(
-            block.as_object(),
+            block_as_object(block),
             ensure_ascii=False,
             separators=(",", ":"),
         )
@@ -226,7 +227,7 @@ async def _handle_read_forward(execution: TypedToolExecution[None]) -> ToolOutpu
             max_payload_size=READ_FORWARD_MAX_PAYLOAD_BYTES,
         )
 
-    messages = [BaseMessage(role=Role.USER, content=blocks)]
+    messages = [UserMessage(content=blocks)]
     runtime = context.app.get_system(IRuntimeSystem)
     if context.is_interrupted:
         raise asyncio.CancelledError

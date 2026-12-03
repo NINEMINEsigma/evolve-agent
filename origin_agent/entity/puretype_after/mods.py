@@ -1,10 +1,11 @@
 """Invocation-local message replacements; never persisted as a separate store."""
 
 from pydantic import BaseModel
-from entity.messages import BaseMessage
+
+from entity.history_type import UserMessage
 
 
 class ModMessageReplacement(BaseModel):
     index: int
-    original: BaseMessage
-    replacement: BaseMessage
+    original: UserMessage
+    replacement: UserMessage

@@ -17,6 +17,7 @@ LEGACY_CONTEXT_EXTENSION_TAG = "legacy_context"  # 仅承载 v1～v3 的旧后�
 CONTEXT_EXTENSION_TAG_PATTERN = r"[A-Za-z_][A-Za-z0-9_-]*"  # 标签按整串匹配。
 CONTEXT_EXTENSION_TAG_STORAGE_PREFIX = "tag:"  # 避免标签被 easysave 解释为对象引用。
 CONTEXT_EXTENSION_TEXT_STORAGE_PREFIX = "text:"  # 避免正文被 easysave 解释为对象引用。
+HISTORY_TEXT_STORAGE_PREFIX = "text:"  # A1V1 保存时为可能与 easysave 引用混淆的字符串加一层前缀。
 
 
 # ============================================================================

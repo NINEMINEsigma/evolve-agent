@@ -32,7 +32,7 @@ from system.llm_clients import LLMClientScope
 from llm_clients.context import AgentHistoryContext
 from entity.puretype import (
     InputDelivery, LoopContinuationState, SessionStatus,
-    LLMResponse, AssistantContent, ToolCallRequest, Role, Loop, ToolAvailability,
+    ToolCallRequest, Role, Loop, ToolAvailability,
     MessageContent, LLMProfile, MessageMetrics, QueuedMessage, HistoryRowLink,
     MainAgentIdentity, MainAgentRequestSnapshot,
     SessionHistoryRowKind, MainSessionActivitySource, MainSessionActivityPhase,
@@ -47,15 +47,12 @@ from entity.constant import (
     LOG_PREVIEW_CHARS,
     USER_CHARACTER_NAME,
 )
-from entity.context_extension import ContextExtensionBlock, render_context_extension_blocks
+from entity.puretype_after import LLMResponse
+from llm_clients.message_view import message_suffixes
+from util.assistant_content import build_reply_parts
 from entity.history_type import (
-    History,
-    CharacterConversationMessage,
-    AudioBlock,
-    ImageBlock,
-    TextBlock,
-    ToolResultMessage,
-    ToolCall as HistoryToolCall,
+    AssistantReplyMessage, AudioBlock, ContextExtensionBlock, History, ImageBlock, ReplyBodyPart,
+    ReplyPart, TextBlock, ToolResultMessage, UserMessage, index_tool_pairs,
 )
 from entry.base_agent_loop import BasePrivateChatAgentLoop, IMainSessionLoop, ToolContext
 from interface.agent_sink import IAgentSink
@@ -69,7 +66,7 @@ from entry.agent_support.multimodal import (
     summarize_message_for_log,
 )
 from entry.session_manager import LoopSessionManager
-from entry.tool_executor import ToolExecutor, _interrupted_result
+from entry.tool_executor import ToolExecutor
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
 from entry.stream_consumer import StreamConsumer, report_stream_failure
@@ -608,6 +605,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         context=request,
                         on_first_chunk=_mark_streaming,
                         require_tool_call=request_requires_tool,
+                        occupied_tool_call_ids=frozenset(index_tool_pairs(tuple(source_history.iter_messages()))),
                     )
                 except asyncio.CancelledError:
                     # 强制中断收尾：保留已显示文字并补发 cancelled。
@@ -709,8 +707,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         sid, Role.ASSISTANT, assistant_text,
                         character_name=request_character_name,
                         reasoning_content=resp.reasoning_content,
-                        assistant_content=resp.assistant_content,
-                        display_stream_id=stream_id if assistant_text or resp.reasoning_content or resp.assistant_content else None,
+                        reply_parts=resp.reply_parts, reply_source=resp.source,
+                        display_stream_id=stream_id if assistant_text or resp.reasoning_content or resp.reply_parts else None,
                     )
                     if resp.metrics and self._session_store is not None:
                         self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
@@ -760,8 +758,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     # after 可截断或替换更早History，不能重用调用前的整数索引。
                     target = None
                     for current_index, message in enumerate(self._history.iter_messages()):
-                        if isinstance(message, CharacterConversationMessage) and message.tool_calls:
-                            for tool_index, call in enumerate(message.tool_calls):
+                        if isinstance(message, AssistantReplyMessage):
+                            for tool_index, call in enumerate(message.get_tool_calls()):
                                 if call.id == tool_msg.tool_call_id:
                                     target = history_row_id(current_index, SessionHistoryRowKind.tool_card, tool_index)
                     if target is None:
@@ -825,21 +823,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     # 延迟注入 follow_up 消息（当前轮所有工具调用完成后）
                     self._commit_tool_follow_up_messages(_executed_tool_results, session_id=sid)
                 except asyncio.CancelledError:
-                    # 已被 after 压缩移除的结果也属于已提交，禁止重新补回。
-                    _assistant_ids = {t.id for t in resp.tool_calls}
-                    _executed_ids = committed_tool_ids | {
-                        m.tool_call_id
-                        for m in self._history.iter_messages()
-                        if isinstance(m, ToolResultMessage) and m.tool_call_id in _assistant_ids
-                    }
-                    for tc in resp.tool_calls:
-                        if tc.id in _executed_ids:
-                            continue
-                        tool_msg = _interrupted_result(
-                            tc, request_character_name, "forced",
-                        )
-                        self._history.add_message(tool_msg)
-                        self.save_history(sid)
+                    for tool_msg in self.complete_unexecuted_tool_calls(
+                        resp.tool_calls, committed_tool_ids, request_character_name, "forced",
+                    ):
                         await emit_tool_card_result_link(tool_msg)
                     self.append_system_status("已中断", session_id=sid)
                     raise
@@ -848,20 +834,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         raise
                     # 非取消异常同样补齐 tool_calls，再按既有错误路径降级。
                     logger.exception("Tool loop failed for session=%s", sid)
-                    _assistant_ids = {t.id for t in resp.tool_calls}
-                    _executed_ids = committed_tool_ids | {
-                        m.tool_call_id
-                        for m in self._history.iter_messages()
-                        if isinstance(m, ToolResultMessage) and m.tool_call_id in _assistant_ids
-                    }
-                    for tc in resp.tool_calls:
-                        if tc.id in _executed_ids:
-                            continue
-                        tool_msg = _interrupted_result(
-                            tc, request_character_name, "unexpected",
-                        )
-                        self._history.add_message(tool_msg)
-                        self.save_history(sid)
+                    for tool_msg in self.complete_unexecuted_tool_calls(
+                        resp.tool_calls, committed_tool_ids, request_character_name, "unexpected",
+                    ):
                         await emit_tool_card_result_link(tool_msg)
                     await self._emit_persisted_system_status(sid, "工具链异常中断")
                     await self._emit_stream_done(
@@ -936,21 +911,21 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         client_message_id: str | None = None,
         **kwargs: Any
         ) -> int:
-        hooks_context, fixator_context = self._collect_hooks_context()
-
         index = self._append(
             self.session_id, Role.USER, content,
-            character_name=character_name,
-            message_suffix=fixator_context,
-            dynamic_message_suffix=hooks_context,
+            character_name=character_name, context_extensions=self._collect_hooks_context(),
         )
+        message = self._history.get_message(index)
+        if not isinstance(message, UserMessage):
+            raise TypeError("Appended message must be a user message")
+        fixed, dynamic = message_suffixes(message)
         await self._frontend_sink.emit_user_message(
             self.session_id,
             display_content if display_content is not None else content,
             character_name, index,
             client_message_id=client_message_id,
-            message_suffix=render_context_extension_blocks(fixator_context, fixed=True),
-            dynamic_message_suffix=render_context_extension_blocks(hooks_context, fixed=False),
+            message_suffix=fixed or None,
+            dynamic_message_suffix=dynamic or None,
         )
         return index
 
@@ -963,18 +938,17 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         """Bind tool input delivery to the actual executing Agent."""
         return self._message_queue.new_tool_reservation(character_name=character_name)
 
-    def build_queued_message(self, item: QueuedMessage) -> CharacterConversationMessage:
+    def build_queued_message(self, item: QueuedMessage) -> UserMessage:
         content = (
             blocks_from_dicts(item.content) if isinstance(item.content, list)
             else text_content_blocks(item.content)
         )
         target = dynamic_endpoint_target(item)
-        hooks, fixator = self._collect_hooks_context() if item.source == "ws" else ([], [])
-        return CharacterConversationMessage(
-            role=Role.USER, character_name=item.character_name, content=content,
+        return UserMessage(
+            character_name=item.character_name, content=content,
             visible_characters=[target] if target is not None else [self.current_character_agent],
             response_characters=[target] if target is not None else None,
-            message_suffix=fixator, dynamic_message_suffix=hooks,
+            context_extensions=self._collect_hooks_context() if item.source == "ws" else [],
         )
 
     async def run_pending_round(self, *, reservation_id: str) -> bool:
@@ -1147,28 +1121,32 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         content: str | list[dict[str, Any]],
         reasoning_content: str | None = None,
         character_name: str | None = None,
-        message_suffix: list[ContextExtensionBlock] | None = None,
-        dynamic_message_suffix: list[ContextExtensionBlock] | None = None,
+        context_extensions: list[ContextExtensionBlock] | None = None,
         *,
-        assistant_content: AssistantContent | None = None,
+        reply_parts: list[ReplyPart] | None = None,
+        reply_source: str | None = None,
         display_stream_id: str | None = None,
-        ) -> int:
-        if character_name is None:
-            character_name = (
-                self.current_character_agent
-                if role == Role.ASSISTANT
-                else USER_CHARACTER_NAME
+    ) -> int:
+        blocks = text_content_blocks(content) if isinstance(content, str) else blocks_from_dicts(content)
+        if role == Role.USER:
+            if display_stream_id is not None:
+                raise ValueError("A user message cannot be bound to an assistant stream")
+            message = UserMessage(
+                character_name=character_name or USER_CHARACTER_NAME, content=blocks,
+                visible_characters=[self.current_character_agent], context_extensions=context_extensions or [],
             )
-        message_content = text_content_blocks(content) if isinstance(content, str) else blocks_from_dicts(content)
-        message = CharacterConversationMessage(
-            role=role, character_name=character_name, content=assistant_content or message_content,
-            visible_characters=[self.current_character_agent] if role == Role.USER else None,
-            reasoning=None if assistant_content else reasoning_content,
-            message_suffix=message_suffix if message_suffix is not None else [],
-            dynamic_message_suffix=dynamic_message_suffix if dynamic_message_suffix is not None else [],
-        )
-        if display_stream_id is not None:
-            message.bind_display_stream_id(display_stream_id)
+        elif role == Role.ASSISTANT:
+            if reply_parts is None:
+                reply_parts = build_reply_parts("", reasoning_content)
+                if blocks:
+                    reply_parts.append(ReplyBodyPart(blocks=blocks))
+            message = AssistantReplyMessage(
+                character_name=character_name or self.current_character_agent, parts=reply_parts, source=reply_source,
+            )
+            if display_stream_id is not None:
+                message.bind_display_stream_id(display_stream_id)
+        else:
+            raise ValueError("Unsupported conversation message role")
         index = self._history.add_message(message)
         self.save_history(session_id)
         return index
@@ -1243,16 +1221,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         *,
         display_stream_id: str,
         ) -> int:
-        tool_calls_data: list[HistoryToolCall] = [
-            HistoryToolCall.from_request(tc)
-            for tc in resp.tool_calls
-        ]
-        message = CharacterConversationMessage(
-            role=Role.ASSISTANT,
+        message = AssistantReplyMessage(
             character_name=self.current_character_agent,
-            content=resp.assistant_content or text_content_blocks(resp.content or ""),
-            tool_calls=tool_calls_data,
-            reasoning=None if resp.assistant_content else resp.reasoning_content,
+            source=resp.source,
+            parts=resp.reply_parts if resp.reply_parts is not None else build_reply_parts(
+                resp.content, resp.reasoning_content, resp.tool_calls,
+            ),
         )
         message.bind_display_stream_id(display_stream_id)
         index = self._history.add_message(message)

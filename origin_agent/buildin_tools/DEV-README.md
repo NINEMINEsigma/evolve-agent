@@ -105,7 +105,7 @@ ListSessions 为 core/safe/MAIN|MULTI_AGENT，在主 loop 同步捕获，普通�
 
 EnterMultiAgent/ExitMultiAgent 拒绝同批后续调用，handle 仅准备，after 在结果保存后构造/替换 Loop 并请求 continue_reply。旧轮次停止并完整结算媒体、用量与资源，新队列从已提交 History 接续一次；进入先主Agent再级联，不新增 user 或重放工具。RefreshIdentity 的 after 只登记下一请求重读，当前请求/重试/批次身份固定。详见 [entry](../entry/DEV-README.md)。
 
-RunSubAgent 配置来自角色完整 Profile，不接受 temperature 覆盖；RunTaskAgent 在工具执行时捕获父主会话最新已提交配置。角色发现、审批和多轮交流见 [subagent](../subagent/DEV-README.md)。RecallMod 显式读当前全文与递归关联，用 ModTextBlock 同序保存，不自动加载工具或扩权。
+RunSubAgent 配置来自角色完整 Profile，不接受 temperature 覆盖；RunTaskAgent 在工具执行时捕获父主会话最新已提交配置。角色发现、审批和多轮交流见 [subagent](../subagent/DEV-README.md)。RecallMod 的显式请求可重读当前全文；递归关联中已向同一角色交付的正文跳过，但仍遍历其传递依赖。结果使用有序结构化数据，正文与 `History.mod_load` 登记随成功结果一同提交；不自动加载工具或扩权。
 
 ## Shell、动态空间与时间
 

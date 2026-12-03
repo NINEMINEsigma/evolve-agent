@@ -17,8 +17,8 @@ from entity.constant import (
     APPROVAL_DENY_MARKERS,
     SYSTEM_CHARACTER_NAME,
 )
-from entity.messages import BaseMessage
-from entity.puretype import ApprovalResult, ApprovalMode, Role
+from entity.history_type import SystemPromptMessage, UserMessage
+from entity.puretype import ApprovalResult, ApprovalMode
 from util.message_content import text_content_blocks
 
 logger = logging.getLogger(__name__)
@@ -167,9 +167,8 @@ async def _handsfree_confirm(
     }
 
     messages = [
-        BaseMessage(role=Role.SYSTEM, content=text_content_blocks(system_prompt)),
-        BaseMessage(
-            role=Role.USER,
+        SystemPromptMessage(content=text_content_blocks(system_prompt)),
+        UserMessage(
             content=text_content_blocks(json.dumps(user_prompt_data, ensure_ascii=False)),
         ),
     ]

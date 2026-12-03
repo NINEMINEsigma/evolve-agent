@@ -173,9 +173,9 @@ Agentspace提供版本化编辑、垃圾桶、回复轮次文件锁、事件、�
 
 ## 上下文、媒体与目标
 
-消息钩子在指定顶层用户入口及新摘要收集，各返回 `ContextExtensionBlock` 或 `None`。固定和动态块分别以有序列表随 History 保存；请求和展示沿既有条件渲染文本，动态块只走适用的最后用户消息路径。Cron、工具续轮、嵌入补充不因此采集。可选hook_system_prompt每次适用system组装独立调用，缓存声明不缓存文本，不触发消息/固着器状态；Task无system。没有核心MemoryManager，记忆通过钩子/mod承载。详见[钩子契约](custom_hooks/README.md)。
+消息钩子在指定顶层用户入口及新摘要收集，各返回 `ContextExtensionBlock` 或 `None`。固定、动态和 mod 扩展带模式，作为有序列表随正式用户消息保存；模型请求和前端按各自的规则投影。动态块只走适用的最后用户消息路径。Cron、工具续轮、嵌入补充不因此采集。可选hook_system_prompt每次适用system组装独立调用，缓存声明不缓存文本，不触发消息/固着器状态；Task无system。没有核心MemoryManager，记忆通过钩子/mod承载。详见[钩子契约](custom_hooks/README.md)。
 
-custom_mods目录提供名称简介，正文按RecallMod或正式user关键词加载。去重仅看当前可见ModTextBlock归属，删除/压缩后证据消失；普通custom_mods:文件读取不渲染/关联/登记来源。详见[功能指导文档](custom_mods/DEV-README.md)。
+custom_mods目录提供名称简介，正文按RecallMod或正式user关键词加载。`History.mod_load` 按角色记录已交付的名称，仅对关联加载去重；显式读取及关键词直接命中可重读。普通 custom_mods: 文件读取不渲染、不跟随关联、不写登记。详见[功能指导文档](custom_mods/DEV-README.md)。
 
 压缩保会话、旋转换会话、摘要作载体。CompressHistory与CompressToolChains共享完整候选摘要准备；后者可在自身结果提交后压本链，前者排除当前链。所有候选备齐再修改，写盘失败不声称自动回滚。
 
@@ -191,9 +191,9 @@ SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭
 
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
-easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。读取依次选择 A1V1、v3、v2、v1，所选格式不合约即失败，不回退。A1V1 的 `BaseMessage.content` 只保存正式块列表或两种结构化回复（`AssistantContent`、`PresentedAssistantContent`）；纯文本用 `TextBlock`，结构化 JSON 对象用 `StructuredDataBlock`。选中 A1V1 后，解码拒绝裸字符串或字典正文，独立的最后一条用户消息也适用；固定和动态上下文扩展也只接受正式块列表。v1～v3 在内存迁移时将非工具消息的裸正文转为正式块，旧工具结果沿用独立的解码规则。每段非空旧后缀整体迁移为一个专用标签块，原文不拆分。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
+easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。普通消息以 `TextBlock`、`StructuredDataBlock` 和其他正式块承载正文；`AssistantReplyMessage.parts` 按顺序保存正文、推理和工具调用。用户上下文扩展带模式，与原始输入分开存储。模型请求按完整历史推导末用户，不另存末用户引用。读取依次选择 `A1V1`、`v3`、`v2`、`v1`，所选格式不合约即失败，不回退。`v1`～`v3` 只在读取时转换为当前模型；旧工具结果沿用独立解析规则，非空旧后缀整体转为扩展块。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
 
-主会话和子会话使用仍在开发中的 A1V1，不双写，已有旧 key 保留为冻结快照。通过测试的格式作为版本基线，后续格式变更新建版本目录，在读取表登记并切换包入口。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
+主会话和子会话继续使用 `A1V1`，不双写，也不兼容此前未完成的 `A1V1` 结构。选择旧开发结构时明确报错，不覆盖原文件或回退到早期 key。部署前保留备份；有效的 `v1`～`v3` 仍可按其存储格式读取。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
 模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链；聊天日志与会话状态的诊断字段见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
 

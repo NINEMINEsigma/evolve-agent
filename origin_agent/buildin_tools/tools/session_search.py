@@ -28,8 +28,10 @@ from rank_bm25 import BM25Okapi
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.history_type import CharacterConversationMessage, History
-from entity.puretype import ToolAvailability, ToolDangerLevel, Role, SessionStatus
+from entity.history_type import AssistantReplyMessage, History, UserMessage
+from llm_clients.message_view import message_suffixes
+from util.message_content import message_to_plain_text
+from entity.puretype import ToolAvailability, ToolDangerLevel, SessionStatus
 from entity.constant import (
     SESSION_SEARCH_MAX_MESSAGE_RESULTS_DEFAULT,
     SESSION_SEARCH_MAX_MESSAGE_RESULTS_LIMIT,
@@ -95,41 +97,20 @@ def _rrf_fuse(channel_ranks: dict[str, dict[Any, int]]) -> dict[Any, float]:
     return fused
 
 
-def _filter_conversation_messages(history: History) -> list[tuple[int, CharacterConversationMessage]]:
-    """过滤出 Role.USER 和 Role.ASSISTANT 的 CharacterConversationMessage。
-
-    返回 (conv_index, message) 列表，conv_index 是过滤后的序号（0, 1, 2, ...），
-    非 history.messages 的原始全局位置。
-    """
-    from entity.messages import CharacterConversationMessage
-
-    result: list[tuple[int, CharacterConversationMessage]] = []
-    conv_idx = 0
-    for msg in history.iter_messages():
-        if not isinstance(msg, CharacterConversationMessage):
-            continue
-        if msg.role not in (Role.USER, Role.ASSISTANT):
-            continue
-        result.append((conv_idx, msg))
-        conv_idx += 1
+def _filter_conversation_messages(history: History) -> list[tuple[int, UserMessage | AssistantReplyMessage]]:
+    """Return conversation positions, excluding tool results and system messages."""
+    result: list[tuple[int, UserMessage | AssistantReplyMessage]] = []
+    for message in history.iter_messages():
+        if isinstance(message, (UserMessage, AssistantReplyMessage)):
+            result.append((len(result), message))
     return result
 
 
-def _extract_content_with_suffix(msg: CharacterConversationMessage) -> str:
-    """提取消息的纯文本内容，附加固着器后缀。
-
-    使用与摘要生成相同的 _content_to_text 方法提取纯文本，
-    然后追加 message_suffix 和 dynamic_message_suffix（如有）。
-    """
-    from entry.agent_support.history_summary import _content_to_text
-
-    text = _content_to_text(msg.content)
-    suffix = msg.get_message_suffix(None)
-    if suffix:
-        text += suffix
-    dynamic_suffix = msg.get_dynamic_message_suffix()
-    if dynamic_suffix:
-        text += dynamic_suffix
+def _extract_content_with_suffix(msg: UserMessage | AssistantReplyMessage) -> str:
+    text = message_to_plain_text(msg)
+    if isinstance(msg, UserMessage):
+        fixed, dynamic = message_suffixes(msg)
+        text += fixed + dynamic
     return text
 
 

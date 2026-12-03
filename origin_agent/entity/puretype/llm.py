@@ -3,7 +3,6 @@ from __future__ import annotations
 from enum import Enum
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from .json_value import JSONObject
-from .assistant import AssistantContent
 from entity.constant import DEFAULT_SOUL_FILE, LLM_DEFAULT_REASONING_EFFORT
 from typing import Any, Literal
 
@@ -61,21 +60,6 @@ class ReplyTextPart(BaseModel):
 ReplyDisplayPart = ReplyTextPart
 
 
-class LLMResponse(BaseModel):
-    """非流式 LLM 响应的完整内容。"""
-    model_config = ConfigDict(frozen=True)
-
-    content: str = ""
-    assistant_content: AssistantContent | None = None
-    tool_calls: list[ToolCallRequest] = []
-    finish_reason: str = "stop"
-    reasoning_content: str | None = None
-    """DeepSeek thinking-mode 载荷 — 在后续回合中必须回传。"""
-    usage: Usage = Usage()
-    metrics: MessageMetrics | None = None
-    """本轮 LLM 调用的计时与 token 速度元信息（StreamConsumer 填充）。"""
-
-
 class ToolCallDeltaPhase(str, Enum):
     """tool_call 参数生成期增量阶段。"""
 
@@ -93,10 +77,10 @@ class ToolCallDelta(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str = ""
-    """provider 的 tool_call id；OpenAI 在首个 delta 才给出，start 时可能为空。"""
+    """Provider call ID; display deltas without a known ID are not published."""
 
     index: int = 0
-    """OpenAI 多 tool_call 交织时的 wire index；Anthropic 恒 0。"""
+    """Logical tool call position within the stream."""
 
     name: str = ""
     """工具名（start 时给出）。"""
@@ -105,28 +89,6 @@ class ToolCallDelta(BaseModel):
     """原始 JSON 参数片段（append 时给出）。"""
 
     phase: ToolCallDeltaPhase
-
-
-class StreamChunk(BaseModel):
-    """流式 LLM 响应的一个片段。"""
-    model_config = ConfigDict(frozen=True)
-
-    content_delta: str | None = None
-    # 提供完整终态的协议用它交付权威顺序；增量仅用于实时展示。
-    completed_response: LLMResponse | None = None
-    assistant_content: AssistantContent | None = None
-    reply_part: ReplyDisplayPart | None = None
-    reasoning_delta: str | None = None
-    """DeepSeek thinking-mode 增量 — 仅用于展示。"""
-    tool_call: ToolCallRequest | None = None
-    """当前 chunk 中首次完整出现的 tool_call（用于工具调用开始通知）。"""
-    tool_call_delta: ToolCallDelta | None = None
-    """生成期 tool_call 参数增量（仅展示用途，不参与聚合）。"""
-    finish_reason: str | None = None
-    usage: Usage | None = None
-    error: str | None = None
-    error_code: int | None = None
-    """API 状态错误的 HTTP 状态码；仅状态错误时填写，供非流式收集路径重建类型化异常。"""
 
 
 # ---------------------------------------------------------------------------

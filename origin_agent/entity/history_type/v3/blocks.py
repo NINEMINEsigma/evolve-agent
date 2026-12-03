@@ -33,10 +33,7 @@ class StructuredDataBlock(MessageBlock):
         return {"type": "text", "text": self.to_text()}
 
 
-FormalBlock = (
-    InstanceOf[ModTextBlock] | InstanceOf[TextBlock] | InstanceOf[StructuredDataBlock] | InstanceOf[ImageBlock]
-    | InstanceOf[AudioBlock] | InstanceOf[VideoBlock]
-)
+type FormalBlock = ModTextBlock | TextBlock | StructuredDataBlock | ImageBlock | AudioBlock | VideoBlock
 
 
 class EmbeddedUserMessage(BaseModel):

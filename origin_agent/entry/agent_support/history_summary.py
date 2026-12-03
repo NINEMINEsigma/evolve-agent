@@ -1,85 +1,64 @@
-"""会话历史摘要工具 — 供 session_manager.py / parent_agent_loop.py 复用。
-
-提供：
-- History 实例到纯文本的安全转换（处理多模态 block，剥离 base64；包含 tool call/result）
-- 任意消息列表到纯文本的转换（``messages_to_text``）
-- 提取最后 N 轮消息的原始对象（``extract_last_rounds``）
-- LLM 摘要生成（使用 compress.txt / compress_input.txt 模板）
-"""
+"""Project History to plain text and generate a session summary."""
 
 from __future__ import annotations
 
-import logging
+import json
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from entity.puretype import AssistantContent, PresentedAssistantContent, Role
-from entity.history_type import BaseMessage, FormalBlock, History
+from entity.constant import (
+    INHERIT_LAST_ROUNDS, META_EXTRACTOR_CHARACTER, SUMMARY_INPUT_MAX_CHARS, TOOL_RESULT_PREVIEW_CHARS,
+)
+from entity.history_type import (
+    AssistantReplyMessage, History, HistoryMessage, ReplyToolCallPart, SystemPromptMessage,
+    SystemStatusMessage, ToolResultMessage, UserMessage,
+)
 from system.templates import read_template
 from util.message_content import message_to_plain_text, text_content_blocks
-from entity.constant import SUMMARY_INPUT_MAX_CHARS, INHERIT_LAST_ROUNDS, TOOL_RESULT_PREVIEW_CHARS, META_EXTRACTOR_CHARACTER
 
 if TYPE_CHECKING:
     from abstract.llm.client import BaseLLMClient
 
-logger = logging.getLogger(__name__)
+
+def tool_call_arguments_text(call: ReplyToolCallPart) -> str:
+    """Serialize formal arguments while preserving an argument string verbatim."""
+    if isinstance(call.arguments, str):
+        return call.arguments
+    return json.dumps(call.arguments, ensure_ascii=False, allow_nan=False)
 
 
-def messages_to_text(messages: list[BaseMessage]) -> str:
-    """把一系列 ``BaseMessage`` 转换为适合 LLM 阅读的纯文本。
+def _content_to_text(message: HistoryMessage) -> str:
+    """Project the presented message body without media payloads or reasoning credentials."""
+    return message_to_plain_text(message)
 
-    格式：每条消息以 ``## ROLE`` 开头，按需输出 tool_call/tool_result 行。
-    全局截断由调用方自行处理（``SUMMARY_INPUT_MAX_CHARS``）。
-    """
-    from entity.messages import (
-        CharacterConversationMessage,
-        ToolResultMessage,
-    )
 
+def messages_to_text(messages: Sequence[HistoryMessage]) -> str:
+    """Render conversation and tools as plain text without including system messages."""
     lines: list[str] = []
-
-    for msg in messages:
-        character_str = _character_display(msg)
-        if character_str is None:
+    for message in messages:
+        if isinstance(message, (SystemPromptMessage, SystemStatusMessage)):
             continue
-
-        # 工具结果消息：紧凑输出 + 截断
-        if isinstance(msg, ToolResultMessage):
-            text = message_to_plain_text(msg)
-            lines.append(f"## {character_str} ({msg.tool_call_id})")
-            if len(text) > TOOL_RESULT_PREVIEW_CHARS:
-                lines.append(text[:TOOL_RESULT_PREVIEW_CHARS] + "...")
-            else:
-                lines.append(text)
+        character = message.character_name if message.character_name is not None else message.role.value.upper()
+        text = _content_to_text(message)
+        if isinstance(message, ToolResultMessage):
+            lines.append(f"## {character} ({message.tool_call_id})")
+            lines.append(text[:TOOL_RESULT_PREVIEW_CHARS] + "..." if len(text) > TOOL_RESULT_PREVIEW_CHARS else text)
             lines.append("")
             continue
 
-        # 含 tool_calls 的助手消息：先输出文本，再逐条输出工具调用摘要
-        if isinstance(msg, CharacterConversationMessage) and msg.tool_calls:
-            content_text = message_to_plain_text(msg)
-            if content_text:
-                lines.append(f"## {character_str}")
-                lines.append(content_text)
-            for tc in msg.tool_calls:
-                args_excerpt = tc.arguments_text()[:200]
-                lines.append(f"[tool_call: {tc.name}({args_excerpt})]")
+        calls = message.get_tool_calls() if isinstance(message, AssistantReplyMessage) else []
+        if text:
+            lines.extend((f"## {character}", text))
+        for call in calls:
+            args_excerpt = tool_call_arguments_text(call)[:200]
+            lines.append(f"[tool_call: {call.name}({args_excerpt})]")
+        if text or calls:
             lines.append("")
-            continue
-
-        # 普通 user / assistant
-        content_text = message_to_plain_text(msg)
-        if content_text:
-            lines.append(f"## {character_str}")
-            lines.append(content_text)
-            lines.append("")
-
     return "\n".join(lines)
 
 
 def history_to_summary_text(history: History) -> str:
-    """把 History 实例转换为适合 LLM 阅读的纯文本。
-
-    委托给 ``messages_to_text``，应用 ``SUMMARY_INPUT_MAX_CHARS`` 截断。
-    """
+    """Render History with the existing summary input limit."""
     result = messages_to_text(list(history.iter_messages()))
     if len(result) > SUMMARY_INPUT_MAX_CHARS:
         result = result[:SUMMARY_INPUT_MAX_CHARS] + "\n\n... [truncated]"
@@ -89,89 +68,32 @@ def history_to_summary_text(history: History) -> str:
 def extract_last_rounds(
     history: History,
     rounds: int = INHERIT_LAST_ROUNDS,
-    include_tool_messages: bool = False
-    ) -> list:
-    """从 History 中提取倒数 ``rounds`` 个用户/助手消息轮次。
-
-    返回的列表包含纯 ``CharacterConversationMessage`` 原始引用（只读）。
-    不含 ``ToolResultMessage``，除非 ``include_tool_messages=True``。
-
-    轮次定义：从倒数第 ``rounds`` 条用户消息到末尾的所有 ``Role.USER``
-    和 ``Role.ASSISTANT`` 消息。
-    """
-    from entity.messages import (
-        CharacterConversationMessage,
-        ToolResultMessage,
-        CharacterSystemMessage,
-    )
-
-    idx = history.find_last_user_message_index(count=rounds)
-    if idx is None:
-        idx = 0
-
-    tail = list(history.iter_messages())
-    tail = tail[idx:] if idx < len(tail) else []
-
-    result = []
-    for msg in tail:
-        if isinstance(msg, CharacterSystemMessage):
-            continue
-        if isinstance(msg, ToolResultMessage):
-            if not include_tool_messages:
-                continue
-            result.append(msg)
-            continue
-        if isinstance(msg, CharacterConversationMessage):
-            if msg.role not in (Role.USER, Role.ASSISTANT):
-                continue
-            result.append(msg)
-    return result
-
-
-def _character_display(msg: BaseMessage) -> str | None:
-    """返回消息角色的显示名称。跳过 system 角色。
-
-    优先使用 character_name（多 Agent 模式下区分各 agent 身份），
-    非 CharacterMessage 时回退到 role.value。
-    """
-    from entity.messages import CharacterSystemMessage, CharacterMessage
-    if isinstance(msg, CharacterSystemMessage):
-        return None
-    if isinstance(msg, CharacterMessage):
-        return msg.character_name
-    try:
-        return str(msg.role.value).upper()
-    except Exception:
-        return "?"
-
-
-def _content_to_text(content: list[FormalBlock] | PresentedAssistantContent | AssistantContent | None) -> str:
-    """保留会话检索使用的内容入口，复用无媒体载荷的正式投影。"""
-    if content is None:
-        return ""
-    return message_to_plain_text(BaseMessage(role=Role.USER, content=content))
+    include_tool_messages: bool = False,
+) -> list[UserMessage | AssistantReplyMessage | ToolResultMessage]:
+    """Return original message references starting at the Nth most recent top-level user message."""
+    index = history.find_last_user_message_index(count=rounds)
+    return [
+        message for message in list(history.iter_messages())[index or 0:]
+        if isinstance(message, (UserMessage, AssistantReplyMessage))
+        or (include_tool_messages and isinstance(message, ToolResultMessage))
+    ]
 
 
 async def summarize_history(
     history: History,
     llm: BaseLLMClient,
-    character: str = META_EXTRACTOR_CHARACTER
-    ) -> str:
-    """用 LLM 对 History 实例做压缩生成摘要。
-
-    组合 history_to_summary_text() 与 compress / compress_input 模板。
-    *character* 声明元数据提取器身份，与 agent 角色隔离。
-    """
-    text: str = history_to_summary_text(history)
-    system_prompt: str = read_template("compress.txt")
-    user_prompt: str = read_template("compress_input.txt").replace("{{old_text}}", text)
+    character: str = META_EXTRACTOR_CHARACTER,
+) -> str:
+    """Generate a session summary with the dedicated templates and character."""
+    text = history_to_summary_text(history)
+    system_prompt = read_template("compress.txt")
+    user_prompt = read_template("compress_input.txt").replace("{{old_text}}", text)
 
     resp = await llm.chat(History(messages=[
-        BaseMessage(role=Role.SYSTEM, content=text_content_blocks(system_prompt)),
-        BaseMessage(role=Role.USER, content=text_content_blocks(user_prompt)),
+        SystemPromptMessage(content=text_content_blocks(system_prompt)),
+        UserMessage(content=text_content_blocks(user_prompt)),
     ]), character=character)
     result = (resp.content or "").strip()
-    # 兼容旧版模板输出的 "Summary:" 前缀
     prefix = "Summary:"
     if result.lower().startswith(prefix.lower()):
         result = result[len(prefix):].strip()

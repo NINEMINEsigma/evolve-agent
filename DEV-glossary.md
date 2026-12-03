@@ -155,7 +155,7 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 |---|---|---|
 | Role（不译） | 协议层user/assistant/system/tool枚举 | Role |
 | 角色 / 角色名 | 会话参与者标识，与Role不同 | character / character_name |
-| 消息体系 | entity.history_type 导出的当前正式消息图与 History，A1V1 用有序回复内容表示回答、推理和本地调用位置 | message model / History |
+| 消息体系 | entity.history_type 导出的当前正式消息和 History；A1V1 按顺序保存助手回复的正文、推理和工具调用部件 | message model / History |
 | 消息前纯类型 | 不依赖正式消息或后期包，含TYPE_CHECKING也不得反向依赖 | pre-message pure types / entity.puretype |
 | 消息后纯类型 | 可依赖messages及前期类型，独立导出，不由前期或messages反向引入 | post-message pure types / entity.puretype_after |
 | 结构化数据块 | 保存JSON对象，到模型/传输边界编码，不猜媒体或重复存字符串 | StructuredDataBlock |
@@ -189,14 +189,15 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 |---|---|---|
 | 钩子 | custom_hooks 声明 message/fixator 回调，可选独立 system 说明 | hook |
 | 上下文扩展块 | 带标签与正文的正式钩子结果；指定输入及新建摘要收集，请求与展示按边界渲染 | ContextExtensionBlock |
-| 固着器 | hook_fixator 的块追加至 message_suffix，随消息持久化 | fixator |
-| 非固着器 | hook_message 的块追加至 dynamic_message_suffix，随消息持久化，仅适用的最后用户消息路径发给模型 | dynamic context hook |
+| 固着器 | `hook_fixator` 的返回值转为 `ExtensionMode.Fixator`，随用户消息持久化 | fixator |
+| 非固着器 | `hook_message` 的返回值转为 `ExtensionMode.Lastest`，仅适用的最后用户消息路径发给模型 | dynamic context hook |
 | 钩子系统提示词 | hook_system_prompt适用Loop组装时独立system段，不写History/触发消息回调/刷新门控，Task无system | hook system prompt |
 | 技能 | skills中的SKILL.md，按正式加载接口读取 | skill |
 | mod | custom_mods/<name>/MOD.md功能指导，meta供简介/关联/关键词；读取不执行功能/授权工具 | mod |
 | mod关联 | related按名称机械递归，环/自关联允许但单次去重，非普通正文交叉引用 | related mod |
 | mod关键词触发 | 未评估正式顶层user原文区分大小写子串匹配，不扫描嵌入/媒体/扩展 | mod keyword trigger |
-| mod固着器 | ModTextBlock持全文与名称/资源主会话/受众，按当前可见来源去重，非永久loaded名单 | mod fixator |
+| mod固着器 | 用户消息中以 `ExtensionMode.Mod` 保存的功能指导扩展；请求时按可见性投影 | mod fixator |
+| mod 加载登记 | `History.mod_load` 按角色记录已交付的名称；显式加载和关键词直接命中可重复读取，关联加载去重 | loaded mod registry |
 | 插件 | abstract/plugins扫描及plugin.yaml元数据 | plugin |
 | 内置工具 | buildin_tools五子包中的正式TOOLSET；随包BrowserSystem/共享模块不因此成为工具 | built-in tool |
 | 自定义工具 | custom_tools中同协议对象工具 | custom tool |

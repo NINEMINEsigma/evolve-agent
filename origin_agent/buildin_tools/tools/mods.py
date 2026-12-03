@@ -11,10 +11,11 @@ from abstract.mods.render import render_mod_document
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult
 from entity.constant import MOD_MAX_REQUEST_NAMES, MOD_NAME_PATTERN, MOD_MAX_RENDERED_BYTES
 from entity.error import ModRequestError, ModBudgetExceededError
-from entity.messages import ModTextBlock, StructuredDataBlock
+from entity.history_type import StructuredDataBlock
 from entity.puretype import JSONObject, ModReadRequest, ToolAvailability, ToolDangerLevel
 from entity.puretype_after import ToolOutput
-from util.tool_results import error_output, make_tool_result_message, output_from_data
+from util.message_content import block_as_object
+from util.tool_results import error_output, output_from_data
 from system.mods import get_mods_root, build_mod_render_context
 
 
@@ -71,18 +72,18 @@ class RecallModTool(TypedTool[None]):
         context = execution.context
         character = context.character_name or context.loop.current_character_agent
         render_context = build_mod_render_context(context.runtime_context, context.resource_session_id)
-        documents = read_mod_documents(root, catalog, order)
-        blocks = tuple(ModTextBlock(
-            text=render_mod_document(document, render_context), mod_name=document.metadata.name,
-            resource_session_id=context.resource_session_id, visible_characters=(character,),
-        ) for document in documents)
-        result: JSONObject = {"success": True, "requested": list(dict.fromkeys(request.names)), "order": list(order)}
-        output = ToolOutput(blocks=(StructuredDataBlock(data=result), *blocks))
-        transient = make_tool_result_message(
-            output, character_name=character, tool_call_id=execution.tool_call_id, call_meta=None,
-        )
-        content = [block.as_object() for block in transient.get_content()]
-        size = len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
+        requested = list(dict.fromkeys(request.names))
+        loaded = context.loop.history.mod_load.get(character, ())
+        selected = tuple(name for name in order if name in requested or name not in loaded)
+        documents = read_mod_documents(root, catalog, selected)
+        result: JSONObject = {
+            "success": True, "requested": requested, "order": list(selected),
+            "mods": [{"name": document.metadata.name, "text": render_mod_document(document, render_context)}
+                     for document in documents],
+        }
+        block = StructuredDataBlock(data=result)
+        output = ToolOutput(blocks=(block,), loaded_mod_names=selected)
+        size = len(json.dumps([block_as_object(block)], ensure_ascii=False).encode("utf-8"))
         if size > MOD_MAX_RENDERED_BYTES:
             raise ModBudgetExceededError("Complete mod result exceeds its encoded content budget")
         return ToolHandlerResult[None](output=output)

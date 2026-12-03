@@ -20,14 +20,13 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(REPOSITORY_ROOT / "origin_agent"), str(REPOSITORY_ROOT / "third")]
 
-from easysave import EasySaveConfig, raw_load
+from easysave import EasySaveConfig
 from easysave.private.util import type_format
 from pydantic import BaseModel
 
-from util.history_storage import select_history_key, normalize_loaded_history
-from entity.history_type import AudioBlock, CharacterConversationMessage, History, ImageBlock, MediaBlock, VideoBlock
-from entity.puretype import ReasoningPart
-from entity.typeref import make_config, make_history_read_config
+from util.history_storage import decode_history_snapshot
+from entity.history_type import AudioBlock, History, ImageBlock, IMediaBlock as MediaBlock, ReasoningPart, VideoBlock
+from entity.typeref import make_config
 
 
 DATA_URL_PATTERN = re.compile(r"data:([^\s;,\"<>]+)(?:;[^\s,\"<>]*)?,[^\s\"<>]+")
@@ -109,25 +108,15 @@ def project_value(value: Any, config: EasySaveConfig,
     raise TypeError(f"Unsupported History display value: {type(value).__name__}")
 
 
-def load_history(path: Path, key: str | None = None) -> tuple[History, dict[str, Any]]:
+def load_history(
+    path: Path, key: str | None = None, *, resource_session_id: str | None = None,
+) -> tuple[History, dict[str, Any]]:
     """Restore the real History using the project's type mapping and easysave."""
     path = path.resolve()
     if not (path.name.lower().endswith(".es") or path.name.lower().endswith(".es.bak")):
         raise ValueError("Only .es files or explicitly selected .es.bak files may be read")
     raw = path.read_bytes()
-    document = json.loads(raw)
-    if not isinstance(document, dict):
-        raise TypeError("Expected an easysave key mapping")
-    selected = select_history_key(document.keys()) if key is None else key
-    if selected not in document:
-        raise ValueError(f"History key not found: {selected}")
-    graph = document[selected]
-    if not isinstance(graph, dict):
-        raise TypeError("Expected an easysave object graph")
-    # raw_load 与 load 共用官方反序列化实现；只读一次以使指纹对应同一份字节快照。
-    # 保持缺失字段默认值，但不跳过未知字段，也不调用业务层的工具配对清理。
-    history = raw_load(graph, config=make_history_read_config(path, selected))
-    history = normalize_loaded_history(history, selected)
+    history, selected = decode_history_snapshot(raw, path, key=key, resource_session_id=resource_session_id)
     return history, {"key": selected, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
@@ -175,11 +164,9 @@ def build_view(history: History, start: int = 0, limit: int = 10,
     roles: Counter[str] = Counter()
     media_counts: Counter[str] = Counter()
     inventory = []
-    last_user_index = None
+    last_user_index = history.find_last_user_message_index()
     for index, message in enumerate(messages):
         roles[message.role.value] += 1
-        if message is history.last_user_message:
-            last_user_index = index
         for location, block in iter_media(message, "message"):
             kind, _, payload = media_payload(block)
             media_counts[kind] += 1
@@ -233,6 +220,7 @@ def main() -> None:
     parser.add_argument("--sessions-root", type=Path,
                         default=REPOSITORY_ROOT / "workspace" / "sessions")
     parser.add_argument("--key", default=None, help="Explicit key; default prefers the newest supported History")
+    parser.add_argument("--resource-session-id", help="Explicit main session ID for legacy mod visibility checks")
     parser.add_argument("--start", type=int, default=0, help="Zero-based message index")
     parser.add_argument("--limit", type=positive_int, default=10)
     parser.add_argument("--max-text-chars", type=positive_int, default=4000)
@@ -247,7 +235,7 @@ def main() -> None:
         path = args.sessions_root / args.session / "history.es"
     else:
         path = args.path
-    history, fingerprint = load_history(path, args.key)
+    history, fingerprint = load_history(path, args.key, resource_session_id=args.resource_session_id)
     view = build_view(history, args.start, args.limit, args.max_text_chars, args.summary)
     view["source"] = {"path": str(path.resolve()), **fingerprint}
     output = json.dumps(view, ensure_ascii=False, indent=2)

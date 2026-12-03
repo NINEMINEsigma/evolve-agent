@@ -3,8 +3,8 @@
 from collections.abc import Callable
 from typing import Literal, TYPE_CHECKING
 
-from entity.history_type import BaseMessage, CharacterSystemMessage, History
-from entity.puretype import Role
+from entity.history_type import History, SystemPromptMessage
+from entity.puretype_after import PreparedMultimodalRequest
 from entity.puretype.soul import MainAgentIdentity
 from util.message_content import text_content_blocks
 
@@ -23,8 +23,9 @@ class AgentHistoryContext:
         self.system_prompts = system_prompts
         self.tool_media_only = tool_media_only
         self.dynamic_suffix = dynamic_suffix
-        self._view: History | None = None
+        self._view: PreparedMultimodalRequest | None = None
         self._source: History | None = None
+        self._reply_source: str | None = None
 
     @classmethod
     def for_agent(cls, actor: "ToolContext", *, main_identity: MainAgentIdentity | None = None,
@@ -83,20 +84,26 @@ class AgentHistoryContext:
 
         return cls(actor, instructions, tool_media_only=mode in ("child", "task"), dynamic_suffix=mode != "multi")
 
-    async def prepare(self, history: History, character: str) -> History:
-        if character != self.actor.character_name or history is not (self._source if self._view is not None else self.actor.loop.history):
+    async def prepare(
+        self, history: History, character: str, *, reply_source: str | None = None,
+    ) -> PreparedMultimodalRequest:
+        current = self._source if self._view is not None else self.actor.loop.history
+        if character != self.actor.character_name or history is not current:
             raise ValueError("History context does not belong to this Agent request")
-        if self._view is None:
-            from llm_clients.media import prepare_main_multimodal_request, prepare_tool_media_request
-            messages: list[BaseMessage] = [
-                CharacterSystemMessage(role=Role.SYSTEM, content=text_content_blocks(text), character_name=character)
-                for text in self.system_prompts()
-            ]
-            messages.extend(history.get_messages(current_character_agent=character))
-            prepare = prepare_tool_media_request if self.tool_media_only else prepare_main_multimodal_request
-            prepared = await prepare(messages, self.actor, last_user_message=history.last_user_message if self.dynamic_suffix else None)
-            view = History(messages=prepared.messages, last_user_message=prepared.last_user_message)
-            view.remove_unpaired_tool_calls()
-            self._view = view
-            self._source = history
-        return self._view
+        if self._view is not None:
+            if self._reply_source != reply_source:
+                raise ValueError("History context reply source changed during a logical request")
+            return self._view
+
+        from llm_clients.media import prepare_main_multimodal_request, prepare_tool_media_request
+
+        prompts = [SystemPromptMessage(character_name=character, content=text_content_blocks(text))
+                   for text in self.system_prompts()]
+        last = history.find_last_user_message() if self.dynamic_suffix else None
+        prepare = prepare_tool_media_request if self.tool_media_only else prepare_main_multimodal_request
+        request = await prepare(history, self.actor, last_user_message=last, reply_source=reply_source)
+        request.messages[:0] = prompts
+        self._view = request
+        self._source = history
+        self._reply_source = reply_source
+        return request

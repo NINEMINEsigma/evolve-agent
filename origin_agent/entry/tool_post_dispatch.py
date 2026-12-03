@@ -10,16 +10,15 @@ from typing import TYPE_CHECKING, Protocol
 from collections.abc import Awaitable
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from entity.messages import CharacterConversationMessage, MediaBlock, ToolResultMessage
+from entity.history_type import ToolCallMeta, ToolResultMessage, UserMessage
 from entity.constant import SYSTEM_CHARACTER_NAME
-from entity.puretype import Role, ToolCallMeta, ToolResultNotification
-from entity.puretype_after import ReservedToolInputs, ToolOutput
+from entity.puretype_after import ReservedToolInputs, ToolOutput, ToolResultNotification
 from abstract.tools.tool import ToolExecution, ToolPostprocessEffect
 from entry.agent_support.multimodal import (
     extract_tool_embedded_messages,
     project_message_display_content,
 )
-from util.tool_results import make_tool_result_message, check_error_result_effects
+from util.tool_results import make_tool_result_message, check_error_result_effects, copy_result_block
 
 if TYPE_CHECKING:
     from interface.agent_sink import IAgentSink
@@ -41,7 +40,8 @@ class PreparedToolResult(BaseModel):
     message: ToolResultMessage
     notification: ToolResultNotification | None = None
     execution: ToolExecution | None = None
-    follow_up_messages: list[CharacterConversationMessage] = Field(default_factory=list)
+    follow_up_messages: list[UserMessage] = Field(default_factory=list)
+    loaded_mod_names: tuple[str, ...] = ()
     stop_current_round: bool = False
     _injector: ToolInputInjector | None = PrivateAttr(default=None)
 
@@ -65,8 +65,8 @@ class PreparedToolResult(BaseModel):
     def update_result_payload(self, output: ToolOutput) -> None:
         """Update the stored result and notification without losing input reservations."""
         check_error_result_effects(output)
-        if output.user_blocks:
-            raise ValueError("Postprocessing replacements must not add user follow-ups")
+        if output.user_blocks or output.loaded_mod_names:
+            raise ValueError("Postprocessing replacements must not add user follow-ups or mod registrations")
         replacement = make_tool_result_message(
             output, tool_call_id=self.message.tool_call_id,
             character_name=self.message.character_name, call_meta=None,
@@ -191,15 +191,18 @@ def prepare_tool_result(
             output, tool_call_id=tool_call_id, character_name=character_name,
             call_meta=meta, embedded_messages=reserved.messages,
         )
-        follow_up: list[CharacterConversationMessage] = []
+        check_error_result_effects(output)
+        if output.loaded_mod_names:
+            from buildin_tools.tools.mods import RecallModTool
+
+            if execution is None or type(execution.tool) is not RecallModTool or not execution.body_completed_normally:
+                raise ValueError("Only committed RecallMod results may register loaded mods")
+        follow_up: list[UserMessage] = []
         if output.user_blocks:
-            blocks = [block.model_copy(deep=True) for block in output.user_blocks]
-            for block in blocks:
-                if isinstance(block, MediaBlock):
-                    block.source_tool_call_id = tool_call_id
-            follow_up.append(CharacterConversationMessage(
-                role=Role.USER, character_name=SYSTEM_CHARACTER_NAME,
-                content=blocks, visible_characters=[character_name],
+            follow_up.append(UserMessage(
+                character_name=SYSTEM_CHARACTER_NAME,
+                content=[copy_result_block(block, tool_call_id) for block in output.user_blocks],
+                visible_characters=[character_name],
             ))
         prepared = PreparedToolResult(
             message=message,
@@ -210,7 +213,7 @@ def prepare_tool_result(
                 embedded_messages=extract_tool_embedded_messages(message),
                 consumed_client_message_ids=list(reserved.consumed_client_message_ids) or None,
             ),
-            execution=execution, follow_up_messages=follow_up,
+            execution=execution, follow_up_messages=follow_up, loaded_mod_names=output.loaded_mod_names,
         )
         prepared.bind_injector(input_injector)
         return prepared

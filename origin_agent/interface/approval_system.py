@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
-from entity.messages import BaseMessage
+from entity.messages import ModelMessage
 from .runtime_system import IDPRuntimeSystem
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ class IApprovalSystem(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    async def chat(self, messages: list[BaseMessage]) -> str:
+    async def chat(self, messages: list[ModelMessage]) -> str:
         """Ask the configured approval model to evaluate messages."""
         ...
 

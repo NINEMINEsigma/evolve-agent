@@ -17,14 +17,14 @@ from llm_clients.responses_format import responses_input
 from llm_clients.responses_codec import decode_items
 from abstract.llm.history_context import HistoryContext
 from llm_clients.api_errors import api_status_error
-from entity.history_type import History
+from entity.history_type import History, index_tool_pairs
+from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
 from entity.puretype import (
-    JSONObject, LLMProfile, LLMResponse, StreamChunk,
-    ReplyTextPart, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage,
+    JSONObject, LLMProfile, ReplyTextPart, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage,
 )
 from system.templates import read_template
 from util.json_value import validate_json_value
-from util.assistant_content import answer_text, reasoning_text, source_identity
+from util.assistant_content import reply_body_text, reply_reasoning_text, source_identity
 
 
 logger = logging.getLogger(__name__)
@@ -102,6 +102,7 @@ class _StreamSummary:
 def _completed(
     response: Response, scope: str, tools: list[dict[str, Any]] | None,
     done_items: dict[int, dict[str, Any]] | None = None, summary: _StreamSummary | None = None,
+    *, occupied_call_ids: frozenset[str] = frozenset(), pending_calls: dict[int, str] | None = None,
 ) -> LLMResponse:
     if response.status != "completed":
         raise RuntimeError(f"Responses request {response.status}: {response.error or response.incomplete_details}")
@@ -112,11 +113,16 @@ def _completed(
     output = _ordered_output(response, done_items or {})
     if summary is not None:
         summary.merge(output)
+    if pending_calls is not None:
+        for index, call_id in pending_calls.items():
+            if index >= len(output) or output[index]["type"] != "function_call" or output[index]["call_id"] != call_id:
+                raise ValueError(f"Responses terminal output conflicts with streamed function call at index {index}")
     for item in output:
         kind = item["type"]
         if kind == "function_call":
             call_id, name = item["call_id"], item["name"]
-            if item.get("status") not in (None, "completed") or not name or not call_id or call_id in call_ids:
+            if (item.get("status") not in (None, "completed") or not name or not call_id
+                    or call_id in call_ids or call_id in occupied_call_ids):
                 raise ValueError("Invalid or duplicate Responses function call")
             arguments = json.loads(item["arguments"])
             if not isinstance(arguments, dict):
@@ -138,13 +144,14 @@ def _completed(
             continue
         items.append(item)
     usage = response.usage
-    content = decode_items(scope, items)
+    measured_usage = Usage(
+        prompt_tokens=usage.input_tokens, completion_tokens=usage.output_tokens, total_tokens=usage.total_tokens,
+    ) if usage is not None else Usage()
+    finish_reason = "tool_calls" if calls else "stop"
+    parts = decode_items(items, {call.id: call for call in calls})
     return LLMResponse(
-        content=answer_text(content), reasoning_content=reasoning_text(content), tool_calls=calls,
-        assistant_content=content,
-        finish_reason="tool_calls" if calls else "stop",
-        usage=Usage(prompt_tokens=usage.input_tokens, completion_tokens=usage.output_tokens,
-                    total_tokens=usage.total_tokens) if usage is not None else Usage(),
+        content=reply_body_text(parts), reasoning_content=reply_reasoning_text(parts), tool_calls=calls,
+        reply_parts=parts, source=scope, finish_reason=finish_reason, usage=measured_usage,
     )
 
 
@@ -158,18 +165,22 @@ class ResponsesClient(BaseLLMClient):
         )
         self._scope = source_identity("responses", str(self._client.base_url), profile.model, profile.name)
 
+    @property
+    def _history_reply_source(self) -> str:
+        return self._scope
+
     async def aclose(self) -> None:
         await self._client.close()
 
     def _request(
-        self, view: History, tools: list[dict[str, Any]] | None,
+        self, view: PreparedMultimodalRequest, tools: list[dict[str, Any]] | None,
         response_format: dict[str, str] | None, character: str,
         require_tool_call: bool,
     ) -> dict[str, Any]:
         profile = self._profile
+        input_items = responses_input(view, character, self._scope, read_template)
         request: dict[str, Any] = {
-            "model": profile.model, "max_output_tokens": profile.max_output_tokens,
-            "input": responses_input(view.messages, character, view.last_user_message, self._scope, read_template),
+            "model": profile.model, "max_output_tokens": profile.max_output_tokens, "input": input_items,
         }
         request["store"] = False
         request["include"] = ["reasoning.encrypted_content"]
@@ -192,12 +203,18 @@ class ResponsesClient(BaseLLMClient):
             request["tool_choice"] = "required"
         return request
 
+    async def _prepare_responses_view(
+        self, history: History, character: str, context: HistoryContext | None,
+    ) -> tuple[PreparedMultimodalRequest, frozenset[str]]:
+        occupied = frozenset(index_tool_pairs(tuple(history.iter_messages())))
+        return await self.prepare_context(history, character, context), occupied
+
     async def chat(
         self, history: History, tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, str] | None = None, character: str = "", *,
         context: HistoryContext | None = None, require_tool_call: bool = False,
     ) -> LLMResponse:
-        view = await self.prepare_context(history, character, context)
+        view, occupied = await self._prepare_responses_view(history, character, context)
         request = self._request(view, tools, response_format, character, require_tool_call)
         try:
             response = await self._client.responses.create(**request, stream=False)
@@ -205,16 +222,17 @@ class ResponsesClient(BaseLLMClient):
             raise api_status_error(
                 exc, status_code=exc.status_code, body=exc.body, request_id=exc.request_id,
             ) from exc
-        return _completed(response, self._scope, tools)
+        return _completed(response, self._scope, tools, occupied_call_ids=occupied)
 
     async def chat_stream(
         self, history: History, tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, str] | None = None, character: str = "", *,
         context: HistoryContext | None = None, require_tool_call: bool = False,
     ) -> AsyncIterator[StreamChunk]:
-        view = await self.prepare_context(history, character, context)
+        view, occupied = await self._prepare_responses_view(history, character, context)
         request = self._request(view, tools, response_format, character, require_tool_call)
         pending_calls: dict[int, str] = {}
+        call_positions: dict[str, int] = {}
         done_items: dict[int, dict[str, Any]] = {}
         summary = _StreamSummary()
         streamed_text = False
@@ -226,7 +244,10 @@ class ResponsesClient(BaseLLMClient):
                     if event.type in ("response.failed", "response.incomplete"):
                         raise RuntimeError(f"{event.type}: {event.response.error or event.response.incomplete_details}")
                     if event.type == "response.completed":
-                        final = _completed(event.response, self._scope, tools, done_items, summary)
+                        final = _completed(
+                            event.response, self._scope, tools, done_items, summary,
+                            occupied_call_ids=occupied, pending_calls=pending_calls,
+                        )
                         has_usage = event.response.usage is not None
                         break
                     if event.type in ("response.output_text.delta", "response.refusal.delta"):
@@ -256,16 +277,28 @@ class ResponsesClient(BaseLLMClient):
                         if done:
                             done_items[index] = item
                         if item["type"] == "function_call":
-                            pending_calls[index] = item["call_id"]
+                            call_id = item["call_id"]
+                            if (
+                                type(index) is not int or index < 0 or not isinstance(call_id, str) or not call_id
+                                or call_id in occupied or pending_calls.get(index, call_id) != call_id
+                                or call_positions.get(call_id, index) != index
+                            ):
+                                raise ValueError(f"Invalid or conflicting Responses function call at output {index}")
+                            pending_calls[index] = call_id
+                            call_positions[call_id] = index
                             yield StreamChunk(tool_call_delta=ToolCallDelta(
-                                id=item["call_id"], index=index, name=item["name"],
+                                id=call_id, index=index, name=item["name"],
                                 phase=ToolCallDeltaPhase.DONE if done else ToolCallDeltaPhase.START,
                             ))
                         else:
                             yield StreamChunk()
                     elif event.type == "response.function_call_arguments.delta":
+                        call_id = pending_calls.get(event.output_index)
+                        if call_id is None:
+                            yield StreamChunk()
+                            continue
                         yield StreamChunk(tool_call_delta=ToolCallDelta(
-                            id=pending_calls[event.output_index], index=event.output_index,
+                            id=call_id, index=event.output_index,
                             args_delta=event.delta, phase=ToolCallDeltaPhase.APPEND,
                         ))
                     else:
@@ -282,8 +315,8 @@ class ResponsesClient(BaseLLMClient):
             raise ValueError("Responses terminal output is missing streamed text")
         if not set(pending_calls.values()).issubset(call.id for call in final.tool_calls):
             raise ValueError("Responses terminal output is missing a streamed function call")
-        yield StreamChunk(completed_response=final, usage=final.usage if has_usage else None,
-                          finish_reason=final.finish_reason)
+        measured_usage = final.usage if has_usage else None
+        yield StreamChunk(completed_response=final, usage=measured_usage, finish_reason=final.finish_reason)
 
 
 def create_llm_client(profile: LLMProfile) -> ResponsesClient:

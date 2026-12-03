@@ -20,7 +20,8 @@ import uuid
 from typing import Any, Awaitable, Callable, TYPE_CHECKING
 from system.llm_clients import LLMClientScope
 
-from entity.puretype import AgentResponse, WorkerResult, ContextLimitAction
+from entity.puretype import AgentResponse, ContextLimitAction
+from entity.puretype_after import WorkerResult
 from entity.puretype.soul import AgentRequestSnapshot
 from entity.error import MainAgentIdentityConflictError
 from interface.session_manager import ISessionManager
@@ -37,7 +38,8 @@ from entity.puretype import (
     ActivityEventStatus,
 )
 from entity.gentype import RefWrapper
-from entity.messages import ToolResultMessage, CharacterConversationMessage, ToolCall as HistoryToolCall
+from entity.history_type import AssistantReplyMessage, ToolResultMessage, index_tool_pairs
+from util.assistant_content import build_reply_parts
 from entity.constant import (
     LOG_PREVIEW_CHARS,
     ALL_AGENTS_CHARACTER_REF_NAME,
@@ -51,7 +53,7 @@ from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop, ToolContext
 from entry.stream_consumer import StreamConsumer, report_stream_failure
 from entry.history_projection import history_row_id, has_visible_history_message_row
 from entry.stream_history_link import emit_history_links, emit_stream_history_link, tool_card_live_id
-from entry.tool_executor import ToolExecutor, _interrupted_result
+from entry.tool_executor import ToolExecutor
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import requires_lifecycle_propagation
 from llm_clients.context import AgentHistoryContext
@@ -61,7 +63,7 @@ import asyncio
 if TYPE_CHECKING:
     from entry.tool_post_dispatch import PreparedToolResult
     from interface.agent_sink import IAgentSink
-    from entity.puretype import LLMResponse
+    from entity.puretype_after import LLMResponse
 
 logger = logging.getLogger(__name__)
 
@@ -380,6 +382,7 @@ class MultiAgentWorker:
                     context=request,
                     on_first_chunk=_mark_streaming,
                     require_tool_call=request_requires_tool,
+                    occupied_tool_call_ids=frozenset(index_tool_pairs(tuple(source_history.iter_messages()))),
                 )
             except asyncio.CancelledError:
                 # 强制中断：固化当前参与Agent已显示的部分内容，然后上抛，
@@ -454,17 +457,12 @@ class MultiAgentWorker:
                     stream_id=None,
                     character_name=self.character_name,
                 )
-                # 1. 构造 History 格式的 ToolCall 列表
-                history_tool_calls = [HistoryToolCall.from_request(tc) for tc in resp.tool_calls]
-
-                # 2. 写入 assistant message（含 tool_calls）到共享 History，并追加到本地 LLM 上下文
-                assistant_msg = CharacterConversationMessage(
-                    role=Role.ASSISTANT,
+                assistant_msg = AssistantReplyMessage(
                     character_name=self.character_name,
-                    content=resp.assistant_content or text_content_blocks(resp.content or ""),
-                    tool_calls=history_tool_calls,
-                    visible_characters=[self.character_name],
-                    reasoning=None if resp.assistant_content else resp.reasoning_content,
+                    parts=resp.reply_parts if resp.reply_parts is not None else build_reply_parts(
+                        resp.content, resp.reasoning_content, resp.tool_calls,
+                    ),
+                    visible_characters=[self.character_name], source=resp.source,
                 )
                 assistant_msg.bind_display_stream_id(stream_id)
                 msg_index = self._loop.loop.history.add_message(assistant_msg)
@@ -500,8 +498,8 @@ class MultiAgentWorker:
                 async def emit_tool_card_result_link(tool_msg: ToolResultMessage) -> None:
                     target = None
                     for current_index, message in enumerate(self._loop.loop.history.iter_messages()):
-                        if isinstance(message, CharacterConversationMessage) and message.tool_calls:
-                            for tool_index, call in enumerate(message.tool_calls):
+                        if isinstance(message, AssistantReplyMessage):
+                            for tool_index, call in enumerate(message.get_tool_calls()):
                                 if call.id == tool_msg.tool_call_id:
                                     target = history_row_id(current_index, SessionHistoryRowKind.tool_card, tool_index)
                     if target is None:
@@ -539,7 +537,7 @@ class MultiAgentWorker:
 
                         # 先保存共享History及预订，再发送通知。
                         tool_msg = prepared.message
-                        tool_result_index = self._loop.loop.store_tool_result(prepared)
+                        self._loop.loop.store_tool_result(prepared)
                         committed_tool_ids.add(tc.id)
                         postprocessing = True
                         effect = await self._tool_executor.postprocessor.after_committed(prepared, self._sink)
@@ -567,21 +565,9 @@ class MultiAgentWorker:
                             self._loop.loop.save_history(self._loop.loop.session_id)
                         tool_result.follow_up_messages.clear()
                 except asyncio.CancelledError:
-                    # 强制取消仍需补齐共享 History 中未执行的已接受调用。
-                    _assistant_ids = {t.id for t in resp.tool_calls}
-                    _executed_ids = committed_tool_ids | {
-                        m.tool_call_id
-                        for m in self._loop.loop.history.iter_messages()
-                        if isinstance(m, ToolResultMessage) and m.tool_call_id in _assistant_ids
-                    }
-                    for tc in resp.tool_calls:
-                        if tc.id in _executed_ids:
-                            continue
-                        tool_msg = _interrupted_result(
-                            tc, self.character_name, "forced",
-                        )
-                        tool_result_index = self._loop.loop.history.add_message(tool_msg)
-                        self._loop.loop.save_history(self._loop.loop.session_id)
+                    for tool_msg in self._loop.loop.complete_unexecuted_tool_calls(
+                        resp.tool_calls, committed_tool_ids, self.character_name, "forced",
+                    ):
                         await emit_tool_card_result_link(tool_msg)
                     raise
                 except Exception as error:
@@ -592,20 +578,9 @@ class MultiAgentWorker:
                         "Worker tool loop failed | session=%s character=%s turn=%d",
                         self._loop.loop.session_id, self.character_name, turn,
                     )
-                    _assistant_ids = {t.id for t in resp.tool_calls}
-                    _executed_ids = {
-                        m.tool_call_id
-                        for m in self._loop.loop.history.iter_messages()
-                        if isinstance(m, ToolResultMessage) and m.tool_call_id in _assistant_ids
-                    }
-                    for tc in resp.tool_calls:
-                        if tc.id in _executed_ids:
-                            continue
-                        tool_msg = _interrupted_result(
-                            tc, self.character_name, "unexpected",
-                        )
-                        tool_result_index = self._loop.loop.history.add_message(tool_msg)
-                        self._loop.loop.save_history(self._loop.loop.session_id)
+                    for tool_msg in self._loop.loop.complete_unexecuted_tool_calls(
+                        resp.tool_calls, committed_tool_ids, self.character_name, "unexpected",
+                    ):
                         await emit_tool_card_result_link(tool_msg)
                     return WorkerResult(
                         stop_cascade=True,
@@ -682,7 +657,8 @@ class MultiAgentWorker:
                 character_name=self.character_name,
                 parsed_json=parsed,
                 raw_json=text,
-                assistant_content=resp.assistant_content,
+                reply_parts=resp.reply_parts,
+                source=resp.source,
                 stream_buffer=[],
                 stream_id=stream_id,
                 total_token_usage=self._total_token_usage,

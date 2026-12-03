@@ -13,10 +13,9 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from typing import Any
 
-from abstract.llm.history_context import HistoryContext
-from entity.history_type import CharacterConversationMessage, History
-from util.message_content import copy_message_content
-from entity.puretype import LLMResponse, StreamChunk
+from abstract.llm.history_context import HistoryContext, capture_model_messages
+from entity.history_type import History
+from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
 
 
 class BaseLLMClient(ABC):
@@ -34,19 +33,17 @@ class BaseLLMClient(ABC):
     Agent 轮次显式传递其可用本地函数列表。
     """
 
-    async def prepare_context(self, history: History, character: str, context: HistoryContext | None) -> History:
+    @property
+    def _history_reply_source(self) -> str | None:
+        """Return the source when native replay uses the original reply body."""
+        return None
+
+    async def prepare_context(
+        self, history: History, character: str, context: HistoryContext | None,
+    ) -> PreparedMultimodalRequest:
         if context is not None:
-            return await context.prepare(history, character)
-        messages = []
-        last_user = None
-        for message in history.get_messages(current_character_agent=character):
-            copied = copy_message_content(message)
-            messages.append(copied)
-            if message is history.last_user_message and isinstance(copied, CharacterConversationMessage):
-                last_user = copied
-        view = History(messages=messages, last_user_message=last_user)
-        view.remove_unpaired_tool_calls()
-        return view
+            return await context.prepare(history, character, reply_source=self._history_reply_source)
+        return capture_model_messages(tuple(history.iter_messages()), character)
 
     @abstractmethod
     async def aclose(self) -> None:

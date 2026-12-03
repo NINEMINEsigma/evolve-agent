@@ -45,21 +45,12 @@ from entity.constant import (
     MODALITY_CAPABILITY_ES_FILENAME,
     MODALITY_CAPABILITY_ES_KEY,
     SESSION_MEDIA_UNSUPPORTED_ERROR_PATTERNS,
+    SYSTEM_CHARACTER_NAME,
 )
-from entity.puretype import Role, ModalityCapability, LLMProfile, LLMProfileData, ModalityType, ModalityDescriptionResult
+from entity.puretype import ModalityCapability, LLMProfile, LLMProfileData, ModalityType, ModalityDescriptionResult
 from entity.history_type import (
-    History,
-    BaseMessage,
-    ImageBlock,
-    AudioBlock,
-    VideoBlock,
-    TextBlock,
-    FormalBlock,
-    MessageBlock,
-    MediaBlock,
-    CharacterConversationMessage,
-    ToolResultMessage,
-    ToolCall,
+    AssistantReplyMessage, AudioBlock, FormalBlock, History, HistoryMessage, ImageBlock, IMediaBlock as MediaBlock,
+    ReplyBodyPart, ReplyToolCallPart, TextBlock, ToolResultMessage, UserMessage, VideoBlock,
 )
 from abstract.llm.client import BaseLLMClient
 from entity.error import UnsupportedModalityError, LLMAPIStatusError
@@ -138,7 +129,7 @@ def build_media_content_block(
         return VideoBlock(video_url=f"data:{mime};base64,{b64}")
 
 
-def build_image_content_blocks(image: dict, text_payload: str) -> list[MessageBlock]:
+def build_image_content_blocks(image: dict, text_payload: str) -> list[FormalBlock]:
     """构造 OpenAI 格式的 image_url + text content blocks。"""
     media_block = build_media_content_block(image, "image")
     if media_block is None:
@@ -146,7 +137,7 @@ def build_image_content_blocks(image: dict, text_payload: str) -> list[MessageBl
     return [media_block, TextBlock(text=text_payload)]
 
 
-def build_audio_content_blocks(audio: dict, text_payload: str) -> list[MessageBlock]:
+def build_audio_content_blocks(audio: dict, text_payload: str) -> list[FormalBlock]:
     """构造 OpenAI 格式的 input_audio + text content blocks。"""
     media_block = build_media_content_block(audio, "audio")
     if media_block is None:
@@ -154,7 +145,7 @@ def build_audio_content_blocks(audio: dict, text_payload: str) -> list[MessageBl
     return [media_block, TextBlock(text=text_payload)]
 
 
-def build_video_content_blocks(video: dict, text_payload: str) -> list[MessageBlock]:
+def build_video_content_blocks(video: dict, text_payload: str) -> list[FormalBlock]:
     """构造 OpenAI 格式的 video_url + text content blocks。"""
     media_block = build_media_content_block(video, "video")
     if media_block is None:
@@ -249,7 +240,7 @@ async def _request_media_description(
     primary_error: BaseException | None = None
     try:
         client = scope.get_client(ref_profile)
-        messages = [BaseMessage(role=Role.USER, content=[
+        messages = [UserMessage(content=[
             block.model_copy(), TextBlock(text=_media_description_prompt(media_type)),
         ])]
         response = await client.chat(History(messages=messages))
@@ -323,8 +314,8 @@ async def _forward_modality_to_ref_profile(
     try:
         if block is None:
             empty_client = empty_scope.get_client(ref_profile)
-            response = await empty_client.chat(History(messages=[BaseMessage(
-                role=Role.USER, content=[TextBlock(text=_media_description_prompt(media_type))],
+            response = await empty_client.chat(History(messages=[UserMessage(
+                content=[TextBlock(text=_media_description_prompt(media_type))],
             )]))
             description = response.content or ""
         else:
@@ -681,7 +672,7 @@ def _is_modality_rejection(exc: Exception) -> bool:
     return isinstance(exc, LLMAPIStatusError) and exc.status_code == 400
 
 
-def _build_tool_probe_messages(blocks: list[FormalBlock]) -> list[BaseMessage]:
+def _build_tool_probe_messages(blocks: list[FormalBlock]) -> list[HistoryMessage]:
     """构造伪装成 Read 工具调用的探测消息序列。
 
     结构：user → assistant(tool_calls=[Read]) → tool(多模态 content block)。
@@ -689,21 +680,16 @@ def _build_tool_probe_messages(blocks: list[FormalBlock]) -> list[BaseMessage]:
     "工具消息中读多模态"的真实能力。
     """
     return [
-        BaseMessage(role=Role.USER, content=text_content_blocks("请读取并描述这个文件的内容")),
-        CharacterConversationMessage(
-            role=Role.ASSISTANT,
-            character_name="",
-            content=text_content_blocks("好的，我来读取"),
-            tool_calls=[
-                ToolCall(
-                    id="probe_tool_1",
-                    name="Read", arguments={"path": "probe://media"},
-                ),
+        UserMessage(content=text_content_blocks("请读取并描述这个文件的内容")),
+        AssistantReplyMessage(
+            character_name=SYSTEM_CHARACTER_NAME,
+            parts=[
+                ReplyBodyPart(blocks=text_content_blocks("好的，我来读取")),
+                ReplyToolCallPart(id="probe_tool_1", name="Read", arguments={"path": "probe://media"}),
             ],
         ),
         ToolResultMessage(
-            role=Role.TOOL,
-            character_name="",
+            character_name=SYSTEM_CHARACTER_NAME,
             tool_call_id="probe_tool_1",
             content=blocks,
             is_error=False,
@@ -748,7 +734,7 @@ async def _probe_single_modality(
 
     try:
         system.runtime.require_running()
-        await client.chat(History(messages=probe_messages))
+        await client.chat(History(messages=probe_messages), character=SYSTEM_CHARACTER_NAME)
         logger.info(
             "probe_modality | session=%s model=%s %s=True source=single_probe(tool)",
             session_id, model_name, modality,
@@ -776,7 +762,7 @@ async def _probe_single_modality(
         raise exc
 
 
-def _build_user_probe_messages(blocks: list[FormalBlock]) -> list[BaseMessage]:
+def _build_user_probe_messages(blocks: list[FormalBlock]) -> list[HistoryMessage]:
     """构造普通 user 消息探测序列（不伪装工具调用）。
 
     与 _build_tool_probe_messages 不同，这里只发送一条 user 消息，
@@ -784,7 +770,7 @@ def _build_user_probe_messages(blocks: list[FormalBlock]) -> list[BaseMessage]:
     user 消息中的多模态内容。
     """
     return [
-        BaseMessage(role=Role.USER, content=blocks),
+        UserMessage(content=blocks),
     ]
 
 

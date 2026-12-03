@@ -1,59 +1,60 @@
-"""Project visible History into the Responses input item sequence."""
+"""Project the prepared model view into Responses input items."""
 
+import json
 from collections.abc import Callable
 from typing import Any
 
-from llm_clients.responses_codec import encode_items
-from llm_clients.message_view import render_message, request_template_reader
-from entity.puretype import AssistantContent
 from entity.error import UnsupportedModalityError
-from entity.messages import BaseMessage, CharacterConversationMessage, ImageBlock, MessageBlock, StructuredDataBlock, TextBlock, ToolResultMessage
+from entity.history_type import AssistantReplyMessage, FormalBlock, ImageBlock, StructuredDataBlock, TextBlock, ToolResultMessage
+from entity.puretype_after import PreparedMultimodalRequest
+from llm_clients.message_view import render_message, request_template_reader
+from llm_clients.responses_codec import encode_call, encode_items
 
 
-def _input_content(content: str | list[MessageBlock]) -> str | list[dict[str, Any]]:
+def _input_content(content: str | list[FormalBlock]) -> str | list[dict[str, Any]]:
     if isinstance(content, str):
         return content
-    blocks = []
+    result: list[dict[str, Any]] = []
     for block in content:
-        if isinstance(block, (TextBlock, StructuredDataBlock)):
-            blocks.append({"type": "input_text", "text": block.to_text()})
+        if isinstance(block, TextBlock):
+            result.append({"type": "input_text", "text": block.text})
+        elif isinstance(block, StructuredDataBlock):
+            result.append({"type": "input_text", "text": json.dumps(block.data, ensure_ascii=False, allow_nan=False)})
         elif isinstance(block, ImageBlock):
-            blocks.append({"type": "input_image", "image_url": block.image_url, "detail": "auto"})
+            result.append({"type": "input_image", "image_url": block.image_url, "detail": "auto"})
         else:
             raise UnsupportedModalityError(f"Responses input cannot represent {type(block).__name__}")
-    return blocks
+    return result
 
 
 def responses_input(
-    messages: list[BaseMessage], character: str, last_user_message: CharacterConversationMessage | None,
-    scope: str, template_reader: Callable[[str], str],
+    view: PreparedMultimodalRequest, character: str, scope: str, template_reader: Callable[[str], str],
 ) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    template_reader = request_template_reader(template_reader)
-    for message in messages:
+    result: list[dict[str, Any]] = []
+    reader = request_template_reader(template_reader)
+    for message in view.messages:
         if not message.is_visible_to(character):
             continue
-        calls = {}
+        calls: list[dict[str, Any]] = []
         role = message.role.value
-        if isinstance(message, CharacterConversationMessage) and message.character_name == character:
-            calls = {call.id: {"type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.arguments_text()}
-                     for call in message.tool_calls or ()}
-            if isinstance(message.content, AssistantContent) and message.content.source == scope:
-                items.extend(encode_items(message.content, calls))
-                continue
-        elif isinstance(message, CharacterConversationMessage):
-            role = "user"
-        rendered = render_message(
-            message, character, is_last_user_message=message is last_user_message,
-            template_reader=template_reader,
+        if isinstance(message, AssistantReplyMessage):
+            if message.character_name == character:
+                if message.source == scope:
+                    result.extend(encode_items(message.parts))
+                    continue
+                calls = [encode_call(call) for call in message.get_tool_calls()]
+            else:
+                role = "user"
+        body = render_message(
+            message, character, is_last_user_message=message is view.last_user_message, template_reader=reader,
         )
-        if rendered is None:
+        if body is None:
             continue
-        content = _input_content(rendered)
+        content = _input_content(body)
         if isinstance(message, ToolResultMessage):
-            items.append({"type": "function_call_output", "call_id": message.tool_call_id, "output": content})
+            result.append({"type": "function_call_output", "call_id": message.tool_call_id, "output": content})
         else:
             if content or not calls:
-                items.append({"role": role, "content": content})
-            items.extend(calls.values())
-    return items
+                result.append({"role": role, "content": content})
+            result.extend(calls)
+    return result

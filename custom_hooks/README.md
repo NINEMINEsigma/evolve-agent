@@ -10,8 +10,8 @@
 
 | 回调 | 返回 | 承载字段与用途 |
 | --- | --- | --- |
-| `hook_message` | `ContextExtensionBlock` 或 `None` | 非固着器的块列入 `dynamic_message_suffix`，沿既有最后用户消息路径发给模型 |
-| `hook_fixator` | `ContextExtensionBlock` 或 `None` | 固着器的块列入 `message_suffix`，沿可见消息的固定后缀路径发给模型 |
+| `hook_message` | `ContextExtensionBlock` 或 `None` | 收集器转为 `ExtensionMode.Lastest`，随用户消息保存，沿现有末用户路径发给模型 |
+| `hook_fixator` | `ContextExtensionBlock` 或 `None` | 收集器转为 `ExtensionMode.Fixator`，随用户消息保存，沿可见消息的固定后缀路径发给模型 |
 
 两类块都随 History 保存；不产生块用 `None`，即便是空字符串也不再是合法返回值。普通钩子不需要单独声明 `hook_tag_name`；即使旧模块保留该函数，也不会调用它。使用 `ContextExtensionBlock.from_text(tag=..., text=...)` 返回一个块。标签以 ASCII 字母或下划线开头，后续只允许 ASCII 字母、数字、下划线或连字符；`legacy_context` 仅用于支持版本的旧历史迁移，不能由钩子返回。正文必须为非空字符串，原文不清理首尾空白。动态投影使用 `<|im_{tag}_start|>` 和 `<|im_{tag}_end|>`，固定投影使用 `<|im_{tag}_fixator_start|>` 和 `<|im_{tag}_fixator_end|>`。钩子只返回原文，不自己加包装。
 

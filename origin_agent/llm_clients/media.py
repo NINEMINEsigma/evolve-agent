@@ -1,64 +1,32 @@
-"""Prepare an isolated multimodal History view for a model request."""
+"""Prepare an isolated multimodal view of the current History."""
+
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict, deque
 from collections.abc import Callable
-from typing import NoReturn, TYPE_CHECKING
-from pydantic import BaseModel
+from functools import cache
+from typing import TYPE_CHECKING, NoReturn
 
-from entity.history_type import AudioBlock, BaseMessage, CharacterConversationMessage, History, ImageBlock, MessageBlock, TextBlock, ToolResultMessage, VideoBlock
-from entity.puretype import Role, ModalityCapability, ModalityDescriptionResult
+from abstract.llm.history_context import capture_model_messages
+from entity.constant import FORWARDED_AUDIO_TAG, FORWARDED_VIDEO_TAG, FORWARDED_VISION_TAG, SESSION_MEDIA_PLACEHOLDER_TEMPLATE
 from entity.error import ModalityForwardUnavailableError
-from entity.constant import FORWARDED_AUDIO_TAG, FORWARDED_VISION_TAG, FORWARDED_VIDEO_TAG, SESSION_MEDIA_PLACEHOLDER_TEMPLATE
-from entry.history_media import HistoryMediaOccurrence, project_media_item
+from entity.history_type import (
+    AssistantReplyMessage, AudioBlock, History, ImageBlock, TextBlock, ToolResultMessage,
+    UserMessage, VideoBlock, is_visible_to_model,
+)
+from entity.puretype import ModalityCapability, ModalityDescriptionResult
+from entity.puretype_after import MessageBlockLocation, PreparedMultimodalRequest
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IRuntimeSystem
-from system.templates import read_template
-from util.message_content import copy_message_content, iter_message_blocks, replace_message_block
 from system.lifecycle import requires_lifecycle_propagation
-from system.modality_capability import resolve_active_model_base_url, wrap_forwarded_description
+from system.templates import read_template
+from util.message_content import iter_message_blocks, replace_message_block
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
 
 
-class PreparedMultimodalRequest(BaseModel):
-    """每请求固定的消息视图；原 History 和媒体载荷保持不变。"""
-
-    messages: list[BaseMessage]
-    last_user_message: CharacterConversationMessage | None
-    source_history: History
-    source_session_id: str
-
-    @classmethod
-    def capture(
-        cls,
-        messages: list[BaseMessage],
-        history: History,
-        session_id: str,
-        last_user_message: CharacterConversationMessage | None,
-        character_name: str
-        ) -> PreparedMultimodalRequest:
-        copied: list[BaseMessage] = []
-        last_user: CharacterConversationMessage | None = None
-        for message in messages:
-            if not message.is_visible_to(character_name):
-                continue
-            snapshot = copy_message_content(message)
-            copied.append(snapshot)
-            if message is last_user_message:
-                if not isinstance(snapshot, CharacterConversationMessage):
-                    raise TypeError("Last user message must be a conversation message")
-                last_user = snapshot
-        return cls(
-            messages=copied, last_user_message=last_user,
-            source_history=history, source_session_id=session_id,
-        )
-
-
 def _raise_media_preparation_error(error: BaseExceptionGroup) -> NoReturn:
-    """保留原错误类型与完整失败树，兼容现有模型请求的错误出口。"""
     if requires_lifecycle_propagation(error):
         raise error
     leaves: list[BaseException] = []
@@ -72,200 +40,179 @@ def _raise_media_preparation_error(error: BaseExceptionGroup) -> NoReturn:
     if any(not isinstance(leaf, Exception) for leaf in leaves):
         raise error
     if len(leaves) == 1:
-        raise leaves[0] from error
+        raise leaves[0]
     if all(isinstance(leaf, ModalityForwardUnavailableError) for leaf in leaves):
         raise ModalityForwardUnavailableError("\n".join(str(leaf) for leaf in leaves)) from error
     details = "; ".join(f"{type(leaf).__name__}: {leaf}" for leaf in leaves)
-    # 所有叶均为Exception时，标准库自动构造ExceptionGroup，保留原成员树。
     raise BaseExceptionGroup(f"Media preparation failed: {details}", error.exceptions) from error
 
 
-def _capture_media_request(
-    messages: list[BaseMessage],
-    context: ToolContext,
-    *,
-    last_user_message: CharacterConversationMessage | None
-    ) -> PreparedMultimodalRequest:
-    """Capture media and its source identities before the first await."""
+async def _resolve_media_text(
+    block: ImageBlock | AudioBlock | VideoBlock, context: ToolContext, *, tool_path: bool,
+    capability: ModalityCapability | None, probe_required: bool, placeholder: Callable[[], str],
+    commit: Callable[[str, str], bool],
+) -> str | None:
+    from entry.history_media import safe_media_source_path
+
     runtime = context.app.get_system(IRuntimeSystem)
     runtime.require_running()
     if context.loop.is_interrupted():
         raise asyncio.CancelledError
-    original_last_user = context.loop.history.last_user_message
-    uses_history_last_user = last_user_message is not None and last_user_message is original_last_user
-    original_history = list(context.loop.history.iter_messages())
-    context.loop.ensure_media_identity()
-    if uses_history_last_user:
-        last_user_message = context.loop.history.last_user_message
-    # 旧共享媒体引用拆分时，同步重连源视图，后续工具回环仍持有正式 History 对象。
-    canonical: dict[int, deque[BaseMessage]] = defaultdict(deque)
-    for previous, current in zip(original_history, context.loop.history.iter_messages()):
-        canonical[id(previous)].append(current)
-    for index, message in enumerate(messages):
-        replacements = canonical.get(id(message))
-        if replacements:
-            replacement = replacements.popleft()
-            messages[index] = replacement
-            if message is last_user_message:
-                if not isinstance(replacement, CharacterConversationMessage):
-                    raise TypeError("Last user message must be a conversation message")
-                last_user_message = replacement
-    return PreparedMultimodalRequest.capture(
-        messages, context.loop.history, context.session_id,
-        last_user_message, context.character_name,
+    if isinstance(block, ImageBlock):
+        media_type, tag = "image", FORWARDED_VISION_TAG
+        supported = capability is not None and (capability.vision if tool_path else capability.user_vision)
+    elif isinstance(block, AudioBlock):
+        media_type, tag = "audio", FORWARDED_AUDIO_TAG
+        supported = capability is not None and (capability.audio if tool_path else capability.user_audio)
+    else:
+        media_type, tag = "video", FORWARDED_VIDEO_TAG
+        supported = capability is not None and (capability.video if tool_path else capability.user_video)
+    if block.send_multimodal and (supported or not probe_required):
+        return None
+    if block.forward_result_verified and block.forward_result_content and block.forward_result_content.strip():
+        return _wrap_description(block.forward_result_content, tag)
+    system = context.app.get_system(IModalityCapabilitySystem)
+    profile = context.llm_profile
+    result = (
+        await system.describe_media_block(context, profile, block)
+        if profile is not None else ModalityDescriptionResult(status="unavailable", reason="no_reference")
+    )
+    runtime.require_running()
+    if context.loop.is_interrupted():
+        raise asyncio.CancelledError
+    if result.status == "success":
+        if result.description is None or not result.description.strip() or result.reason is not None:
+            raise RuntimeError("Invalid successful media description result")
+        commit(block.media_id, result.description)
+        return _wrap_description(result.description, tag)
+    if result.status != "unavailable" or result.reason is None or result.description is not None:
+        raise RuntimeError("Invalid unavailable media description result")
+    if block.send_multimodal:
+        raise ModalityForwardUnavailableError(
+            f"Active model does not support {media_type} on this message path and forwarding is unavailable "
+            f"({result.reason}). Configure a usable reference Profile or switch to a supporting model."
+        )
+    return (
+        placeholder().replace("{{media_type}}", media_type)
+        .replace("{{media_id}}", block.media_id)
+        .replace("{{source_path}}", safe_media_source_path(block.source_path) or "unknown")
+        .replace("{{reason}}", result.reason)
     )
 
 
+def _wrap_description(text: str, tag: str) -> str:
+    from system.modality_capability import wrap_forwarded_description
+
+    return wrap_forwarded_description(text, tag)
+
+
 async def prepare_main_multimodal_request(
-    messages: list[BaseMessage], context: ToolContext, *,
-    last_user_message: CharacterConversationMessage | None,
+    history: History, context: ToolContext, *, last_user_message: UserMessage | None, reply_source: str | None = None,
 ) -> PreparedMultimodalRequest:
-    request = _capture_media_request(messages, context, last_user_message=last_user_message)
     return await _prepare_media_request(
-        request, context, tool_only=False, commit_description=context.loop.commit_media_description,
+        history, context, last_user_message=last_user_message, tool_only=False, reply_source=reply_source,
     )
 
 
 async def prepare_tool_media_request(
-    messages: list[BaseMessage], context: ToolContext, *,
-    last_user_message: CharacterConversationMessage | None,
+    history: History, context: ToolContext, *, last_user_message: UserMessage | None, reply_source: str | None = None,
 ) -> PreparedMultimodalRequest:
-    request = _capture_media_request(messages, context, last_user_message=last_user_message)
     return await _prepare_media_request(
-        request, context, tool_only=True, commit_description=context.loop.commit_media_description,
+        history, context, last_user_message=last_user_message, tool_only=True, reply_source=reply_source,
     )
 
 
 async def _prepare_media_request(
-    request: PreparedMultimodalRequest, context: ToolContext, *, tool_only: bool,
-    commit_description: Callable[[str, History, str, str], bool],
+    history: History, context: ToolContext, *, last_user_message: UserMessage | None,
+    tool_only: bool, reply_source: str | None,
 ) -> PreparedMultimodalRequest:
     runtime = context.app.get_system(IRuntimeSystem)
     runtime.require_running()
     if context.loop.is_interrupted():
         raise asyncio.CancelledError
-    model_name, _, profile = resolve_active_model_base_url(context)
-    system = context.app.get_system(IModalityCapabilitySystem)
-    occurrences = [
-        HistoryMediaOccurrence(
-            history_index=message_index, block_index=block_index,
-            location=location, message=message, block=block,
+    session_id = context.session_id
+    before = tuple(history.iter_messages())
+    last_index = next((i for i, message in enumerate(before) if message is last_user_message), None)
+    context.loop.ensure_media_identity()
+    if context.loop.history is not history:
+        raise ValueError("Media preparation History changed during capture")
+    after = tuple(history.iter_messages())
+    if len(before) != len(after):
+        raise ValueError("Media preparation changed History message positions")
+    last = after[last_index] if last_index is not None else None
+    if last is not None and not isinstance(last, UserMessage):
+        raise TypeError("Last user position must contain a user message")
+    request = capture_model_messages(after, context.character_name, last_user_message=last)
+    occurrences: list[tuple[int, MessageBlockLocation, ImageBlock | AudioBlock | VideoBlock, bool]] = []
+    for i, message in enumerate(request.messages):
+        tool_path = isinstance(message, ToolResultMessage)
+        if tool_only and not tool_path:
+            continue
+        use_presentation = isinstance(message, AssistantReplyMessage) and message.presentation is not None and not (
+            reply_source is not None and message.source == reply_source and message.character_name == context.character_name
         )
-        for message_index, message in enumerate(request.messages)
-        if not tool_only or isinstance(message, ToolResultMessage)
-        for block_index, (location, block) in enumerate(iter_message_blocks(message))
-        if isinstance(block, (ImageBlock, AudioBlock, VideoBlock))
-    ]
-    has_enabled_media = any(occurrence.block.send_multimodal for occurrence in occurrences)
-    capability: ModalityCapability | None = None
-    if has_enabled_media and profile is not None and model_name:
-        capability = await system.ensure_modality_capability(context)
-    placeholder: str | None = None
+        for location, block in iter_message_blocks(message):
+            if location.presentation != use_presentation or not isinstance(block, (ImageBlock, AudioBlock, VideoBlock)):
+                continue
+            occurrences.append((i, location, block, tool_path))
+    profile = context.llm_profile
+    probe_required = profile is not None and bool(profile.model)
+    capability = None
+    if probe_required and any(block.send_multimodal for _, _, block, _ in occurrences):
+        capability = await context.app.get_system(IModalityCapabilitySystem).ensure_modality_capability(context)
 
-    async def prepare_media_block(occurrence: HistoryMediaOccurrence) -> MessageBlock:
-        nonlocal placeholder
-        block = occurrence.block
-        runtime.require_running()
-        if context.loop.is_interrupted():
-            raise asyncio.CancelledError
-        tool_path = occurrence.message.role == Role.TOOL
-        if isinstance(block, ImageBlock):
-            media_type = "image"
-            tag = FORWARDED_VISION_TAG
-            supported = capability.vision if tool_path and capability is not None else capability.user_vision if capability is not None else False
-        elif isinstance(block, AudioBlock):
-            media_type = "audio"
-            tag = FORWARDED_AUDIO_TAG
-            supported = capability.audio if tool_path and capability is not None else capability.user_audio if capability is not None else False
-        else:
-            media_type = "video"
-            tag = FORWARDED_VIDEO_TAG
-            supported = capability.video if tool_path and capability is not None else capability.user_video if capability is not None else False
-        if block.send_multimodal and (supported or profile is None or not model_name):
-            return block
-        if block.forward_result_verified and block.forward_result_content and block.forward_result_content.strip():
-            return TextBlock(text=wrap_forwarded_description(block.forward_result_content, tag))
-        result = (
-            await system.describe_media_block(context, profile, block)
-            if profile is not None else ModalityDescriptionResult(status="unavailable", reason="no_reference")
-        )
-        runtime.require_running()
-        if context.loop.is_interrupted():
-            raise asyncio.CancelledError
-        if result.status == "success":
-            if result.description is None or not result.description.strip() or result.reason is not None:
-                raise RuntimeError("Invalid successful media description result")
-            # 网络等待可并发，候选保存与原块更新仍在本事件循环中同步完成。
-            commit_description(
-                request.source_session_id, request.source_history, block.media_id, result.description,
-            )
-            return TextBlock(text=wrap_forwarded_description(result.description, tag))
-        if result.status != "unavailable" or result.reason is None or result.description is not None:
-            raise RuntimeError("Invalid unavailable media description result")
-        if block.send_multimodal:
-            raise ModalityForwardUnavailableError(
-                f"Active model does not support {media_type} on this message path and forwarding is unavailable "
-                f"({result.reason}). Configure a usable reference Profile or switch to a supporting model."
-            )
-        if placeholder is None:
-            placeholder = read_template(SESSION_MEDIA_PLACEHOLDER_TEMPLATE)
-        source = project_media_item(occurrence).source_path
-        text = (
-            placeholder.replace("{{media_type}}", media_type)
-            .replace("{{media_id}}", block.media_id)
-            .replace("{{source_path}}", source or "unknown")
-            .replace("{{reason}}", result.reason)
-        )
-        return TextBlock(text=text)
+    @cache
+    def placeholder() -> str:
+        return read_template(SESSION_MEDIA_PLACEHOLDER_TEMPLATE)
 
-    if not occurrences:
-        runtime.require_running()
-        if context.loop.is_interrupted():
-            raise asyncio.CancelledError
-        return request
-
-    media_tasks: dict[tuple[int, int], asyncio.Task[MessageBlock]] = {}
+    tasks: list[asyncio.Task[str | None]] = []
     try:
         async with asyncio.TaskGroup() as group:
-            for occurrence in occurrences:
-                media_tasks[(occurrence.history_index, occurrence.block_index)] = group.create_task(
-                    prepare_media_block(occurrence), name=f"prepare-media-{occurrence.block.media_id}",
-                )
-            interrupt_task = group.create_task(context.loop.cancel_event.wait(), name="media-preparation-interrupt")
-            try:
-                pending = set(media_tasks.values())
-                while pending:
-                    await asyncio.wait([*pending, interrupt_task], return_when=asyncio.FIRST_COMPLETED)
-                    if interrupt_task.done() or context.loop.is_interrupted():
-                        raise asyncio.CancelledError
-                    completed = {task for task in pending if task.done()}
-                    for task in completed:
-                        # TaskGroup不会因单项取消自动取消兄弟，由父协程升级为整批取消。
-                        if task.cancelled():
-                            raise asyncio.CancelledError
-                        # 普通失败只由TaskGroup收集，避免同一异常又从组主体抛出。
-                        if task.exception() is None:
-                            task.result()
-                    pending.difference_update(completed)
-            finally:
-                if not interrupt_task.done():
-                    interrupt_task.cancel()
+            for _, _, block, tool_path in occurrences:
+                tasks.append(group.create_task(_resolve_media_text(
+                    block, context, tool_path=tool_path, capability=capability,
+                    probe_required=probe_required, placeholder=placeholder,
+                    commit=lambda media_id, text: context.loop.commit_media_description(session_id, history, media_id, text),
+                )))
+            await _wait_media_tasks(tasks, context, group)
     except BaseExceptionGroup as error:
         _raise_media_preparation_error(error)
 
-    runtime.require_running()
-    if context.loop.is_interrupted():
-        raise asyncio.CancelledError
-    for occurrence in occurrences:
-        message = request.messages[occurrence.history_index]
-        replacement = media_tasks[(occurrence.history_index, occurrence.block_index)].result()
-        updated = replace_message_block(message, occurrence.location, replacement)
-        request.messages[occurrence.history_index] = updated
-        if request.last_user_message is message:
-            if not isinstance(updated, CharacterConversationMessage):
-                raise TypeError("Last user message must be a conversation message")
+    for (message_index, location, _, _), task in zip(occurrences, tasks):
+        text = task.result()
+        if text is None:
+            continue
+        message = request.messages[message_index]
+        updated = replace_message_block(message, location, TextBlock(text=text))
+        if not is_visible_to_model(updated, context.character_name):
+            raise TypeError("Media replacement changed model message visibility")
+        request.messages[message_index] = updated
+        if message is request.last_user_message:
+            if not isinstance(updated, UserMessage):
+                raise TypeError("Media replacement changed the last user message type")
             request.last_user_message = updated
     runtime.require_running()
     if context.loop.is_interrupted():
         raise asyncio.CancelledError
     return request
+
+
+async def _wait_media_tasks[MediaT](
+    tasks: list[asyncio.Task[MediaT]], context: ToolContext, group: asyncio.TaskGroup,
+) -> None:
+    if not tasks:
+        return
+    interrupt = group.create_task(context.loop.cancel_event.wait(), name="media-preparation-interrupt")
+    try:
+        pending = set(tasks)
+        while pending:
+            await asyncio.wait([*pending, interrupt], return_when=asyncio.FIRST_COMPLETED)
+            if interrupt.done() or context.loop.is_interrupted():
+                raise asyncio.CancelledError
+            completed = {task for task in pending if task.done()}
+            if any(task.cancelled() for task in completed):
+                raise asyncio.CancelledError
+            pending.difference_update(completed)
+    finally:
+        if not interrupt.done():
+            interrupt.cancel()

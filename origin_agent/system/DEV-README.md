@@ -79,7 +79,7 @@ Store在投影、创建和候选/最终提交前隔离可变选项；update在�
 
 保存临时路径使用内部 `.agentspace.tmp` 标记，Watcher 在读内容前忽略其嵌套产物，不忽略普通 `.tmp/.bak/.es`。失败仅清理自己的临时路径，主失败和清理失败并组；不扫描备份或重放提交。Windows 共享删除读取只减少本读者阻挡替换，不解除外部独占句柄，也不保证最新路径事务快照。
 
-`LLMClientScope` 按执行作用域复用完整配置对应的 `ManagedLLMClient/ManagedLLMStream`，不建立进程级客户端池。真实 chat/stream 操作受跟踪并 shield；退役同步封闭新读取，等读操作结束、迭代器关闭和活动操作清空后调用 SDK `aclose`。Runtime 唯一 `llm_cleanup_producer` 提供资源预约，退役不等于物理释放；普通模型错误与关闭失败分开，必要收尾相互不能跳过。SDK的aclose若真实抛出异常且无法证明资源释放完成，继续保持清理失败，不以重复调用可能空操作的aclose返回值伪造成功；底层Windows关闭回调的窄恢复与此独立。
+`LLMClientScope` 按执行作用域复用完整配置对应的 `ManagedLLMClient/ManagedLLMStream`，不建立进程级客户端池。预处理调用 `prepare_context` 时，托管层和空响应重试层都将准备工作交给同一个具体客户端；由它提供协议所需的回复来源。真实 chat/stream 操作受跟踪并 shield；退役同步封闭新读取，等读操作结束、迭代器关闭和活动操作清空后调用 SDK `aclose`。Runtime 唯一 `llm_cleanup_producer` 提供资源预约，退役不等于物理释放；普通模型错误与关闭失败分开，必要收尾相互不能跳过。SDK的aclose若真实抛出异常且无法证明资源释放完成，继续保持清理失败，不以重复调用可能空操作的aclose返回值伪造成功；底层Windows关闭回调的窄恢复与此独立。
 
 主会话每逻辑请求固定完整配置；普通子Agent和非主参与者固定实例配置；临时Agent在工具执行时捕获父主会话最新配置。显式多模态引用随快照固定且失败不回退全局；未显式引用时每次转发读取当前全局回退。
 
@@ -101,7 +101,7 @@ SessionStore的read_context_limit/write_context_limit管理每会话context_limi
 
 SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段version/revision/token_usage/agents必须完整，角色值为最近请求的prompt_tokens/max_context_tokens/model或null。计数严格为非负JavaScript安全整数，拒绝bool/字符串/浮点，保存前重验嵌套模型；未知版本、坏文件、缺字段与混合格式为TokenUsageStorageError。缺文件只返回空记录，不创建文件；合法无版本旧格式只在内存保留累计，不猜旧占用归属，下一正式提交才写新版。写入继续原子替换并保留null，不自动恢复备份或降级为空。计数候选保存后才发布，History与用量并非跨文件事务。
 
-`SessionStore.read_history` 先共享版本化读取/内存迁移，再清理正式图的未配对本地调用及相应 CallPosition。读取依次选择 A1V1、v3、v2、v1，选中不合约的 A1V1 不回退。写入时核对固定和动态扩展块列表、媒体 ID 和 CallPosition 关联，直接保存 A1V1 History；旧 key 保留为冻结快照。
+`SessionStore.read_history` 先做共享的版本化读取及内存迁移，再清理未配对的 `ReplyToolCallPart`。读取依次选择 `A1V1`、`v3`、`v2`、`v1`，选中旧开发或其他不合约结构不回退。写入核对正式消息部件、上下文扩展、媒体 ID 和工具配对，直接保存当前 A1V1 模型。
 
 `SessionStore.write_session_profile_name`只原子写会话名称；write_active_profile_name继续同时更新全局最近名称。Gateway创建/继承用前者固定本次缺省选择，无配置写空字符串；显式选择在初始化完成后更新全局。指针JSON结构、审批模式存储、History及Profile key均不变；这些分步写入无跨文件回滚保证。
 

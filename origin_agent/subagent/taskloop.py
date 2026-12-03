@@ -10,31 +10,23 @@
 from __future__ import annotations
 
 from interface.cron_router import ICronRouter
-from interface.runtime_system import IRuntimeSystem
 from interface.tool_registry import IToolRegistry
 
-import json
 import logging
-from typing import * # type: ignore
+from typing import Any
 
-from entity.puretype import LLMResponse, ToolAvailability, ToolDangerLevel
 from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME
-from entity.messages import (
-    CharacterConversationMessage,
-    ToolResultMessage,
-    ToolCall as HistoryToolCall,
-)
-from entity.puretype import Role
-from entity.puretype import LLMProfile, SubRuntimeContext
-from system.llm_clients import LLMClientScope
-from util.assistant_content import reply_display_parts
-from util.message_content import text_content_blocks
+from entity.history_type import AssistantReplyMessage
+from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype_after import LLMResponse
+from entry.base_agent_loop import ToolContext, UserMessage as InboxUserMessage
 from entry.tool_post_dispatch import PreparedToolResult
-from entry.base_agent_loop import ToolContext, UserMessage
 from llm_clients.context import AgentHistoryContext
 from subagent.loop import SubAgentLoop, format_user_message
-from entry.tool_executor import _interrupted_result
 from system.lifecycle import requires_lifecycle_propagation
+from system.llm_clients import LLMClientScope
+from util.assistant_content import build_reply_parts
+from util.message_content import message_to_plain_text
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +90,7 @@ class TaskAgentLoop(SubAgentLoop):
                 USER_CHARACTER_NAME if message_type == "user_direct"
                 else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
             )
-            self._inbox.put(UserMessage(
+            self._inbox.put(InboxUserMessage(
                 content=format_user_message(user_name, message_type, initial_prompt),
                 character_name=initial_character_name,
             ))
@@ -131,59 +123,28 @@ class TaskAgentLoop(SubAgentLoop):
                 if self._cancel_event.is_set():
                     return
 
-                reasoning_text = resp.reasoning_content
+                assistant_msg, accepted_calls = self._commit_model_reply(resp)
 
                 if not resp.tool_calls:
                     # 纯文本回复 — taskagent 终止
-                    text = resp.content or ""
-                    assistant_msg = CharacterConversationMessage(
-                        role=Role.ASSISTANT,
-                        character_name=self.current_character_agent,
-                        content=resp.assistant_content or text_content_blocks(text),
-                        reasoning=None if resp.assistant_content else reasoning_text,
-                    )
-                    self._history.add_message(assistant_msg)
-                    self.append_feedback(text)
-                    self._emit("assistant", content=text, reasoning=reasoning_text,
-                               reply_parts=reply_display_parts(resp.assistant_content),
-                               character_name=self.current_character_agent)
+                    self.append_feedback(message_to_plain_text(assistant_msg))
+                    self._emit_assistant_reply(assistant_msg)
                     self._completed = True
                     self._round_active = False
                     return
 
-                # 推送 assistant 文本（若与 tool_calls 同帧）
-                if resp.content or reasoning_text:
-                    self._emit("assistant", content=resp.content, reasoning=reasoning_text,
-                               reply_parts=reply_display_parts(resp.assistant_content),
-                               character_name=self.current_character_agent)
-
-                batch = self.app.get_system(IToolRegistry).plan_tool_batch(resp.tool_calls)
-                resp = resp.model_copy(update={"tool_calls": batch.accepted})
-
-                # 存储带 tool_calls 的 assistant 消息
-                tool_calls_data: list[HistoryToolCall] = [
-                    HistoryToolCall.from_request(tc)
-                    for tc in resp.tool_calls
-                ]
-                assistant_msg = CharacterConversationMessage(
-                    role=Role.ASSISTANT,
-                    character_name=self.current_character_agent,
-                    content=resp.assistant_content or text_content_blocks(resp.content or ""),
-                    tool_calls=tool_calls_data,
-                    reasoning=None if resp.assistant_content else reasoning_text,
-                )
-                self._history.add_message(assistant_msg)
+                self._emit_assistant_reply(assistant_msg)
 
                 # 处理工具调用：完整授权交集内直接执行，其余直接拒绝且不进入审批。
                 committed_tool_ids: set[str] = set()
                 try:
                     _executed_tool_msgs: list[PreparedToolResult] = []
-                    for i, tc in enumerate(resp.tool_calls):
+                    for tc in accepted_calls:
                         if self._cancel_event.is_set():
-                            for remaining in resp.tool_calls[i:]:
-                                self._history.add_message(_interrupted_result(
-                                    remaining, self.current_character_agent, "pending",
-                                ))
+                            self.complete_unexecuted_tool_calls(
+                                accepted_calls, committed_tool_ids,
+                                self.current_character_agent, "pending",
+                            )
                             return
 
                         self._emit(
@@ -219,13 +180,13 @@ class TaskAgentLoop(SubAgentLoop):
                         tool_msg = prepared.message
                         if effect.stop_current_round or effect.loop_replaced:
                             self.complete_unexecuted_tool_calls(
-                                resp.tool_calls, committed_tool_ids,
+                                accepted_calls, committed_tool_ids,
                                 self.current_character_agent, "postprocess",
                             )
                             if effect.completion_message:
-                                self._history.add_message(CharacterConversationMessage(
-                                    role=Role.ASSISTANT, character_name=self.current_character_agent,
-                                    content=text_content_blocks(effect.completion_message),
+                                self._history.add_message(AssistantReplyMessage(
+                                    character_name=self.current_character_agent,
+                                    parts=build_reply_parts(effect.completion_message, None),
                                 ))
                                 self.append_feedback(effect.completion_message)
                             self._completed = True
@@ -245,18 +206,10 @@ class TaskAgentLoop(SubAgentLoop):
                     logger.exception(
                         "TaskAgent tool loop failed | session=%s", self.session_id,
                     )
-                    _assistant_ids = {t.id for t in resp.tool_calls}
-                    _executed_ids = committed_tool_ids | {
-                        m.tool_call_id
-                        for m in self._history.iter_messages()
-                        if isinstance(m, ToolResultMessage) and m.tool_call_id in _assistant_ids
-                    }
-                    for tc in resp.tool_calls:
-                        if tc.id in _executed_ids:
-                            continue
-                        self._history.add_message(_interrupted_result(
-                            tc, self.current_character_agent, "unexpected",
-                        ))
+                    self.complete_unexecuted_tool_calls(
+                        accepted_calls, committed_tool_ids,
+                        self.current_character_agent, "unexpected",
+                    )
                     if must_propagate:
                         raise
                     return

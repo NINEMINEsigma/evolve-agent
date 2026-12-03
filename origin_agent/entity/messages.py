@@ -1,8 +1,10 @@
-"""Public message types and module aliases used in existing easysave files."""
+"""Current History types and the public hook result contract."""
 
+from entity.context_extension import ContextExtensionBlock
 from entity.history_type import (
-    AudioBlock, BaseMessage, CharacterConversationMessage, CharacterMessage,
-    CharacterSystemMessage, ContextExtensionBlock, EmbeddedUserMessage, FormalBlock, History, ImageBlock,
-    MediaBlock, MessageBlock, ModTextBlock, StructuredDataBlock, SystemStatusMessage,
-    TextBlock, ToolCall, ToolResultMessage, VideoBlock,
+    AssistantReplyMessage, AudioBlock, BaseTextBlock, CharacterContentMessage, CharacterConversationMessage,
+    ContentMessage, EmbeddedUserMessage, ExtensionMode, FormalBlock, History, HistoryMessage, ImageBlock,
+    IMediaBlock as MediaBlock, ModelMessage, ReasoningPart, ReplyBodyPart, ReplyPart, ReplyToolCallPart,
+    StructuredDataBlock, SystemPromptMessage, SystemStatusMessage, TextBlock, ToolCallMeta, ToolResultMessage,
+    UserMessage, VideoBlock,
 )

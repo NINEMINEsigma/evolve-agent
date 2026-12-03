@@ -8,10 +8,11 @@ from typing import TYPE_CHECKING
 
 from entity.error import LifecycleFailure
 from entity.history_type import (
-    CharacterConversationMessage, EmbeddedUserMessage, History, SystemStatusMessage, ToolResultMessage,
+    AssistantReplyMessage, EmbeddedUserMessage, History, SystemStatusMessage, ToolResultMessage, UserMessage,
 )
 from entity.puretype import Role, SessionConversationItem, SessionConversationPage, SessionConversationRequest
 from interface.runtime_system import IRuntimeSystem
+from llm_clients.message_view import message_suffixes
 from util.message_content import content_blocks_to_plain_text, message_to_plain_text
 
 if TYPE_CHECKING:
@@ -20,11 +21,9 @@ if TYPE_CHECKING:
 
 def _conversation_rows(
     history: History,
-) -> Iterator[tuple[int, int | None, CharacterConversationMessage | EmbeddedUserMessage | SystemStatusMessage]]:
+) -> Iterator[tuple[int, int | None, UserMessage | AssistantReplyMessage | EmbeddedUserMessage | SystemStatusMessage]]:
     for history_index, message in enumerate(history.iter_messages()):
-        if isinstance(message, CharacterConversationMessage) and message.role in (Role.USER, Role.ASSISTANT):
-            yield history_index, None, message
-        elif isinstance(message, SystemStatusMessage):
+        if isinstance(message, (UserMessage, AssistantReplyMessage, SystemStatusMessage)):
             yield history_index, None, message
         elif isinstance(message, ToolResultMessage):
             for embedded_index, embedded in enumerate(message.embedded_messages):
@@ -54,8 +53,9 @@ def read_session_conversation(
             content = content_blocks_to_plain_text(message.content)
         else:
             content = message_to_plain_text(message)
-            content += message.get_message_suffix(None) or ""
-            content += message.get_dynamic_message_suffix() or ""
+            if isinstance(message, UserMessage):
+                fixed, dynamic = message_suffixes(message)
+                content += fixed + dynamic
         items.append(SessionConversationItem(
             index=index, history_index=history_index, embedded_message_index=embedded_index,
             role="assistant" if message.role == Role.ASSISTANT else "user",

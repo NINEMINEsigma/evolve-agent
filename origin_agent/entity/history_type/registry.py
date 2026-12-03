@@ -1,28 +1,33 @@
 """Select the schema that wrote an easysave History key."""
 
-from entity.constant import (
-    LEGACY_HISTORY_VERSION, LEGACY_HISTORY_V2_VERSION, LEGACY_HISTORY_V3_VERSION,
-)
+from easysave import type_format
+
+from entity.constant import HISTORY_A1V1_KEY, LEGACY_HISTORY_VERSION, LEGACY_HISTORY_V2_VERSION, LEGACY_HISTORY_V3_VERSION
+from entity.puretype import Role
+
 from . import A1V1, v1, v2, v3
+from .v1.blocks import MediaBlock
 
-_A1V1_NAMES = {
-    **{token: cls for cls, token in A1V1.WRITE_NAMES.items()},
-    "entity.messages, History": v2.History,
-    "entity.messages, ToolResultMessage": v2.ToolResultMessage,
-}
-
-# Keep these associations pinned when a newer writer is introduced.
 SCHEMAS = {
     LEGACY_HISTORY_VERSION: (v1.History, v1.READ_NAMES),
     LEGACY_HISTORY_V2_VERSION: (v2.History, v2.READ_NAMES),
     LEGACY_HISTORY_V3_VERSION: (v3.History, v3.READ_NAMES),
-    A1V1.HISTORY_KEY: (A1V1.History, _A1V1_NAMES),
+    HISTORY_A1V1_KEY: (A1V1.History, {token: cls for cls, token in A1V1.WRITE_NAMES.items()}),
 }
 
 
-def read_namespace(key: str) -> dict[str, type]:
+def history_root(key: str) -> type:
     try:
-        root, names = SCHEMAS[key]
+        return SCHEMAS[key][0]
     except KeyError:
         raise ValueError(f"Unsupported History key: {key}") from None
-    return names | {f"{key}::History": root}
+
+
+def read_namespace(key: str) -> dict[str, type]:
+    root = history_root(key)
+    names = SCHEMAS[key][1]
+    common = {type_format(cls): cls for cls in (list, dict, tuple, Role)}
+    if key == HISTORY_A1V1_KEY:
+        return common | names
+    # 旧文件可使用已登记稳定名，也可使用这些已知类的 Python 类型名。
+    return common | {type_format(cls): cls for cls in (*names.values(), MediaBlock)} | names | {f"{key}::History": root}

@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel
 
-from entity.messages import BaseMessage
+from entity.messages import HistoryMessage
 
 
 class SessionExportHistorySource(BaseModel):
@@ -10,4 +10,4 @@ class SessionExportHistorySource(BaseModel):
     export_epoch: int
     history_count: int
     fallback_character: str
-    messages: tuple[BaseMessage, ...]
+    messages: tuple[HistoryMessage, ...]

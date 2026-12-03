@@ -17,30 +17,32 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
-from collections.abc import AsyncGenerator, AsyncIterator
-from copy import deepcopy
+from collections.abc import AsyncGenerator, Iterator, Sequence
 from contextlib import aclosing
-from typing import Any, Optional, cast
+from copy import deepcopy
+from itertools import count
+from typing import Any, Optional
 
 import anthropic
 import dirtyjson
 import httpcore
 import httpx
-import json
+from anthropic.types import Message, MessageDeltaUsage, Usage as AnthropicUsage
 
 from abstract.llm.client import BaseLLMClient
+from abstract.llm.history_context import HistoryContext
 from entity.error import LLMAPIStatusError, LLMStreamInterrupted
+from entity.history_type import History, ReasoningPart, ReplyBodyPart, ReplyPart, ReplyToolCallPart, TextBlock, index_tool_pairs
+from entity.puretype import JSONObject, LLMProfile, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
+from entity.puretype_after import LLMResponse, StreamChunk
+from llm_clients.anthropic_codec import decode_block, encode_blocks
 from llm_clients.api_errors import api_status_error
 from llm_clients.formats import messages_to_anthropic_list
-from abstract.llm.history_context import HistoryContext
-from llm_clients.anthropic_codec import decode_block, encode_blocks
-from entity.puretype import AssistantContent, ReasoningPart
-from util.assistant_content import source_identity, answer_text, reasoning_text
 from system.templates import read_template
-from entity.history_type import History
-from entity.puretype import JSONObject, LLMProfile, LLMResponse, StreamChunk, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
+from util.assistant_content import reply_body_text, reply_reasoning_text, source_identity
 from entity.constant import (
     BACKOFF_BASE,
     LLM_DEFAULT_REASONING_EFFORT,
@@ -118,6 +120,10 @@ class AnthropicLLMClient(BaseLLMClient):
         self._max_tokens: int = max_output_tokens
         self._reasoning_effort: str = reasoning_effort or LLM_DEFAULT_REASONING_EFFORT
 
+    @property
+    def _history_reply_source(self) -> str:
+        return self._source
+
     # -- 内部构造请求参数 --------------------------------------------------
 
     def _build_kwargs(
@@ -169,64 +175,40 @@ class AnthropicLLMClient(BaseLLMClient):
         context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> LLMResponse:
-        """发送聊天请求，返回结构化响应。
-
-        先尝试非流式请求；若 API 要求流式（10 分钟限制）则自动 fallback 到
-        chat_stream() 收集完整结果。
-        """
+        """Fall back to streaming when the SDK requires it for this request."""
+        kwargs, occupied = await self._prepare_request(history, tools, character, context, require_tool_call)
         try:
-            return await self._chat_non_stream(
-                history, tools, response_format, character,
-                context=context,
-                require_tool_call=require_tool_call,
-            )
+            return await self._chat_non_stream(kwargs, occupied)
         except Exception as exc:
-            if _is_streaming_required_error(exc):
-                logger.info(
-                    "Anthropic non-stream rejected (streaming required), "
-                    "falling back to chat_stream"
-                )
-                return await _collect_stream_to_response(
-                    self.chat_stream(
-                        history, tools, response_format, character,
-                        context=context,
-                        require_tool_call=require_tool_call,
-                    )
-                )
-            raise
+            if not _is_streaming_required_error(exc):
+                raise
+            logger.info("Anthropic requires streaming for this request; using the prepared view")
+            return await _collect_stream_to_response(self._stream_request(kwargs, occupied))
 
-    async def _chat_non_stream(
+    async def _prepare_request(
         self,
         history: History,
-        tools: Optional[list[dict[str, Any]]] = None,
-        response_format: Optional[dict[str, str]] = None,
-        character: str = "",
-        *,
-        context: HistoryContext | None = None,
-        require_tool_call: bool = False,
-    ) -> LLMResponse:
-        """发送非流式聊天请求，返回结构化响应。
-
-        对 transient 网络错误（连接中断、超时、限流、5xx）
-        自动进行指数退避重试，最多 ``LLM_RETRY_COUNT`` 次。
-        """
+        tools: list[dict[str, Any]] | None,
+        character: str,
+        context: HistoryContext | None,
+        require_tool_call: bool,
+    ) -> tuple[dict[str, Any], frozenset[str]]:
+        occupied = frozenset(index_tool_pairs(tuple(history.iter_messages())))
         view = await self.prepare_context(history, character, context)
-        anthropic_messages, system = messages_to_anthropic_list(
-            view.messages, current_character_agent=character,
+        messages, system = messages_to_anthropic_list(
+            view.messages, character,
             last_user_message=view.last_user_message,
             source=self._source,
             template_reader=read_template,
         )
         anthropic_tools = _openai_tools_to_anthropic(tools) if tools else None
-        kwargs = self._build_kwargs(
-            anthropic_messages, system, anthropic_tools, stream=False,
-            require_tool_call=require_tool_call,
-        )
+        return self._build_kwargs(messages, system, anthropic_tools, require_tool_call=require_tool_call), occupied
 
+    async def _chat_non_stream(self, kwargs: dict[str, Any], occupied: frozenset[str]) -> LLMResponse:
         for attempt in range(LLM_RETRY_COUNT):
             try:
                 response: Any = await self._client.messages.create(**kwargs)
-                return _parse_message(response, self._source)
+                return _parse_message(response, self._source, occupied)
             except (
                 anthropic.APIConnectionError,
                 anthropic.APITimeoutError,
@@ -265,157 +247,161 @@ class AnthropicLLMClient(BaseLLMClient):
         *,
         context: HistoryContext | None = None,
         require_tool_call: bool = False,
-    ) -> AsyncIterator[StreamChunk]:
-        """发送流式聊天请求，逐块返回增量内容。
+    ) -> AsyncGenerator[StreamChunk, None]:
+        kwargs, occupied = await self._prepare_request(history, tools, character, context, require_tool_call)
+        async with aclosing(self._stream_request(kwargs, occupied)) as stream:
+            async for chunk in stream:
+                yield chunk
 
-        支持 content 增量、reasoning 增量、tool_use 的完整输出，并在流结束时发出带
-        ``finish_reason`` 的 chunk。流中断时支持断点续传。
-        """
-        view = await self.prepare_context(history, character, context)
-        anthropic_messages, system = messages_to_anthropic_list(
-            view.messages, current_character_agent=character,
-            last_user_message=view.last_user_message,
-            source=self._source,
-            template_reader=read_template,
-        )
-        original_messages: list[dict[str, Any]] = list(anthropic_messages)
-        anthropic_tools = _openai_tools_to_anthropic(tools) if tools else None
-        state: dict[str, Any] = {"parts": []}
+    async def _stream_request(
+        self, kwargs: dict[str, Any], occupied: frozenset[str],
+    ) -> AsyncGenerator[StreamChunk, None]:
+        original_messages: list[dict[str, Any]] = kwargs["messages"]
+        retained: list[ReplyPart] = []
+        used_call_ids = set(occupied)
+        next_index = count()
 
         for attempt in range(LLM_RETRY_COUNT):
-            resume_messages = (
-                original_messages
-                if not state["parts"]
-                else _build_resume_messages(original_messages, state)
-            )
+            messages = _build_resume_messages(original_messages, retained)
+            state = _StreamAttempt()
             try:
-                kwargs = self._build_kwargs(
-                    resume_messages, system, anthropic_tools, stream=True,
-                    require_tool_call=require_tool_call,
-                )
-                stream = await self._client.messages.create(**kwargs)
-                async with stream:
-                    async for chunk in self._consume_one_stream(stream, state):
+                stream = await self._client.messages.create(**{**kwargs, "messages": messages, "stream": True})
+                async with stream, aclosing(_consume_one_stream(stream, state, used_call_ids, next_index)) as chunks:
+                    async for chunk in chunks:
                         yield chunk
-                return
-            except LLMStreamInterrupted:
-                logger.warning(
-                    "Anthropic stream interrupted (attempt %d/%d), resuming from breakpoint...",
-                    attempt + 1,
-                    LLM_RETRY_COUNT,
-                )
-                if attempt < LLM_RETRY_COUNT - 1:
-                    wait: float = BACKOFF_BASE * (2 ** attempt)
-                    await asyncio.sleep(wait)
-                else:
-                    logger.error("Anthropic stream resume attempts exhausted")
-                    raise
-            except (
-                anthropic.APIConnectionError,
-                anthropic.APITimeoutError,
-                anthropic.RateLimitError,
-                anthropic.InternalServerError,
-            ) as exc:
-                if attempt >= LLM_RETRY_COUNT - 1:
-                    if isinstance(exc, anthropic.APIStatusError):
-                        raise _convert_status_error(exc) from exc
-                    raise
-                wait = BACKOFF_BASE * (2 ** attempt)
-                logger.warning(
-                    "Anthropic stream transient error (attempt %d/%d): %s. Retrying in %.1fs...",
-                    attempt + 1, LLM_RETRY_COUNT, type(exc).__name__, wait,
-                )
-                await asyncio.sleep(wait)
-            except anthropic.APIStatusError as exc:
-                raise _convert_status_error(exc) from exc
-
-    async def _consume_one_stream(
-        self, stream: Any, state: dict[str, Any],
-    ) -> AsyncIterator[StreamChunk]:
-        parts = {}
-        open_blocks: set[int] = set()
-        tools: dict[int, dict[str, Any]] = {}
-        calls: dict[int, ToolCallRequest] = {}
-        finish_reason = None
-        pending_usage: Usage | None = None
-        stopped = False
-        try:
-            async for event in stream:
-                if event.type == "message_start":
-                    if event.message.usage is not None:
-                        pending_usage = _extract_usage(event.message)
-                elif event.type == "content_block_start":
-                    index = event.index
-                    if index in parts:
-                        raise ValueError(f"Duplicate Anthropic content index {index}")
-                    raw = event.content_block.model_dump(mode="json", exclude_unset=True)
-                    parts[index] = decode_block(raw)
-                    open_blocks.add(index)
-                    if raw["type"] == "tool_use":
-                        tools[index] = {"id": raw["id"], "name": raw["name"], "input": raw["input"], "pieces": []}
-                        yield StreamChunk(tool_call_delta=ToolCallDelta(
-                            id=raw["id"], name=raw["name"], index=index, phase=ToolCallDeltaPhase.START,
-                        ))
-                elif event.type == "content_block_delta":
-                    index, delta = event.index, event.delta
-                    if index not in open_blocks:
-                        raise ValueError(f"Anthropic delta outside open block {index}")
-                    part = parts[index]
-                    if delta.type == "text_delta":
-                        part.fragments[0].text += delta.text
-                        yield StreamChunk(content_delta=delta.text)
-                    elif delta.type == "thinking_delta":
-                        part.text[0].text += delta.thinking
-                        yield StreamChunk(reasoning_delta=delta.thinking)
-                    elif delta.type == "signature_delta":
-                        part.signature = (part.signature or "") + delta.signature
-                    elif delta.type == "citations_delta":
-                        part.fragments[0].annotations.append(delta.citation.model_dump(mode="json", exclude_none=True))
-                    elif delta.type in ("input_json_delta", "tool_use_delta"):
-                        tool = tools[index]
-                        tool["pieces"].append(delta.partial_json)
-                        yield StreamChunk(tool_call_delta=ToolCallDelta(
-                            id=tool["id"], index=index, args_delta=delta.partial_json, phase=ToolCallDeltaPhase.APPEND,
-                        ))
-                    else:
-                        raise ValueError(f"Unsupported Anthropic content delta {delta.type!r}")
-                elif event.type == "content_block_stop":
-                    index = event.index
-                    open_blocks.remove(index)
-                    part = parts[index]
-                    if isinstance(part, ReasoningPart) and part.encrypted is None and not part.signature:
-                        raise ValueError("Anthropic thinking block ended without a signature")
-                    if index in tools:
-                        tool = tools[index]
-                        arguments = _safe_json_parse("".join(tool["pieces"])) if tool["pieces"] else tool["input"]
-                        calls[index] = ToolCallRequest(id=tool["id"], name=tool["name"], arguments=arguments)
-                        yield StreamChunk(tool_call_delta=ToolCallDelta(
-                            id=tool["id"], index=index, phase=ToolCallDeltaPhase.DONE,
-                        ))
-                elif event.type == "message_delta":
-                    if event.delta.stop_reason:
-                        finish_reason = _map_stop_reason(event.delta.stop_reason)
-                    if event.usage is not None:
-                        usage = _extract_usage(event)
-                        prompt = usage.prompt_tokens or (pending_usage.prompt_tokens if pending_usage is not None else 0)
-                        pending_usage = Usage(prompt_tokens=prompt, completion_tokens=usage.completion_tokens,
-                                              total_tokens=prompt + usage.completion_tokens)
-                elif event.type == "message_stop":
-                    stopped = True
-        except Exception as exc:
-            if not _is_retriable_stream_error(exc):
+            except Exception as exc:
+                if (
+                    state.finish_reason is None
+                    and (isinstance(exc, (LLMStreamInterrupted, anthropic.RateLimitError)) or _is_retriable_stream_error(exc))
+                ):
+                    if any(isinstance(state.parts[index], ReasoningPart) for index in state.open_blocks):
+                        raise RuntimeError("Anthropic stream interrupted before a thinking block completed") from exc
+                    if attempt < LLM_RETRY_COUNT - 1:
+                        retained.extend(state.retained_parts())
+                        discarded = tuple(state.tool_indices[index] for index in sorted(state.open_blocks)
+                                          if index in state.tool_indices)
+                        if discarded:
+                            yield StreamChunk(discarded_tool_call_indices=discarded)
+                        wait = BACKOFF_BASE * (2 ** attempt)
+                        logger.warning(
+                            "Anthropic stream interrupted (attempt %d/%d): %s. Retrying in %.1fs...",
+                            attempt + 1, LLM_RETRY_COUNT, type(exc).__name__, wait,
+                        )
+                        await asyncio.sleep(wait)
+                        continue
+                if isinstance(exc, anthropic.APIStatusError):
+                    raise _convert_status_error(exc) from exc
                 raise
-            if tools or any(isinstance(part, ReasoningPart) for part in parts.values()):
-                raise RuntimeError("Anthropic stream interrupted during a reasoning or tool turn") from exc
-            state["parts"].extend(parts[index] for index in sorted(parts))
-            raise LLMStreamInterrupted("Anthropic stream interrupted") from exc
-        if not stopped or not finish_reason or open_blocks:
-            raise RuntimeError("Anthropic stream ended before all blocks and the message completed")
-        state["parts"].extend(parts[index] for index in sorted(parts))
-        for index in sorted(calls):
-            yield StreamChunk(tool_call=calls[index])
-        yield StreamChunk(finish_reason=finish_reason, usage=pending_usage,
-                          assistant_content=AssistantContent(source=self._source, parts=state["parts"]))
+
+            retained.extend(state.retained_parts())
+            assert state.finish_reason is not None
+            final = _build_response(retained, self._source, state.finish_reason, state.usage)
+            yield StreamChunk(completed_response=final, finish_reason=final.finish_reason, usage=state.usage)
+            return
+        raise AssertionError("unreachable")
+
+
+class _StreamAttempt:
+    def __init__(self) -> None:
+        self.parts: dict[int, ReplyPart] = {}
+        self.open_blocks: set[int] = set()
+        self.tool_indices: dict[int, int] = {}
+        self.tool_args: dict[int, list[str]] = {}
+        self.finish_reason: str | None = None
+        self.usage: Usage | None = None
+
+    def retained_parts(self) -> Iterator[ReplyPart]:
+        for index, part in sorted(self.parts.items()):
+            if index not in self.open_blocks or (isinstance(part, ReplyBodyPart) and reply_body_text((part,))):
+                yield part
+
+
+async def _consume_one_stream(
+    stream: Any, state: _StreamAttempt, used_call_ids: set[str], next_index: Iterator[int],
+) -> AsyncGenerator[StreamChunk, None]:
+    finish_reason = None
+    async for event in stream:
+        if event.type == "message_start":
+            if event.message.usage is not None:
+                state.usage = _extract_usage(event.message.usage)
+        elif event.type == "content_block_start":
+            index = event.index
+            if type(index) is not int or index < 0 or index in state.parts:
+                raise ValueError(f"Invalid or duplicate Anthropic content index {index}")
+            raw = event.content_block.model_dump(mode="json", exclude_unset=True)
+            part = decode_block(raw)
+            state.parts[index] = part
+            state.open_blocks.add(index)
+            if isinstance(part, ReplyToolCallPart):
+                _register_call_id(part, used_call_ids)
+                tool_index = next(next_index)
+                state.tool_indices[index] = tool_index
+                state.tool_args[index] = []
+                yield StreamChunk(tool_call_delta=ToolCallDelta(
+                    id=part.id, name=part.name, index=tool_index, phase=ToolCallDeltaPhase.START,
+                ))
+            elif isinstance(part, ReplyBodyPart) and raw["text"]:
+                yield StreamChunk(content_delta=raw["text"])
+            elif isinstance(part, ReasoningPart) and part.text and part.text[0].text:
+                yield StreamChunk(reasoning_delta=part.text[0].text)
+        elif event.type == "content_block_delta":
+            index, delta = event.index, event.delta
+            if index not in state.open_blocks:
+                raise ValueError(f"Anthropic delta outside open block {index}")
+            part = state.parts[index]
+            if isinstance(part, ReplyBodyPart):
+                if delta.type == "text_delta":
+                    block = part.blocks[0]
+                    assert isinstance(block, TextBlock)
+                    block.text += delta.text
+                    yield StreamChunk(content_delta=delta.text)
+                    continue
+                if delta.type == "citations_delta":
+                    continue
+            elif isinstance(part, ReasoningPart) and part.encrypted is None:
+                if delta.type == "thinking_delta":
+                    part.text[0].text += delta.thinking
+                    yield StreamChunk(reasoning_delta=delta.thinking)
+                    continue
+                if delta.type == "signature_delta":
+                    part.signature = (part.signature or "") + delta.signature
+                    continue
+            elif isinstance(part, ReplyToolCallPart) and delta.type in ("input_json_delta", "tool_use_delta"):
+                state.tool_args[index].append(delta.partial_json)
+                yield StreamChunk(tool_call_delta=ToolCallDelta(
+                    id=part.id, index=state.tool_indices[index], args_delta=delta.partial_json,
+                    phase=ToolCallDeltaPhase.APPEND,
+                ))
+                continue
+            raise ValueError(f"Unsupported Anthropic content delta {delta.type!r} at index {index}")
+        elif event.type == "content_block_stop":
+            index = event.index
+            state.open_blocks.remove(index)
+            part = state.parts[index]
+            _validate_completed_part(part)
+            if isinstance(part, ReplyToolCallPart):
+                pieces = state.tool_args.pop(index)
+                if pieces:
+                    state.parts[index] = ReplyToolCallPart(
+                        id=part.id, name=part.name, arguments=_safe_json_parse("".join(pieces)),
+                    )
+                yield StreamChunk(tool_call_delta=ToolCallDelta(
+                    id=part.id, index=state.tool_indices[index], phase=ToolCallDeltaPhase.DONE,
+                ))
+        elif event.type == "message_delta":
+            if event.delta.stop_reason:
+                finish_reason = _map_stop_reason(event.delta.stop_reason)
+            if event.usage is not None:
+                usage = _extract_usage(event.usage)
+                prompt = usage.prompt_tokens or (state.usage.prompt_tokens if state.usage is not None else 0)
+                state.usage = Usage(prompt_tokens=prompt, completion_tokens=usage.completion_tokens,
+                                    total_tokens=prompt + usage.completion_tokens)
+        elif event.type == "message_stop":
+            if not finish_reason or state.open_blocks:
+                raise RuntimeError("Anthropic stream ended before all blocks and the message completed")
+            state.finish_reason = finish_reason
+            return
+    raise LLMStreamInterrupted("Anthropic stream ended before message_stop")
 
 
 # ---------------------------------------------------------------------------
@@ -453,23 +439,29 @@ def _convert_status_error(exc: anthropic.APIStatusError) -> LLMAPIStatusError:
 
 def _build_resume_messages(
     original_messages: list[dict[str, Any]],
-    state: dict[str, Any],
+    parts: Sequence[ReplyPart],
 ) -> list[dict[str, Any]]:
-    """根据已收状态构造续传 messages（Anthropic 格式）。
+    blocks: list[dict[str, Any]] = []
+    has_calls = False
+    for block in encode_blocks(parts):
+        if block["type"] == "tool_use":
+            # Native tool_use requires an immediate tool_result. No local tool has run yet.
+            has_calls = True
+            description = json.dumps(block, ensure_ascii=False, allow_nan=False)
+            blocks.append({"type": "text", "text": f"Tool call already emitted (not executed): {description}"})
+        elif block["type"] != "text" or block["text"]:
+            blocks.append(block)
+    if not blocks:
+        return original_messages
 
-    在原消息列表后追加 assistant 消息（包含已生成的 thinking / text /
-    tool_use content blocks），再追加一条 user 提示让 LLM 从断点继续。
-    """
-    messages: list[dict[str, Any]] = list(original_messages)
-    assistant_content = encode_blocks(AssistantContent(source="", parts=state["parts"]), {})
-
-    messages.append({"role": "assistant", "content": assistant_content})
-
-    messages.append({
-        "role": "user",
-        "content": [{"type": "text", "text": read_template("llm/stream_resume.txt")}],
-    })
-    return messages
+    prompt = read_template("llm/stream_resume.txt")
+    if has_calls:
+        prompt += "\nThe listed tool calls are pending local execution. Do not emit them again."
+    return [
+        *original_messages,
+        {"role": "assistant", "content": blocks},
+        {"role": "user", "content": [{"type": "text", "text": prompt}]},
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -512,80 +504,53 @@ def _ensure_input_schema(parameters: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-async def _collect_stream_to_response(
-    stream_gen: AsyncIterator[StreamChunk],
-) -> LLMResponse:
-    """将 chat_stream() 的异步迭代器收集为完整的 LLMResponse。"""
-    content = ""
-    reasoning_content = ""
-    tool_calls: list[ToolCallRequest] = []
-    finish_reason = "stop"
-    usage = Usage()
-    assistant_content = None
-
-    async with aclosing(cast(AsyncGenerator[StreamChunk, None], stream_gen)):
-        async for chunk in stream_gen:
-            if chunk.assistant_content is not None:
-                assistant_content = chunk.assistant_content
-            if chunk.error:
-                if chunk.error_code is not None:
-                    raise LLMAPIStatusError(chunk.error, status_code=chunk.error_code)
-                raise RuntimeError(chunk.error)
-            if chunk.content_delta:
-                content += chunk.content_delta
-            if chunk.reasoning_delta:
-                reasoning_content += chunk.reasoning_delta
-            if chunk.tool_call:
-                tool_calls.append(chunk.tool_call)
-            if chunk.finish_reason:
-                finish_reason = chunk.finish_reason
-            if chunk.usage:
-                # 两类事件分别携带输入与输出用量，必须合并。
-                usage = Usage(
-                    prompt_tokens=chunk.usage.prompt_tokens or usage.prompt_tokens,
-                    completion_tokens=chunk.usage.completion_tokens or usage.completion_tokens,
-                    total_tokens=(chunk.usage.prompt_tokens or usage.prompt_tokens)
-                                  + (chunk.usage.completion_tokens or usage.completion_tokens),
-                )
-
-    return LLMResponse(
-        content=answer_text(assistant_content) if assistant_content else content,
-        tool_calls=tool_calls, finish_reason=finish_reason,
-        reasoning_content=reasoning_text(assistant_content) if assistant_content else reasoning_content or None,
-        assistant_content=assistant_content,
-        usage=usage,
-    )
+async def _collect_stream_to_response(stream: AsyncGenerator[StreamChunk, None]) -> LLMResponse:
+    """Collect the authoritative terminal response without rebuilding it from display deltas."""
+    final: LLMResponse | None = None
+    async with aclosing(stream):
+        async for chunk in stream:
+            if chunk.completed_response is not None:
+                final = chunk.completed_response
+    if final is None:
+        raise RuntimeError("Anthropic stream ended without a final response")
+    return final
 
 
-def _parse_message(response: Any, source: str) -> LLMResponse:
-    """从 Anthropic Message 对象解析 LLMResponse。"""
-    tool_calls: list[ToolCallRequest] = []
-    parts = []
-    for block in response.content or []:
+def _register_call_id(part: ReplyToolCallPart, used_ids: set[str]) -> None:
+    if part.id in used_ids:
+        raise ValueError(f"Conflicting Anthropic tool call ID {part.id!r}")
+    used_ids.add(part.id)
+
+
+def _validate_completed_part(part: ReplyPart) -> None:
+    if isinstance(part, ReasoningPart) and part.encrypted is None and not part.signature:
+        raise ValueError("Anthropic thinking block is missing its signature")
+
+
+def _parse_message(response: Message, source: str, occupied: frozenset[str]) -> LLMResponse:
+    parts: list[ReplyPart] = []
+    used_ids = set(occupied)
+    for block in response.content:
         part = decode_block(block.model_dump(mode="json", exclude_unset=True))
-        if isinstance(part, ReasoningPart) and part.encrypted is None and not part.signature:
-            raise ValueError("Anthropic thinking block is missing its signature")
+        _validate_completed_part(part)
+        if isinstance(part, ReplyToolCallPart):
+            _register_call_id(part, used_ids)
         parts.append(part)
-        if block.type == "tool_use":
-            tool_calls.append(_parse_tool_use_block(block))
-    output = AssistantContent(source=source, parts=parts)
+    return _build_response(parts, source, _map_stop_reason(response.stop_reason), _extract_usage(response.usage))
+
+
+def _build_response(parts: list[ReplyPart], source: str, finish_reason: str, usage: Usage | None) -> LLMResponse:
+    tool_calls: list[ToolCallRequest] = []
+    for part in parts:
+        if isinstance(part, ReplyToolCallPart):
+            if isinstance(part.arguments, str):
+                raise ValueError(f"Anthropic requires object arguments for tool call {part.id!r}")
+            tool_calls.append(ToolCallRequest(id=part.id, name=part.name, arguments=part.arguments))
     return LLMResponse(
-        content=answer_text(output), assistant_content=output,
-        tool_calls=tool_calls,
-        finish_reason=_map_stop_reason(getattr(response, "stop_reason", None)),
-        reasoning_content=reasoning_text(output),
-        usage=_extract_usage(response),
+        content=reply_body_text(parts), reasoning_content=reply_reasoning_text(parts),
+        reply_parts=parts, source=source, tool_calls=tool_calls, finish_reason=finish_reason,
+        usage=usage if usage is not None else Usage(),
     )
-
-
-def _parse_tool_use_block(block: Any) -> ToolCallRequest:
-    """将 Anthropic tool_use block 解析为 ToolCall。"""
-    tc_id = getattr(block, "id", "")
-    name = getattr(block, "name", "")
-    input_dict = getattr(block, "input", {}) or {}
-    if not isinstance(input_dict, dict):
-        input_dict = {}
-    return ToolCallRequest(id=tc_id, name=name, arguments=input_dict)
 
 
 def _map_stop_reason(stop_reason: Any) -> str:
@@ -599,27 +564,15 @@ def _map_stop_reason(stop_reason: Any) -> str:
     return stop_reason or "stop"
 
 
-def _extract_usage(obj: Any) -> Usage:
-    """从 Anthropic Message / MessageDelta 中提取 token 消耗。
-
-    Anthropic prompt caching 时，``input_tokens`` 仅包含非缓存部分，
-    ``cache_read_input_tokens`` 和 ``cache_creation_input_tokens`` 包含
-    缓存命中的 prompt token 数。三者相加才是完整的 prompt token 总量。
-    """
-    if obj is None:
-        return Usage()
-    usage = getattr(obj, "usage", None)
+def _extract_usage(usage: AnthropicUsage | MessageDeltaUsage | None) -> Usage:
+    """Count uncached and cached input tokens in the prompt total."""
     if usage is None:
         return Usage()
-    input_tokens = getattr(usage, "input_tokens", 0) or 0
-    output_tokens = getattr(usage, "output_tokens", 0) or 0
-    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
-    cache_creation = getattr(usage, "cache_creation_input_tokens", 0) or 0
-    full_prompt = input_tokens + cache_read + cache_creation
+    full_prompt = (usage.input_tokens or 0) + (usage.cache_read_input_tokens or 0) + (usage.cache_creation_input_tokens or 0)
     return Usage(
         prompt_tokens=full_prompt,
-        completion_tokens=output_tokens,
-        total_tokens=full_prompt + output_tokens,
+        completion_tokens=usage.output_tokens,
+        total_tokens=full_prompt + usage.output_tokens,
     )
 
 

@@ -2,45 +2,35 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from entity.messages import BaseMessage, CharacterConversationMessage, ToolResultMessage
-from entity.puretype import Role
+from entity.history_type import HistoryMessage, ToolResultMessage, UserMessage, index_tool_pairs
 
 
 def select_sliding_window_cutoff(
-    messages: list[BaseMessage],
+    messages: Sequence[HistoryMessage],
     *,
     ratio: float,
 ) -> int | None:
-    """Select a user boundary without splitting or discarding incomplete tool pairs."""
-    user_indices: list[int] = []
-    calls: dict[str, list[int]] = {}
-    results: dict[str, list[int]] = {}
-    for index, message in enumerate(messages):
-        if isinstance(message, CharacterConversationMessage):
-            if message.role == Role.USER:
-                user_indices.append(index)
-            if message.tool_calls:
-                for call in message.tool_calls:
-                    calls.setdefault(call.id, []).append(index)
-        elif isinstance(message, ToolResultMessage):
-            results.setdefault(message.tool_call_id, []).append(index)
+    """Select a top-level user boundary while preserving incomplete or orphaned tool messages."""
+    user_indices = [index for index, message in enumerate(messages) if isinstance(message, UserMessage)]
     if not user_indices:
         return None
 
-    # 非法配对所在位置及其后不能进入被摘要前缀；尾部保持原样，不做清洗。
+    # 未配对消息及其后的内容只留在尾部，不进入摘要，也不做清洗。
     invalid_start = len(messages)
     required_ends: dict[int, int] = {}
-    for call_id in calls.keys() | results.keys():
-        call_indices = calls.get(call_id, [])
-        result_indices = results.get(call_id, [])
-        if (len(call_indices) != 1 or len(result_indices) != 1
-                or result_indices[0] <= call_indices[0]):
-            invalid_start = min(invalid_start, *call_indices, *result_indices)
-            continue
-        start = call_indices[0]
-        required_ends[start] = max(required_ends.get(start, 0), result_indices[0] + 1)
+    paired_results: set[int] = set()
+    for reply_index, result_index in index_tool_pairs(messages).values():
+        if result_index is None:
+            invalid_start = min(invalid_start, reply_index)
+        else:
+            paired_results.add(result_index)
+            required_ends[reply_index] = max(required_ends.get(reply_index, 0), result_index + 1)
+    for index, message in enumerate(messages):
+        if isinstance(message, ToolResultMessage) and index not in paired_results:
+            invalid_start = min(invalid_start, index)
 
     target = int(len(messages) * ratio)
     last_user = user_indices[-1]
@@ -49,9 +39,7 @@ def select_sliding_window_cutoff(
     for index, message in enumerate(messages):
         if index > last_user or index > invalid_start:
             break
-        if (index >= 2 and index >= required_end
-                and isinstance(message, CharacterConversationMessage)
-                and message.role == Role.USER):
+        if index >= 2 and index >= required_end and isinstance(message, UserMessage):
             candidates.append(index)
         required_end = max(required_end, required_ends.get(index, 0))
     if not candidates:

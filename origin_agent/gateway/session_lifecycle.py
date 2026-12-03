@@ -14,7 +14,7 @@ from entity.error import (
     LifecycleFailure, ProfileNotFoundError, SessionAccessError, SessionMetadataError,
     SessionOperationError, SessionVariableCleanupFailure, SessionVariableError,
 )
-from entity.history_type import CharacterConversationMessage, History
+from entity.history_type import History, UserMessage
 from entity.puretype import (
     ApprovalMode, CreatedMainSession, InitialSessionProfile, Loop, Role,
     SessionMergeResult, SessionStatus, SessionTerminationResult, SessionVariableInheritanceData,
@@ -129,8 +129,8 @@ def _initialize_main_session(
                     identity = read_main_agent_identity(
                         runtime_context.agentspace, profile, owner_id=new_sid, revision=0,
                     )
-                    summary = CharacterConversationMessage(
-                        role=Role.USER, character_name=SYSTEM_CHARACTER_NAME, content=text_content_blocks(context),
+                    summary = UserMessage(
+                        character_name=SYSTEM_CHARACTER_NAME, content=text_content_blocks(context),
                         visible_characters=[identity.character_name],
                     )
                     hooks = load_message_hooks(gateway.get_system(ISandbox).get_base(Namespace.CUSTOM_HOOKS), logger)

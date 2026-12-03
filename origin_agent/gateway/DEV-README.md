@@ -133,7 +133,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 
 ## History、媒体与变量视图
 
-History REST是整体History的读取投影。完整骨架和追加后缀都带live_history_links，仅包含本次骨架中身份明确的行。assistant流身份随正式消息存在于进程内，重启后旧消息仍按History行ID读取。tool_call_id配对本地请求/结果，结果可从下一页更新上一页的锚点卡，正文页仅声明本页覆盖范围。assistant行的 `reply_parts` 按顺序投影正文和思考。修改在活动时409，保存后的history_updated使前端取消旧页并重取。媒体正文与嵌入正文的block_index连续编号，嵌入显示发送者，承载工具保留Role/调用ID。
+History REST是整体History的读取投影。完整骨架和追加后缀都带live_history_links，仅包含本次骨架中身份明确的行。assistant流身份随正式消息存在于进程内，重启后旧消息仍按History行ID读取。tool_call_id配对本地请求/结果，结果可从下一页更新上一页的锚点卡，正文页仅声明本页覆盖范围。assistant 行的 `reply_parts` 按顺序投影正文和思考。修改在活动时返回 409，保存后发送 `history_updated`，前端取消旧页并重取。媒体位置按正式正文、回复正文部件及嵌入正文依序编号，嵌入显示发送者，承载工具保留 Role 和调用 ID。
 
 媒体页默认100、最多500，不带Base64/描述正文；六个enabled/disabled数量、inline字符及未知载荷数量是全History聚合。PUT必须真实bool的send_multimodal与expected_send_multimodal，严格保存候选后返回权威状态；处理中允许修改，仅影响下一请求。已加载归档GET可补旧身份，用户PUT403；无Loop/旋转409，缺失404。补身份可能严格写盘并传播失败，不能声称所有GET纯读。
 
