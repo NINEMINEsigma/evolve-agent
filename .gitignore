@@ -192,6 +192,9 @@ tests/
 workspace/
 /skills/
 
+# Prophet memory
+/.prophet/memory/
+
 # custom
 custom_models/*.gguf
 
