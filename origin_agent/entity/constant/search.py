@@ -7,6 +7,12 @@
 # SearchFiles/Grep 默认返回结果上限；非 exhaustive 模式达到上限后提前截断
 SEARCH_RESULT_LIMIT_DEFAULT: int = 100
 
+# Grep 每行正文的默认 Unicode 码点上限，不含行尾和截断标识
+GREP_DEFAULT_MAX_LINE_CHARS: int = 1000
+
+# Grep 每行正文可请求的最大 Unicode 码点数
+GREP_MAX_LINE_CHARS: int = 10000
+
 # 搜索子进程 stderr 最大保留字节数，防止高错误输出占用过多内存
 SEARCH_PROCESS_STDERR_MAX_BYTES: int = 65536
 

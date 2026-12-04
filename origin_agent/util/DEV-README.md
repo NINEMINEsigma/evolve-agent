@@ -57,6 +57,10 @@
 
 `local_fonts.resolve_local_font(..., strict_reparse=False)` 与 `reject_reparse_components(path)` 在纯参数检查后查询 FileSystem。在线字体保留相对路径规则；导出要求绝对路径并拒绝链接/reparse。字体格式白名单仍归 `LOCAL_FONT_ALLOWED_EXTENSIONS`，MIME 使用 `guess_file_media_type` 统一推断。HANDLE、流等物理资源规则见 [FileSystem](../system/filesystem/DEV-README.md)。本包不提供原子 I/O 的另一套实现。
 
+## 文本预览
+
+`truncate_line_body` 接收已移除 LF/CRLF 行尾的正文。按 Unicode 码点保留指定长度的前缀，超限追加调用方给定的标记；返回预览及实际截断布尔值，不从正文里的同名标记推断。`truncate_lf_lines` 复用单行规则，保留原行尾和相对 0 基截断索引。两者不执行 I/O，不限制原文读取或完整输出大小。
+
 ## 正式内容与 History
 
 外部传输正文解析成正式块，纯文本由 `TextBlock` 持有。`copy_message_content()` 保留块和消息类型；展示和模型请求分别调用各自的投影。

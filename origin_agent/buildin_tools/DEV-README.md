@@ -45,6 +45,14 @@ Write 区分覆盖、追加和目录创建；PatchEdit 使用 strict UTF-8、exa
 
 逻辑路径只用 `/`，禁止绝对路径、反斜杠、尾斜杠、空段和 `.`/`..`，不自动修复。标准 Sandbox 权限不是 OS ACL，不能借 Shell 绕过。普通 custom_mods 读取只返回原文，不渲染/递归/登记 mod 来源。
 
+## Grep 单行字符限制
+
+`max_line_chars` 默认 1000，允许 1–10000（含端点）。只有省略才使用默认值，显式 null、布尔、浮点、字符串及其他非整数或越界值报错，且先于路径绑定和工作空间文件接触登记。
+
+按完整源行匹配；命中正文和每条前后文独立保留前 N 个 Unicode 码点，超限时追加 ` ... [truncated]`。LF/CRLF 行尾先移除，标记不占额度，孤立 CR、空格和 tab 计入。命中落在预览之外仍会返回文件和 1 基行号；可用 `Read` 的 `offset = line - 1`、`limit=1` 和更大的 `max_line_chars` 查看更多原文。预览不能当作原文回写。
+
+成功结果始终回显 `max_line_chars`。每项 `text_truncated` 表示本项命中正文或任何已附前后文确实缩短；顶层 `truncated` 仅表示有命中未列入结果，不表示正文缩短。exhaustive 溢出日志仍列出全部命中，但只保存同样的正文预览；文件名、行号等日志前缀不受此限制。单行限制不保证响应总长度、token 数或扫描内存有界；`SearchFiles` 不变。
+
 ## Read 文本与元数据
 
 `max_line_chars` 默认1000，只有省略才默认，显式值必须真正正整数；bool、浮点、null、字符串和非正数拒绝。路径解析前校验，目录/媒体分支忽略合法值。先 offset/limit 分页，再按 Unicode 码点截行：LF/CRLF 行尾不计入，空格/tab/孤立 CR 计入，可能截开字素簇。

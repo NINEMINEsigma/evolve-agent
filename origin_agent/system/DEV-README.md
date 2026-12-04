@@ -56,6 +56,12 @@ Move 要求源、目标均可写，工具在创建目标父目录前检查源权
 
 `Sandbox.write_bytes_atomic` 在同次写授权内通过 FileSystem 创建唯一同级 `.agentspace.tmp`，完整写入、flush/fsync 并关闭借用流和唯一 fd 后发布；默认复用 `move_file_no_replace` 拒绝覆盖，显式 overwrite 才 `replace_atomic`。临时文件在失败时清理，父目录不回滚。方法同步执行，不拥有后台任务；工具调用方负责预算、中断与路径接触登记，不能直接拿 real 写入。
 
+### 搜索引擎
+
+`SearchFiles` 与 `Grep` 由 `system.search_engine` 执行。`Grep` 保持按原始完整行匹配；内置 ripgrep 的 JSON 命中正文在进入结果集合前生成预览，二次读取的上下文也先生成预览再加入缓冲区。Python 回退以原行做字面或正则匹配，命中和上下文共用每行预览；非 exhaustive 达到结果条数上限后的尾随上下文也执行同一限制。溢出日志直接使用已生成的预览。该限制不改变实际引擎的匹配与计数，不限制进程读取、解码或扫描阶段的峰值内存。
+
+ripgrep stdout 的 JSON 事件可能在生成预览前超过 `StreamReader.readline()` 的流限制。`Grep` 将直接的 `LimitOverrunError`，以及没有显式原因且直接隐式异常上下文为 `LimitOverrunError` 的 `ValueError`，识别为可回退的流超限。无关 `ValueError`、取消和包含清理失败的异常组不因此降级。共享子进程流限制不变；回退采用 Python 的匹配及文件遍历规则，不承诺与 ripgrep 结果完全相同。
+
 ## 子进程、Shell、LSP 与浏览器
 
 | 服务 | 资源与关键约束 |

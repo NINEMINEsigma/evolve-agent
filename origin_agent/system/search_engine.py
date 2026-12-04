@@ -31,6 +31,7 @@ from entity.constant import (
     SEARCH_RIPGREP_EXE_SHA256,
     SEARCH_RIPGREP_WINDOWS_X64_RELATIVE_PATH,
     SEARCH_TEXT_EXTENSIONS,
+    TEXT_PREVIEW_LINE_TRUNCATION_MARKER,
 )
 from system.paths import get_agent_dir
 from interface.filesystem import IFileSystem
@@ -38,6 +39,7 @@ from interface.sandbox import ISandbox
 from entity.error import RipgrepFatalError, RipgrepRecoverableError, RipgrepUnavailable, SandboxError
 from system.subprocess_utils import safe_decode
 from util.text_codec import strip_lf_line_ending
+from util.text_preview import truncate_line_body
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -324,6 +326,7 @@ def _finish_grep_result(
     truncated: bool,
     engine: str,
     limit: int,
+    max_line_chars: int,
     full_scan: bool,
     exhaustive: bool,
     literal: bool,
@@ -337,6 +340,7 @@ def _finish_grep_result(
         truncated=truncated or (exhaustive and total_count > limit),
         engine=engine,
         limit=limit,
+        max_line_chars=max_line_chars,
         full_scan=full_scan,
         exhaustive=exhaustive,
         literal=literal,
@@ -354,7 +358,7 @@ def _finish_grep_result(
             rows.append("")
         log_path = _write_overflow_log("grep", path, pattern, rows, total_count=total_count)
         result["log_path"] = log_path
-        result["_note"] = f"Results exceeded {limit} matches. Full list written to log file."
+        result["_note"] = f"Results exceeded {limit} matches. The log lists all matches with line previews."
     return result
 
 
@@ -416,7 +420,12 @@ async def _run_ripgrep_files(
     return matches, total_count, truncated
 
 
-def _attach_contexts(matches: list[dict[str, Any]], context_lines: int) -> None:
+def _attach_contexts(
+    matches: list[dict[str, Any]],
+    context_lines: int,
+    *,
+    max_line_chars: int,
+) -> None:
     if not matches:
         return
 
@@ -433,25 +442,33 @@ def _attach_contexts(matches: list[dict[str, Any]], context_lines: int) -> None:
     for file_path, file_matches in by_file.items():
         wanted = {int(match["line"]): match for match in file_matches}
         max_line = max(wanted) + context_lines
-        before_buffer: deque[str] = deque(maxlen=context_lines)
+        before_buffer: deque[tuple[str, bool]] = deque(maxlen=context_lines)
         pending_after: list[tuple[dict[str, Any], int]] = []
         try:
             with filesystem.open_text(file_path, encoding="utf-8", errors="replace", newline="\n") as f:
                 for line_number, raw_line in enumerate(f, start=1):
-                    line = strip_lf_line_ending(raw_line)
+                    preview, text_truncated = truncate_line_body(
+                        strip_lf_line_ending(raw_line),
+                        max_line_chars=max_line_chars,
+                        marker=TEXT_PREVIEW_LINE_TRUNCATION_MARKER,
+                    )
                     if pending_after:
                         next_pending: list[tuple[dict[str, Any], int]] = []
                         for match, remaining in pending_after:
-                            match["context_after"].append(line)
+                            match["context_after"].append(preview)
+                            match["text_truncated"] = match["text_truncated"] or text_truncated
                             remaining -= 1
                             if remaining > 0:
                                 next_pending.append((match, remaining))
                         pending_after = next_pending
                     current_match = wanted.get(line_number)
                     if current_match is not None:
-                        current_match["context_before"] = list(before_buffer)
+                        current_match["context_before"] = [text for text, _ in before_buffer]
+                        current_match["text_truncated"] = current_match["text_truncated"] or any(
+                            truncated for _, truncated in before_buffer
+                        )
                         pending_after.append((current_match, context_lines))
-                    before_buffer.append(line)
+                    before_buffer.append((preview, text_truncated))
                     if line_number >= max_line and not pending_after:
                         break
         except OSError:
@@ -467,6 +484,7 @@ async def _run_ripgrep_grep(
     pattern: str,
     limit: int,
     max_file_size: int,
+    max_line_chars: int,
     context_lines: int,
     full_scan: bool,
     exhaustive: bool,
@@ -519,12 +537,18 @@ async def _run_ripgrep_grep(
         if not isinstance(rel, str) or not isinstance(line_text, str) or not isinstance(line_number, int):
             raise RipgrepRecoverableError("ripgrep JSON match event contains unsupported encoded fields")
         file_path = filesystem.resolve(root / rel)
+        preview, text_truncated = truncate_line_body(
+            strip_lf_line_ending(line_text),
+            max_line_chars=max_line_chars,
+            marker=TEXT_PREVIEW_LINE_TRUNCATION_MARKER,
+        )
         matches.append({
             "file": _logical_result_path(namespace, root, file_path),
             "line": line_number,
-            "match": strip_lf_line_ending(line_text),
+            "match": preview,
             "context_before": [],
             "context_after": [],
+            "text_truncated": text_truncated,
             "_real_path": file_path,
         })
         return exhaustive or len(matches) <= limit
@@ -541,6 +565,11 @@ async def _run_ripgrep_grep(
         raise RipgrepRecoverableError(f"failed to parse ripgrep JSON output: {exc}") from exc
     except asyncio.LimitOverrunError as exc:
         raise RipgrepRecoverableError(f"ripgrep JSON output line exceeded the stream limit: {exc}") from exc
+    except ValueError as exc:
+        # StreamReader.readline() wraps a stream limit error using implicit context.
+        if exc.__cause__ is not None or not isinstance(exc.__context__, asyncio.LimitOverrunError):
+            raise
+        raise RipgrepRecoverableError(f"ripgrep JSON output line exceeded the stream limit: {exc}") from exc
     except OSError as exc:
         raise RipgrepRecoverableError(f"failed to start ripgrep: {exc}") from exc
 
@@ -552,7 +581,7 @@ async def _run_ripgrep_grep(
     if not exhaustive and total_count > limit:
         matches = matches[:limit]
         total_count = len(matches)
-    _attach_contexts(matches, context_lines)
+    _attach_contexts(matches, context_lines, max_line_chars=max_line_chars)
     return matches, total_count, truncated
 
 
@@ -587,6 +616,7 @@ def _python_grep(
     pattern: str,
     limit: int,
     max_file_size: int,
+    max_line_chars: int,
     context_lines: int,
     full_scan: bool,
     exhaustive: bool,
@@ -610,23 +640,31 @@ def _python_grep(
         if not _is_text_file(file_path):
             continue
 
-        before_buffer: deque[str] = deque(maxlen=context_lines)
+        before_buffer: deque[tuple[str, bool]] = deque(maxlen=context_lines)
         pending_after: list[tuple[dict[str, Any], int]] = []
         try:
             with filesystem.open_text(file_path, encoding="utf-8", errors="replace", newline="\n") as f:
                 for line_number, raw_line in enumerate(f, start=1):
                     line = strip_lf_line_ending(raw_line)
+                    hit = pattern in line if literal else bool(regex.search(line))  # type: ignore[union-attr]
+                    if not hit and context_lines == 0:
+                        continue
+                    preview, text_truncated = truncate_line_body(
+                        line,
+                        max_line_chars=max_line_chars,
+                        marker=TEXT_PREVIEW_LINE_TRUNCATION_MARKER,
+                    )
                     if pending_after:
                         next_pending: list[tuple[dict[str, Any], int]] = []
                         for match, remaining in pending_after:
                             if remaining > 0:
-                                match["context_after"].append(line)
+                                match["context_after"].append(preview)
+                                match["text_truncated"] = match["text_truncated"] or text_truncated
                                 remaining -= 1
                             if remaining > 0:
                                 next_pending.append((match, remaining))
                         pending_after = next_pending
 
-                    hit = pattern in line if literal else bool(regex.search(line))  # type: ignore[union-attr]
                     if hit:
                         if single_file:
                             result_path = logical_path
@@ -635,9 +673,12 @@ def _python_grep(
                         match = {
                             "file": result_path,
                             "line": line_number,
-                            "match": line,
-                            "context_before": list(before_buffer),
+                            "match": preview,
+                            "context_before": [text for text, _ in before_buffer],
                             "context_after": [],
+                            "text_truncated": text_truncated or any(
+                                truncated for _, truncated in before_buffer
+                            ),
                         }
                         matches.append(match)
                         if context_lines > 0:
@@ -656,9 +697,15 @@ def _python_grep(
                                     following = strip_lf_line_ending(next(f))
                                 except StopIteration:
                                     break
+                                following_preview, following_truncated = truncate_line_body(
+                                    following,
+                                    max_line_chars=max_line_chars,
+                                    marker=TEXT_PREVIEW_LINE_TRUNCATION_MARKER,
+                                )
                                 next_pending = []
                                 for item, remaining in pending_after:
-                                    item["context_after"].append(following)
+                                    item["context_after"].append(following_preview)
+                                    item["text_truncated"] = item["text_truncated"] or following_truncated
                                     remaining -= 1
                                     if remaining > 0:
                                         next_pending.append((item, remaining))
@@ -666,7 +713,7 @@ def _python_grep(
                                 if not pending_after:
                                     break
                             return matches, len(matches), truncated
-                    before_buffer.append(line)
+                    before_buffer.append((preview, text_truncated))
         except OSError:
             logger.debug("Failed to read file during grep: %s", file_path, exc_info=True)
             continue
@@ -749,7 +796,12 @@ async def search_files(args: dict[str, Any], context: ToolContext | None = None)
     )
 
 
-async def grep(args: dict[str, Any], context: ToolContext | None = None) -> dict[str, Any]:
+async def grep(
+    args: dict[str, Any],
+    context: ToolContext | None = None,
+    *,
+    max_line_chars: int,
+) -> dict[str, Any]:
     path = str(args.get("path", "")).strip()
     pattern = str(args.get("pattern", "")).strip()
     limit = normalize_search_limit(args.get("limit", SEARCH_RESULT_LIMIT_DEFAULT))
@@ -791,6 +843,7 @@ async def grep(args: dict[str, Any], context: ToolContext | None = None) -> dict
             pattern=pattern,
             limit=limit,
             max_file_size=max_file_size,
+            max_line_chars=max_line_chars,
             context_lines=context_lines,
             full_scan=full_scan,
             exhaustive=exhaustive,
@@ -807,6 +860,7 @@ async def grep(args: dict[str, Any], context: ToolContext | None = None) -> dict
             truncated=truncated or (exhaustive and total_count > limit),
             engine="ripgrep",
             limit=limit,
+            max_line_chars=max_line_chars,
             full_scan=full_scan,
             exhaustive=exhaustive,
             literal=literal,
@@ -826,6 +880,7 @@ async def grep(args: dict[str, Any], context: ToolContext | None = None) -> dict
             pattern=pattern,
             limit=limit,
             max_file_size=max_file_size,
+            max_line_chars=max_line_chars,
             context_lines=context_lines,
             full_scan=full_scan,
             exhaustive=exhaustive,
@@ -843,6 +898,7 @@ async def grep(args: dict[str, Any], context: ToolContext | None = None) -> dict
         truncated=truncated or (exhaustive and total_count > limit),
         engine="python",
         limit=limit,
+        max_line_chars=max_line_chars,
         full_scan=full_scan,
         exhaustive=exhaustive,
         literal=literal,
