@@ -22,7 +22,7 @@ import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Awaitable, Callable, ContextManager, TYPE_CHECKING
@@ -2273,14 +2273,17 @@ class IMainSessionLoop(ABC):
     def get_usage_snapshot(self) -> TokenUsageRecord:
         return self.loop.get_usage_snapshot()
 
+    def iter_context_profiles(self) -> Iterator[tuple[str, LLMProfile | None]]:
+        """Yield the current participants and their profiles for synchronous inspection."""
+        yield self.primary_agent_name, self.capture_active_llm_profile()
+
     def get_context_limits(self) -> dict[str, AgentContextLimit]:
-        """Project the main Agent's currently configured model and context limit."""
-        profile = self.capture_active_llm_profile()
         return {
-            self.primary_agent_name: AgentContextLimit(
+            name: AgentContextLimit(
                 max_context_tokens=profile.max_context_tokens if profile is not None else None,
                 model=profile.model if profile is not None else None,
-            ),
+            )
+            for name, profile in self.iter_context_profiles()
         }
 
     @abstractmethod

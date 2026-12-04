@@ -75,6 +75,7 @@ from entry.stream_history_link import emit_history_links, emit_stream_history_li
 from system.templates import read_template
 from entry.session_message_queue import SessionMessageQueue, activity_source_for_items
 from entry.input_routing import dynamic_endpoint_target
+from entry.context_budget import is_session_context_over_limit
 from entry.context_compression import compress_main_session_history
 from util.message_content import text_content_blocks
 
@@ -223,22 +224,22 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         move_last_user_message: bool
         ) -> str | None:
         """入口超限检查；元数据失败时报告并返回 None 终止本轮。"""
-        if not self._lifecycle.is_context_over_limit(self.capture_active_llm_profile()):
+        if not is_session_context_over_limit(self):
             return sid
         return await self._handle_context_limit(sid, move_last_user_message=move_last_user_message)
 
-    async def _check_over_limit_in_tool_loop(self, sid: str, *, profile: LLMProfile) -> str | None:
+    async def _check_over_limit_in_tool_loop(self, sid: str, *, request: tuple[str, LLMProfile]) -> str | None:
         """工具循环超限检查；元数据失败时报告并返回 None 终止循环。"""
-        if not self._lifecycle.is_context_over_limit(profile):
+        if not is_session_context_over_limit(self, request=request):
             return sid
         new_sid = await self._handle_context_limit(sid)
         if new_sid is not None:
             self.session_id = new_sid
         return new_sid
 
-    async def _check_over_limit_after_response(self, sid: str, *, profile: LLMProfile) -> None:
+    async def _check_over_limit_after_response(self, sid: str, *, request: tuple[str, LLMProfile]) -> None:
         """Compress completed text when selected; rotation keeps its existing timing."""
-        if self._get_context_limit_mode() is ContextLimitMode.COMPRESS and self._lifecycle.is_context_over_limit(profile):
+        if self._get_context_limit_mode() is ContextLimitMode.COMPRESS and is_session_context_over_limit(self, request=request):
             await self._handle_context_limit(sid)
 
     # ========================================================================
@@ -713,7 +714,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     if resp.metrics and self._session_store is not None:
                         self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
                     await emit_stream_history_link(self._frontend_sink, sid, stream_id, msg_index)
-                    await self._check_over_limit_after_response(sid, profile=request_profile)
+                    await self._check_over_limit_after_response(sid, request=(request_character_name, request_profile))
                     return assistant_text
 
                 self.set_main_session_activity_phase(
@@ -848,7 +849,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         raise RegenerationFailedError(f"Tool loop failed: {error}") from error
                     return ""
 
-                rotated_sid = await self._check_over_limit_in_tool_loop(sid, profile=request_profile)
+                rotated_sid = await self._check_over_limit_in_tool_loop(sid, request=(request_character_name, request_profile))
                 if rotated_sid is None:
                     if regenerating and not self.is_interrupted():
                         raise RegenerationFailedError("Could not continue regeneration after reaching the context limit")

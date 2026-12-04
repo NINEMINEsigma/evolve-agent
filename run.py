@@ -38,22 +38,6 @@ if console_log:
     stream_handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
     logger.addHandler(stream_handler)
 
-# add third party modules to path
-'''
-for module in Path("third").iterdir():
-    logger.info(f"Checking {module} for third party directory")
-    if module.is_dir():
-        sys.path.append(str(module))
-        logger.info(f"Try to import {module} module")
-        try:
-            __import__(module.name)
-            logger.info(f"Successfully imported {module} module")
-        except Exception as e:
-            logger.error(f"Error importing {module} module: {e}")
-    else:
-        logger.error(f"{module} is not a directory")
-'''
-
 
 # ── git remote 收集（注入 system prompt）─────────────────────────────
 def _collect_git_remotes() -> str:

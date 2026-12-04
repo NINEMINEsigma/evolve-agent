@@ -437,12 +437,6 @@ class MultiAgentWorker:
                     character_name=self.character_name, parsed_json=AgentResponse(),
                     stop_cascade=True, context_limit_action=ContextLimitAction.STOP,
                 )
-            max_output = request_profile.max_output_tokens if request_profile.max_output_tokens > 0 else 4096
-            over_limit = (
-                has_complete_usage
-                and resp.usage.prompt_tokens > 0 and request_profile.max_context_tokens > 0
-                and resp.usage.prompt_tokens + max_output + 5000 > request_profile.max_context_tokens
-            )
 
             # 有 tool_calls → 写入共享 History → 发送标准事件 → 执行工具 → 继续循环
             if resp.tool_calls:
@@ -664,7 +658,7 @@ class MultiAgentWorker:
                 total_token_usage=self._total_token_usage,
                 last_prompt_tokens=self._last_prompt_tokens,
                 reasoning=resp.reasoning_content,
-                context_over_limit=over_limit,
+                measured_request_profile=request_profile if has_complete_usage and resp.usage.prompt_tokens > 0 else None,
                 last_metrics=resp.metrics,
             )
 

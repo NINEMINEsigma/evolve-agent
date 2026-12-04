@@ -17,6 +17,7 @@
 | `tool_executor.py` / 工具提交与后处理模块 | 审批、Registry 调用、正式结果、预订和 after 协调 |
 | `stream_consumer.py` / `stream_history_link.py` | 流聚合/取消/计时和实时到正典行关联 |
 | `session_manager.py` | Parent 持有的 LoopSessionManager，恢复、终结、旋转和用量交接 |
+| `context_budget.py` | 主会话共用的同步超限检测，按当前参与角色或指定请求检查，不修改历史 |
 | `context_compression.py` | 主会话共享自动滑窗压缩，局部候选准备、guard复核和提交后通知 |
 | `agent_sink.py` | FrontendSink 与 ParentAgentSink 实现；抽象契约在 interface |
 | `agent_support/`、`mod_context.py`、`input_routing.py`、`session_export.py` | 消息、媒体、摘要、投影、mod、定向输入和只读导出捕获 |
@@ -137,9 +138,11 @@ history_projection 生成轻量全历史骨架、按索引内容页、资源索�
 
 普通和多Agent主会话从ISessionManager读取独立的ContextLimitMode，默认rotate；Colloquy固定compress，固定ID永不旋转或归档。同sid模式切换保留设置，新会话不继承。回复期间可保存新选择，一次超限处理在首次await前固定动作，已开始的旋转/压缩不改道。
 
-Parent入口、完整工具批次后使用最近请求prompt_tokens + min(max_output_tokens×0.1, 200000) + 5000 > max_context_tokens；未知测量不触发。_check_over_limit_after_response只在compress时于纯文本保存/计时/关联后处理；默认rotate仍不增加该触发时机。Colloquy继承此统一路径。
+普通主会话、多 Agent 主会话及随意聊聊使用两个独立入口：`is_session_context_over_limit` 同步读取各当前角色的配置和最近用量，只返回是否超限；指定角色和请求固定配置时只复核该角色。没有配置或没有正数测量的角色跳过。`compress_main_session_history` 只执行原地压缩，不重做预算判定，也不选择旋转。检测规则：仅当 `已用 + min(200000, 有效输出上限 × 10%) + 5000 < 有效上下文上限` 时预算充足，等于上限也触发超限处理。Profile 中任一上限为 0 时，该字段取 `LLMProfile` 的对应默认值。缺少有效测量或已用为 0 时保持跳过检查。预留量只用于超限判定，不修改模型请求的输出上限。
 
-Multi保留prompt_tokens + max_output_tokens + 5000的预算口径。级联入口检查当前参与者；Worker完整工具批次与after/follow-up后，经on_context_limit(actual_character, request_profile)复核当前正式有效测量，缺失/null不使用旧prompt_tokens。纯文本真实响应先保存/计时/关联再处理仍有效的超限事实。共享历史被工具压缩而测量失效后，不重复自动压缩/旋转；在途Profile沿请求固定，处理方式在判定时取最新设置。_cascade返回CONTINUE/ROTATE/STOP：压缩成功继续原Worker或DSL响应队列，ROTATE在Worker Scope/round收尾后由外层一次执行，STOP不触发末尾旋转兜底。已提交输入与工具不重放，业务阻断仍完成公共收尾通知。
+Parent 在入口和完整工具批次后检查；_check_over_limit_after_response 只在 compress 时于纯文本保存/计时/关联后检查，默认 rotate 不增加该触发时机。Colloquy 继承此路径。
+
+Multi 级联入口检查当前参与者；Worker完整工具批次与after/follow-up后，经on_context_limit(actual_character, request_profile)复核当前正式有效测量，缺失/null不使用旧prompt_tokens。纯文本真实响应先保存/计时/关联再处理仍有效的超限事实。共享历史被工具压缩而测量失效后，不重复自动压缩/旋转；在途Profile沿请求固定，处理方式在判定时取最新设置。_cascade返回CONTINUE/ROTATE/STOP：压缩成功继续原Worker或DSL响应队列，ROTATE在Worker Scope/round收尾后由外层一次执行，STOP不触发末尾旋转兜底。已提交输入与工具不重放，业务阻断仍完成公共收尾通知。
 
 entry/context_compression自动滑窗以最早约30%为目标，选取完整顶层user边界，保护最后user及其后消息，不切工具配对、不摘要未完成调用、不清洗保留区。无净减少安全前缀时阻断。隔离前缀经generate_summary生成摘要，不复用summary.txt；等待后复核取消、停止、当前Loop、History对象/guard/消息身份。摘要收集一次钩子，普通/随意聊聊仅主Agent可见，Multi使用all-agents标记全体可见；保留尾部受众不改。Base.commit_prefix_compression严格保存候选后在原History容器发布、保留尾部身份，严格重映射metrics并失效全部角色测量、保留累计，再通知history_updated/usage/成功提示。公共build_compression_summary_message的既有工具受众契约不变。
 

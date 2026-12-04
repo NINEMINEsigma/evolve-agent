@@ -80,16 +80,6 @@ elif args.save:
 elif args.interactive:
     from config_tui import run_interactive
     current_config = run_interactive(current_config, cli_overrides)
-#else:
-elif False:
-    config_field_key = input("config key：") or "default"
-    if contains(config_field_key, "config.json"):
-        base_config = load(config_field_key, "config.json", ignore_missing_fields=True)
-        current_config = base_config.model_copy()
-        for k, v in cli_overrides.items():
-            setattr(current_config, k, v)
-    else:
-        save(config_field_key, "config.json", current_config)
 
 print(current_config)
 

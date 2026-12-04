@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from entity.history_type import ModelMessage, ReplyPart, UserMessage
 from entity.puretype import (
-    AgentResponse, ContextLimitAction, MessageMetrics, ReplyDisplayPart, ToolCallDelta,
+    AgentResponse, ContextLimitAction, LLMProfile, MessageMetrics, ReplyDisplayPart, ToolCallDelta,
     ToolCallRequest, Usage,
 )
 
@@ -57,7 +57,8 @@ class WorkerResult(BaseModel):
     total_token_usage: int = 0
     last_prompt_tokens: int = 0
     reasoning: str | None = None
-    context_over_limit: bool = False
+    # 仅供回复保存后按原请求配置复核预算，不对外传输。
+    measured_request_profile: LLMProfile | None = Field(default=None, exclude=True, repr=False)
     context_limit_action: ContextLimitAction = ContextLimitAction.CONTINUE
     last_metrics: MessageMetrics | None = None
     stop_cascade: bool = False

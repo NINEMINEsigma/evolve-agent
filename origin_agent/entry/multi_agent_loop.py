@@ -30,6 +30,7 @@ import json
 import logging
 import uuid
 from collections import deque
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
@@ -38,7 +39,7 @@ from util.assistant_content import build_reply_parts
 from entity.history_type import AssistantReplyMessage, History, UserMessage
 from entity.puretype import (
     InputDelivery, LoopContinuationState, SessionStatus,
-    Role, ToolAvailability, AgentContextLimit, AgentProfile, LoopMeta, Loop,
+    Role, ToolAvailability, AgentProfile, LoopMeta, Loop,
     MessageContent, LLMProfile, QueuedMessage, SessionTerminationResult,
     MainSessionActivitySource, MainSessionActivityPhase,
     ContextLimitMode, ContextLimitAction,
@@ -66,6 +67,7 @@ from entry.session_manager import assert_termination_target
 from entry.input_routing import dynamic_endpoint_target
 from entry.stream_history_link import emit_stream_history_link
 from entry.agent_support.multimodal import blocks_from_dicts, message_body_text, summarize_message_for_log
+from entry.context_budget import is_session_context_over_limit
 from entry.context_compression import compress_main_session_history
 
 if TYPE_CHECKING:
@@ -142,17 +144,11 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         """返回当前多 Agent loop 中的 agent 配置档案副本。"""
         return dict(self._agents)
 
-    def get_context_limits(self) -> dict[str, AgentContextLimit]:
-        limits = super().get_context_limits()
+    def iter_context_profiles(self) -> Iterator[tuple[str, LLMProfile | None]]:
+        yield from super().iter_context_profiles()
         for name, agent in self._agents.items():
-            if self.is_primary_agent(name):
-                continue
-            profile = agent.llm_profile
-            limits[name] = AgentContextLimit(
-                max_context_tokens=profile.max_context_tokens if profile is not None else None,
-                model=profile.model if profile is not None else None,
-            )
-        return limits
+            if not self.is_primary_agent(name):
+                yield name, agent.llm_profile
 
     def _get_usage_character_names(self) -> tuple[str, ...]:
         return tuple(self._agents)
@@ -236,21 +232,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     # 级联入口与响应正式提交后检查参与者，工具批次后以请求固定配置复核。
 
-    def _is_context_over_limit(self, safety_margin: int = 5000) -> bool:
-        """Check each current participant against its own next-request budget."""
-        for name, agent in self._agents.items():
-            current_tokens = self.get_context_tokens(name)
-            if current_tokens == 0:
-                continue
-            profile = self.capture_active_llm_profile() if self.is_primary_agent(name) else agent.llm_profile
-            if profile is None:
-                continue
-            max_output = profile.max_output_tokens or LLMProfile().max_output_tokens
-            max_context = profile.max_context_tokens or LLMProfile().max_context_tokens
-            if current_tokens + max_output + safety_margin > max_context:
-                return True
-        return False
-
     async def _handle_context_limit(self) -> ContextLimitAction:
         """Choose once; compression stays here and rotation waits for Worker cleanup."""
         self.app.get_system(IRuntimeSystem).require_running()
@@ -269,11 +250,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         self.app.get_system(IRuntimeSystem).require_running()
         if self.is_interrupted() or not self.is_current_session_loop():
             return ContextLimitAction.STOP
-        measurement = self.get_usage_snapshot().agents.get(character_name)
-        if measurement is None or measurement.prompt_tokens == 0 or profile.max_context_tokens <= 0:
-            return ContextLimitAction.CONTINUE
-        max_output = profile.max_output_tokens if profile.max_output_tokens > 0 else 4096
-        if measurement.prompt_tokens + max_output + 5000 <= profile.max_context_tokens:
+        if not is_session_context_over_limit(self, request=(character_name, profile)):
             return ContextLimitAction.CONTINUE
         return await self._handle_context_limit()
 
@@ -918,7 +895,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         if (self.is_interrupted() or not self.is_current_session_loop()
                 or self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING):
             return ContextLimitAction.STOP
-        if self._is_context_over_limit():
+        if is_session_context_over_limit(self):
             action = await self._handle_context_limit()
             if action is not ContextLimitAction.CONTINUE:
                 return action
@@ -1083,11 +1060,11 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     visible_characters=visible, response_characters=response,
                 )
 
-            measurement = self.get_usage_snapshot().agents.get(result.character_name)
-            response_over_limit = (
-                result.context_over_limit and measurement is not None and measurement.prompt_tokens > 0
+            profile = result.measured_request_profile
+            response_over_limit = profile is not None and is_session_context_over_limit(
+                self, request=(result.character_name, profile),
             )
-            if response_over_limit or self._is_context_over_limit():
+            if response_over_limit or is_session_context_over_limit(self):
                 action = await self._handle_context_limit()
                 if action is not ContextLimitAction.CONTINUE:
                     return action

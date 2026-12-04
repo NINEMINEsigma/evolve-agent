@@ -1,6 +1,6 @@
 """LoopSessionManager — 主 Agent 的 session 生命周期管理。
 
-封装 session 初始化、token 超限检查、旋转/归档、摘要/标签生成
+封装 session 初始化、旋转/归档、摘要/标签生成
 和 cron 任务迁移，与 gateway.SessionManager 协作。
 
 注意：为避免与 ``gateway.session_manager.SessionManager`` 混淆，
@@ -26,7 +26,6 @@ from typing import Callable, TYPE_CHECKING
 from entity.history_type import ExtensionMode, History, UserMessage
 from entity.puretype import (
     Role,
-    LLMProfile,
     SessionRuntimeResourceTransferResult,
     SessionTerminationResult,
     TokenUsageRecord,
@@ -116,26 +115,6 @@ class LoopSessionManager:
                 )
                 from entity.error import IncompatibleHistoryError
                 raise IncompatibleHistoryError(self._loop.session_id) from exc
-
-    # ------------------------------------------------------------------
-    # 上下文超限
-    # ------------------------------------------------------------------
-
-    def is_context_over_limit(self, profile: LLMProfile | None, safety_margin: int = 5000) -> bool:
-        """判断当前 token 数加上 safety_margin 是否超过配置上限。
-
-        优先使用活跃 LLM profile 的 token 限制（网页端切换时），
-        未切换时回退到 RuntimeContext 启动配置。
-        """
-        current_tokens: int = self._loop.get_context_tokens(self._loop.primary_agent_name)
-        if current_tokens == 0:
-            return False
-        limits = profile if profile is not None else LLMProfile()
-        max_context = limits.max_context_tokens or LLMProfile().max_context_tokens
-        max_output = min((limits.max_output_tokens or LLMProfile().max_output_tokens)*0.1, 200000)
-        return (
-            current_tokens + max_output + safety_margin
-        ) > max_context
 
     # ------------------------------------------------------------------
     # Session 旋转
