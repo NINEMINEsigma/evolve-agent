@@ -1,18 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { usePersistentSessionState } from "../../hooks/usePersistentSessionState";
 import { STORAGE_KEYS } from "../../constants/storage";
-import { ALL_INPUT_CHARACTERS, MAIN_INPUT_TARGET } from "../../constants/inputTargets";
-import { isInteractiveSubagent, reconcileInputTargetSelection, sameInputTargetSelection, sameTargetScope } from "./inputTargetSelection";
+import { ALL_INPUT_CHARACTERS } from "../../constants/inputTargets";
+import { reconcileInputTargetSelection } from "./inputTargetSelection";
 import type { InputTargetController, InputTargetSelection, UseInputTargetSelectionOptions } from "./types";
-import labels from "./inputTargetMessages.json";
 
 export function useInputTargetSelection(options: UseInputTargetSelectionOptions): InputTargetController {
   const { sessionId, environment, readEnvironment, onNotice } = options;
-  const [targetSessions, storeTargets] = usePersistentSessionState<string[]>(STORAGE_KEYS.TARGET_SESSIONS, sessionId, [MAIN_INPUT_TARGET]);
   const [visibleCharacters, storeVisible] = usePersistentSessionState<string[]>(STORAGE_KEYS.VISIBLE_CHARACTERS, sessionId, [ALL_INPUT_CHARACTERS]);
   const [responseCharacters, storeResponse] = usePersistentSessionState<string[]>(STORAGE_KEYS.RESPONSE_CHARACTERS, sessionId, []);
-  const selection = useMemo(() => ({ targetSessions, visibleCharacters, responseCharacters }),
-    [targetSessions, visibleCharacters, responseCharacters]);
+  const selection = useMemo(() => ({ visibleCharacters, responseCharacters }),
+    [visibleCharacters, responseCharacters]);
   const currentRef = useRef({ sessionId, selection });
   const noticeRef = useRef("");
   useEffect(() => { noticeRef.current = ""; }, [sessionId]);
@@ -22,10 +20,9 @@ export function useInputTargetSelection(options: UseInputTargetSelectionOptions)
   const commit = useCallback((next: InputTargetSelection) => {
     if (currentRef.current.sessionId !== sessionId) return;
     currentRef.current = { sessionId, selection: next };
-    storeTargets(next.targetSessions);
     storeVisible(next.visibleCharacters);
     storeResponse(next.responseCharacters);
-  }, [sessionId, storeTargets, storeVisible, storeResponse]);
+  }, [sessionId, storeVisible, storeResponse]);
   const notifyChange = useCallback((previous: InputTargetSelection, next: InputTargetSelection, reasons: string[]) => {
     const scope = readEnvironment().scope;
     const fingerprint = JSON.stringify([scope.sessionId, scope.epoch, previous, next]);
@@ -42,12 +39,6 @@ export function useInputTargetSelection(options: UseInputTargetSelectionOptions)
       notifyChange(previous, resolved.selection, resolved.changeReasons);
     }
   }, [sessionId, environment, readEnvironment, commit, notifyChange]);
-  const setTargetSessions = useCallback<InputTargetController["setTargetSessions"]>((next) => {
-    if (currentRef.current.sessionId !== sessionId) return;
-    const old = currentRef.current.selection;
-    const targets = typeof next === "function" ? next(old.targetSessions) : next;
-    commit({ ...old, targetSessions: targets.length ? targets : [MAIN_INPUT_TARGET] });
-  }, [sessionId, commit]);
   const toggleAgentState = useCallback((name: string) => {
     if (currentRef.current.sessionId !== sessionId) return;
     const old = currentRef.current.selection;
@@ -60,7 +51,7 @@ export function useInputTargetSelection(options: UseInputTargetSelectionOptions)
       visible = visible.filter((item) => item !== name);
       response = response.filter((item) => item !== name);
     }
-    commit({ ...old, visibleCharacters: names.length && names.every((item) => visible.includes(item))
+    commit({ visibleCharacters: names.length && names.every((item) => visible.includes(item))
       ? [ALL_INPUT_CHARACTERS] : visible, responseCharacters: response });
   }, [sessionId, readEnvironment, commit]);
   const prepareSend = useCallback(() => {
@@ -68,15 +59,11 @@ export function useInputTargetSelection(options: UseInputTargetSelectionOptions)
     if (!sessionId || latest.scope.sessionId !== sessionId || currentRef.current.sessionId !== sessionId) return null;
     const old = currentRef.current.selection;
     const resolved = reconcileInputTargetSelection(old, latest);
-    const targetsChanged = old.targetSessions.length !== resolved.selection.targetSessions.length
-      || old.targetSessions.some((id, index) => id !== resolved.selection.targetSessions[index]);
-    const relevantChange = targetsChanged || (resolved.selection.targetSessions.includes(MAIN_INPUT_TARGET)
-      && !sameInputTargetSelection(old, resolved.selection));
     if (resolved.changed) {
       commit(resolved.selection);
       notifyChange(old, resolved.selection, resolved.changeReasons);
+      return null;
     }
-    if (relevantChange) return null;
     if (resolved.blockedReason) {
       onNotice({ kind: "warning", message: resolved.blockedReason });
       return null;
@@ -84,12 +71,5 @@ export function useInputTargetSelection(options: UseInputTargetSelectionOptions)
     return resolved.selection;
   }, [sessionId, readEnvironment, commit, notifyChange, onNotice]);
   const resolved = reconcileInputTargetSelection(selection, environment);
-  const subagents = environment.subagents;
-  const targetOptions = [{ id: MAIN_INPUT_TARGET, name: labels.main },
-    ...Object.values(subagents.sessions).filter((item) => sameTargetScope(subagents.scope, environment.scope)
-      && subagents.confirmedRunningIds.has(item.session_id) && isInteractiveSubagent(item))
-      .sort((left, right) => left.session_id.localeCompare(right.session_id))
-      .map((item) => ({ id: item.session_id, name: item.name || item.session_id })),
-  ];
-  return { selection, targetOptions, blockedReason: resolved.blockedReason, setTargetSessions, toggleAgentState, prepareSend };
+  return { selection, blockedReason: resolved.blockedReason, toggleAgentState, prepareSend };
 }

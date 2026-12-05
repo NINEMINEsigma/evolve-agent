@@ -3,7 +3,6 @@ import type { MainAgentIdentityDto, OperationNotice, SubagentSession } from "../
 export interface InputTargetScope { sessionId: string; epoch: number }
 export type InputTargetSyncStatus = "loading" | "ready" | "error";
 export interface InputTargetSelection {
-  targetSessions: string[];
   visibleCharacters: string[];
   responseCharacters: string[];
 }
@@ -28,7 +27,6 @@ export interface SubagentSnapshotToken extends InputTargetScope {
 export interface InputTargetEnvironment {
   scope: InputTargetScope;
   roster: AgentRosterSnapshot;
-  subagents: SubagentTargetSnapshot;
   mainIdentity: MainAgentIdentityDto | null;
   identitySessionId: string;
 }
@@ -38,7 +36,6 @@ export interface InputTargetResolution {
   blockedReason: string | null;
   changeReasons: string[];
 }
-export interface InputTargetOption { id: string; name: string }
 export interface UseInputTargetSelectionOptions {
   sessionId: string;
   environment: InputTargetEnvironment;
@@ -47,9 +44,7 @@ export interface UseInputTargetSelectionOptions {
 }
 export interface InputTargetController {
   selection: InputTargetSelection;
-  targetOptions: InputTargetOption[];
   blockedReason: string | null;
-  setTargetSessions: (next: string[] | ((previous: string[]) => string[])) => void;
   toggleAgentState: (name: string) => void;
   prepareSend: () => InputTargetSelection | null;
 }

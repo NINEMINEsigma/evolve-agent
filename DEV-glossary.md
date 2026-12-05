@@ -258,7 +258,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 逻辑路径条目数 | 当前可见文件/实际目录条目，包含可见deleted，排除合成父目录 | file_count / directory_count |
 | 媒体输入Tab | 独立媒体相册、详情与下一请求发送开关 | MediaInputTab |
 | 会话变量池 / 会话变量Tab | ws:sessions/<id>/variables的标量/meta事实 / 只读卡片 | SessionVariableService / VariablesTab |
-| 子会话Tab / 子会话卡片 | 顶层Tab内切独立子会话 / 单流与轮次导航 | SubagentsTab / SubagentCard |
+| 子会话Tab / 子会话卡片 | 顶层Tab内切独立子会话；底部输入栏只向当前子会话直投 / 单流与轮次导航 | SubagentsTab / SubagentCard |
 | 角色档案Tab | 全部角色只读配置，包含错误/提示词 | CharactersTab |
 | 会话网页Tab | 首次激活挂site iframe，底部四操作按钮 | SiteTab |
 | 模型配置Tab / 分页按钮 | 去模态配置面板 / 模型、全局引用、全局运行三页 | LlmTab / profile tabs |
@@ -283,7 +283,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 本地性能遥测 | 默认关，浏览器技术指标，不上传正文/参数/密钥 | local performance telemetry |
 | 输入栏 / 富文本输入 | 底部抽屉/触摸完整输入区 / contenteditable | InputBar / RichInput |
 | @提及菜单 / 待上传图片预览 | 文件/技能引用 / 未发送附件 | MentionMenu / pendingImages |
-| 目标会话选择器 / 角色可见性控制 | main/独立子目标 / Multi受众与响应角色 | targetSessions / visibleCharacters / responseCharacters |
+| 角色可见性控制 | 多Agent模式主会话的受众与响应角色；独立子会话的发送目标由打开的子会话决定 | visibleCharacters / responseCharacters |
 | 审批模式切换 / 输入栏功能组 / 功能组菜单 | 三态入口 / 左侧操作 / 超宽折叠菜单 | ApprovalModeBadge / input-bar-actions-left / input-actions-menu |
 | 审批/Ask变形卡片 | 输入栏中的非模态审批或多问题分页回答 | InputMorph |
 | 确认对话框 / 询问对话框 | 审批/提问交互称谓，当前聊天采用InputMorph承载 | confirmation / question dialog |

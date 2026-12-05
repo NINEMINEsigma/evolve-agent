@@ -8,7 +8,6 @@ import PopupLayer from "./primitives/PopupLayer";
 import type { PendingImage, PendingAudio, PendingVideo } from "../hooks/useWebSocket";
 import type { ApprovalMode, ApprovalModeSyncStatus, AskAnswerItem, AskRequest, ConfirmRequest, InterruptStatus, TaskProgress } from "../types";
 import type { InputTargetController } from "../features/inputTargets/types";
-import targetLabels from "../features/inputTargets/inputTargetMessages.json";
 import { escapeHtml } from "../utils";
 import { DIMENSIONS } from "../constants/dimensions";
 import { MAIN_INPUT_TARGET } from "../constants/inputTargets";
@@ -98,7 +97,6 @@ interface InputBarProps {
   onPasteVideo: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
   inputRef: RefObject<HTMLDivElement>;
   inputTargets: InputTargetController;
-  onRefreshInputTargets: () => Promise<void>;
   onDeliveryImageClick: (src: string) => void;
   // multi-agent visibility
   agents: string[];
@@ -157,7 +155,6 @@ export default function InputBar({
   onPasteVideo,
   inputRef,
   inputTargets,
-  onRefreshInputTargets,
   onDeliveryImageClick,
   agents,
   pendingAsks,
@@ -170,12 +167,11 @@ export default function InputBar({
   approvalModelName,
   onSetApprovalMode,
 }: InputBarProps) {
-  const { targetSessions, visibleCharacters, responseCharacters } = inputTargets.selection;
-  const { targetOptions, setTargetSessions } = inputTargets;
+  const { visibleCharacters, responseCharacters } = inputTargets.selection;
   const runtime = useChatRuntimeStore();
   const input = runtime.draftHtml;
   const inputText = runtime.draftText;
-  const pendingMessageCount = selectPendingMessageCount(runtime);
+  const pendingMessageCount = selectPendingMessageCount(runtime, MAIN_INPUT_TARGET);
   const followMode = runtime.followMode;
   const chatEmpty = selectChatRenderRows(runtime).length === 0 && !runtime.processing;
   const setInput = useCallback((html: string) => {
@@ -192,12 +188,9 @@ export default function InputBar({
       ? { kind: "ask", ask: pendingAsks[0] }
       : null;
   const morphActive = morphItem !== null;
-  const sendsToMain = targetSessions.length === 0 || targetSessions.includes("main");
-  const requireToolCallHint = !sendsToMain
-    ? TOOL_CALL_REQUIREMENT_LABELS.subagentHint
-    : isMainSessionBusyForToolCall(runtime)
-      ? TOOL_CALL_REQUIREMENT_LABELS.busyHint
-      : TOOL_CALL_REQUIREMENT_LABELS.idleHint;
+  const requireToolCallHint = isMainSessionBusyForToolCall(runtime)
+    ? TOOL_CALL_REQUIREMENT_LABELS.busyHint
+    : TOOL_CALL_REQUIREMENT_LABELS.idleHint;
   const queueExtra = pendingConfirms.length + pendingAsks.length - (morphItem ? 1 : 0);
 
   // ask 分页草稿：按题保存纯文本草稿（当前题实时草稿在 RichInput，切页时写入字典）；
@@ -274,8 +267,6 @@ export default function InputBar({
     if (active instanceof Element && surfaceRef.current?.contains(active)) return;
     setInputFocused(false);
   });
-  const hasSubagents = targetOptions.length > 1;
-  const showTargetSessions = hasSubagents || targetSessions.length !== 1 || targetSessions[0] !== MAIN_INPUT_TARGET;
 
   // 非空普通单Agent输入栏固定使用底部停靠位置；没有必须常驻显示的交互时，启用独立热区控制的三态抽屉。
   // 空会话保留原有的居中完整输入栏，不参与自动隐藏；空闲且位于聊天底部时自动展开，离底后恢复收缩。
@@ -284,8 +275,7 @@ export default function InputBar({
   const inputBarBottomDocked = !archived
     && !chatEmpty
     && hasActiveProfile
-    && agents.length === 0
-    && !hasSubagents;
+    && agents.length === 0;
   const inputBarAutoHide = inputBarBottomDocked
     && !hasPendingAttachments
     && !uploading
@@ -312,19 +302,6 @@ export default function InputBar({
     } catch {
       // 忽略剪贴板权限或读取失败
     }
-  };
-
-  const toggleTarget = (id: string) => {
-    const selected = new Set(targetSessions);
-    if (selected.has(id)) {
-      selected.delete(id);
-      if (selected.size === 0) {
-        selected.add("main");
-      }
-    } else {
-      selected.add(id);
-    }
-    setTargetSessions(Array.from(selected));
   };
 
   // ── 菜单按钮 toggle：拦截冒泡避免 PopupLayer outside-mousedown 先关闭，再切菜单 ──
@@ -425,30 +402,8 @@ export default function InputBar({
             ⏳ {pendingMessageCount}
           </div>
         )}
-        {showTargetSessions && (
-          <div className="input-target-row">
-            {targetOptions.map((opt) => {
-              const active = targetSessions.includes(opt.id);
-              const tooltip = `${opt.name} · 当前消息${active ? "将会" : "不会"}发送至该会话`;
-              return (
-              <button
-                key={opt.id}
-                type="button"
-                className={`input-target-chip ${active ? "active" : ""} input-target-chip-${opt.id === "main" ? "main" : "running"}`}
-                onClick={() => toggleTarget(opt.id)}
-                data-tooltip={tooltip}
-                title={opt.name}
-              >
-                <span className="input-target-chip-dot" />
-                {opt.name}
-              </button>
-              );
-            })}
-          </div>
-        )}
-        {inputTargets.blockedReason && <div className="input-target-status" role="status">
-          <span>{inputTargets.blockedReason}</span>
-          <button type="button" onClick={() => void onRefreshInputTargets()}>{targetLabels.retry}</button>
+        {inputTargets.blockedReason && <div className="input-roster-status" role="status">
+          {inputTargets.blockedReason}
         </div>}
         {agents.length > 0 && (
           <div className="input-agent-row">
@@ -473,7 +428,7 @@ export default function InputBar({
           </div>
         )}
         
-        <InputDeliveryNotices onImageClick={onDeliveryImageClick} />
+        <InputDeliveryNotices targetId={MAIN_INPUT_TARGET} onImageClick={onDeliveryImageClick} />
         {/* ── 上行：输入区独占整行 ── */}
         <RichInput
           ref={inputRef}

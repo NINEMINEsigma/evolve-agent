@@ -40,8 +40,7 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
           forceExpanded={ctx.inputTourPinned}
           uploading={ws.uploading}
           archived={ctx.currentSessionArchived}
-          hasActiveProfile={!!ws.llmProfiles?.activeProfile || !ctx.inputTargets.selection.targetSessions.includes("main")
-            || !!ctx.inputTargets.blockedReason}
+          hasActiveProfile={!!ws.llmProfiles?.activeProfile || !!ws.inputTargets.blockedReason}
           sessionId={ws.sessionId}
           taskProgress={ws.taskProgress}
           onSend={ws.send}
@@ -63,8 +62,7 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
           onRemovePendingVideo={ws.removePendingVideo}
           onPasteVideo={ws.handlePasteVideos}
           inputRef={ws.inputRef}
-          inputTargets={ctx.inputTargets}
-          onRefreshInputTargets={ws.refreshInputTargets}
+          inputTargets={ws.inputTargets}
           agents={ws.agents}
           pendingAsks={ws.pendingAsks}
           pendingConfirms={ws.pendingConfirms}

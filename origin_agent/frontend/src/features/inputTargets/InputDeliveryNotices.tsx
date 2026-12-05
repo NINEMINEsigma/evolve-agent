@@ -6,8 +6,8 @@ import MessageBody from "../../components/MessageBody";
 import MessageAttachments from "../../components/MessageAttachments";
 import labels from "./inputTargetMessages.json";
 
-interface InputDeliveryNoticesProps { onImageClick: (src: string) => void }
-function DeliveryNotice({ id, item, onImageClick }: InputDeliveryNoticesProps & {
+interface InputDeliveryNoticesProps { targetId: string; onImageClick: (src: string) => void }
+function DeliveryNotice({ id, item, onImageClick }: Pick<InputDeliveryNoticesProps, "onImageClick"> & {
   id: string; item: PendingChatMessage;
 }): ReactElement {
   const [expanded, setExpanded] = useState(false);
@@ -33,9 +33,9 @@ function DeliveryNotice({ id, item, onImageClick }: InputDeliveryNoticesProps & 
     </details>
   </section>;
 }
-export default function InputDeliveryNotices({ onImageClick }: InputDeliveryNoticesProps): ReactElement | null {
-  const state = useChatRuntimeStore();
-  const notices = selectInputDeliveryNotices(state);
+export default function InputDeliveryNotices({ targetId, onImageClick }: InputDeliveryNoticesProps): ReactElement | null {
+  const pendingMessages = useChatRuntimeStore((state) => state.pendingMessages);
+  const notices = selectInputDeliveryNotices({ pendingMessages }, targetId);
   if (!notices.length) return null;
   return <div className="input-delivery-notices">{notices.map(([id, item]) =>
     <DeliveryNotice key={id} id={id} item={item} onImageClick={onImageClick} />)}</div>;

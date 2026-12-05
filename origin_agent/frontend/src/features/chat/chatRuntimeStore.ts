@@ -130,11 +130,12 @@ export function isPendingDeliveryMaterialProtected(message: PendingChatMessage):
   return message.targetSessions.some((id) => message.targetOutcomes[id].status === "pending")
     || (message.targetOutcomes[MAIN_INPUT_TARGET]?.status === "accepted" && message.mainConsumption === "waiting");
 }
-export function selectPendingMessageCount(state: ChatRuntimeState): number {
-  return Object.values(state.pendingMessages).filter(isPendingDeliveryMaterialProtected).length;
+export function selectPendingMessageCount(state: Pick<ChatRuntimeState, "pendingMessages">, targetId: string): number {
+  return Object.values(state.pendingMessages).filter((item) => item.targetSessions.includes(targetId)
+    && isPendingDeliveryMaterialProtected(item)).length;
 }
-export function selectInputDeliveryNotices(state: ChatRuntimeState): Array<[string, PendingChatMessage]> {
-  return Object.entries(state.pendingMessages).filter(([, item]) => !item.noticeDismissed
+export function selectInputDeliveryNotices(state: Pick<ChatRuntimeState, "pendingMessages">, targetId: string): Array<[string, PendingChatMessage]> {
+  return Object.entries(state.pendingMessages).filter(([, item]) => item.targetSessions.includes(targetId) && !item.noticeDismissed
     && (item.mainConsumption === "unknown" || item.targetSessions.some((id) =>
       item.targetOutcomes[id].status === "rejected" || item.targetOutcomes[id].status === "unknown")));
 }

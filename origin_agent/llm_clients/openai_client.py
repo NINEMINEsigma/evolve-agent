@@ -39,6 +39,7 @@ class _ToolBuffer:
     id: str = ""
     name: str = ""
     arguments: str = ""
+    argument_fragment_count: int = 0
 
     def delta(self, phase: ToolCallDeltaPhase, args_delta: str = "") -> ToolCallDelta:
         return ToolCallDelta(id=self.id, index=self.index, name=self.name, phase=phase, args_delta=args_delta)
@@ -73,6 +74,18 @@ class _ChatAttempt:
                 arguments = _parse_arguments(buffer.arguments)
             except ValueError as exc:
                 if not interrupted:
+                    if isinstance(exc, json.JSONDecodeError):
+                        tool_name = (
+                            buffer.name if local_names is not None and buffer.name in local_names else "<undeclared>"
+                        )
+                        finish_reason = self.finish_reason
+                        if finish_reason not in (None, "stop", "length", "tool_calls", "content_filter", "function_call"):
+                            finish_reason = "<unrecognized>"
+                        exc.add_note(
+                            f"Tool argument JSON: index={buffer.index} tool_name={tool_name!r} "
+                            f"finish_reason={finish_reason!r} argument_chars={len(buffer.arguments)} "
+                            f"argument_fragments={buffer.argument_fragment_count} json_offset={exc.pos}"
+                        )
                     raise ValueError(f"Incomplete Chat Completions function call at index {buffer.index}") from exc
                 discarded.append(buffer.index)
                 continue
@@ -326,7 +339,9 @@ async def _consume_one_stream(
             name_delta = tool.function.name if tool.function is not None else None
             args_delta = tool.function.arguments if tool.function is not None else None
             buffer.name += name_delta or ""
-            buffer.arguments += args_delta or ""
+            if args_delta:
+                buffer.arguments += args_delta
+                buffer.argument_fragment_count += 1
             if not buffer.id:
                 continue
             if not had_id:

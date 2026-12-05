@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { InputTargetController } from "../inputTargets/types";
 import type { WebSocketState } from "../../hooks/useWebSocket";
 import type { useSessionSite } from "../../hooks/useSessionSite";
 import type { SessionStageState } from "../../hooks/useSessionStage";
@@ -41,7 +40,6 @@ export interface TabRenderContext {
   sessionId: string;
   // chat tab
   inputTourPinned: boolean;
-  inputTargets: InputTargetController;
   onToggleMessageVisibility: (messageId: string, agentName: string) => void;
   setLightboxSrc: (src: string | null) => void;
   currentSessionArchived: boolean;
@@ -171,7 +169,7 @@ export const TAB_REGISTRY: readonly TabDefinition[] = [
   { id: "changes", title: fileChangesLabels.title, icon: changesIcon, render: (ctx) => <FileChangesTab ctx={ctx} />, preview: selectFileChangesPreview },
   { id: "media", title: mediaInputLabels.title, icon: mediaIcon, render: (ctx) => <MediaInputTab ctx={ctx} />, preview: selectMediaPreview },
   { id: "variables", title: "会话变量", icon: variablesIcon, render: (ctx) => <VariablesTab ctx={ctx} />, preview: selectVariablesPreview },
-  { id: "subagents", title: "子会话", icon: subagentsIcon, render: (ctx) => <SubagentsTab ctx={ctx} />, preview: selectSubagentsPreview },
+  { id: "subagents", title: "子会话", icon: subagentsIcon, render: (ctx) => <SubagentsTab key={ctx.sessionId} ctx={ctx} />, preview: selectSubagentsPreview },
   { id: "characters", title: "角色档案", icon: charactersIcon, render: (ctx) => <CharactersTab ctx={ctx} />, preview: selectCharactersPreview },
   { id: "site", title: "会话网页", icon: siteIcon, render: (ctx) => <SiteTab key={ctx.sessionId} ctx={ctx} />, preview: selectSitePreview },
   { id: "llm", title: "模型配置", icon: llmIcon, render: (ctx) => <LlmTab ctx={ctx} />, preview: selectLlmPreview },

@@ -19,6 +19,7 @@ interface RichInputProps {
   onPasteVideo: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
   onRemoveVideo: (id: string) => void;
   pendingVideos: PendingVideo[];
+  preloadMentions?: boolean;
   disabled?: boolean;
   placeholder?: string;
 }
@@ -106,6 +107,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   onPasteVideo,
   onRemoveVideo,
   pendingVideos,
+  preloadMentions = true,
   disabled,
   placeholder,
 }, ref) {
@@ -122,9 +124,10 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
 
   // 组件挂载时预加载 agentspace 根目录和 skills 列表，让首次 @ 或 / 能立刻显示菜单
   useEffect(() => {
+    if (!preloadMentions) return;
     void loadAgentspaceItems("").catch(() => {});
     void loadSkillItems().catch(() => {});
-  }, []);
+  }, [preloadMentions]);
 
   useEffect(() => {
     const el = divRef.current;
@@ -243,7 +246,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     onChange(html, text);
   };
 
-  const autoResize = () => {
+  const autoResize = useCallback(() => {
     const el = divRef.current;
     if (!el) return;
     // 读取当前 CSS min-height（空态 80px / 非空态 36px），作为是否需要 inline height 的阈值
@@ -261,7 +264,12 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     } else {
       el.style.height = Math.min(contentHeight, DIMENSIONS.INPUT_MAX_SCROLL) + "px";
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (disabled) setMention(MENTION_NONE);
+    else autoResize();
+  }, [disabled, autoResize]);
 
   // ── mention 核心逻辑 ─────────────────────────────────────────
 
@@ -428,6 +436,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled || e.nativeEvent.isComposing) return;
     const m = mentionRef.current;
     const mentionActive = m !== MENTION_NONE;
     const menuOpen = mentionActive && m.items.length > 0;
@@ -558,6 +567,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   };
 
   const handlePaste = async (e: ClipboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
     const items = e.clipboardData?.files;
     const imageFiles = items ? Array.from(items).filter((f) => f.type.startsWith("image/")) : [];
     const audioFiles = items ? Array.from(items).filter((f) => f.type.startsWith("audio/")) : [];
@@ -634,7 +644,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     }
   };
 
-  const menuOpen = mention !== MENTION_NONE && mention.items.length > 0;
+  const menuOpen = !disabled && mention !== MENTION_NONE && mention.items.length > 0;
 
   return (
     <div className="rich-input-wrapper">

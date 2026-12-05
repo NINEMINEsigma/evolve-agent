@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import type { ChatMessage, ContentBlock, DownloadInfo, MessageContent, PendingImage, PendingAudio, PendingVideo, SessionInfo } from "../types";
-import { generateUUID, extractContentBlocks as _extractContentBlocks } from "../utils";
+import type { ChatMessage, DownloadInfo, MessageContent, PendingImage, PendingAudio, PendingVideo, SessionInfo } from "../types";
+import { generateUUID } from "../utils";
 import { WS_OUT } from "../constants/ws";
 import { DIMENSIONS } from "../constants/dimensions";
 import { decodeHttpErrorBody } from "../services/httpErrors";
@@ -23,30 +23,13 @@ export interface UploadManagerDeps {
   addMessage: AddMessageFn;
 }
 
-export interface UploadManager {
+export interface UploadManager extends ReturnType<typeof useInputMedia> {
   uploading: boolean;
-  setUploading: React.Dispatch<React.SetStateAction<boolean>>;
-  pendingImages: PendingImage[];
-  setPendingImages: React.Dispatch<React.SetStateAction<PendingImage[]>>;
-  pendingAudios: PendingAudio[];
-  setPendingAudios: React.Dispatch<React.SetStateAction<PendingAudio[]>>;
-  pendingVideos: PendingVideo[];
-  setPendingVideos: React.Dispatch<React.SetStateAction<PendingVideo[]>>;
   inputRef: React.RefObject<HTMLDivElement>;
   fileInputRef: React.RefObject<HTMLInputElement>;
   handleFileUpload: (files: FileList | File[] | null) => void;
   handleFileInputChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   handleUploadClick: () => Promise<void>;
-  addPendingImage: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
-  removePendingImage: (id: string) => void;
-  handlePasteImages: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
-  addPendingAudio: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
-  removePendingAudio: (id: string) => void;
-  handlePasteAudios: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
-  addPendingVideo: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
-  removePendingVideo: (id: string) => void;
-  handlePasteVideos: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
-  extractContentBlocks: (el: HTMLDivElement | null, images: PendingImage[], audios: PendingAudio[], videos: PendingVideo[]) => ContentBlock[];
 }
 
 export function useUploadManager({
@@ -56,9 +39,7 @@ export function useUploadManager({
   addMessage,
 }: UploadManagerDeps): UploadManager {
   const [uploading, setUploading] = useState(false);
-  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
-  const [pendingAudios, setPendingAudios] = useState<PendingAudio[]>([]);
-  const [pendingVideos, setPendingVideos] = useState<PendingVideo[]>([]);
+  const media = useInputMedia(addMessage);
   const inputRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -122,6 +103,51 @@ export function useUploadManager({
     });
   }, [sessions, sessionId, addMessage, wsRef]);
 
+  const handleUploadClick = useCallback(async () => {
+    if (isLocal) {
+      try {
+        const resp = await fetch("/api/file-picker", { method: "POST" });
+        if (!resp.ok) throw decodeHttpErrorBody(resp.status, await resp.text());
+        const data = await resp.json();
+        if (!data || typeof data.uploaded !== "boolean" || !Array.isArray(data.files)) throw new Error(errorLabels.invalidResponse);
+        if (data.uploaded) {
+          for (const f of data.files) {
+            if (f.uploaded === false && typeof f.error === "string") {
+              addMessage("error", `${f.filename}: ${f.error}`);
+              continue;
+            }
+            if (f.uploaded !== true || typeof f.filename !== "string" || typeof f.size !== "number"
+              || (f.method !== "hardlink" && f.method !== "copy")) throw new Error(errorLabels.invalidResponse);
+            addMessage("system", `📎 ${f.method === "hardlink" ? "硬链接" : "复制"}: ${f.filename} (${(f.size / 1024).toFixed(1)}KB)`);
+          }
+        } else if (data.files.length !== 0) throw new Error(errorLabels.invalidResponse);
+      } catch (err) {
+        addMessage("error", `${errorLabels.uploadFailed}: ${err instanceof Error ? err.message : errorLabels.requestFailed}`);
+      }
+    } else {
+      fileInputRef.current?.click();
+    }
+  }, [addMessage, isLocal]);
+
+  const handleFileInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    handleFileUpload(e.target.files);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }, [handleFileUpload]);
+
+  return { ...media, uploading, inputRef, fileInputRef, handleFileUpload, handleFileInputChange, handleUploadClick };
+}
+
+const AUDIO_MIME_TO_FORMAT: Record<string, string> = {
+  "audio/wav": "wav",
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+};
+
+export function useInputMedia(addMessage: AddMessageFn) {
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const [pendingAudios, setPendingAudios] = useState<PendingAudio[]>([]);
+  const [pendingVideos, setPendingVideos] = useState<PendingVideo[]>([]);
+
   const addPendingImage = useCallback((file: File) => {
     return new Promise<{ id: string; dataUrl: string } | null>((resolve) => {
       if (!file.type.startsWith("image/")) {
@@ -153,16 +179,6 @@ export function useUploadManager({
     setPendingImages((prev) => prev.filter((img) => img.id !== id));
   }, []);
 
-  const handlePasteImages = useCallback((file: File) => {
-    return addPendingImage(file);
-  }, [addPendingImage]);
-
-  const _AUDIO_MIME_TO_FORMAT: Record<string, string> = {
-    "audio/wav": "wav",
-    "audio/mpeg": "mp3",
-    "audio/mp3": "mp3",
-  };
-
   const addPendingAudio = useCallback((file: File) => {
     return new Promise<{ id: string; dataUrl: string } | null>((resolve) => {
       if (!file.type.startsWith("audio/")) {
@@ -170,7 +186,7 @@ export function useUploadManager({
         resolve(null);
         return;
       }
-      const format = _AUDIO_MIME_TO_FORMAT[file.type];
+      const format = AUDIO_MIME_TO_FORMAT[file.type];
       if (!format) {
         addMessage("error", `不支持的音频格式：${file.type}（仅支持 WAV/MP3）`);
         resolve(null);
@@ -199,10 +215,6 @@ export function useUploadManager({
   const removePendingAudio = useCallback((id: string) => {
     setPendingAudios((prev) => prev.filter((au) => au.id !== id));
   }, []);
-
-  const handlePasteAudios = useCallback((file: File) => {
-    return addPendingAudio(file);
-  }, [addPendingAudio]);
 
   const addPendingVideo = useCallback((file: File) => {
     return new Promise<{ id: string; dataUrl: string } | null>((resolve) => {
@@ -240,70 +252,22 @@ export function useUploadManager({
     setPendingVideos((prev) => prev.filter((vd) => vd.id !== id));
   }, []);
 
-  const handlePasteVideos = useCallback((file: File) => {
-    return addPendingVideo(file);
-  }, [addPendingVideo]);
-
-  const handleUploadClick = useCallback(async () => {
-    if (isLocal) {
-      try {
-        const resp = await fetch("/api/file-picker", { method: "POST" });
-        if (!resp.ok) throw decodeHttpErrorBody(resp.status, await resp.text());
-        const data = await resp.json();
-        if (!data || typeof data.uploaded !== "boolean" || !Array.isArray(data.files)) throw new Error(errorLabels.invalidResponse);
-        if (data.uploaded) {
-          for (const f of data.files) {
-            if (f.uploaded === false && typeof f.error === "string") {
-              addMessage("error", `${f.filename}: ${f.error}`);
-              continue;
-            }
-            if (f.uploaded !== true || typeof f.filename !== "string" || typeof f.size !== "number"
-              || (f.method !== "hardlink" && f.method !== "copy")) throw new Error(errorLabels.invalidResponse);
-            addMessage("system", `📎 ${f.method === "hardlink" ? "硬链接" : "复制"}: ${f.filename} (${(f.size / 1024).toFixed(1)}KB)`);
-          }
-        } else if (data.files.length !== 0) throw new Error(errorLabels.invalidResponse);
-      } catch (err) {
-        addMessage("error", `${errorLabels.uploadFailed}: ${err instanceof Error ? err.message : errorLabels.requestFailed}`);
-      }
-    } else {
-      fileInputRef.current?.click();
-    }
-  }, [addMessage, isLocal]);
-
-  const handleFileInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    handleFileUpload(e.target.files);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }, [handleFileUpload]);
-
-  const extractContentBlocks = useCallback(
-    (el: HTMLDivElement | null, images: PendingImage[], audios: PendingAudio[], videos: PendingVideo[]): ContentBlock[] =>
-      _extractContentBlocks(el, images, audios, videos),
-    [],
-  );
+  const clearInputMedia = useCallback(() => {
+    setPendingImages([]);
+    setPendingAudios([]);
+    setPendingVideos([]);
+  }, []);
 
   return {
-    uploading,
-    setUploading,
     pendingImages,
-    setPendingImages,
-    pendingAudios,
-    setPendingAudios,
-    pendingVideos,
-    setPendingVideos,
-    inputRef,
-    fileInputRef,
-    handleFileUpload,
-    handleFileInputChange,
-    handleUploadClick,
-    addPendingImage,
     removePendingImage,
-    handlePasteImages,
-    addPendingAudio,
+    handlePasteImages: addPendingImage,
+    pendingAudios,
     removePendingAudio,
-    handlePasteAudios,
-    addPendingVideo,
+    handlePasteAudios: addPendingAudio,
+    pendingVideos,
     removePendingVideo,
-    handlePasteVideos,
-    extractContentBlocks,
+    handlePasteVideos: addPendingVideo,
+    clearInputMedia,
   };
 }

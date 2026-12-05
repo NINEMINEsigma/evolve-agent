@@ -11,7 +11,6 @@ export function isMainSessionBusyForToolCall(
 
 export function shouldRequireToolCall(
   state: Pick<ChatRuntimeState, "requireToolCall" | "processing" | "mainSessionActivity">,
-  sendsToMain: boolean,
 ): boolean {
-  return state.requireToolCall && sendsToMain && !isMainSessionBusyForToolCall(state);
+  return state.requireToolCall && !isMainSessionBusyForToolCall(state);
 }

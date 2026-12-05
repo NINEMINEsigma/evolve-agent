@@ -25,7 +25,6 @@ export const STORAGE_KEYS = {
 
   // 按会话隔离
   ACTIVE_SUBAGENT_ID:     "evolve_active_subagent_id",
-  TARGET_SESSIONS:        "evolve_target_sessions",
   VISIBLE_CHARACTERS:    "evolve_visible_characters",
   RESPONSE_CHARACTERS:   "evolve_response_characters",
 

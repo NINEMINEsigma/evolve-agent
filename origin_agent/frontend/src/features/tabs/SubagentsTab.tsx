@@ -1,6 +1,7 @@
 import { SubagentCard } from "../../components/SubagentCard";
 import { SID_DISPLAY_LEN } from "../../constants/session";
 import SubagentAvatar from "../characterAvatars/SubagentAvatar";
+import SubagentInput from "./SubagentInput";
 import type { TabRenderContext } from "./registry";
 
 /**
@@ -23,7 +24,7 @@ export default function SubagentsTab({ ctx }: { ctx: TabRenderContext }) {
 
   return (
     <div className="subagents-tab">
-            <div className="subagents-tab-content">
+      <div className="subagents-tab-content">
         <div className="subagent-panel-header">
           <div className="subagent-tabs">
             {items.map((s) => (
@@ -56,6 +57,19 @@ export default function SubagentsTab({ ctx }: { ctx: TabRenderContext }) {
             <div className="drawer-empty">暂无子会话</div>
           )}
         </div>
+        {items.map((session) => (
+          <SubagentInput
+            key={session.session_id}
+            active={ctx.activeTab === "subagents" && session.session_id === resolvedActiveId}
+            parentId={ws.sessionId}
+            targetId={session.session_id}
+            targetName={session.name || session.session_id.slice(0, SID_DISPLAY_LEN)}
+            blocked={ctx.currentSessionArchived ? "unavailable" : ws.getSubagentInputBlock(session.session_id)}
+            onSend={ws.sendSubagentMessage}
+            onRetry={ws.refreshInputTargets}
+            onImageClick={ctx.setLightboxSrc}
+          />
+        ))}
       </div>
     </div>
   );

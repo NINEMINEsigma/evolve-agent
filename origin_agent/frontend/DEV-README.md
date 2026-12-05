@@ -14,7 +14,7 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 | features/chat/chatRuntimeController.ts | REST页/骨架、请求去重/取消/代际、重载与正典交接 |
 | hooks/useSessionStore.ts | 会话列表、低频元数据、交互队列、审批权威状态、资源Scope |
 | hooks/useSubagentManager.ts | 子快照/反馈、当前epoch逐ID运行确认 |
-| features/inputTargets/ | 唯一输入目标选择、有效性与发送前校正 |
+| features/inputTargets/ | 主会话角色可见性/响应选择、子会话直投资格与共享投递状态 |
 | hooks/useLlmProfiles.ts、useSessionLlmSelection.ts、useLlmProfileEditor.ts | 全局目录/引用、每会话待用名称、内存编辑草稿 |
 | features/tabs/useTabSystem.ts | Tab状态、唯一site/能力/文件修改/目标数据Hook |
 | features/tabs/TabDataContext.tsx | characters/sandbox/media/variables各一份Hook，供Tab和预览共享 |
@@ -40,11 +40,11 @@ TabRail桌面44px、移动40px，上部图标可滚动、footer固定。悬停/�
 
 ## 输入、目标与投递状态
 
-useInputTargetSelection在useWebSocket组合层唯一持有按会话保存的三组选择，Layout只传Controller；历史消息三态编辑独立。SessionStore持权威角色名单，SubagentManager持子会话可交互确认。普通/随意聊聊只有明确agents=[]才确认普通模式，缺字段不更新；实际主名来自main_agent_identity，逻辑main目标不承载名称。
+聊天Tab的输入栏固定投递主会话；子会话Tab的底部输入栏只投递当前打开的子会话。旧会话目标选择不再读取或保存，不支持在输入栏混投。普通主会话的输入栏布局不受子会话存在或子投递等待影响，原有审批/Ask及多Agent模式的角色可见性控制不变。
 
-新epoch清运行确认，旧running缓存仅供展示；实时事件确认自身ID，完整快照受epoch/requestSequence/wsRevision保护，过期最多补取一次，失败可手动重试。可交互需running且interactive；保留有效选择，全部失效恢复main并提示。没有可交互子会话且只选main时隐藏会话目标按钮行，异常未恢复子目标保留切回入口。仅主不等子快照，仅子不等主身份/名单/Profile，混合取依赖并集；仅子发送不创建主活动。
+useInputTargetSelection在useWebSocket组合层仅持有主会话的受众与响应角色。SessionStore持权威角色名单；普通/随意聊聊只有明确agents=[]才确认普通模式，缺字段不更新；实际主名来自main_agent_identity。发送前同步重算，若角色选择变化，保留草稿/附件并停止该次发送，提示后由用户再次发送。普通模式不发旧角色字段。仅退役角色从选择删除，显式空受众保留空名称标记防止退化全体。
 
-发送前同步重算，若此刻选择改变，保留草稿/附件并停止该次发送，提示后由用户再次发送，不能自动改投。普通模式不发旧角色字段。仅退役角色从选择删除，显式空受众保留空名称标记防止退化全体，不自动选新角色。
+SubagentManager持逐ID可交互确认。新epoch清运行确认，旧running缓存仅供展示；实时事件确认自身ID，完整快照受epoch/requestSequence/wsRevision保护，过期最多补取一次，失败可手动重试。子会话发送只依赖所属主会话连接与该子会话当前可投递状态，不等主角色名单或模型配置，不创建主活动，也不改投。已结束、不可交互或已归档时只读。子会话复用富文本输入、媒体粘贴和正式投递回执；已打开的输入栏各自保留内存草稿和媒体，切换主会话清除。
 
 严格user_message_delivery与独立mainConsumption合并在pendingMessages。回执和回显可乱序；主回显/工具消费证明主接受+消费，部分子失败可与主等待并存。30秒仅将未确认接收目标标未知，已接受长等待不算投递超时；断线丢消费回显显示消费未知，不按正文猜ID、不重发。失败/超时也发页面操作通知，输入栏收起仍可见；唯一可取消deadline timer不持正文。
 

@@ -170,7 +170,6 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     fileChanges: tabSystem.fileChanges,
     goals: tabSystem.goals,
     sessionId: ws.sessionId,
-    inputTargets: ws.inputTargets,
     onToggleMessageVisibility: handleToggleMessageVisibility,
     setLightboxSrc,
     currentSessionArchived,

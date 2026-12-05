@@ -273,10 +273,11 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | Owner | 数据/资源 | 隔离要求 |
 |---|---|---|
 | chatRuntimeStore/Controller | Store持骨架、正文、覆盖范围、实时行与明确关联；Controller持骨架、页、尾部同步及资源请求 | session/generation和请求归属隔离；骨架与关联一次发布，正文页独立合并。历史失效保留指令后新流，WS同步仅触发补读 |
-| useInputTargetSelection | 当前目标/受众/响应选择 | 权威名单与逐ID子确认，发送前校正不改投 |
+| useInputTargetSelection | 主会话受众/响应选择 | 权威名单与发送前校正；发送目标不持久化，由输入栏所在Tab确定 |
 | pendingMessages | 每目标接收与独立主消费事实 | 乱序合并、未知不重发，deadline不持正文 |
 | useSessionStore | 列表/交互/资源Scope | 请求代际、sid、已提交交互detached不反答 |
 | useSubagentManager | 反馈与运行确认 | epoch/requestSequence/wsRevision，启动status不入气泡 |
+| SubagentInput | 子会话输入栏的草稿和待发送媒体 | 按所属主会话和子会话隔离；只从可见输入栏发起，提交前由 WebSocket 层复核 |
 | useTabSystem | Tab、site、能力、目标和文件记录Hook | 切sid同步屏蔽，正式页与预览共用 |
 | TabDataProvider | 角色/动态空间/媒体/变量Hook | 每种唯一，预览不请求 |
 | useSessionGoals | summary与五个页面通道 | 各自Owner/revision/cursor，摘要不擦页面错误 |

@@ -19,7 +19,6 @@ export const STORAGE_KEYS = {
   SESSION_LLM_PROFILE_PREFIX: `${PREVIEW.storagePrefix}session_llm_profile:`,
   ONBOARDING_COMPLETED: `${PREVIEW.storagePrefix}onboarding_completed`,
   ACTIVE_SUBAGENT_ID: `${PREVIEW.storagePrefix}active_subagent_id`,
-  TARGET_SESSIONS: `${PREVIEW.storagePrefix}target_sessions`,
   VISIBLE_CHARACTERS: `${PREVIEW.storagePrefix}visible_characters`,
   RESPONSE_CHARACTERS: `${PREVIEW.storagePrefix}response_characters`,
   STAGE_PAUSED: `${PREVIEW.storagePrefix}stage_paused`,
@@ -48,7 +47,6 @@ export function initializePreviewStorage(options: PreviewOptions): void {
   set(STORAGE_KEYS.DRAWER_CRON_EXPANDED, true);
   set(STORAGE_KEYS.DRAWER_DYNENDPOINTS_EXPANDED, true);
   set(STORAGE_KEYS.EXPANDED_CLUSTERS, []);
-  set(STORAGE_KEYS.TARGET_SESSIONS, { [options.sessionId]: ["main"] });
   set(STORAGE_KEYS.VISIBLE_CHARACTERS, { [options.sessionId]: ["all-agents"] });
   set(STORAGE_KEYS.RESPONSE_CHARACTERS, { [options.sessionId]: [] });
   set(STORAGE_KEYS.ACTIVE_SUBAGENT_ID, { [options.sessionId]: null });

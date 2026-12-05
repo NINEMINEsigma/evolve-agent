@@ -18,6 +18,8 @@ Responses 编解码器重建有序 output/input 项及 encrypted_content。Profi
 
 Chat Completions 与 LMStudio 仍用 SDK 参数片段组装完整调用；前端展示从取得调用 ID 时开始，不补发先到的片段。流式请求中的 SDK HTTP 状态错误由客户端直接抛出 `LLMAPIStatusError`，保留原始 SDK 异常链，并从响应提取可用的短标识符字段（请求 ID、错误类型、错误码和参数名）。Chat Completions 和 Anthropic 的流式路径不把最终失败转换成文本块，不改变重试次数和退避；非重试 HTTP 错误（如 400）立即抛出，其他最终失败保留原异常。Anthropic 的非流式入口回退到流式收集时，原样传递流抛出的异常。
 
+Chat Completions 流式工具参数出现 JSON 语法错误并导致请求失败时，在原始解析异常上附加诊断，随现有流失败异常堆栈记录。诊断包含调用索引、本次请求声明过的工具名（未声明则用占位）、结束原因（缺失为 `None`，未识别则用占位）、拼接参数字符数、非空参数片段数，以及从 0 开始的 JSON 字符偏移。不记录参数正文或原始片段，不改变异常类型、流重试、工具执行或前端错误文本。
+
 ## Responses 协议
 
 内置 responses_client 使用 AsyncOpenAI 的 responses.create。Agent 轮次将本地函数列表传入 tools。省略工具列表的标题、审批、摘要和媒体请求保持无工具。请求发送显式配置的 reasoning.effort，在空值或 none 时附上配置的 temperature。JSON 输出模式映射到 text.format。SDK 状态错误保留原错误与状态码。客户端解析 message、reasoning 和 function_call，遇到未知输出项即报告类型。

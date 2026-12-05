@@ -116,7 +116,7 @@ flowchart LR
     Gateway -->|骨架含明确行关联，正文按页返回| UI
 ```
 
-输入登记、接收、History提交、消费、回复完成是不同事实。主回执accepted只证明队列登记，子回执证明Inbox注入；严格保存后才PERSISTED/通知，APPENDED失败不能重放。工具中补充为正式EmbeddedUserMessage，不新建顶层轮次；Read的user_blocks则是批次末尾独立后续user。
+输入登记、接收、History提交、消费、回复完成是不同事实。聊天Tab只投主会话；子会话Tab的输入栏只投当前打开的独立子会话，发送前复核资格，失败不改投。主回执accepted只证明队列登记，子回执证明Inbox注入；严格保存后才PERSISTED/通知，APPENDED失败不能重放。工具中补充为正式EmbeddedUserMessage，不新建顶层轮次；Read的user_blocks则是批次末尾独立后续user。
 
 工具采用before→handle→History commit→after。TypedTool[S]/TypedToolExecution[S]保留具体调用状态，ToolOutput分有序blocks/is_error/user_blocks；ToolResultMessage把正文、call_meta、embedded_messages分开。共享工具不保存调用材料；批次accepts_following_calls在审批执行前截断。主体异常不运行after，正常业务错误仍运行；after替换正文保元信息，不额外产生follow-up。
 

@@ -354,6 +354,34 @@
   overflow-y: auto;
 }
 
+.subagent-input {
+  flex: none;
+  padding: 0 12px 12px;
+}
+
+.subagent-input-actions {
+  justify-content: flex-end;
+}
+
+.subagent-input-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.subagent-input-status button {
+  flex: none;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
 /* Characters tab: read-only sub-agent character profile directory */
 .characters-tab {
   flex: 1;

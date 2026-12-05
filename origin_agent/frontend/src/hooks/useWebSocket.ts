@@ -4,6 +4,7 @@ import type {
   AskAnswerItem,
   AskRequest,
   ClientDiagnostic,
+  ContentBlock,
   ConfirmRequest,
   CronTask,
   DynamicEndpoint,
@@ -25,7 +26,7 @@ import { COLLOQUY_SID } from "../constants/session";
 import { STORAGE_KEYS } from "../constants/storage";
 import { TIMING } from "../constants/timing";
 import { WS_CONNECTION_WELCOME_TEXT, WS_IN, WS_OUT } from "../constants/ws";
-import { generateUUID, parseToolResult } from "../utils";
+import { extractContentBlocks, generateUUID, parseToolResult } from "../utils";
 import { chatRuntimeController } from "../features/chat/chatRuntimeController";
 import { useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
 import { isRegenerateTrimPayload } from "../features/chat/regenerateTrim";
@@ -50,7 +51,7 @@ import { useCharacterAvatarStore } from "../features/characterAvatars/characterA
 import { isMainAgentIdentity } from "../features/characterAvatars/mainAgentIdentity";
 import { getVisibleAgentUsage, isTokenUsageRecord } from "../features/usage/usageSnapshot";
 import type { InputTargetEnvironment, InputTargetScope } from "../features/inputTargets/types";
-import { sameTargetScope } from "../features/inputTargets/inputTargetSelection";
+import { sameTargetScope, subagentInputBlock } from "../features/inputTargets/inputTargetSelection";
 import inputTargetLabels from "../features/inputTargets/inputTargetMessages.json";
 import { useInputTargetSelection } from "../features/inputTargets/useInputTargetSelection";
 import { INPUT_DELIVERY_TIMEOUT_MS, INPUT_DELIVERY_PREVIEW_LIMIT, MAIN_INPUT_TARGET } from "../constants/inputTargets";
@@ -350,15 +351,13 @@ export function useWebSocket() {
     return {
       scope,
       roster: owner?.readAgentRoster() ?? { scope, status: "loading", names: [], error: null },
-      subagents: subagentRef.current.readTargetSnapshot(scope),
       mainIdentity: identity.identity,
       identitySessionId: identity.sessionId,
     };
   }, []);
   const inputTargets = useInputTargetSelection({
     sessionId: session.sessionId,
-    environment: { scope: targetScopeRef.current, roster: session.agentRoster,
-      subagents: subagent.targetSnapshot, mainIdentity, identitySessionId },
+    environment: { scope: targetScopeRef.current, roster: session.agentRoster, mainIdentity, identitySessionId },
     readEnvironment: readInputEnvironment,
     onNotice: session.showOperationNotice,
   });
@@ -870,45 +869,60 @@ export function useWebSocket() {
     [session.sessionId, subagent.subagentSessionsMap],
   );
 
-  const send = useCallback(() => {
+  const getSubagentInputBlock = (id: string) => {
+    const scope = targetScopeRef.current;
+    const blocked = subagentInputBlock(scope, subagent.targetSnapshot, id);
+    if (blocked === "unavailable") return blocked;
+    if (!conn.connected) return "disconnected";
+    if (scope.sessionId !== session.sessionId) return "syncing";
+    return blocked;
+  };
+
+  const submitUserMessage = useCallback((sid: string, targetId: string, blocks: ContentBlock[]): boolean => {
+    if (!blocks.length) return false;
     const runtime = useChatRuntimeStore.getState();
     const currentSession = sessionRef.current;
-    const currentUpload = uploadRef.current;
     const currentConnection = connRef.current;
-    if (!currentSession || !currentUpload || !currentConnection.wsRef.current) return;
-    const archived = currentSession.sessions.find((item) => item.id === currentSession.sessionId)?.status === "archived";
-    if (archived || currentConnection.wsRef.current.readyState !== WebSocket.OPEN) return;
-    const sid = currentSession.sessionId;
-    const manager = llmProfilesRef.current;
-    if (sessionTransitionRef.current || !sid || runtime.sessionId !== sid) {
-      currentSession.showOperationNotice({ kind: "warning", message: "正在切换会话，请稍候再发送。" });
-      return;
+    if (!currentSession || currentConnection.wsRef.current?.readyState !== WebSocket.OPEN) return false;
+    const scope = targetScopeRef.current;
+    if (sessionTransitionRef.current || !sid || runtime.sessionId !== sid || currentSession.sessionId !== sid
+      || connectionSessionRef.current !== sid || scope.sessionId !== sid) {
+      currentSession.showOperationNotice({ kind: "warning", message: inputTargetLabels.switchingSession });
+      return false;
     }
-    const selection = inputTargetsRef.current.prepareSend();
-    if (!selection) return;
-    const { targetSessions, visibleCharacters, responseCharacters } = selection;
-    const sendsToMain = targetSessions.includes(MAIN_INPUT_TARGET);
-    if (sendsToMain && manager.sessionId !== sid) {
-      currentSession.showOperationNotice({ kind: "warning", message: inputTargetLabels.syncRoster });
-      return;
+    if (currentSession.sessions.some((item) => item.id === sid && item.status === "archived")) return false;
+
+    const sendsToMain = targetId === MAIN_INPUT_TARGET;
+    let profileName = "";
+    let characterFields: { visible_characters?: string[]; response_characters?: string[] } = {};
+    if (sendsToMain) {
+      const selection = inputTargetsRef.current.prepareSend();
+      if (!selection) return false;
+      const manager = llmProfilesRef.current;
+      if (manager.sessionId !== sid) {
+        currentSession.showOperationNotice({ kind: "warning", message: inputTargetLabels.syncRoster });
+        return false;
+      }
+      const selectedName = manager.toProfileName(sid);
+      if (!selectedName) {
+        currentSession.showOperationNotice({ kind: "warning", message: manager.selectionError
+          || (manager.selectionStatus === "loading" ? "正在读取该会话的模型配置，请稍候。" : "请先在顶部栏选择该会话的待用模型。") });
+        return false;
+      }
+      profileName = selectedName;
+      if (readInputEnvironment().roster.names.length > 0) {
+        characterFields = { visible_characters: selection.visibleCharacters, response_characters: selection.responseCharacters };
+      }
+    } else {
+      const blocked = subagentInputBlock(scope, subagentRef.current.readTargetSnapshot(scope), targetId);
+      if (blocked) {
+        currentSession.showOperationNotice({ kind: "warning", message: inputTargetLabels.subagentInputBlock[blocked] });
+        return false;
+      }
     }
-    const profileName = sendsToMain ? manager.toProfileName(sid) : "";
-    if (sendsToMain && !profileName) {
-      currentSession.showOperationNotice({ kind: "warning", message: manager.selectionError
-        || (manager.selectionStatus === "loading" ? "正在读取该会话的模型配置，请稍候。" : "请先在顶部栏选择该会话的待用模型。") });
-      return;
-    }
-    const blocks = currentUpload.extractContentBlocks(
-      currentUpload.inputRef.current,
-      currentUpload.pendingImages,
-      currentUpload.pendingAudios,
-      currentUpload.pendingVideos,
-    );
-    if (!blocks.length) return;
-    const content: MessageContent = blocks.length === 1 && blocks[0].type === "text"
-      ? blocks[0].text
-      : blocks;
-    const requireToolCall = shouldRequireToolCall(runtime, sendsToMain);
+    const targetSessions = [targetId];
+    const content: MessageContent = blocks.length === 1 && blocks[0].type === "text" ? blocks[0].text : blocks;
+    const requireToolCall = sendsToMain && shouldRequireToolCall(runtime);
     const clientMessageId = generateUUID();
     runtime.addPendingMessage(clientMessageId, content, targetSessions);
     if (sendsToMain) {
@@ -930,10 +944,9 @@ export function useWebSocket() {
         target_sessions: targetSessions,
         client_message_id: clientMessageId,
         client_info: collectClientInfo(),
-        llm_profile_name: profileName ?? "",
+        llm_profile_name: profileName,
         require_tool_call: requireToolCall,
-        ...(sendsToMain && readInputEnvironment().roster.names.length > 0
-          ? { visible_characters: visibleCharacters, response_characters: responseCharacters } : {}),
+        ...characterFields,
       });
     } catch (cause) {
       releaseUnsentMessage();
@@ -941,16 +954,29 @@ export function useWebSocket() {
     }
     if (!sent) {
       releaseUnsentMessage();
-      return;
+      return false;
     }
     runtime.markPendingMessageSent(clientMessageId);
     if (requireToolCall) runtime.clearRequireToolCall(sid);
-    runtime.setDraft("", "");
-    currentUpload.setPendingImages([]);
-    currentUpload.setPendingAudios([]);
-    currentUpload.setPendingVideos([]);
     if (sendsToMain) runtime.setProcessing(true);
-  }, []);
+    return true;
+  }, [readInputEnvironment]);
+
+  const send = useCallback(() => {
+    const sid = sessionRef.current?.sessionId;
+    const currentUpload = uploadRef.current;
+    if (!sid || !currentUpload) return;
+    const blocks = extractContentBlocks(currentUpload.inputRef.current, currentUpload.pendingImages,
+      currentUpload.pendingAudios, currentUpload.pendingVideos);
+    if (!submitUserMessage(sid, MAIN_INPUT_TARGET, blocks)) return;
+    useChatRuntimeStore.getState().setDraft("", "");
+    currentUpload.clearInputMedia();
+  }, [submitUserMessage]);
+
+  const sendSubagentMessage = useCallback((sid: string, subagentId: string, blocks: ContentBlock[]): boolean => {
+    if (!subagentId || subagentId === MAIN_INPUT_TARGET) return false;
+    return submitUserMessage(sid, subagentId, blocks);
+  }, [submitUserMessage]);
 
   const mergeSessions = useCallback(async (sources: string[]) => {
     const newSid = await session.mergeSessions(sources);
@@ -1320,6 +1346,8 @@ export function useWebSocket() {
     lastPongAtRef: conn.lastPongAtRef,
     recvTick: conn.recvTick,
     send,
+    sendSubagentMessage,
+    getSubagentInputBlock,
     handleFileUpload: upload.handleFileUpload,
     handleFileInputChange: upload.handleFileInputChange,
     handleUploadClick: upload.handleUploadClick,
