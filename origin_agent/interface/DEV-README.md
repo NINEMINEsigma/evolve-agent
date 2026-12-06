@@ -62,7 +62,7 @@ Parent/Multi终结通过entry.session_manager.assert_termination_target复核公
 
 ## 输入、工具结果与时间
 
-`ISubAgentOrchestrator.user_direct_unavailable_reason(parent_session_id, session_id)` 同步检查现有上下文，不创建上下文/History；None 是当前资格，不是接收承诺。普通子Agent须未完成、未终止且 Inbox 未冻结，临时Agent拒绝用户交互。真实 `chat_user_direct` 在注入前复检且中间无 await。
+`ISubAgentOrchestrator.user_direct_unavailable_reason(parent_session_id, session_id)` 同步检查现有上下文，不创建上下文/History；None 是当前资格，不是接收承诺。普通子Agent须未完成、未终止且 Inbox 未冻结，临时Agent拒绝用户交互。真实 `chat_user_direct` 接收有序 `list[FormalBlock]`，在注入前复检且中间无 await；普通父 Agent 的 `chat` 仍为文本入口。
 
 输入投递回执在 `entity/puretype/ws.py`，按 client_message_id 和目标报告接收，不进入 History/typeref/IAgentSink；accepted 不承诺模型响应或持久化。主接收和主消费是独立事实。
 

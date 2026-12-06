@@ -102,6 +102,8 @@ tool_result必含is_error:boolean，正文原生块保序，parseToolResult显�
 
 嵌入气泡不形成新History行、messageIndex或user轮次，不带独立编辑/删除/重新生成操作。组件顶层useId与过滤前原索引派生内部key/媒体消息ID，避免同一renderId从live交接到历史时因message.id变化重建媒体；工具详情折叠及原始JSON切换也不卸载嵌入组。真实离屏卸载、切会话或整体历史失效仍按既有生命周期，不持久化内部滚动/播放状态。独立子会话反馈当前没有携带嵌入数组，组件复用不等于扩展该传输协议。
 
+子会话用户直投的实时回显和历史回放使用有序正文块，不以 Base64 字符串当用户正文；子会话卡片复用消息体和图片灯箱。`Read` 经工具结果交付的媒体在工具卡片显示，经后续用户消息交付的媒体在子会话快照显示，并遵循 system 角色用户消息的显示偏好。
+
 子快照/实时按(role,tool_call_id)合并，重复结果更新媒体/错误；无ID及普通实时反馈顺序追加。仅过滤精确role=status且content字符串started的旧启动通知，不trim/折大小写或影响其他正文；先清反馈再建索引。启动状态为running+空反馈，不造气泡；状态仅running/completed/terminated，无排队上限。
 
 MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式规范化不改行内/围栏代码，未闭合公式保留文字，未知命令降级，长块公式局部横滚。HTML走既有SafeHtml隔离边界；目标报告等安全Markdown不启用raw HTML。

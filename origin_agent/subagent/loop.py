@@ -28,6 +28,7 @@ from entity.error import HistoryMediaNotFoundError
 from entity.history_type import (
     HISTORY_KEY,
     AssistantReplyMessage,
+    FormalBlock,
     History,
     ReplyPart,
     StructuredDataBlock,
@@ -60,7 +61,7 @@ from llm_clients.context import AgentHistoryContext
 from system.lifecycle import requires_lifecycle_propagation
 from system.llm_clients import LLMClientScope
 from util.assistant_content import build_reply_parts, reply_display_parts, reply_reasoning_text
-from util.message_content import message_to_plain_text, text_content_blocks
+from util.message_content import message_to_plain_text, parse_content_blocks, single_text_block_text, text_content_blocks
 from util.time_format import format_unix_milliseconds
 from util.tool_results import error_output, make_tool_result_message, output_from_data
 
@@ -74,14 +75,11 @@ current_subagent_loop: ContextVar[Any] = ContextVar("current_subagent_loop")
 SUB_MESSAGE_SEPARATOR = "[Sub Session Message]"
 
 
-def format_user_message(
+def _user_message_template(
     user_name: str,
     message_type: str,
-    content: str,
-    co_recipients: list[str] | None = None
-    ) -> str:
-    """包装进入子 Agent 的用户消息，明确标识真实发送者身份。"""
-    # TODO: 保留修饰前的原始 content，将身份包装移至模型请求阶段；子会话实时展示、快照和历史回放应展示原文，不将前后缀拼入正文。
+    co_recipients: list[str] | None,
+) -> str:
     from system.templates import read_template
 
     template_map = {
@@ -98,12 +96,38 @@ def format_user_message(
         f"\n\n(This message is also shared with: {', '.join(co_recipients)}.)"
         if co_recipients else ""
     )
-    return (
-        template
-        .replace("{{user_name}}", user_name)
-        .replace("{{content}}", content)
-        .replace("{{co_recipients_suffix}}", co_str)
-    )
+    return template.replace("{{user_name}}", user_name).replace("{{co_recipients_suffix}}", co_str)
+
+
+def format_user_message(
+    user_name: str,
+    message_type: str,
+    content: str,
+    co_recipients: list[str] | None = None,
+) -> str:
+    """Render sender context for a plain-text message."""
+    return _user_message_template(user_name, message_type, co_recipients).replace("{{content}}", content)
+
+
+def format_user_message_blocks(
+    user_name: str,
+    message_type: str,
+    content: list[FormalBlock],
+    co_recipients: list[str] | None = None,
+) -> list[FormalBlock]:
+    """Wrap formal content without flattening it or sharing blocks across recipients."""
+    text = single_text_block_text(content)
+    if text is not None or not content:
+        return text_content_blocks(format_user_message(user_name, message_type, text or "", co_recipients))
+    template = _user_message_template(user_name, message_type, co_recipients)
+    prefix, marker, suffix = template.partition("{{content}}")
+    if not marker or marker in suffix:
+        raise ValueError("Sub-agent message template requires exactly one content placeholder")
+    return [
+        *text_content_blocks(prefix),
+        *(block.model_copy(deep=True) for block in content),
+        *text_content_blocks(suffix),
+    ]
 
 
 class PendingToolCall:
@@ -212,12 +236,14 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         **kwargs: Any
         ) -> int:
         """把用户消息加入子 Agent 历史并返回索引。"""
-        msg = UserMessage(
-            character_name=USER_CHARACTER_NAME,
-            content=text_content_blocks(content if isinstance(content, str) else str(content)),
+        return self._append_user_blocks(parse_content_blocks(content), USER_CHARACTER_NAME)
+
+    def _append_user_blocks(self, content: list[FormalBlock], character_name: str) -> int:
+        return self._history.add_message(UserMessage(
+            character_name=character_name,
+            content=content,
             visible_characters=[self.current_character_agent],
-        )
-        return self._history.add_message(msg)
+        ))
 
     async def process_message(
         self,
@@ -401,7 +427,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
             # 初始 prompt 也必须先登记为 Inbox 输入，避免启动 task 前丢失。
             initial_character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
             self._inbox.put(InboxUserMessage(
-                content=format_user_message(user_name, message_type, initial_prompt),
+                content=text_content_blocks(format_user_message(user_name, message_type, initial_prompt)),
                 character_name=initial_character_name,
             ))
             self._maybe_inject_inbox()
@@ -599,7 +625,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         if character_name is None:
             character_name = USER_CHARACTER_NAME if message_type == "user_direct" else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
         return self.enqueue_inbox_message(
-            InboxUserMessage(content=content, character_name=character_name),
+            InboxUserMessage(content=text_content_blocks(content), character_name=character_name),
             from_parent=message_type != "user_direct",
         )
 
@@ -757,13 +783,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         try:
             for delivery in deliveries:
                 pending_message = delivery.payload
-                index = self._history.add_message(
-                    UserMessage(
-                        character_name=pending_message.character_name,
-                        content=text_content_blocks(pending_message.to_text()),
-                        visible_characters=[self.current_character_agent],
-                    )
-                )
+                index = self._append_user_blocks(pending_message.content, pending_message.character_name)
                 self._inbox.mark_appended(delivery.sequence, index)
         except BaseException:
             self._inbox.release_reservation(reservation_id)
@@ -782,13 +802,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
             for delivery in deliveries:
                 if delivery.history_index is None:
                     pending_message = delivery.payload
-                    index = self._history.add_message(
-                        UserMessage(
-                            character_name=pending_message.character_name,
-                            content=text_content_blocks(pending_message.to_text()),
-                            visible_characters=[self.current_character_agent],
-                        )
-                    )
+                    index = self._append_user_blocks(pending_message.content, pending_message.character_name)
                     self._inbox.mark_appended(delivery.sequence, index)
                 sequences.append(delivery.sequence)
             if history_path is None:

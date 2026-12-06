@@ -30,6 +30,8 @@ InputDeliveryBuffer 是唯一输入登记表。同步准入先保存原 payload�
 
 Loop 构造正式消息时使用 `util.message_content.text_content_blocks()` 写入纯文本：非空文本为单个 `TextBlock`，空正文为空列表。输入和编辑接口仍可接收原有字符串或多模态传输块；多媒体编辑继续复用同位置、同载荷的媒体实例。普通正文中的空块列表或单个普通文本块在展示时投影为字符串，保留 Markdown 渲染；结构化数据块只在展示时过滤以 `_` 开头的顶层字段。
 
+子会话 Inbox 保存有序正式正文块。启动与父 Agent 文本输入用 `TextBlock`，用户直投可含图片、音频和视频；正常消费与关闭时的 History 追加共用同一块提交路径。
+
 Base._persist_input_deliveries 在回复锁内按 sequence 同步保存整批并返回局部回显材料，_emit_persisted_input_deliveries 只发送已保存消息；_commit_input_deliveries 先完成整批保存再 await 通知。回显被取消不会将批次重新入队，必要保存失败不承诺整批回滚。入轮超限处理被用户取消时，仍运行且未退役的 Parent 同步保存本批再传播取消；关闭时由原关闭刷新处理，不重复写入。
 
 普通输入可合批，批次最后非 None 的 Profile/响应字段按各自规则使用。require_tool_call=true、goal ticket、动态定向回调有独立批次/屏障，不能被普通工具注入越过。reserve_pending 先无副作用选择全部候选再统一改状态，谓词异常不留部分预订；未 ready 停止，硬屏障在跳过 RESERVED 前检查。

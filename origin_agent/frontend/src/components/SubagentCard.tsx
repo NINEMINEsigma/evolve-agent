@@ -20,10 +20,11 @@ interface SubagentCardProps {
   session: SubagentSession;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  onImageClick: (src: string) => void;
   disableToggle?: boolean;
 }
 
-export function SubagentCard({ session, collapsed, onToggleCollapse, disableToggle }: SubagentCardProps) {
+export function SubagentCard({ session, collapsed, onToggleCollapse, onImageClick, disableToggle }: SubagentCardProps) {
   const chatRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set());
@@ -160,7 +161,7 @@ export function SubagentCard({ session, collapsed, onToggleCollapse, disableTogg
               key={message.id}
               message={message}
               archived={false}
-              onImageClick={() => {}}
+              onImageClick={onImageClick}
               onToggleCollapse={toggleMessageCollapse}
               onEditMessage={() => {}}
             />

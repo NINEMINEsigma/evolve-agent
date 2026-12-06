@@ -57,7 +57,9 @@ from entity.constant import (
     UPLOADS_WS_PREFIX,
     USER_CHARACTER_NAME,
 )
+from entity.history_type import FormalBlock
 from entity.puretype import (
+    MessageContent,
     SubAgentChatResult, UserMessageTargetDelivery, UserMessageDeliveryEvent,
     ClientInfo,
     QueuedMessage,
@@ -68,6 +70,7 @@ from entity.puretype import (
     ActivityEventStatus,
 )
 from entry.agent_support.multimodal import summarize_message_for_log
+from util.message_content import parse_content_blocks
 from entity.error import ApplicationStoppingError, ProfileNotFoundError, SessionAccessError
 
 if TYPE_CHECKING:
@@ -148,7 +151,8 @@ class _AcceptedUserMessage:
 
     sequence: int | None
     archived: bool = False
-    content: Any = ""
+    content: MessageContent = ""
+    subagent_content: list[FormalBlock] | None = None
     target_sessions: tuple[str, ...] = ()
 
 
@@ -258,7 +262,9 @@ class MessageRouter:
             return None, "llm_profile_name must be provided as a string"
 
         target_sessions = list(dict.fromkeys(msg.target_sessions or ["main"]))
-        content = msg.content or ""
+        content = msg.content if msg.content is not None else ""
+        if not isinstance(content, (str, list)):
+            return None, "User message content must be a string or a list of content blocks."
 
         # 指定 Profile 必须命中；未命中不产生任何记录。
         if msg.llm_profile_name:
@@ -276,6 +282,13 @@ class MessageRouter:
                 reason = orch.user_direct_unavailable_reason(self.sid, target)
                 if reason is not None:
                     return None, f"Target {target} is unavailable: {reason}"
+
+        subagent_content: list[FormalBlock] | None = None
+        if any(target != "main" for target in target_sessions):
+            try:
+                subagent_content = parse_content_blocks(content)
+            except (TypeError, ValueError):
+                return None, "Invalid content blocks for a sub-session message."
 
         main_sequence: int | None = None
         if "main" in target_sessions:
@@ -304,6 +317,7 @@ class MessageRouter:
         return _AcceptedUserMessage(
             sequence=main_sequence,
             content=content,
+            subagent_content=subagent_content,
             target_sessions=tuple(target_sessions),
         ), None
 
@@ -413,9 +427,8 @@ class MessageRouter:
                     screen_orientation=str(msg.client_info.get("screen_orientation", "")),
                 ))
 
-        # 分派子 Agent 消息（父→子方向，不动）
-        subagent_tasks, sub_ids, name_map = await self._dispatch_subagent_messages(
-            content, list(accepted.target_sessions),
+        subagent_tasks, sub_ids = self._dispatch_subagent_messages(
+            accepted.subagent_content, accepted.target_sessions,
         )
 
         # 主会话：注册轮次后回调；输入记录已在接收阶段登记。
@@ -693,44 +706,40 @@ class MessageRouter:
             self.sid, text_content
         )
 
-    async def _dispatch_subagent_messages(
+    def _dispatch_subagent_messages(
         self,
-        content: str,
-        target_sessions: list[str]
-        ) -> tuple[list[asyncio.Task], list[str], dict[str, str]]:
-        """转发消息到子 Agent 会话。
-
-        返回 (tasks, sub_ids, name_map)。
-        """
-        subagent_tasks: list[asyncio.Task] = []
-        sub_ids: list[str] = []
-        name_map: dict[str, str] = {}
-
-        if not any(t != "main" for t in target_sessions):
-            return subagent_tasks, sub_ids, name_map
-
+        content: list[FormalBlock] | None,
+        target_sessions: tuple[str, ...],
+    ) -> tuple[list[asyncio.Task[SubAgentChatResult]], list[str]]:
+        """Dispatch the already decoded content to the requested sub-sessions."""
+        sub_ids = [target for target in target_sessions if target != "main"]
+        if not sub_ids:
+            return [], []
+        if content is None:
+            raise RuntimeError("Sub-session input was not decoded before dispatch")
         orch = get_subagent_orchestrator()
         if orch is None:
             raise RuntimeError("Sub-Agent orchestrator is unavailable")
-        sub_ids = [t for t in target_sessions if t != "main"]
-        also_main = "main" in target_sessions
         from system.application import Application
         gateway = Application.current().get_system(IGatewaySystem)
-        snapshot = orch.get_snapshot(parent_session_id=self.sid)
-        name_map = {sess_id: info.name for sess_id, info in snapshot.subagents.items()}
+        name_map: dict[str, str] = {}
+        if len(sub_ids) > 1:
+            snapshot = orch.get_snapshot(parent_session_id=self.sid)
+            name_map = {sess_id: info.name for sess_id, info in snapshot.subagents.items() if info.name}
+        subagent_tasks: list[asyncio.Task[SubAgentChatResult]] = []
         for sub_id in sub_ids:
-            other_names = [name_map[other] for other in sub_ids if other != sub_id and name_map.get(other)]
-            if also_main:
+            other_names = [name_map[other] for other in sub_ids if other != sub_id and other in name_map]
+            if "main" in target_sessions:
                 other_names.append("the Parent Agent (main session)")
             subagent_tasks.append(gateway.spawn_work(
                 orch.chat_user_direct(
                     parent_session_id=self.sid, session_id=sub_id,
-                    message=str(content), co_recipients=other_names,
+                    message=content, co_recipients=other_names,
                 ),
                 name=f"user-to-subagent-{sub_id[:16]}",
             ))
 
-        return subagent_tasks, sub_ids, name_map
+        return subagent_tasks, sub_ids
 
     # -- SP-5 D2：轮次后编排回调 ------------------------------------------
 

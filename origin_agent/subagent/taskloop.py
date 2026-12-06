@@ -26,7 +26,7 @@ from subagent.loop import SubAgentLoop, format_user_message
 from system.lifecycle import requires_lifecycle_propagation
 from system.llm_clients import LLMClientScope
 from util.assistant_content import build_reply_parts
-from util.message_content import message_to_plain_text
+from util.message_content import message_to_plain_text, text_content_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ class TaskAgentLoop(SubAgentLoop):
                 else (self._parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
             )
             self._inbox.put(InboxUserMessage(
-                content=format_user_message(user_name, message_type, initial_prompt),
+                content=text_content_blocks(format_user_message(user_name, message_type, initial_prompt)),
                 character_name=initial_character_name,
             ))
             self._maybe_inject_inbox()

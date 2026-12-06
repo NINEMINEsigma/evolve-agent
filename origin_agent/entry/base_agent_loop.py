@@ -27,7 +27,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Awaitable, Callable, ContextManager, TYPE_CHECKING
 
-from pydantic import BaseModel, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr
 
 from entity.puretype import (
     Role,
@@ -74,7 +74,7 @@ from llm_clients.message_view import message_suffixes
 from util.assistant_content import build_reply_parts, reply_reasoning_text
 from entity.history_type import (
     AssistantReplyMessage, CharacterConversationMessage, ContextExtensionBlock, ExtensionMode,
-    History, HistoryMessage, IMediaBlock as MediaBlock, ReplyBodyPart, TextBlock, ToolResultMessage,
+    History, HistoryMessage, FormalBlock, IMediaBlock as MediaBlock, ReplyBodyPart, TextBlock, ToolResultMessage,
     UserMessage as HistoryUserMessage,
 )
 from entity.constant import (
@@ -131,17 +131,13 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 class InboxMessage(BaseModel):
-    """收件箱消息基类。"""
-    content: str = ""
+    """An input awaiting transfer of formal content into History."""
+    content: list[FormalBlock] = Field(default_factory=list)
     character_name: str = SYSTEM_CHARACTER_NAME
-
-    def to_text(self) -> str:
-        """转换为注入 LLM 历史的文本。子类按需重写。"""
-        return self.content
 
 
 class UserMessage(InboxMessage):
-    """来自用户/父Agent的文本消息。"""
+    """A message from the end user or parent Agent."""
     character_name: str = USER_CHARACTER_NAME
 
 

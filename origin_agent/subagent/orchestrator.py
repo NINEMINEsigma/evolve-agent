@@ -23,7 +23,7 @@ from entity.constant import (
     SUBAGENT_TEMP_DIR_NAME,
     SUBAGENT_HISTORY_SUFFIX,
 )
-from entity.history_type import AssistantReplyMessage, HistoryMessage, ToolResultMessage, UserMessage
+from entity.history_type import AssistantReplyMessage, FormalBlock, HistoryMessage, ToolResultMessage, UserMessage
 from entity.puretype import (
     ToolAvailability,
     ToolDangerLevel,
@@ -41,10 +41,11 @@ from entity.puretype import (
     QueuedMessage,
 )
 from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError
-from entry.agent_support.multimodal import content_to_text, project_message_display_content
+from entry.agent_support.multimodal import content_to_serializable, project_message_display_content
 from llm_clients.message_view import message_suffixes
 from system.templates import read_template
 from util.assistant_content import reply_display_parts, reply_reasoning_text
+from util.message_content import parse_content_blocks
 from interface.frontend_sink import IFrontendSink
 from interface.filesystem import IFileSystem
 from interface.approval_system import IApprovalSystem
@@ -61,7 +62,7 @@ from entry.base_agent_loop import IMainSessionLoop, UserMessage as InboxUserMess
 from entity.puretype import SubAgentFeedbackDelivery
 
 from .context import build_subagent_context, build_taskagent_context
-from .loop import SUB_MESSAGE_SEPARATOR, SubAgentLoop, format_user_message
+from .loop import SUB_MESSAGE_SEPARATOR, SubAgentLoop, format_user_message, format_user_message_blocks
 from .taskloop import TaskAgentLoop
 
 logger = logging.getLogger(__name__)
@@ -81,10 +82,14 @@ def _history_feedback(
     """Project one History entry for a snapshot or startup replay."""
     if isinstance(message, UserMessage):
         fixed_suffix, _ = message_suffixes(message)
-        text = content_to_text(project_message_display_content(message))
+        content = project_message_display_content(message)
+        if fixed_suffix:
+            content = f"{content}\n{fixed_suffix}" if isinstance(content, str) else [
+                *content, {"type": "text", "text": f"\n{fixed_suffix}"},
+            ]
         yield SubAgentFeedback(
             role="user",
-            content=f"{text}\n{fixed_suffix}" if fixed_suffix else text,
+            content=content,
             character_name=message.character_name or USER_CHARACTER_NAME,
         )
     elif isinstance(message, AssistantReplyMessage):
@@ -399,10 +404,9 @@ class _OrchestratorContext:
             raise LookupError(f"Sub-agent does not exist: {session_id}")
         if sub.completed or sub.terminated or sub.inbox.frozen:
             raise ApplicationStoppingError(f"Sub-agent no longer accepts input: {session_id}")
-        content = message.content
         return sub.enqueue_inbox_message(
             InboxUserMessage(
-                content=content if isinstance(content, str) else content_to_text(content),
+                content=parse_content_blocks(message.content),
                 character_name=message.character_name or USER_CHARACTER_NAME,
             ),
             from_parent=message.source != "user",
@@ -423,7 +427,7 @@ class _OrchestratorContext:
     async def chat_user_direct(
         self,
         session_id: str,
-        message: str,
+        message: list[FormalBlock],
         co_recipients: list[str] | None = None
         ) -> SubAgentChatResult:
         """最终用户直接向子会话发送消息。"""
@@ -435,14 +439,15 @@ class _OrchestratorContext:
                 error=reason,
             )
         sub = self._active[session_id]
-        sub.inject_parent_message(
-            message, "User", "user_direct", co_recipients, character_name=USER_CHARACTER_NAME
+        wrapped = format_user_message_blocks("User", "user_direct", message, co_recipients)
+        sub.enqueue_inbox_message(
+            InboxUserMessage(content=wrapped, character_name=USER_CHARACTER_NAME),
+            from_parent=False,
         )
-        wrapped = format_user_message("User", "user_direct", message, co_recipients)
         await self._push_subagent_ws(
             session_id,
             self._subagent_names.get(session_id, ""),
-            {"role": "user", "content": wrapped, "character_name": USER_CHARACTER_NAME},
+            SubAgentFeedback(role="user", content=content_to_serializable(wrapped), character_name=USER_CHARACTER_NAME),
         )
         return SubAgentChatResult(success=True, session_id=session_id)
 
@@ -581,7 +586,6 @@ class _OrchestratorContext:
         self._interrupted = False
 
     def get_snapshot(self) -> SubAgentSnapshotResponse:
-        # TODO: 非工具用户消息仍使用纯文本展示；工具结果已保留媒体块。
         """返回所有活跃子会话的快照（供前端刷新时拉取）。"""
         snapshots: dict[str, SubAgentSnapshot] = {}
         for session_id, sub in self._active.items():
@@ -1091,7 +1095,7 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
         self,
         parent_session_id: str,
         session_id: str,
-        message: str,
+        message: list[FormalBlock],
         co_recipients: list[str] | None = None
         ) -> SubAgentChatResult:
         return await self._get_context(parent_session_id).chat_user_direct(session_id, message, co_recipients)

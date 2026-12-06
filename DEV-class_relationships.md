@@ -161,7 +161,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | LoopSessionManager | session_store、history、load_history、last_prompt_tokens、handoff_token_usage等 | Parent的公开生命周期/存储接口，不读旧_llm |
 | ParentAgentSink/编排器 | 子Loop公开反馈、审批、事件、history/load_history接口 | 子Loop拥有记录及一次性交接，编排器不清裸outbox |
 | MessageRouter | ensure_session_loop(writable=True)、get_loop、队列accept/mark_ready、bind_round_done_callback | 主Manager恢复或观察当前Loop，队列拥有输入 |
-| 用户直投 | user_direct_unavailable_reason、chat_user_direct | 编排器只查已有上下文并在注入前无await复检 |
+| 用户直投 | user_direct_unavailable_reason、chat_user_direct | Gateway 解码正式块；编排器只查已有上下文并在注入前无 await 复检，将有序块交给子会话 Inbox |
 | Gateway握手/轮次同步 | MultiAgentLoop.get_agents及主Loop的活动/身份公开能力 | agents=[]明确普通，缺Loop不猜；await后重查 |
 | 模式工具 | replace_loop(continue_reply=True)、identity_refresh_pending/request_identity_refresh | Manager发布/退役，刷新意图OR交接，不复用旧身份快照；用量在来源完整收尾后get_usage_snapshot/adopt_token_usage深复制交接 |
 | RunTaskAgent | capture_active_llm_profile | 工具执行时捕父最新完整配置，非旧ToolContext快照 |

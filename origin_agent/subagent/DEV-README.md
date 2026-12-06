@@ -42,7 +42,7 @@ TaskAgent 在工具执行时通过父主会话公开接口捕获最新完整 Pro
 
 启动先登记状态，完成配置、显式历史恢复、回放和初始输入准备，再创建 run task 与 waiter；失败回滚登记和任务，不降级为空历史。启动状态推送为 running 与空 feedback，不产生伪聊天消息 `role=status/content=started`。
 
-Inbox 使用 InputDeliveryBuffer：初始 prompt、父消息和人类直投均登记 sequence，再追加内存 History。发送者显式使用实际父角色；省略时用构造记录的 _parent_character_agent 或默认角色，不读取 Runtime 全局主名称。注入同时唤醒 Inbox 与 Loop 的 _wake_event，纯文本回复后仍可继续接收。
+Inbox 使用 InputDeliveryBuffer：初始 prompt、父消息和人类直投均登记 sequence，再把有序正式块追加到内存 History；正常消费和关闭刷新走同一块提交路径。人类直投对文字、图片、音频和视频保留原顺序，身份说明以文本包装，不把媒体序列化成正文；每个接收方持有独立块。父 Agent 消息仍为文本；发送者使用实际父角色，省略时用构造记录的 _parent_character_agent 或默认角色，不读取 Runtime 全局主名称。注入同时唤醒 Inbox 与 Loop 的 _wake_event，纯文本回复后仍可继续接收。
 
 user_direct_unavailable_reason 只查询已有上下文；启动中、缺失、临时Agent、完成/终止、Inbox 冻结均拒绝。chat_user_direct 在真正注入前复检，中间无 await。accepted 只证明进入 Inbox；注入成功后的 WebSocket 不可达不改称拒绝，回执缺失也不能推断未投递。Gateway 将结果关联原 client_message_id。
 
@@ -72,11 +72,11 @@ Registry 持有真实异步任务、同步 Future 与线程池，取消等待不
 
 实际请求前 `prepare_mod_context` 处理未评估的正式顶层 user 原文，父 Agent 或人类来源均适用；工具内嵌输入不触发。`get_resource_session_id` 返回真实 `parent_session_id`。关联加载按自己的 `History.mod_load` 去重，不继承父 History 的已加载登记或正文。
 
-每次 chat 用实例 Profile 和当前 round_id 构造 ToolContext，对工具正文/嵌入媒体准备隔离的 messages 和对应 last_user_message。媒体身份/可信描述仅提交匹配子History内存，不调用主会话 persist。普通子Agent停止时保存，TaskAgent不保存。
+子会话用户直投、工具正文与嵌入媒体复用隔离请求视图和能力探测，使用子会话实例固定配置。用户媒体在模型支持时原样发送，否则由对应引用生成描述，缺少可用引用时明确报错。临时Agent仍只对工具结果走这层媒体准备。媒体身份/可信描述仅提交匹配子History内存，不调用主会话 persist。普通子Agent停止时保存，TaskAgent不保存。
 
 ParentAgentSink → SubAgentFeedback → subagent_update 保留正式媒体内容与 is_error；快照/恢复回放共用展示投影。前端按角色和调用 ID 幂等合并工具请求/结果及错误标志，非工具实时反馈仍追加。外层 result 是 JSON 字符串，feedback.content 可为块数组；父Agent纯文本反馈与子界面媒体展示是不同边界。success=false 只从 StructuredDataBlock 读取，不解析展示文本。历史工具参数须为合法 JSON 对象，非法数据不能伪装空字典。
 
-主会话媒体输入控制不枚举或修改独立子History；Multi共享主History因而遵守其开关。子会话不新增实时动态后缀或 Read follow-up 展示协议。
+主会话媒体输入控制不枚举或修改独立子History；Multi共享主History因而遵守其开关。子会话加载 filesystem 工具集即可使用 `Read`；原始媒体按实例 Profile 的能力和 `force_read_media_as_user` 通过工具结果或批次末尾的后续用户消息送给模型，也可由引用 Profile 转文字。后续用户消息在子会话快照及回放投影中保留原媒体，不新增实时通知。
 
 ## 资源、停止与持久化
 

@@ -82,7 +82,7 @@ class AgentHistoryContext:
                 prompts.append(block)
             return prompts
 
-        return cls(actor, instructions, tool_media_only=mode in ("child", "task"), dynamic_suffix=mode != "multi")
+        return cls(actor, instructions, tool_media_only=mode == "task", dynamic_suffix=mode != "multi")
 
     async def prepare(
         self, history: History, character: str, *, reply_source: str | None = None,

@@ -51,6 +51,7 @@ export default function SubagentsTab({ ctx }: { ctx: TabRenderContext }) {
               session={activeSession}
               collapsed={false}
               onToggleCollapse={() => {}}
+              onImageClick={ctx.setLightboxSrc}
               disableToggle
             />
           ) : (

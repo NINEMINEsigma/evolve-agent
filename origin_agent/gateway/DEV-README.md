@@ -36,7 +36,7 @@ Gateway在自身awake内创建 FastAPI、socket 和唯一 serve task，禁用uvi
 
 MessageRouter.route 同步验证会话可写、字段、Profile及全部显式子目标，保序去重；可同步识别的非法目标整条拒绝，不能先登记主输入。主目标通过 message_queue.accept(ready=False) 登记 sequence，再由 Gateway.spawn_work 执行配置准备、首条自动标题、客户端信息、子会话转发与回调安装。
 
-后台逐目标检查 SubAgentChatResult 与目标ID。子目标正常拒绝不撤销已登记主输入；内部错误/取消走原失败边界，登记记录在关闭时只落History。主队列 mark_ready 后发严格 user_message_delivery，关联 session_id/client_message_id和全部目标 accepted/rejected。归档、Profile/字段/目标、关闭拒绝同样关联原ID；无ID旧客户端仍收到ERROR。
+含子目标的输入在登记前用 `parse_content_blocks` 解码为有序正式块；不合法的传输块沿原投递回执拒绝，不回显原载荷。后台将正式块转发给子会话，主目标的队列仍使用原传输正文。后台逐目标检查 SubAgentChatResult 与目标ID。子目标正常拒绝不撤销已登记主输入；内部错误/取消走原失败边界，登记记录在关闭时只落History。主队列 mark_ready 后发严格 user_message_delivery，关联 session_id/client_message_id和全部目标 accepted/rejected。归档、Profile/字段/目标、关闭拒绝同样关联原ID；无ID旧客户端仍收到ERROR。
 
 主 accepted 表示队列登记，子 accepted 表示Inbox注入，不表示模型回应或持久化。专用回执序列化错误真实失败；明确断线只结束发送，不撤销ready或误触发Runtime失败。输入消费与投递回执是独立事实，不能由一个推断另一个。
 

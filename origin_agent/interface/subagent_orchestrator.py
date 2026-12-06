@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from entity.history_type import FormalBlock
 from entity.puretype import (
     CharacterProfile,
     LLMProfile,
@@ -55,10 +56,10 @@ class ISubAgentOrchestrator(IDPRuntimeSystem, ABC):
         self,
         parent_session_id: str,
         session_id: str,
-        message: str,
+        message: list[FormalBlock],
         co_recipients: list[str] | None = None
         ) -> SubAgentChatResult:
-        """Deliver a direct user message to a sub-agent."""
+        """Deliver formal user content blocks to a sub-agent."""
         ...
 
     @abstractmethod
