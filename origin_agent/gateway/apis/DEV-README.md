@@ -61,6 +61,7 @@ sessions/context_limit_get与context_limit_update分别提供GET/PUT `/api/sessi
 - websocket/chat 在初始Agentspace事件发送结束后复核连接准入，经Gateway一次创建并登记转发任务；启动拒绝先撤销订阅，应用停止时以1001收尾，其他启动异常传播。确认断连只结束转发。慢消费者超时或未知转发故障的后台关闭尝试按连接最多安排一次，走共享可选关闭边界，未知关闭故障仍上报。端点 finally 回收订阅，只有当前登记仍指向本次连接时才解除该会话的连接登记和交互。
 - characters/avatars 必需 session_id；只读已加载 Loop，归档可读，不隐式恢复。同步捕获已应用身份，再将 Sandbox、身份和真实 ID 传线程，响应 no-store，包含会话归属。
 - sessions 列表使用 SessionListResponse/SessionView，每项必含 continuations；关系来自 parents，普通列表隐藏随意聊聊，延续按创建时间/ID排序。不输出旧单值 continuation。
+- sessions/subagents 直接返回编排器同步捕获的 `SubAgentSnapshotResponse`，保留同次 History 投影的 `publication_sequence`；空集合也附水位，不重新构造或补猜序号。
 - sessions/status 的可选布尔查询参数 include_visual_resources 默认为true。false跳过视觉资源线程读取，visual_resources返回null。存在、占用、活动和删除中的判断沿原服务。
 - history/skeleton 返回完整骨架或按start_index截取的后缀，并携带同次投影的live_history_links。无明确关联时返回空数组，关联不写盘。一旦WS接受且sid已知，前端即可发起读取。history/page按请求索引区间返回正文及相关跨页工具卡。
 - history/resume 是用户手动恢复入口，不用于模式自动接续；不追加 user 或更新 Profile。

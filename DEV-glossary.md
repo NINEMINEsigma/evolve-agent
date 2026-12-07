@@ -277,6 +277,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 代码块 / Mermaid渲染器 / 安全HTML | 高亮与复制 / 图表 / iframe隔离HTML | CodeBlock / MermaidRenderer / SafeHtml |
 | 等高线背景 | 聊天Canvas背景 | ContourBackground |
 | 轮次导航条 | user展示行导航，参考线高亮/跳转，非旧小地图 | RoundNavRail |
+| 等待占位气泡 | 等待模型回复时展示的提示，不属于 History 或轮次导航 | ChatWaitingBubble |
 | 回到底部按钮 | ChatArea挂载即常驻的主动回底入口 | scroll-to-bottom |
 | 全历史骨架 / 历史内容页 | 全顺序轻量行 / 按索引正文投影，非History磁盘分页 | full history skeleton / history content page |
 | 实时行映射 / 正典交接 | 权威live→History关联 / 稳定renderId行接收正典位置与正文 | live History row link / canonical handoff |

@@ -120,7 +120,7 @@ flowchart LR
 
 工具采用before→handle→History commit→after。TypedTool[S]/TypedToolExecution[S]保留具体调用状态，ToolOutput分有序blocks/is_error/user_blocks；ToolResultMessage把正文、call_meta、embedded_messages分开。共享工具不保存调用材料；批次accepts_following_calls在审批执行前截断。主体异常不运行after，正常业务错误仍运行；after替换正文保元信息，不额外产生follow-up。
 
-已知会话在WS接受后即可读取History。骨架和同次投影的实时行映射一起安装，尾页与可见页独立加载，成功页按会话和代际即时发布。前端只凭后端索引/links完成live→正典关联，用稳定renderId统一同一行。history_sync用于追加与状态，完整assistant回显提示补读尾部，history_updated用于已保存的非追加变更，regenerate_trim用于确认的局部截断，tool_calls_discarded只撤未执行实时卡片。骨架的关联只属传输。
+已知会话在WS接受后即可读取History。独立子会话的消息展示与模型等待走自己的快照/更新，复用正式前端的消息体和等待气泡，不接入主会话活动；见[子会话编排](origin_agent/subagent/DEV-README.md)。骨架和同次投影的实时行映射一起安装，尾页与可见页独立加载，成功页按会话和代际即时发布。前端只凭后端索引/links完成live→正典关联，用稳定renderId统一同一行。history_sync用于追加与状态，完整assistant回显提示补读尾部，history_updated用于已保存的非追加变更，regenerate_trim用于确认的局部截断，tool_calls_discarded只撤未执行实时卡片。骨架的关联只属传输。
 
 ## 会话、配置、身份与协作
 

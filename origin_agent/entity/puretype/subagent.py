@@ -1,12 +1,17 @@
 """子Agent编排边界使用的稳定数据类型。"""
 
 from enum import Enum
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
+
+from entity.constant import SUBAGENT_DISPLAY_MAX_COUNTER
 
 from ._base import MessageContent
 from .llm import ReplyDisplayPart
+
+
+_DisplayCounter = Annotated[int, Field(strict=True, ge=0, le=SUBAGENT_DISPLAY_MAX_COUNTER)]
 
 
 class SubAgentStatus(str, Enum):
@@ -15,6 +20,13 @@ class SubAgentStatus(str, Enum):
     running = "running"
     completed = "completed"
     terminated = "terminated"
+
+
+class SubAgentReplyWait(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    waiting: StrictBool
+    revision: _DisplayCounter
 
 
 class SubAgentFeedback(BaseModel):
@@ -29,6 +41,10 @@ class SubAgentFeedback(BaseModel):
     reasoning: str | None = None
     reply_parts: list[ReplyDisplayPart] | None = None
     character_name: str | None = None
+    history_index: _DisplayCounter | None = None
+    context_ready: StrictBool | None = None
+    message_suffix: StrictStr | None = None
+    dynamic_message_suffix: StrictStr | None = None
 
 
 class SubAgentFeedbackDelivery(BaseModel):
@@ -102,12 +118,14 @@ class SubAgentSnapshot(BaseModel):
     feedback: list[SubAgentFeedback] = Field(default_factory=list)
     pending_approvals: list[SubAgentPendingApproval] = Field(default_factory=list)
     interactive: bool = True
+    reply_wait: SubAgentReplyWait
 
 
 class SubAgentSnapshotResponse(BaseModel):
     """指定主会话下的子Agent快照集合。"""
 
     session_id: str
+    publication_sequence: _DisplayCounter
     subagents: dict[str, SubAgentSnapshot] = Field(default_factory=dict)
 
 
@@ -121,3 +139,5 @@ class SubAgentUpdate(BaseModel):
     pending_approvals: list[SubAgentPendingApproval] = Field(default_factory=list)
     removed: bool = False
     interactive: bool = True
+    publication_sequence: _DisplayCounter = Field(gt=0)
+    reply_wait: SubAgentReplyWait | None

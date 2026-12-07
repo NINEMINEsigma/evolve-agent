@@ -45,6 +45,7 @@ import { clientDiagnosticFrame, routeChatTransportMessage } from "./chatTranspor
 import { decodeShellInfo } from "../services/shellResourcesApi";
 import { useMainSessionActivityPolling } from "../features/chat/useMainSessionActivityPolling";
 import { useSubagentManager } from "./useSubagentManager";
+import { decodeSessionSubagents } from "../features/subagents/subagentProtocol";
 import { useUploadManager, type UploadManager } from "./useUploadManager";
 import { useWebSocketConnection } from "./useWebSocketConnection";
 import { useCharacterAvatarStore } from "../features/characterAvatars/characterAvatarStore";
@@ -140,32 +141,6 @@ function decodeSessionToolResources(payload: unknown, sessionId: string): Sessio
   };
 }
 
-/** 子会话快照：外层 session_id 与请求 Scope 一致，subagents 为非数组对象。 */
-function decodeSessionSubagents(payload: unknown, sessionId: string): Record<string, SubagentSession> {
-  const value = objectValue(payload);
-  if (value.session_id !== sessionId) throw new Error("Subagents belong to a different session");
-  const subagents = value.subagents;
-  if (subagents === null || typeof subagents !== "object" || Array.isArray(subagents)) {
-    throw new Error("Invalid subagents payload");
-  }
-  for (const [id, entry] of Object.entries(subagents as Record<string, unknown>)) {
-    const item = objectValue(entry);
-    if (typeof item.session_id !== "string" || item.session_id !== id || typeof item.name !== "string") {
-      throw new Error("Invalid subagent entry");
-    }
-    if (item.status !== "running" && item.status !== "completed" && item.status !== "terminated") {
-      throw new Error("Invalid subagent status");
-    }
-    if (!Array.isArray(item.feedback) || !Array.isArray(item.pending_approvals)) {
-      throw new Error("Invalid subagent lists");
-    }
-    if (item.interactive !== undefined && typeof item.interactive !== "boolean") {
-      throw new Error("Invalid subagent interactive flag");
-    }
-  }
-  return subagents as Record<string, SubagentSession>;
-}
-
 export function useWebSocket() {
   const conn = useWebSocketConnection();
   const subagent = useSubagentManager();
@@ -211,13 +186,13 @@ export function useWebSocket() {
         if (!sameTargetScope(scope, targetScopeRef.current) || !owner.isResourceScopeCurrent(resourceScope)) return;
         const token = subagentRef.current.beginSnapshot(scope);
         try {
-          const subagents = await fetchJsonWithTimeout(
+          const snapshot = await fetchJsonWithTimeout(
             `/api/sessions/${scope.sessionId}/subagents`, {},
             { timeoutMs: CRITICAL_TIMEOUT_MS, phase: "subagents" },
             (payload) => decodeSessionSubagents(payload, scope.sessionId),
           );
           if (!sameTargetScope(scope, targetScopeRef.current) || !owner.isResourceScopeCurrent(resourceScope)) return;
-          if (subagentRef.current.mergeSnapshot(token, { subagents })) return;
+          if (subagentRef.current.mergeSnapshot(token, snapshot)) return;
           if (attempt === 1) subagentRef.current.failSnapshot(token, inputTargetLabels.snapshotChanging);
         } catch (error) {
           if (sameTargetScope(scope, targetScopeRef.current) && owner.isResourceScopeCurrent(resourceScope)) {
@@ -864,10 +839,12 @@ export function useWebSocket() {
     if (session.sessionId) fetchToolResourcesRef.current(session.sessionId);
   }, [session.sessionId]);
 
-  const subagentSessions = useMemo(
-    () => subagent.subagentSessionsMap[session.sessionId] || {},
-    [session.sessionId, subagent.subagentSessionsMap],
-  );
+  const subagentSessions = useMemo((): Record<string, SubagentSession> => {
+    const sessions = subagent.subagentSessionsMap[session.sessionId] || {};
+    if (conn.connected && session.sessionId === targetScopeRef.current.sessionId
+      && sameTargetScope(subagent.targetSnapshot.scope, targetScopeRef.current)) return sessions;
+    return Object.fromEntries(Object.entries(sessions).map(([id, entry]) => [id, { ...entry, reply_wait: null }]));
+  }, [conn.connected, session.sessionId, subagent.subagentSessionsMap, subagent.targetSnapshot.scope]);
 
   const getSubagentInputBlock = (id: string) => {
     const scope = targetScopeRef.current;

@@ -23,6 +23,7 @@ import {
 import { DIMENSIONS } from "../../constants/dimensions";
 import { useMessageCharacterHover } from "../../hooks/useMessageCharacterHover";
 import errorLabels from "../../services/httpErrorLabels.json";
+import ChatWaitingBubble from "../../components/ChatWaitingBubble";
 import ChatHistoryRow from "./ChatHistoryRow";
 import MessageSkeleton from "./MessageSkeleton";
 import { useChatRuntimeStore, selectChatRenderRows } from "./chatRuntimeStore";
@@ -140,12 +141,7 @@ function ChatLiveFooter({ context }: { context: ChatListContext }) {
   return (
     <div ref={footerRef} className="chat-live-footer">
       {processing && !liveRows.some((row) => row.streaming && row.message.role === "assistant") && (
-        <div className="message message-assistant message-new" data-chat-scope="waiting" data-message-role="assistant">
-          <div className="message-avatar waiting-avatar">⚡</div>
-          <div className="message-bubble" data-chat-scope="bubble">
-            <div className="typing-indicator"><span /><span /><span /></div>
-          </div>
-        </div>
+        <ChatWaitingBubble />
       )}
       {tailPageError && (
         <div className="chat-history-page-error">

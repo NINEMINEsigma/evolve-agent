@@ -30,7 +30,7 @@ InputDeliveryBuffer 是唯一输入登记表。同步准入先保存原 payload�
 
 Loop 构造正式消息时使用 `util.message_content.text_content_blocks()` 写入纯文本：非空文本为单个 `TextBlock`，空正文为空列表。输入和编辑接口仍可接收原有字符串或多模态传输块；多媒体编辑继续复用同位置、同载荷的媒体实例。普通正文中的空块列表或单个普通文本块在展示时投影为字符串，保留 Markdown 渲染；结构化数据块只在展示时过滤以 `_` 开头的顶层字段。
 
-子会话 Inbox 保存有序正式正文块。启动与父 Agent 文本输入用 `TextBlock`，用户直投可含图片、音频和视频；正常消费与关闭时的 History 追加共用同一块提交路径。
+子会话 Inbox 保存有序正式正文块。启动与父 Agent 文本输入用 `TextBlock`，用户直投可含图片、音频和视频；正常消费与关闭时的 History 追加共用同一块提交路径。正常追加以正式索引回显子会话用户行；只落历史关闭不发送新回显。
 
 Base._persist_input_deliveries 在回复锁内按 sequence 同步保存整批并返回局部回显材料，_emit_persisted_input_deliveries 只发送已保存消息；_commit_input_deliveries 先完成整批保存再 await 通知。回显被取消不会将批次重新入队，必要保存失败不承诺整批回滚。入轮超限处理被用户取消时，仍运行且未退役的 Parent 同步保存本批再传播取消；关闭时由原关闭刷新处理，不重复写入。
 
@@ -123,6 +123,8 @@ StreamDeltaEvent/StreamDoneEvent 只在发送边界一次 JSON 序列化，工�
 消息扩展在前端顶层输入、显式重新生成、新建压缩/旋转/继承 user 摘要的既有入口收集。固定、动态和 mod 扩展同存在 `UserMessage.context_extensions`，按 `mode` 区分；动态块仅从适用的最后用户消息路径发给模型。实时回显、历史页、重新生成及离线导出继续使用文本。Cron/动态端点/恢复/工具续轮/嵌入输入不因此采集。`agent_support.messages.extend_summary_message_context` 对新摘要只收集一次，保留正文、角色及可见性；Loop 传自己的回调声明，Gateway 继承使用新会话 ID，不逐父重复，链摘要不收集。
 
 `hook_system_prompt` 每次适用 Loop 组装时独立调用，不调用消息回调、不落 History、不更新首次/计时状态；None/空白略过，非空 str 独立注入。不可调用/异步声明在加载边界 ERROR 后跳过模块，非法返回/执行异常真实失败。只读历史组装也可能调用说明，SDK 重试复用请求，说明函数必须无副作用。Task 无 system。具体契约见 [custom_hooks](../../custom_hooks/README.md)。
+
+工具准备仍按原边界提交候选。`prepare_mod_context()` 返回本次实际替换的正式用户消息索引（含仅更新评估标志）；独立子会话用同一索引更新已回显用户行，主会话仍用既有历史失效路径，不消费返回值。
 
 mod 在请求前处理未评估的顶层 Role.USER 消息，只匹配正文中的 `TextBlock`，不扫描结构化数据、媒体或后缀。原输入先保存；候选正文和 `History.mod_load` 一并提交，主会话成功保存后发布，子会话按原有内存提交边界发布。关联加载按角色登记去重，不比较全文；编辑或重新生成重置关键词评估标志，扩大用户消息受众时清除原 mod 扩展。嵌入输入不触发关键词处理，顶层后续输入可以触发。详情见 custom_mods 文档。
 

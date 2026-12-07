@@ -1,6 +1,7 @@
 import type { MessageContent } from "@origin/types";
 import type { PreviewRuntime, PreviewSocketSink } from "../types";
-import { syncHistory, enqueueReply } from "../runtime/conversation";
+import { enqueueSubagentReply, syncHistory, enqueueReply } from "../runtime/conversation";
+import { MAIN_INPUT_TARGET } from "@origin/constants/inputTargets";
 import { objectBody, strings, text } from "./contracts";
 import { reportPreviewFault } from "../runtime/faults";
 import labels from "../content/zh-CN.json";
@@ -40,7 +41,6 @@ export class PreviewWebSocket extends EventTarget implements PreviewSocketSink {
       this.emit({ type: "handsfree_mode", session_id: this.sessionId, approval_mode: session.approvalMode });
       if (session.confirm) this.emit({ type: "confirm_request", session_id: this.sessionId, ...session.confirm });
       if (session.ask) this.emit({ type: "ask_request", session_id: this.sessionId, ...session.ask });
-      for (const subagent of Object.values(session.subagents)) this.emit({ type: "subagent_update", session_id: this.sessionId, result: JSON.stringify({ ...subagent, feedback: [] }) });
     }, 0);
   }
   emit: PreviewSocketSink["emit"] = (message) => {
@@ -64,15 +64,30 @@ export class PreviewWebSocket extends EventTarget implements PreviewSocketSink {
           }, 0);
           return;
         case "user_message": {
-          this.runtime.store.writable(this.sessionId);
           if (typeof body.content !== "string" && !Array.isArray(body.content)) throw new Error("Invalid user content");
+          const message = body.content as MessageContent;
+          const clientMessageId = body.client_message_id === undefined ? undefined : text(body.client_message_id);
+          const targets = body.target_sessions === undefined ? [] : [...new Set(strings(body.target_sessions))];
+          if (targets.some((target) => target !== MAIN_INPUT_TARGET)) {
+            if (!clientMessageId || targets.some((target) => !target)) throw new Error("Invalid child delivery identity");
+            const target = targets[0];
+            const child = session.subagents[target];
+            const reason = targets.length !== 1 ? "Preview accepts only one child target at a time"
+              : session.info.status === "archived" ? "The parent session is archived"
+              : child?.status !== "running" || child.interactive !== true ? "The child session is unavailable"
+              : undefined;
+            if (reason === undefined) enqueueSubagentReply(this.runtime, this.sessionId, target, { content: message, clientMessageId });
+            this.runtime.events.schedule(() => this.emit({ type: "user_message_delivery", session_id: this.sessionId,
+              client_message_id: clientMessageId, targets: targets.map((target_session_id) => reason === undefined
+                ? { target_session_id, status: "accepted" } : { target_session_id, status: "rejected", reason }) }), 0);
+            return;
+          }
+          this.runtime.store.writable(this.sessionId);
           const profileName = text(body.llm_profile_name);
           if (!this.runtime.store.profiles.some((item) => item.name === profileName)) throw new Error("Unknown preview profile");
           enqueueReply(this.runtime, this.sessionId, {
-            content: body.content as MessageContent, profileName,
-            clientMessageId: body.client_message_id === undefined ? undefined : text(body.client_message_id),
+            content: message, profileName, clientMessageId,
             characterName: body.character_name === undefined ? undefined : text(body.character_name),
-            targetSessions: body.target_sessions === undefined ? undefined : strings(body.target_sessions),
             requireToolCall: body.require_tool_call === true,
           }); return;
         }

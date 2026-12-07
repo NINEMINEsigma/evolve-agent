@@ -719,6 +719,15 @@ export interface SubagentMessage {
   is_error?: boolean | null;
   reasoning?: string;
   character_name?: string;
+  history_index?: number | null;
+  context_ready?: boolean | null;
+  message_suffix?: string | null;
+  dynamic_message_suffix?: string | null;
+}
+
+export interface SubagentReplyWait {
+  waiting: boolean;
+  revision: number;
 }
 
 export interface SubagentSession {
@@ -728,6 +737,18 @@ export interface SubagentSession {
   feedback: SubagentMessage[];
   pending_approvals: PendingApproval[];
   interactive?: boolean;
+  reply_wait: SubagentReplyWait | null;
+}
+
+export interface SubagentSnapshotResponse {
+  session_id: string;
+  publication_sequence: number;
+  subagents: Record<string, SubagentSession>;
+}
+
+export interface SubagentUpdate extends SubagentSession {
+  publication_sequence: number;
+  _removed: boolean;
 }
 
 export interface TargetSessionOption {

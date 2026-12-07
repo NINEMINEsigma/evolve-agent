@@ -13,6 +13,7 @@ import uvicorn
 from fastapi import APIRouter, FastAPI
 from gateway.interagent.service import InteragentMCPService
 from gateway.lifecycle import GatewayAdmission, GatewayReadyTracker
+from gateway.websocket_protocol import SerializedDrainWebSocketProtocol
 from system.lifecycle import TaskOwner, close_resources
 
 from interface.api_component import APIComponent
@@ -229,6 +230,7 @@ class GatewaySystem(IGatewaySystem):
             app=self._app,
             proxy_headers=False,
             log_level="warning",
+            ws=SerializedDrainWebSocketProtocol,
             ws_max_size=100 * 1024 * 1024,  # 100MB — 容纳大视频 base64
         )
         self._server = _GatewayUvicornServer(config, self._ready)

@@ -163,7 +163,7 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       case "tool-resources": return jsonResponse({ session_id: id, task_progress: session.taskProgress, dynamic_endpoints: session.endpoints });
       case "shells": return jsonResponse({ shells: session.shells });
       case "cron-tasks": return jsonResponse({ tasks: session.cronTasks });
-      case "subagents": return jsonResponse({ session_id: id, subagents: session.subagents });
+      case "subagents": return jsonResponse({ session_id: id, publication_sequence: session.subagentPublicationSequence, subagents: session.subagents });
       case "tab-capabilities": return jsonResponse({ session_id: id, media_count: session.media.length, variables_available: session.variables.variables.length > 0 || session.variables.issues.length > 0 });
       case "variables": return jsonResponse(session.variables);
       case "todos": {

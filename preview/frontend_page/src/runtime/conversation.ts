@@ -1,4 +1,5 @@
 import type { PreviewRuntime, PreviewUserInput } from "../types";
+import type { SubagentMessage, SubagentSession, SubagentUpdate } from "@origin/types";
 import type { HistoryContentRowDto } from "@origin/features/chat/types";
 import { toolCardLiveId } from "@origin/features/chat/toolCards";
 import { PREVIEW } from "../constants";
@@ -25,16 +26,6 @@ export async function runScriptedReply(
   const session = runtime.store.writable(sessionId);
   while (runtime.paused || session.confirm !== null || session.ask !== null) await pauseFor(80, signal);
   if (input.profileName) session.profileName = input.profileName;
-  const targets = input.targetSessions?.length ? input.targetSessions : ["main"];
-  for (const target of targets.filter((value) => value !== "main")) {
-    const subagent = session.subagents[target];
-    if (!subagent) continue;
-    const feedback = [{ role: "user", content: typeof input.content === "string" ? input.content : JSON.stringify(input.content), character_name: "end-user" },
-      { role: "assistant", content: labels.script.reply, character_name: subagent.name }];
-    subagent.feedback.push(...feedback);
-    runtime.events.emitSession(sessionId, { type: "subagent_update", session_id: sessionId, result: JSON.stringify({ ...subagent, feedback }) });
-  }
-  if (!targets.includes("main")) { syncHistory(runtime, sessionId); return; }
   const profile = runtime.store.profiles.find((item) => item.name === session.profileName);
   if (!profile) throw new Error("Preview request Profile is unavailable");
   const activityId = runtime.store.nextId("activity");
@@ -97,6 +88,43 @@ export function finishInterruptedReply(runtime: PreviewRuntime, id: string): voi
   if (streamId) runtime.events.emitSession(id, { type: "stream_done", session_id: id, stream_id: streamId, finish_reason: "interrupted", ...(draft?.content ? { content: draft.content } : {}) });
   runtime.store.drafts.delete(id);
   session.activity = null;
+}
+
+function publishChildUpdate(runtime: PreviewRuntime, parentId: string, child: SubagentSession, feedback: SubagentMessage[]): void {
+  const parent = runtime.store.session(parentId);
+  const update: SubagentUpdate = { ...child, feedback, _removed: false,
+    publication_sequence: ++parent.subagentPublicationSequence };
+  runtime.events.emitSession(parentId, { type: "subagent_update", session_id: parentId, result: JSON.stringify(update) });
+}
+
+export function enqueueSubagentReply(runtime: PreviewRuntime, parentId: string, childId: string, input: PreviewUserInput): void {
+  const parent = runtime.store.writable(parentId);
+  const child = parent.subagents[childId];
+  const key = JSON.stringify(["subagent", parentId, childId]);
+  runtime.events.enqueue(key, async (signal) => {
+    signal.throwIfAborted();
+    const user: SubagentMessage = { role: "user", content: input.content, character_name: "end-user",
+      history_index: child.feedback.length, context_ready: true, message_suffix: null, dynamic_message_suffix: null };
+    child.feedback.push(user);
+    const revision = (child.reply_wait?.revision ?? 0) + 1;
+    child.reply_wait = { waiting: true, revision };
+    const feedback: SubagentMessage[] = [];
+    try {
+      publishChildUpdate(runtime, parentId, child, [user]);
+      await pauseFor(PREVIEW.subagentReplyDelayMs, signal);
+      while (runtime.paused) await pauseFor(PREVIEW.chunkDelayMs, signal);
+      signal.throwIfAborted();
+      const reply: SubagentMessage = { role: "assistant", content: labels.script.reply, character_name: child.name };
+      child.feedback.push(reply);
+      feedback.push(reply);
+    } finally {
+      child.reply_wait = { waiting: false, revision: revision + 1 };
+      if (!runtime.disposed && runtime.store.sessions.get(parentId) === parent) {
+        publishChildUpdate(runtime, parentId, child, feedback);
+      }
+    }
+  }, (error) => reportPreviewFault({ code: "script", path: parentId,
+    message: error instanceof Error ? error.message : "Child script failed" }), parentId);
 }
 
 export function enqueueReply(runtime: PreviewRuntime, id: string, input: PreviewUserInput): void {

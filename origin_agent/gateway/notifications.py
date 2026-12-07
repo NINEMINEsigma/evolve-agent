@@ -1,13 +1,15 @@
 """Optional WebSocket notifications shared outside endpoint implementations."""
 
+import asyncio
 import json
 import logging
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
+from entity.constant import SHUTDOWN_SEND_TIMEOUT_SECONDS
 from entity.puretype import Message, MessageType, SubAgentUpdate
-from gateway.connection_errors import is_peer_disconnection
+from gateway.connection_errors import close_optional_websocket, is_peer_disconnection
 from system.expected_errors import split_expected_errors
 from interface.frontend_sink import IFrontendSink
 
@@ -28,17 +30,31 @@ async def send_optional_ws_message(ws: WebSocket, message: Message) -> None:
             raise unexpected
 
 
-async def push_subagent_update(parent_session_id: str, update: SubAgentUpdate) -> None:
+def get_subagent_update_socket(parent_session_id: str) -> WebSocket | None:
     from system.application import Application
 
-    ws = Application.current().get_system(IFrontendSink).get_ws(parent_session_id)
-    if ws is None:
+    return Application.current().get_system(IFrontendSink).get_ws(parent_session_id)
+
+
+async def push_subagent_update(
+    parent_session_id: str, update: SubAgentUpdate, *, expected_ws: WebSocket,
+) -> None:
+    if get_subagent_update_socket(parent_session_id) is not expected_ws:
         return
-    await send_optional_ws_message(ws, Message(
+    message = Message(
         type=MessageType.SUBAGENT_UPDATE,
         session_id=parent_session_id,
         result=json.dumps({
             **update.model_dump(mode="json", exclude={"removed"}),
             "_removed": update.removed,
         }, ensure_ascii=False),
-    ))
+    )
+    deadline = asyncio.timeout(SHUTDOWN_SEND_TIMEOUT_SECONDS)
+    try:
+        async with deadline:
+            await send_optional_ws_message(expected_ws, message)
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        if get_subagent_update_socket(parent_session_id) is expected_ws:
+            await close_optional_websocket(expected_ws, code=1011, reason="Child update send timed out")

@@ -11,6 +11,7 @@ export const PREVIEW = {
   questionSession: "preview-question",
   prepareTimeoutMs: 10000,
   chunkDelayMs: 45,
+  subagentReplyDelayMs: 800,
   chunkChars: 14,
   maxFaults: 20,
   defaultMaxTurns: 90,

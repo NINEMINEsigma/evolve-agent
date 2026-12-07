@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { SubagentSession } from "../types";
 import MessageItem from "./MessageItem";
+import ChatWaitingBubble from "./ChatWaitingBubble";
+import waitingLabels from "./chatWaitingBubble.json";
+import { DIMENSIONS } from "../constants/dimensions";
 import RoundNavRail from "./RoundNavRail";
 import { subagentFeedbackToChatMessages } from "../utils";
 import { SID_DISPLAY_LEN } from "../constants/session";
@@ -38,6 +41,18 @@ export function SubagentCard({ session, collapsed, onToggleCollapse, onImageClic
   const roundNavEntries = useMemo(() => buildRoundNavEntriesFromMessages(chatMessages), [chatMessages]);
   const [currentRoundEntryId, setCurrentRoundEntryId] = useState<string | null>(null);
   const roundNavFrameRef = useRef<number | null>(null);
+  const nearBottomRef = useRef(true);
+  const waiting = session.status === "running" && session.reply_wait?.waiting === true;
+
+  const trackBottom = useCallback(() => {
+    const chat = chatRef.current;
+    if (chat) nearBottomRef.current = chat.scrollHeight - chat.scrollTop - chat.clientHeight <= DIMENSIONS.SCROLL_BOTTOM_THRESHOLD;
+  }, []);
+
+  useLayoutEffect(() => {
+    const chat = chatRef.current;
+    if (!collapsed && chat && nearBottomRef.current) chat.scrollTop = chat.scrollHeight;
+  }, [collapsed, waiting]);
 
   // 当前轮：视口参考线（顶部 + 35% 高度）以上最近的 user 消息
   useEffect(() => {
@@ -152,9 +167,9 @@ export function SubagentCard({ session, collapsed, onToggleCollapse, onImageClic
 
     {!collapsed && (
       <div className="subagent-chat-wrapper">
-        <div className="subagent-chat subagent-chat-scroll" ref={chatRef}>
-          {messagesWithCollapse.length === 0 && (
-            <div className="drawer-empty subagent-chat-empty">等待子会话响应...</div>
+        <div className="subagent-chat subagent-chat-scroll" ref={chatRef} onScroll={trackBottom}>
+          {messagesWithCollapse.length === 0 && !waiting && (
+            <div className="drawer-empty subagent-chat-empty">{waitingLabels.emptySubagent}</div>
           )}
           {messagesWithCollapse.map((message) => (
             <MessageItem
@@ -166,6 +181,7 @@ export function SubagentCard({ session, collapsed, onToggleCollapse, onImageClic
               onEditMessage={() => {}}
             />
           ))}
+          {waiting && <ChatWaitingBubble />}
           <div ref={bottomRef} />
         </div>
         <RoundNavRail entries={roundNavEntries} currentEntryId={currentRoundEntryId} onJump={jumpToRoundEntry} />

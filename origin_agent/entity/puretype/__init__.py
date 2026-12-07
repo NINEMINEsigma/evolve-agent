@@ -176,6 +176,7 @@ from .session_visual import (
 )
 from .subagent import (
     SubAgentStatus,
+    SubAgentReplyWait,
     SubAgentFeedback,
     SubAgentFeedbackDelivery,
     SubAgentPendingApproval,
@@ -466,6 +467,7 @@ __all__ = [
     "SkillInfo",
     # subagent
     "SubAgentStatus",
+    "SubAgentReplyWait",
     "SubAgentFeedback",
     "SubAgentPendingApproval",
     "SubAgentApprovalDecisionResult",

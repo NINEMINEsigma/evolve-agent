@@ -57,6 +57,7 @@ export interface PreviewSession {
   shells: ShellInfo[];
   cronTasks: CronTask[];
   subagents: Record<string, SubagentSession>;
+  subagentPublicationSequence: number;
   taskProgress: Record<string, TaskProgress>;
   endpoints: DynamicEndpoint[];
   confirm: ConfirmRequest | null;
@@ -72,7 +73,6 @@ export interface PreviewUserInput {
   clientMessageId?: string;
   profileName?: string;
   characterName?: string;
-  targetSessions?: string[];
   requireToolCall?: boolean;
   regenerate?: boolean;
 }

@@ -83,6 +83,7 @@ class TaskAgentLoop(SubAgentLoop):
         postprocessing = False
         scope = LLMClientScope(self._runtime, owner=f"taskagent:{self.session_id}")
         primary_error: BaseException | None = None
+        primary_propagates = False
         try:
             client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也先进入可追踪 Inbox；临时Agent关闭时只做内存交接。
@@ -106,24 +107,23 @@ class TaskAgentLoop(SubAgentLoop):
                 turn += 1
                 self._round_active = True
 
-                await self.prepare_mod_context()
-                request = AgentHistoryContext.for_agent(
-                    ToolContext(
-                        loop=self, session_id=self.session_id, round_id=active_round_id,
-                        character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
-                    ),
-                    mode="task",
-                )
-                tools = self._get_effective_tool_definitions()
-                resp: LLMResponse = await client.chat(
-                    self._history, tools, character=self.current_character_agent,
-                    context=request,
-                )
-
-                if self._cancel_event.is_set():
-                    return
-
-                assistant_msg, accepted_calls = self._commit_model_reply(resp)
+                with self._reply_wait_scope():
+                    await self._prepare_subagent_mod_context()
+                    request = AgentHistoryContext.for_agent(
+                        ToolContext(
+                            loop=self, session_id=self.session_id, round_id=active_round_id,
+                            character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
+                        ),
+                        mode="task",
+                    )
+                    tools = self._get_effective_tool_definitions()
+                    resp: LLMResponse = await client.chat(
+                        self._history, tools, character=self.current_character_agent,
+                        context=request,
+                    )
+                    if self._cancel_event.is_set():
+                        return
+                    assistant_msg, accepted_calls = self._commit_model_reply(resp)
 
                 if not resp.tool_calls:
                     # 纯文本回复 — taskagent 终止
@@ -199,7 +199,7 @@ class TaskAgentLoop(SubAgentLoop):
                     # 延迟注入 follow_up 消息
                     for tm in _executed_tool_msgs:
                         for fu_msg in tm.follow_up_messages:
-                            self._history.add_message(fu_msg)
+                            self._append_follow_up_user(fu_msg)
                         tm.follow_up_messages.clear()
                 except BaseException as exc:
                     must_propagate = postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception)
@@ -228,7 +228,8 @@ class TaskAgentLoop(SubAgentLoop):
 
         except BaseException as exc:
             primary_error = exc
-            if postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception):
+            primary_propagates = postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception)
+            if primary_propagates:
                 raise
             logger.exception("TaskAgentLoop error for session=%s: %s", self.session_id, exc)
         finally:
@@ -247,11 +248,5 @@ class TaskAgentLoop(SubAgentLoop):
             except BaseException as error:
                 if all(error is not item for item in failures):
                     failures.append(error)
-            self._terminated = True
-            self._outbox_event.set()
-            if failures:
-                if primary_error is not None and all(primary_error is not item for item in failures):
-                    failures.insert(0, primary_error)
-                if len(failures) == 1:
-                    raise failures[0]
-                raise BaseExceptionGroup("Task-Agent run and cleanup failed", failures) from None
+            self._finish_subagent_run(failures)
+            self._raise_run_cleanup_failures(failures, primary_error, primary_propagates=primary_propagates)

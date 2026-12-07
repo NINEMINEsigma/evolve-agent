@@ -9,6 +9,7 @@ export class PreviewEvents {
   private tasks = new Map<string, AbortController>();
   private queues = new Map<string, Promise<void>>();
   private generations = new Map<string, number>();
+  private childQueueParents = new Map<string, string>();
   private disposed = false;
   addSocket(socket: PreviewSocketSink): () => void {
     this.sockets.add(socket);
@@ -23,6 +24,9 @@ export class PreviewEvents {
   }
   closeSession(sessionId: string, code: number): void {
     this.cancelSession(sessionId, true);
+    for (const [key, parent] of this.childQueueParents) {
+      if (parent === sessionId) this.cancelSession(key, true);
+    }
     for (const socket of [...this.sockets]) if (socket.sessionId === sessionId) socket.terminate(code);
   }
   subscribe(channel: string, listener: EventListener): () => void {
@@ -42,7 +46,8 @@ export class PreviewEvents {
     this.timers.add(timer);
     return () => { clearTimeout(timer); this.timers.delete(timer); };
   }
-  enqueue(sessionId: string, action: (signal: AbortSignal) => Promise<void>, onError: (error: unknown) => void): void {
+  enqueue(sessionId: string, action: (signal: AbortSignal) => Promise<void>, onError: (error: unknown) => void, parentSessionId?: string): void {
+    if (parentSessionId !== undefined) this.childQueueParents.set(sessionId, parentSessionId);
     const generation = this.generations.get(sessionId) ?? 0;
     const previous = this.queues.get(sessionId) ?? Promise.resolve();
     const next = previous.then(async () => {
@@ -55,7 +60,11 @@ export class PreviewEvents {
       finally { if (this.tasks.get(sessionId) === owner) this.tasks.delete(sessionId); }
     });
     this.queues.set(sessionId, next);
-    void next.then(() => { if (this.queues.get(sessionId) === next) this.queues.delete(sessionId); });
+    void next.then(() => {
+      if (this.queues.get(sessionId) !== next) return;
+      this.queues.delete(sessionId);
+      if (this.childQueueParents.delete(sessionId)) this.generations.delete(sessionId);
+    });
   }
   cancelSession(sessionId: string, discardQueued = false): void {
     this.tasks.get(sessionId)?.abort();
@@ -65,7 +74,7 @@ export class PreviewEvents {
     this.disposed = true;
     for (const timer of this.timers) clearTimeout(timer);
     for (const owner of this.tasks.values()) owner.abort();
-    this.timers.clear(); this.tasks.clear(); this.queues.clear();
+    this.timers.clear(); this.tasks.clear(); this.queues.clear(); this.childQueueParents.clear(); this.generations.clear();
     for (const socket of [...this.sockets]) socket.terminate(1001);
     this.sockets.clear(); this.subscribers.clear();
   }

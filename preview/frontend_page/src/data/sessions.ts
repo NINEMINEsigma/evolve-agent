@@ -25,7 +25,7 @@ function createSession(id: string, title: string): PreviewSession {
       root_exists: false, scan_complete: true, version: PREVIEW.version,
       variables: [], issues: [],
     },
-    shells: [], cronTasks: [], subagents: {}, taskProgress: {}, endpoints: [],
+    shells: [], cronTasks: [], subagents: {}, subagentPublicationSequence: 0, taskProgress: {}, endpoints: [],
     confirm: null, ask: null,
     goalState: { session_id: id, revision: 0, next_sequence: 1, todos: [], goals: [], journal: [], active_goal_id: null, continuation_session_id: null, incoming_transfer_id: null, outgoing_transfer_id: null },
   };
@@ -193,16 +193,20 @@ function addResources(session: PreviewSession): void {
   const designId = `${id}-design`;
   session.subagents = {
     [researchId]: {
-      session_id: researchId, name: "Research", status: "completed", interactive: false,
+      session_id: researchId, name: "Research", status: id === PREVIEW.mainSession ? "running" : "completed",
+      interactive: id === PREVIEW.mainSession, reply_wait: { waiting: false, revision: 0 },
       feedback: [
-        { role: "user", character_name: "main-agent", content: content.characters.researchTask },
+        { role: "user", character_name: "main-agent", content: content.characters.researchTask,
+          history_index: 0, context_ready: true, message_suffix: content.characters.researchPrompt,
+          dynamic_message_suffix: content.characters.researchDescription },
         { role: "assistant", character_name: "Research", content: content.characters.researchFeedback },
       ], pending_approvals: [],
     },
     [designId]: {
-      session_id: designId, name: "Design", status: "completed", interactive: false,
+      session_id: designId, name: "Design", status: "completed", interactive: false, reply_wait: { waiting: false, revision: 0 },
       feedback: [
-        { role: "user", character_name: "main-agent", content: content.characters.designTask },
+        { role: "user", character_name: "main-agent", content: content.characters.designTask,
+          history_index: 0, context_ready: true, message_suffix: null, dynamic_message_suffix: null },
         { role: "assistant", character_name: "Design", content: content.characters.designFeedback },
       ], pending_approvals: [],
     },

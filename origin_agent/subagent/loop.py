@@ -18,13 +18,14 @@ import asyncio
 import logging
 import time as _time_module
 import uuid
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from abstract.tools.tool import ToolExecution
 from entity.constant import DEFAULT_MAIN_AGENT_CHARACTER_NAME, USER_CHARACTER_NAME
-from entity.error import HistoryMediaNotFoundError
+from entity.error import HistoryMediaNotFoundError, SubAgentPresentationError
 from entity.history_type import (
     HISTORY_KEY,
     AssistantReplyMessage,
@@ -42,7 +43,9 @@ from entity.puretype import (
     MessageContent,
     ShutdownInputReport,
     SubAgentApprovalDecisionResult,
+    SubAgentFeedback,
     SubAgentFeedbackDelivery,
+    SubAgentReplyWait,
     SubAgentPendingApproval,
     SubRuntimeContext,
     ToolAvailability,
@@ -58,6 +61,7 @@ from entry.tool_pairing import interrupted_tool_result
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
 from interface.agent_sink import IAgentSink
 from llm_clients.context import AgentHistoryContext
+from subagent.feedback_projection import project_subagent_user_feedback
 from system.lifecycle import requires_lifecycle_propagation
 from system.llm_clients import LLMClientScope
 from util.assistant_content import build_reply_parts, reply_display_parts, reply_reasoning_text
@@ -152,7 +156,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         ctx: SubRuntimeContext,
         session_id: str,
         tools: list[dict[str, Any]],
-        on_message: Callable[[dict[str, Any]], None],
+        on_message: Callable[[SubAgentFeedback | dict[str, Any] | None], None],
         parent_session_id: str = "",
         parent_character_agent: str = "",
         name: str = ""
@@ -177,7 +181,8 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         }
         self._allowed_tool_names.discard("")
 
-        self._on_message: Callable[[dict[str, Any]], None] = on_message  # 每轮 LLM 响应/工具调用即时推送回调
+        self._on_message = on_message
+        self._reply_wait = SubAgentReplyWait(waiting=False, revision=0)
 
         # 恢复会话级已加载工具集（子会话无 SessionStore 时默认 core）
         self._restore_loaded_toolsets()
@@ -236,7 +241,9 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         **kwargs: Any
         ) -> int:
         """把用户消息加入子 Agent 历史并返回索引。"""
-        return self._append_user_blocks(parse_content_blocks(content), USER_CHARACTER_NAME)
+        index = self._append_user_blocks(parse_content_blocks(content), USER_CHARACTER_NAME)
+        self._emit_user_feedback(index)
+        return index
 
     def _append_user_blocks(self, content: list[FormalBlock], character_name: str) -> int:
         return self._history.add_message(UserMessage(
@@ -333,12 +340,76 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         其余字段（``content``/``tool_name``/``tool_call_id``/``tool_args``/``reasoning``）
         按需透传。
         """
+        self._on_message({"role": role, **{key: value for key, value in fields.items() if value is not None}})
+
+    def _emit_user_feedback(self, history_index: int) -> None:
         try:
-            payload: dict[str, Any] = {"role": role}
-            payload.update({k: v for k, v in fields.items() if v is not None})
-            self._on_message(payload)
-        except Exception:
-            logger.warning("Failed to emit subagent event role=%s", role, exc_info=True)
+            message = self.history.get_message(history_index)
+            if not isinstance(message, UserMessage):
+                raise ValueError("Child user feedback requires a formal user message")
+            feedback = project_subagent_user_feedback(message, history_index=history_index)
+        except Exception as error:
+            raise SubAgentPresentationError("Child user feedback projection failed") from error
+        self._on_message(feedback)
+
+    async def _prepare_subagent_mod_context(self) -> None:
+        for index in await self.prepare_mod_context():
+            self._emit_user_feedback(index)
+
+    def _append_follow_up_user(self, message: UserMessage) -> None:
+        self._emit_user_feedback(self.history.add_message(message))
+
+    @property
+    def reply_wait(self) -> SubAgentReplyWait:
+        return self._reply_wait
+
+    def _set_reply_waiting(self, waiting: bool) -> None:
+        if self._reply_wait.waiting != waiting:
+            try:
+                self._reply_wait = SubAgentReplyWait(waiting=waiting, revision=self._reply_wait.revision + 1)
+            except Exception as error:
+                raise SubAgentPresentationError("Child reply wait update failed") from error
+            self._on_message(None)
+
+    @contextmanager
+    def _reply_wait_scope(self) -> Iterator[None]:
+        try:
+            self._set_reply_waiting(True)
+            yield
+        except BaseException as original:
+            try:
+                self._set_reply_waiting(False)
+            except SubAgentPresentationError as publication_error:
+                errors = BaseExceptionGroup("Child request and wait publication failed", [original, publication_error])
+                if not requires_lifecycle_propagation(original) and isinstance(original, Exception):
+                    raise SubAgentPresentationError("Child wait publication failed during a request error") from errors
+                raise errors from None
+            raise
+        else:
+            self._set_reply_waiting(False)
+
+    def _finish_subagent_run(self, failures: list[BaseException]) -> None:
+        self._terminated = True
+        self._outbox_event.set()
+        try:
+            self._on_message(None)
+        except SubAgentPresentationError as error:
+            failures.append(error)
+
+    @staticmethod
+    def _raise_run_cleanup_failures(
+        failures: list[BaseException], primary_error: BaseException | None, *, primary_propagates: bool,
+    ) -> None:
+        if not failures:
+            return
+        if primary_error is not None and all(primary_error is not item for item in failures):
+            if not primary_propagates and all(isinstance(item, SubAgentPresentationError) for item in failures):
+                combined = BaseExceptionGroup("Child run and presentation cleanup failed", [primary_error, *failures])
+                raise SubAgentPresentationError("Child terminal publication failed") from combined
+            failures.insert(0, primary_error)
+        if len(failures) == 1:
+            raise failures[0]
+        raise BaseExceptionGroup("Child run and cleanup failed", failures) from None
 
     def _is_auto_executable(self, name: str) -> bool:
         """判断工具是否可直接执行（无需审批）。
@@ -422,6 +493,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         postprocessing = False
         scope = LLMClientScope(self._runtime, owner=f"subagent:{self.session_id}")
         primary_error: BaseException | None = None
+        primary_propagates = False
         try:
             client = scope.get_client(self._ctx.llm_profile)
             # 初始 prompt 也必须先登记为 Inbox 输入，避免启动 task 前丢失。
@@ -446,25 +518,22 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                 turn += 1
                 self._round_active = True  # 新一轮响应开始
 
-                await self.prepare_mod_context()
-                request = AgentHistoryContext.for_agent(
-                    ToolContext(
-                        loop=self, session_id=self.session_id, round_id=active_round_id,
-                        character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
-                    ),
-                    role_prompts=tuple(self._ctx.system_prompts), mode="child",
-                )
-                # 工具定义按已加载工具集动态计算（loaded ∩ SUBAGENT ∩ check_fn），
-                # LoadToolset 后下一轮 LLM 调用即见新工具，与执行期口径一致。
-                resp: LLMResponse = await client.chat(
-                    self._history, self._get_tool_definitions(), character=self.current_character_agent,
-                    context=request,
-                )
-
-                if self._cancel_event.is_set():
-                    return
-
-                assistant_msg, accepted_calls = self._commit_model_reply(resp)
+                with self._reply_wait_scope():
+                    await self._prepare_subagent_mod_context()
+                    request = AgentHistoryContext.for_agent(
+                        ToolContext(
+                            loop=self, session_id=self.session_id, round_id=active_round_id,
+                            character_name=self.current_character_agent, llm_profile=self._ctx.llm_profile,
+                        ),
+                        role_prompts=tuple(self._ctx.system_prompts), mode="child",
+                    )
+                    resp: LLMResponse = await client.chat(
+                        self._history, self._get_tool_definitions(), character=self.current_character_agent,
+                        context=request,
+                    )
+                    if self._cancel_event.is_set():
+                        return
+                    assistant_msg, accepted_calls = self._commit_model_reply(resp)
 
                 if not resp.tool_calls:
                     # 文本回复 — 推入发件箱并发给前端
@@ -539,7 +608,7 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
                     # 延迟注入 follow_up 消息
                     for tool_result in _executed_tool_results:
                         for fu_msg in tool_result.follow_up_messages:
-                            self._history.add_message(fu_msg)
+                            self._append_follow_up_user(fu_msg)
                         tool_result.follow_up_messages.clear()
                 except BaseException as exc:
                     must_propagate = postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception)
@@ -566,9 +635,8 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
 
         except BaseException as exc:
             primary_error = exc
-            if postprocessing or requires_lifecycle_propagation(exc):
-                raise
-            if not isinstance(exc, Exception):
+            primary_propagates = postprocessing or requires_lifecycle_propagation(exc) or not isinstance(exc, Exception)
+            if primary_propagates:
                 raise
             logger.exception("SubAgentLoop error for session=%s: %s", self.session_id, exc)
         finally:
@@ -588,14 +656,8 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
             except BaseException as error:
                 if all(error is not item for item in failures):
                     failures.append(error)
-            self._terminated = True
-            self._outbox_event.set()
-            if failures:
-                if primary_error is not None and all(primary_error is not item for item in failures):
-                    failures.insert(0, primary_error)
-                if len(failures) == 1:
-                    raise failures[0]
-                raise BaseExceptionGroup("Sub-Agent run and cleanup failed", failures) from None
+            self._finish_subagent_run(failures)
+            self._raise_run_cleanup_failures(failures, primary_error, primary_propagates=primary_propagates)
 
     def enqueue_inbox_message(
         self,
@@ -781,13 +843,17 @@ class SubAgentLoop(BasePrivateChatAgentLoop):
         if not deliveries:
             return False
         try:
+            indexes: list[int] = []
             for delivery in deliveries:
                 pending_message = delivery.payload
                 index = self._append_user_blocks(pending_message.content, pending_message.character_name)
                 self._inbox.mark_appended(delivery.sequence, index)
+                indexes.append(index)
         except BaseException:
             self._inbox.release_reservation(reservation_id)
             raise
+        for index in indexes:
+            self._emit_user_feedback(index)
         return True
 
     async def flush_inbox(

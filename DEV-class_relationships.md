@@ -138,6 +138,9 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | SubAgentLoop | _feedback_records、_pending_approvals、_outbox_event、_paused_event、_wake_event | 反馈交接、审批等待和空闲唤醒 |
 | SubAgentLoop | _completed、_terminated、_round_active、_tool_postprocessor、_cancel_cleanup_tasks、_runtime | 子生命周期/真实执行；无独立_llm/_llm_profile |
 | TaskAgentLoop | 继承Sub字段 | 无system/持久化，safe交集，一次任务；不新增全局资源Owner |
+| SubAgentLoop | _reply_wait | 本实例非持久化的模型等待状态；编排器只读公开 `reply_wait` |
+| SubAgentOrchestrator | _publication_sequence | 同进程子会话展示发布序号，快照同步捕获水位，不参与输入投递 |
+| _OrchestratorContext | _notifications、_pending_updates、_notification_drain | 所属父会话通知 TaskOwner、在途队列与唯一消费者；不延长真实子运行生命周期 |
 | _OrchestratorContext | _active、_active_task、_starting、_startup_tasks | 活跃/启动中的Loop和真实任务，不承担数量限制 |
 | SessionManager System | _loops、_retiring_loops、_retirement_tasks、_discarded_loops、_stop_task | 当前/退役及失败清理对象，交接后才释放 |
 | SessionManager System | _goals、_client_infos、_deleting_sessions、_deleting_sessions_lock、_inputs_frozen | 目标叶服务、客户端信息、删除准入和关闭冻结 |
@@ -276,7 +279,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | useInputTargetSelection | 主会话受众/响应选择 | 权威名单与发送前校正；发送目标不持久化，由输入栏所在Tab确定 |
 | pendingMessages | 每目标接收与独立主消费事实 | 乱序合并、未知不重发，deadline不持正文 |
 | useSessionStore | 列表/交互/资源Scope | 请求代际、sid、已提交交互detached不反答 |
-| useSubagentManager | 反馈与运行确认 | epoch/requestSequence/wsRevision，启动status不入气泡 |
+| useSubagentManager | 有序子反馈、正式用户行合并、等待确认与运行确认 | epoch/requestSequence/wsRevision 与发布序号共同隔离；旧等待不显示，启动状态不入气泡 |
 | SubagentInput | 子会话输入栏的草稿和待发送媒体 | 按所属主会话和子会话隔离；只从可见输入栏发起，提交前由 WebSocket 层复核 |
 | useTabSystem | Tab、site、能力、目标和文件记录Hook | 切sid同步屏蔽，正式页与预览共用 |
 | TabDataProvider | 角色/动态空间/媒体/变量Hook | 每种唯一，预览不请求 |

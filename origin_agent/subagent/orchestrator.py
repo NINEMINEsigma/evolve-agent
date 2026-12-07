@@ -14,14 +14,19 @@ import asyncio
 import json
 import logging
 import uuid
+from collections import deque
 from pathlib import Path
-from typing import Any, Coroutine, Iterator
+from typing import Any, Callable, Coroutine, Iterator
+
+from fastapi import WebSocket
 
 from entity.constant import (
     SYSTEM_CHARACTER_NAME,
     USER_CHARACTER_NAME,
     SUBAGENT_TEMP_DIR_NAME,
     SUBAGENT_HISTORY_SUFFIX,
+    SUBAGENT_DISPLAY_MAX_COUNTER,
+    SYSTEM_QUIESCE_TIMEOUT_SECONDS,
 )
 from entity.history_type import AssistantReplyMessage, FormalBlock, HistoryMessage, ToolResultMessage, UserMessage
 from entity.puretype import (
@@ -40,9 +45,10 @@ from entity.puretype import (
     SubAgentUpdate,
     QueuedMessage,
 )
-from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError
-from entry.agent_support.multimodal import content_to_serializable, project_message_display_content
-from llm_clients.message_view import message_suffixes
+from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError, SubAgentPresentationError
+from entry.agent_support.multimodal import project_message_display_content
+from gateway.notifications import get_subagent_update_socket, push_subagent_update
+from system.lifecycle import TaskOwner, requires_lifecycle_propagation
 from system.templates import read_template
 from util.assistant_content import reply_display_parts, reply_reasoning_text
 from util.message_content import parse_content_blocks
@@ -62,7 +68,8 @@ from entry.base_agent_loop import IMainSessionLoop, UserMessage as InboxUserMess
 from entity.puretype import SubAgentFeedbackDelivery
 
 from .context import build_subagent_context, build_taskagent_context
-from .loop import SUB_MESSAGE_SEPARATOR, SubAgentLoop, format_user_message, format_user_message_blocks
+from .feedback_projection import project_subagent_user_feedback
+from .loop import SUB_MESSAGE_SEPARATOR, SubAgentLoop, format_user_message_blocks
 from .taskloop import TaskAgentLoop
 
 logger = logging.getLogger(__name__)
@@ -77,21 +84,11 @@ def _parse_tool_arguments(arguments: str | dict[str, Any]) -> dict[str, Any]:
 
 
 def _history_feedback(
-    message: HistoryMessage, *, separate_reasoning: bool,
+    message: HistoryMessage, *, history_index: int, separate_reasoning: bool,
 ) -> Iterator[SubAgentFeedback]:
     """Project one History entry for a snapshot or startup replay."""
     if isinstance(message, UserMessage):
-        fixed_suffix, _ = message_suffixes(message)
-        content = project_message_display_content(message)
-        if fixed_suffix:
-            content = f"{content}\n{fixed_suffix}" if isinstance(content, str) else [
-                *content, {"type": "text", "text": f"\n{fixed_suffix}"},
-            ]
-        yield SubAgentFeedback(
-            role="user",
-            content=content,
-            character_name=message.character_name or USER_CHARACTER_NAME,
-        )
+        yield project_subagent_user_feedback(message, history_index=history_index)
     elif isinstance(message, AssistantReplyMessage):
         content = project_message_display_content(message)
         reasoning = reply_reasoning_text(message.parts)
@@ -132,7 +129,11 @@ class _OrchestratorContext:
         self,
         parent_session_id: str,
         session_manager: ISessionManager,
+        next_publication_sequence: Callable[[], int],
+        on_failure: Callable[[BaseException], None],
         ) -> None:
+        self._next_publication_sequence = next_publication_sequence
+        self._on_failure = on_failure
         self._parent_session_id: str = parent_session_id
         self._session_manager = session_manager
         self._active: dict[str, SubAgentLoop] = {}
@@ -141,23 +142,19 @@ class _OrchestratorContext:
         self._starting: dict[str, str] = {}  # session_id -> registry_name, startup registration
         self._startup_tasks: dict[str, asyncio.Task] = {}
         self._waiter_tasks: dict[str, asyncio.Task] = {}  # SP-5 D4：per-subagent event waiter
-        self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._notifications = TaskOwner(f"child-notifications:{parent_session_id}", on_failure)
+        self._pending_updates: deque[tuple[WebSocket, SubAgentUpdate]] = deque()
+        self._notification_drain: asyncio.Task[None] | None = None
         self._interrupted: bool = False
         self._shutting_down: bool = False
 
-    def _create_background(
-        self,
-        coro: Coroutine[Any, Any, Any],
-        *,
-        name: str
-        ) -> asyncio.Task[Any]:
-        if self._shutting_down:
-            coro.close()
-            raise ApplicationStoppingError("Sub-agent context is shutting down")
-        task = asyncio.create_task(coro, name=name)
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
-        return task
+    async def _drain_subagent_updates(self) -> None:
+        try:
+            while self._pending_updates:
+                ws, update = self._pending_updates.popleft()
+                await push_subagent_update(self._parent_session_id, update, expected_ws=ws)
+        finally:
+            self._notification_drain = None
 
     # ── 启动 ────────────────────────────────────────────────────────
 
@@ -203,10 +200,20 @@ class _OrchestratorContext:
                 ),
                 task_name=f"subagent-start-{session_id[:16]}",
             )
-        except Exception as exc:
+        except BaseException as exc:
+            if requires_lifecycle_propagation(exc):
+                self._observe_startup_presentation_failure(exc)
+                raise
+            if not isinstance(exc, Exception):
+                raise
             error = f"Failed to start sub-agent '{name}': {type(exc).__name__}: {exc}"
             logger.exception("Subagent startup failed | session=%s name=%s", session_id, name)
-            await self._notify_start_failure(session_id, name, error)
+            try:
+                self._notify_start_failure(session_id, name, error)
+            except SubAgentPresentationError as notification_error:
+                failure = ExceptionGroup("Child startup and failure notification failed", [exc, notification_error])
+                self._on_failure(failure)
+                raise failure from None
             return SubAgentLaunchResult(
                 success=False,
                 session_id=session_id,
@@ -243,10 +250,20 @@ class _OrchestratorContext:
                 self._start_taskagent(session_id, prompt, profile),
                 task_name=f"taskagent-start-{session_id[:16]}",
             )
-        except Exception as exc:
+        except BaseException as exc:
+            if requires_lifecycle_propagation(exc):
+                self._observe_startup_presentation_failure(exc)
+                raise
+            if not isinstance(exc, Exception):
+                raise
             error = f"Failed to start task-agent: {type(exc).__name__}: {exc}"
             logger.exception("Taskagent startup failed | session=%s", session_id)
-            await self._notify_start_failure(session_id, "taskagent", error)
+            try:
+                self._notify_start_failure(session_id, "taskagent", error)
+            except SubAgentPresentationError as notification_error:
+                failure = ExceptionGroup("Child startup and failure notification failed", [exc, notification_error])
+                self._on_failure(failure)
+                raise failure from None
             return SubAgentLaunchResult(
                 success=False,
                 session_id=session_id,
@@ -272,11 +289,8 @@ class _OrchestratorContext:
 
         tools = self._build_task_tool_set()
 
-        def _push_msg(event: dict[str, Any]) -> None:
-            self._create_background(self._push_subagent_ws(
-                session_id, "taskagent", event,
-                interactive=False,
-            ), name=f"subagent-ws-{session_id[:16]}")
+        def _push_msg(event: SubAgentFeedback | dict[str, Any] | None) -> None:
+            self._queue_subagent_update(session_id, "taskagent", event, interactive=False)
 
         loop = TaskAgentLoop(
             ctx, session_id, tools,
@@ -291,28 +305,9 @@ class _OrchestratorContext:
         self._active[session_id] = loop
         self._subagent_names[session_id] = "taskagent"
         try:
-            # 推送 WS 通知前端面板
-            await self._push_subagent_ws(
-                session_id,
-                "taskagent",
-                status_override="running",
-                interactive=False,
-            )
-
-            # 推送 initial_prompt 到前端面板
-            wrapped_initial = format_user_message(
-                loop.user_character_name, "direct", prompt,
-            )
-            await self._push_subagent_ws(
-                session_id,
-                "taskagent",
-                {"role": "user", "content": wrapped_initial,
-                 "character_name": loop.user_character_name},
-                interactive=False,
-            )
-
+            self._queue_subagent_update(session_id, "taskagent", status_override="running", interactive=False)
             task = asyncio.create_task(
-                loop.run(prompt, loop.user_character_name, "direct"),
+                self._run_subagent_observed(loop, prompt, loop.user_character_name, "direct"),
                 name=f"taskagent-{session_id[:16]}",
             )
             self._active_task[session_id] = task
@@ -321,8 +316,12 @@ class _OrchestratorContext:
                 self._subagent_waiter(session_id, loop),
                 name=f"subagent-waiter-{session_id[:16]}",
             )
-        except BaseException:
-            self._rollback_startup(session_id, loop)
+        except BaseException as original:
+            try:
+                self._rollback_startup(session_id, loop)
+                self._queue_subagent_update(session_id, loop.current_character_agent)
+            except BaseException as cleanup_error:
+                raise BaseExceptionGroup("Child startup and rollback failed", [original, cleanup_error]) from None
             raise
 
         logger.info(
@@ -371,7 +370,7 @@ class _OrchestratorContext:
         logger.info("Taskagent stopped | session=%s", session_id)
 
         # 推送 terminated 状态到前端
-        await self._push_subagent_ws(
+        self._queue_subagent_update(
             session_id,
             "taskagent",
             {"role": "terminated", "content": "task-agent stopped"},
@@ -444,11 +443,6 @@ class _OrchestratorContext:
             InboxUserMessage(content=wrapped, character_name=USER_CHARACTER_NAME),
             from_parent=False,
         )
-        await self._push_subagent_ws(
-            session_id,
-            self._subagent_names.get(session_id, ""),
-            SubAgentFeedback(role="user", content=content_to_serializable(wrapped), character_name=USER_CHARACTER_NAME),
-        )
         return SubAgentChatResult(success=True, session_id=session_id)
 
     async def chat(
@@ -493,13 +487,6 @@ class _OrchestratorContext:
         character_name = self._require_agent_loop().current_character_agent
         sub.inject_parent_message(
             message, user_name, message_type, co_recipients, character_name=character_name
-        )
-        # 推送父→子消息到前端子会话面板
-        wrapped = format_user_message(user_name, message_type, message, co_recipients)
-        await self._push_subagent_ws(
-            session_id,
-            self._subagent_names.get(session_id, ""),
-            {"role": "user", "content": wrapped, "character_name": character_name},
         )
         return SubAgentChatResult(success=True, session_id=session_id)
 
@@ -566,7 +553,7 @@ class _OrchestratorContext:
         self._subagent_names.pop(session_id, None)
 
         logger.info("Subagent stopped | session=%s path=%s", session_id, history_logical_path)
-        await self._push_subagent_ws(
+        self._queue_subagent_update(
             session_id, name,
             {"role": "terminated", "content": "sub-agent stopped"},
             status_override="terminated",
@@ -585,14 +572,14 @@ class _OrchestratorContext:
     def resume(self) -> None:
         self._interrupted = False
 
-    def get_snapshot(self) -> SubAgentSnapshotResponse:
+    def get_snapshot(self, publication_sequence: int) -> SubAgentSnapshotResponse:
         """返回所有活跃子会话的快照（供前端刷新时拉取）。"""
         snapshots: dict[str, SubAgentSnapshot] = {}
         for session_id, sub in self._active.items():
             feedback = [
                 entry
-                for message in sub.history.iter_messages()
-                for entry in _history_feedback(message, separate_reasoning=True)
+                for index, message in enumerate(sub.history.iter_messages())
+                for entry in _history_feedback(message, history_index=index, separate_reasoning=True)
             ]
             status = (
                 SubAgentStatus.completed if sub.completed
@@ -606,9 +593,11 @@ class _OrchestratorContext:
                 feedback=feedback,
                 pending_approvals=sub.pending_approvals_info,
                 interactive=not isinstance(sub, TaskAgentLoop),
+                reply_wait=sub.reply_wait,
             )
         return SubAgentSnapshotResponse(
             session_id=self._parent_session_id,
+            publication_sequence=publication_sequence,
             subagents=snapshots,
         )
 
@@ -666,65 +655,76 @@ class _OrchestratorContext:
         await self.flush_inputs()
         await self.transfer_shutdown_feedback()
 
-        for task in tuple(self._background_tasks):
-            if not task.done():
-                task.cancel()
-        if self._background_tasks:
-            await asyncio.gather(*tuple(self._background_tasks), return_exceptions=True)
-        self._background_tasks.clear()
+        await self._notifications.cancel_and_wait(timeout=SYSTEM_QUIESCE_TIMEOUT_SECONDS)
+        self._pending_updates.clear()
         logger.info("Subagent context shutdown | parent=%s active=%d", self._parent_session_id, len(self._active))
 
     # ── 内部 ────────────────────────────────────────────────────────
-    async def _push_subagent_ws(
+    def _queue_subagent_update(
         self,
         session_id: str,
         name: str,
         event: SubAgentFeedback | dict[str, Any] | None = None,
         *,
         status_override: str | None = None,
-        interactive: bool | None = None
-        ) -> None:
-        """推送一条结构化事件到前端面板。
-
-        interactive 为 None 时自动推断：TaskAgentLoop → False，其他 → True。
-        """
+        interactive: bool | None = None,
+    ) -> None:
+        if self._shutting_down:
+            return
         try:
-            from gateway.notifications import push_subagent_update
             sub = self._active.get(session_id)
             if interactive is None:
                 interactive = not isinstance(sub, TaskAgentLoop)
-            if status_override is not None:
-                status = status_override
-            elif sub is None:
-                status = "terminated"
-            elif sub.completed:
-                status = "completed"
-            elif sub.terminated:
-                status = "terminated"
-            else:
-                status = "running"
-            feedback = []
-            if event is not None:
-                feedback.append(
-                    event if isinstance(event, SubAgentFeedback)
-                    else SubAgentFeedback.model_validate(event)
-                )
-            pending = sub.pending_approvals_info if sub is not None else []
+            status = (
+                SubAgentStatus(status_override) if status_override is not None
+                else SubAgentStatus.completed if sub is not None and sub.completed
+                else SubAgentStatus.terminated if sub is None or sub.terminated
+                else SubAgentStatus.running
+            )
+            feedback = [] if event is None else [
+                event if isinstance(event, SubAgentFeedback) else SubAgentFeedback.model_validate(event)
+            ]
             update = SubAgentUpdate(
                 session_id=session_id,
                 name=name,
-                status=SubAgentStatus(status),
+                status=status,
                 feedback=feedback,
-                pending_approvals=pending,
+                pending_approvals=sub.pending_approvals_info if sub is not None else [],
                 removed=sub is None,
-                interactive=bool(interactive),
+                interactive=interactive,
+                publication_sequence=self._next_publication_sequence(),
+                reply_wait=sub.reply_wait if sub is not None else None,
             )
-            await push_subagent_update(
-                parent_session_id=self._parent_session_id,
-                update=update,
-            )
-        except Exception as exc:
-            logger.warning("WS push for subagent %s failed: %s", session_id, exc, exc_info=True)
+            ws = get_subagent_update_socket(self._parent_session_id)
+            if self._pending_updates and self._pending_updates[0][0] is not ws:
+                self._pending_updates.clear()
+            if ws is None:
+                return
+            self._pending_updates.append((ws, update.model_copy(deep=True)))
+            if self._notification_drain is None:
+                self._notification_drain = self._notifications.create(
+                    self._drain_subagent_updates(), name=f"child-notifications:{self._parent_session_id}",
+                )
+        except Exception as error:
+            raise SubAgentPresentationError("Child update registration failed") from error
+
+    async def _run_subagent_observed(
+        self, sub: SubAgentLoop, initial_prompt: str, user_name: str, message_type: str,
+    ) -> None:
+        try:
+            await sub.run(initial_prompt, user_name, message_type)
+        except SubAgentPresentationError as error:
+            self._on_failure(error)
+        except BaseExceptionGroup as error:
+            presentation, remaining = error.split(SubAgentPresentationError)
+            if presentation is None:
+                raise
+            self._on_failure(error)
+            if remaining is not None:
+                cancelled, other = remaining.split(asyncio.CancelledError)
+                if other is None:
+                    raise asyncio.CancelledError from cancelled
+                raise remaining
 
     async def _run_startup(
         self,
@@ -761,14 +761,20 @@ class _OrchestratorContext:
             waiter.cancel()
         loop.stop()
 
-    async def _notify_start_failure(
+    def _observe_startup_presentation_failure(self, error: BaseException) -> None:
+        if isinstance(error, SubAgentPresentationError) or (
+            isinstance(error, BaseExceptionGroup) and error.subgroup(SubAgentPresentationError) is not None
+        ):
+            self._on_failure(error)
+
+    def _notify_start_failure(
         self,
         session_id: str,
         name: str,
         error: str
         ) -> None:
         """向前端报告启动失败。"""
-        await self._push_subagent_ws(
+        self._queue_subagent_update(
             session_id,
             name,
             {"role": "error", "content": error},
@@ -796,10 +802,8 @@ class _OrchestratorContext:
         )
         tools = self._build_tool_set()
 
-        def _push_msg(event: dict[str, Any]) -> None:
-            self._create_background(self._push_subagent_ws(
-                session_id, name, event,
-            ), name=f"subagent-ws-{session_id[:16]}")
+        def _push_msg(event: SubAgentFeedback | dict[str, Any] | None) -> None:
+            self._queue_subagent_update(session_id, name, event)
 
         loop = SubAgentLoop(
             ctx, session_id, tools,
@@ -820,8 +824,8 @@ class _OrchestratorContext:
 
             history_events = [
                 entry
-                for message in loop.history.iter_messages()
-                for entry in _history_feedback(message, separate_reasoning=False)
+                for index, message in enumerate(loop.history.iter_messages())
+                for entry in _history_feedback(message, history_index=index, separate_reasoning=False)
             ]
             logger.info(
                 "Subagent history loaded | session=%s entries=%d",
@@ -831,33 +835,12 @@ class _OrchestratorContext:
         self._active[session_id] = loop
         self._subagent_names[session_id] = name
         try:
-            # 先建立 running 状态，再回放历史，避免前端把历史事件判定为 removed。
-            await self._push_subagent_ws(
-                session_id,
-                name,
-                status_override="running",
-            )
+            self._queue_subagent_update(session_id, name, status_override="running")
             for event in history_events:
-                await self._push_subagent_ws(session_id, name, event)
-
-            wrapped_initial = format_user_message(user_name, message_type, initial_prompt)
-            initial_character_name = (
-                USER_CHARACTER_NAME
-                if message_type == "user_direct"
-                else loop.user_character_name
-            )
-            await self._push_subagent_ws(
-                session_id,
-                name,
-                {
-                    "role": "user",
-                    "content": wrapped_initial,
-                    "character_name": initial_character_name,
-                },
-            )
+                self._queue_subagent_update(session_id, name, event)
 
             task = asyncio.create_task(
-                loop.run(initial_prompt, user_name, message_type),
+                self._run_subagent_observed(loop, initial_prompt, user_name, message_type),
                 name=f"subagent-{session_id[:16]}",
             )
             self._active_task[session_id] = task
@@ -866,8 +849,12 @@ class _OrchestratorContext:
                 self._subagent_waiter(session_id, loop),
                 name=f"subagent-waiter-{session_id[:16]}",
             )
-        except BaseException:
-            self._rollback_startup(session_id, loop)
+        except BaseException as original:
+            try:
+                self._rollback_startup(session_id, loop)
+                self._queue_subagent_update(session_id, loop.current_character_agent)
+            except BaseException as cleanup_error:
+                raise BaseExceptionGroup("Child startup and rollback failed", [original, cleanup_error]) from None
             raise
 
         logger.info(
@@ -1013,6 +1000,7 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
         ))
         self._session_manager: ISessionManager | None = None
         self._contexts: dict[str, _OrchestratorContext] = {}
+        self._publication_sequence = 0
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._frozen = False
 
@@ -1055,7 +1043,10 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
             raise LookupError(f"Parent session does not exist: {parent_session_id}")
         context = self._contexts.get(parent_session_id)
         if context is None:
-            context = _OrchestratorContext(parent_session_id, self.session_manager)
+            context = _OrchestratorContext(
+                parent_session_id, self.session_manager, self._next_publication_sequence,
+                lambda error: self.runtime.record_failure(error),
+            )
             self._contexts[parent_session_id] = context
         return context
 
@@ -1149,11 +1140,18 @@ class SubAgentOrchestrator(ISubAgentOrchestrator):
     def resume(self, parent_session_id: str) -> None:
         self._get_context(parent_session_id).resume()
 
+    def _next_publication_sequence(self) -> int:
+        if self._publication_sequence == SUBAGENT_DISPLAY_MAX_COUNTER:
+            raise OverflowError("Child display sequence exhausted")
+        self._publication_sequence += 1
+        return self._publication_sequence
+
     def get_snapshot(self, parent_session_id: str) -> SubAgentSnapshotResponse:
+        sequence = self._publication_sequence
         ctx = self._contexts.get(parent_session_id)
         if ctx is None:
-            return SubAgentSnapshotResponse(session_id=parent_session_id)
-        return ctx.get_snapshot()
+            return SubAgentSnapshotResponse(session_id=parent_session_id, publication_sequence=sequence)
+        return ctx.get_snapshot(sequence)
 
     def enqueue_user_input(
         self,

@@ -15,8 +15,7 @@ class SessionSubagentsAPI(APIComponent):
     async def handler(self, session_id: str) -> SubAgentSnapshotResponse:
         """Return active child sessions, including an empty snapshot."""
         require_session(self.get_system(ISessionManager), session_id)
-        snapshot = self.get_system(ISubAgentOrchestrator).get_snapshot(parent_session_id=session_id)
-        return SubAgentSnapshotResponse(session_id=session_id, subagents=snapshot.subagents)
+        return self.get_system(ISubAgentOrchestrator).get_snapshot(parent_session_id=session_id)
 
 
 api = SessionSubagentsAPI()

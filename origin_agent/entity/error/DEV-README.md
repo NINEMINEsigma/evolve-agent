@@ -18,7 +18,7 @@
 | `entry.py` | History 兼容、ToolInterrupted、媒体访问/冲突/预览/转发和 MainAgentIdentityConflictError |
 | `gateway.py` | GatewayPortBusyError、AgentspaceSendTimeout、AgentspaceConnectionClosed、SessionAccessError、SessionOperationError、SessionArchiveEffectsError |
 | `session_export.py` | 唯一 SessionExportError 及其公共子类、私有 _SourceUnavailable |
-| `subagent.py` | CharacterProfileError |
+| `subagent.py` | CharacterProfileError；SubAgentPresentationError 保留同步展示投影或登记的原异常，由子运行或启动边界接收，不伪成功 |
 | `system.py` | Runtime/资源清理、Shell、Sandbox、Profile、元数据、搜索、Agentspace、会话变量/视觉/文件记录、动态端点与目标异常 |
 | `util.py` | MetaFormatError、LocalFontAccessError |
 

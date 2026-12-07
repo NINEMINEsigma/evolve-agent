@@ -849,14 +849,14 @@ class BaseAgentLoop(ABC):
     def get_mod_context_characters(self) -> tuple[str, ...]:
         return (self.current_character_agent,)
 
-    async def prepare_mod_context(self) -> None:
+    async def prepare_mod_context(self) -> tuple[int, ...]:
         from abstract.mods.loader import discover_mods
         from entry.mod_context import prepare_mod_replacements
         from system.mods import get_mods_root, build_mod_render_context
 
         snapshot = tuple(self._history.iter_messages())
         if not any(isinstance(message, HistoryUserMessage) and not message.mod_keywords_processed for message in snapshot):
-            return
+            return ()
         runtime = self.app.get_system(IRuntimeSystem)
         runtime.require_running()
         if self.is_interrupted():
@@ -885,6 +885,7 @@ class BaseAgentLoop(ABC):
         self._history.mod_load = mod_load
         if any(len(item.replacement.context_extensions) > len(item.original.context_extensions) for item in replacements):
             await self.get_sink().emit_history_updated(self.session_id)
+        return tuple(item.index for item in replacements)
 
     def set_session_id(self, session_id: str) -> None:
         """设置当前 loop 的 session ID（供 gateway 层旋转/替换 loop 时使用）。"""

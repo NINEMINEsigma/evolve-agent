@@ -30,6 +30,8 @@ JSON语法/编码、字段、StrictBool、Path/Query范围错误统一标准422�
 
 Gateway在自身awake内创建 FastAPI、socket 和唯一 serve task，禁用uvicorn信号安装，竞争真实ready、serve提前结束与30秒超时。纯端口占用为普通拒绝，混合清理失败不能报正常退出。System继承动态 runtime 查询，不缓存 Runtime。
 
+Gateway 显式使用 `websocket_protocol.SerializedDrainWebSocketProtocol`，在 Uvicorn 的 `websockets` 传输协议上按物理连接串行化 `drain()`。业务帧与底层走 `drain()` 的关闭帧、心跳帧共享同一写缓冲等待，不按会话 ID 建锁；旋转改挂不改变锁的归属。锁覆盖实际等待直至返回、失败或取消，不改帧顺序、回执语义、消息大小限制或关闭码，不新增发送队列；底层异常原样传播。
+
 关闭先 stop_accepting，保留旧输出；取消路由后台准备；History与反馈刷新后关闭连接，再停止服务。`connection_errors` 共享明确对端断连分类与可选WebSocket关闭：后台驱逐关闭和通知发送只处理连接类错误，未知异常/生命周期失败及混合异常组的未知成员继续传播，不把普通RuntimeError当断线。virtual_prepare_shutdown 在架构仍绑定时等待 Owner idle、真实 serve 终结和导出线程池close，真正framework钩子只核对准备结果。软窗口超时保留真实任务/句柄，不伪完成；必要准备失败保留依赖直至应用硬截止。失败awake也独立清理叶服务、socket、serve和Owner，原错误与清理错误并组。
 
 ## 输入登记与回执
@@ -75,12 +77,14 @@ require_tool_call 为单次 StrictBool，省略false，忙碌时固定false，�
 | tool_calls_discarded | 按stream和调用ID移除执行前截断卡片 |
 | history_sync | History数、processing、用量和名单，无正文 |
 | history_updated | 非追加修改已保存，要求整体失效并重新加载 |
-| subagent_update、task_progress | 独立子反馈与任务进度 |
+| subagent_update、task_progress | 独立子反馈与任务进度；子更新含发布序号、独立回复等待及正式用户行的上下文扩展 |
 | agentspace_event | 聊天视觉文件事件 |
 | llm_profile_changed、approval_profile_changed、metadata_profile_changed、modality_profile_changed | 配置权威更新 |
 | confirm_request、ask_request、error、pong | 交互、错误、心跳 |
 
 StreamDeltaEvent 的工具对象为顶层tool_call/tool_call_delta，参数增量不能提前当完整JSON。StreamDoneEvent缺content保留累计值，显式空串表示空正文；finish_reason开放。发送边界一次序列化，结束前刷新增量。工具结果媒体是块数组，不再次JSON编码；子更新外层result仍为JSON字符串，内部feedback.content可为块数组。
+
+`subagent_update` 由编排器在父会话内按登记顺序发送；GET 子会话快照附同一次捕获的 `publication_sequence`，用于隔离已反映在快照中的实时更新。发送与超时关闭开始前分别核对原父会话仍登记所捕获的连接，不关闭已经改挂给延续会话的连接。明确断连沿可选通知边界处理，未知异步发送故障由通知 TaskOwner 观察；前端请求/连接代际与发布序号一起隔离迟到结果。正式前后端与预览需同步部署。
 
 Agentspace聊天订阅复用唯一WS。订阅后先发送初始事件，再经Gateway TaskOwner创建并登记转发任务；初始发送失败或任务启动被拒绝时撤销本次订阅。事件拥塞可折叠resync，日志按窗口累计限流，取消由Owner登记。发送前检查连接的发送端和接收端状态；实际发送时只将明确的断连类型及经来源、操作、完整错误参数核对的Starlette/Uvicorn关闭异常归为连接结束。确认断连后转发任务正常结束，不再发事件或补发close；仅单事件发送期限到期时尝试以1011驱逐慢消费者。两种预期终止都在转发任务内处理。未知错误、混合异常组中的未知成员及生命周期故障继续上报。连接登记与订阅由端点收尾，自动旋转复用同一连接与订阅。这一约定覆盖工作空间事件转发，不为其他聊天输出和主动关闭建立统一顺序。
 

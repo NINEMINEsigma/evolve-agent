@@ -142,7 +142,10 @@ export function subagentFeedbackToChatMessages(session: SubagentSession): ChatMe
     }
     switch (role) {
       case "user":
-        messages.push({ role: "user", content: msg.content || "", id, characterName: msg.character_name });
+        messages.push({ role: "user", content: msg.content || "",
+          id: `${baseId}-user-${msg.history_index}`, characterName: msg.character_name,
+          messageSuffix: msg.message_suffix ?? undefined,
+          dynamicMessageSuffix: msg.dynamic_message_suffix ?? undefined });
         break;
       case "assistant":
         messages.push({ role: "assistant", content: msg.content || "", id, reasoningContent: msg.reasoning,

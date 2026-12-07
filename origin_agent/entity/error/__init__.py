@@ -41,7 +41,7 @@ from .session_export import (
     SessionExportNotReadyError,
     SessionExportTimeoutError,
 )
-from .subagent import CharacterProfileError
+from .subagent import CharacterProfileError, SubAgentPresentationError
 from .system import (
     AgentspaceAlreadyExistsError,
     AgentspaceError,
@@ -114,6 +114,7 @@ __all__ = [
     "DynamicEndpointConflictError",
     "DynamicEndpointNotFoundError",
     "CharacterProfileError",
+    "SubAgentPresentationError",
     "DynamicSandboxConflictError",
     "DynamicSandboxInputError",
     "DynamicSandboxNotFoundError",

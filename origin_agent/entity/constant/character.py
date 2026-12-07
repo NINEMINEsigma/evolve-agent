@@ -30,3 +30,6 @@ AVATAR_MAX_BYTES: int = 5 * 1024 * 1024
 # 普通子Agent停止后保存历史的临时目录与格式
 SUBAGENT_TEMP_DIR_NAME: str = "tmp"
 SUBAGENT_HISTORY_SUFFIX: str = ".es"
+
+# 子会话展示索引与修订号的 JavaScript 安全整数上限。
+SUBAGENT_DISPLAY_MAX_COUNTER: int = (1 << 53) - 1
