@@ -4,7 +4,17 @@
         "./third"
     ],
     "exclude": [
-        "./workspace"
+        "**/node_modules",
+        "**/__pycache__",
+        "**/.*",
+        "**/dist",
+        "**/build",
+        "./workspace",
+        "./runtime",
+        "./desktop",
+        "./preview",
+        "./skills",
+        "./temp"
     ],
     "reportOptionalMemberAccess": false,
     "reportOptionalOperand": false
