@@ -3,6 +3,7 @@ import CronCountdown from "../../components/CronCountdown";
 import SubagentCountdown from "../../components/SubagentCountdown";
 import InputBar from "../../components/InputBar";
 import type { TabRenderContext } from "./registry";
+import { SingleChatPrimaryContext } from "../chat/MessageRoleTags";
 
 /**
  * Chat tab content layer. Wraps the existing ChatArea component tree as-is;
@@ -12,7 +13,8 @@ import type { TabRenderContext } from "./registry";
 export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
   const { ws } = ctx;
 
-  return (
+  const primary = ws.isReady && !ws.isMultiAgent ? ws.primaryAgentName : null;
+  const content = (
     <div className="chat-tab">
       <ChatArea
         archived={ctx.currentSessionArchived}
@@ -77,4 +79,5 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
       </ChatArea>
     </div>
   );
+  return <SingleChatPrimaryContext.Provider value={primary}>{content}</SingleChatPrimaryContext.Provider>;
 }

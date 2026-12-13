@@ -64,7 +64,7 @@ useSessionStore唯一持有带sid的usage快照，ref与state同步发布；useW
 
 ContextProgressBadge按已确认名单与已应用主身份显示，旧改名/退出角色不展示；null或上限未知为破折号，测得0显示0%，比例只用最近真实请求记录的max_context_tokens。tooltip在两种模式均保留标题、主Agent百分比、已用/上限、剩余与会话累计，未知不退化为普通文字；多Agent只扩展进度区域为每行名称与条的列表，默认五行限高并在内部纵向滚动。标题/统计区不收缩，列表在视口剩余预算内收缩；坏列表不丢弃已有统计。角色行不额外插模型名或明细，不意味着移除原卡片统计。features/usage将当前名单投影为仅含角色与两个计数的DOM载荷，正式模型中的model仍保留用于其他查询。
 
-useGlobalTooltip仍拥有唯一DOM浮层：仅可见context变体接受鼠标，250ms关闭窗口支持跨越宿主间隙，进入浮层不重置滚动；焦点、ArrowDown进列表、Escape关闭/还焦抑制和触摸点外关闭沿同一effect处理。关闭立即删除可聚焦内容、活动宿主和timer并断开Observer；同sid改名/模式/名单变化也通过完整宿主key退役旧卡片。MutationObserver仅在context打开期间监听宿主断开，不监听属性或建立轮询。其他tooltip保留原80ms/鼠标行为，全部新增监听器在卸载成对清理。
+useGlobalTooltip仍拥有唯一DOM浮层：仅可见context变体接受鼠标，250ms关闭窗口支持跨越宿主间隙，进入浮层不重置滚动；焦点、ArrowDown进列表、Escape关闭/还焦抑制和触摸点外关闭沿同一effect处理。关闭立即删除可聚焦内容、活动宿主和timer并断开Observer；同sid改名/模式/名单变化也通过完整宿主key退役旧卡片。MutationObserver仅在context或消息角色提示打开期间监听宿主断开，消息角色提示另监听当前宿主的 `data-tooltip` 属性，不建立轮询。消息角色提示支持聚焦、Escape与触摸，保留普通提示的80ms关闭窗口和鼠标穿透。其他tooltip保留原80ms/鼠标行为，全部新增监听器在卸载成对清理。
 
 连接实例+代际先拒绝旧消息，再解码。stream_delta/done、history_updated、tool_calls_discarded、投递回执等正式协议严格守卫，非法载荷只输出固定脱敏诊断；其他非流事件沿其具体校验边界，不声称全部强校验。工具增量为顶层对象，不JSON.parse(content)；非空stream/session、有限数值及实际字段约束按后端模型，不能额外收紧允许空id/负index。
 
@@ -89,6 +89,8 @@ history_updated先flush/cancel旧帧，再切历史代际，保留草稿、pendi
 regenerate_trim是局部已确认截断：严格校验会话、safe integer、keep_count关系及suffix，收到确认才失效旧请求/帧并保留前缀，不能按钮点击即删。工具结果索引须可证明，否则失效重取。保留草稿/新活动，不回滚文件/变量/Shell/Cron。请求失败不恢复旧回复或清实际活动，只能清本请求仍provisional且语义空占位；缺目标user才补全初始化。
 
 useChatScrollController统一initializing/following/detached/returning，按帧合并读取scroller物理底部，包括live和留白；用户滚动/高度操作取消旧追底，布局变化不解除离底。nestedScroll以当前scroller为边界逐层查询工具详情、收起内容、思考、扩展及嵌入小气泡/整组的方向消费能力，内层到边界后继续查外层，由浏览器原生滚动链交接，不人工改新气泡的scrollTop。有内部消费者的滚轮/滚动键不改变主聊天追底；原生表单、链接、音视频及组合键保持自身操作。嵌入组内touchstart无论是否溢出都只登记单指触点，非零实际位移后才判断消费者，轻触短气泡不解除追底；其他区域保留原起点准入。单指跟踪只归当前effect，结束/取消/多指/切代际清理。已满足主聊天底部阈值时继续向下滚动，直接保持或恢复following并清除旧用户意图窗口，不依赖位置变化产生scroll事件，输入栏保持底部展开状态；向上滚动仍解除追底。回底按钮常驻，近距平滑、远距先载尾页后定位，带会话/动作代际。快速滚动占位保持Virtuoso给定原height，不能替换为估计骨架高度。
+
+`MessageRoleTags` 在气泡底部常显可见角色与显式指定的响应角色，长名单省略，悬停、聚焦或触摸查看完整名单。全体引用显示为全部角色，不用当前名单替换历史角色。无指定响应角色时不从受众猜测响应者；History 的 `requires_response` 只标记用户消息，不作为实时「待响应」状态。聊天Tab通过 `SingleChatPrimaryContext` 传递已连接且名单、身份已确认的一对一主角色名。用户消息有明确受众且当前主角色既非发送者、也不在受众中时显示不可见提示。比较的是当前已应用身份，不是历史回复者或待用模型。多Agent模式、独立子会话及身份未确认时不作此提示，不改变投递或重新生成。
 
 普通长回复结束时仅视口有正面积交集者保留展开，用户收起优先，滚出不自动折叠；工具卡默认折叠，与普通长消息入口互斥。RoundNavRail使用过滤后user行、骨架摘要、同一视口参考线判当前轮与跳转，远距先载页；条杠坐标固定，文字以覆盖层展开。历史/live水平内边距保持同起点。
 

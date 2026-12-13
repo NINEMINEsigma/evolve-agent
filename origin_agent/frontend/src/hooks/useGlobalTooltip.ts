@@ -5,6 +5,8 @@ import usageLabels from "../features/usage/zh-CN.json";
 import { decodeAgentUsageTooltip, getContextUsagePercent } from "../features/usage/usageSnapshot";
 
 const CONTEXT_TOOLTIP_VARIANT = "context-usage";
+const ROLE_TOOLTIP_VARIANT = "message-roles";
+const FOCUSABLE_TOOLTIP_SELECTOR = `[data-tooltip-variant="${CONTEXT_TOOLTIP_VARIANT}"], [data-tooltip-variant="${ROLE_TOOLTIP_VARIANT}"]`;
 
 function readTooltipNumber(host: HTMLElement, attribute: string): number | null {
   const value = host.getAttribute(attribute);
@@ -137,8 +139,16 @@ export function useGlobalTooltip() {
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
     let activeHost: HTMLElement | null = null;
     let dismissedHost: HTMLElement | null = null;
-    const hostObserver = new MutationObserver(() => {
-      if (activeHost && !activeHost.isConnected) closeTooltip();
+    const isRoleHost = (host: HTMLElement | null) => host?.dataset.tooltipVariant === ROLE_TOOLTIP_VARIANT;
+    const hostObserver = new MutationObserver((records) => {
+      if (!activeHost) return;
+      if (!activeHost.isConnected) {
+        closeTooltip();
+      } else if (records.some((record) => record.type === "attributes" && record.target === activeHost)) {
+        const text = activeHost.dataset.tooltip;
+        if (text) showTooltip(activeHost, text);
+        else closeTooltip();
+      }
     });
     const isContextHost = (host: HTMLElement | null) => host?.getAttribute("data-tooltip-variant") === CONTEXT_TOOLTIP_VARIANT;
     const clearHideTimer = () => {
@@ -203,7 +213,10 @@ export function useGlobalTooltip() {
       // 仅在此补偿一次箭头半宽，并将主体边框坐标换算到绝对定位包含块。
       arrow.style.left = `${arrowCenter - tooltip.clientLeft - arrow.offsetWidth / 2}px`;
       tooltip.classList.add("visible");
-      if (isContextHost(target)) hostObserver.observe(document.body, { childList: true, subtree: true });
+      if (isContextHost(target) || isRoleHost(target)) {
+        hostObserver.observe(document.body, { childList: true, subtree: true });
+        if (isRoleHost(target)) hostObserver.observe(target, { attributeFilter: ["data-tooltip"] });
+      }
     };
 
     const hideTooltip = () => {
@@ -253,17 +266,17 @@ export function useGlobalTooltip() {
     const onFocusIn = (event: FocusEvent) => {
       if (isContextHost(activeHost) && withinContext(event.target)) clearHideTimer();
       if (!(event.target instanceof Element)) return;
-      const host = event.target.closest<HTMLElement>(`[data-tooltip-variant="${CONTEXT_TOOLTIP_VARIANT}"]`);
+      const host = event.target.closest<HTMLElement>(FOCUSABLE_TOOLTIP_SELECTOR);
       const text = host?.getAttribute("data-tooltip");
       if (host && text) showTooltip(host, text);
     };
     const onFocusOut = (event: FocusEvent) => {
       if (dismissedHost && event.target instanceof Node && dismissedHost.contains(event.target)
         && !(event.relatedTarget instanceof Node && dismissedHost.contains(event.relatedTarget))) dismissedHost = null;
-      if (isContextHost(activeHost) && !withinContext(event.relatedTarget)) hideTooltip();
+      if (activeHost?.matches(FOCUSABLE_TOOLTIP_SELECTOR) && !withinContext(event.relatedTarget)) hideTooltip();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isContextHost(activeHost) || !activeHost || event.defaultPrevented) return;
+      if (!activeHost?.matches(FOCUSABLE_TOOLTIP_SELECTOR) || event.defaultPrevented) return;
       if (event.key === "Escape") {
         const host = activeHost;
         const returnFocus = tooltip.contains(document.activeElement);
@@ -282,12 +295,12 @@ export function useGlobalTooltip() {
     };
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
-      const host = event.target.closest<HTMLElement>(`[data-tooltip-variant="${CONTEXT_TOOLTIP_VARIANT}"]`);
+      const host = event.target.closest<HTMLElement>(FOCUSABLE_TOOLTIP_SELECTOR);
       if (host && event.pointerType === "touch") {
         dismissedHost = null;
         const text = host.getAttribute("data-tooltip");
         if (text) showTooltip(host, text);
-      } else if (isContextHost(activeHost) && !withinContext(event.target)) {
+      } else if (activeHost?.matches(FOCUSABLE_TOOLTIP_SELECTOR) && !withinContext(event.target)) {
         dismissedHost = null;
         closeTooltip();
       }

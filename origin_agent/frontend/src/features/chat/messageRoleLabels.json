@@ -1,0 +1,11 @@
+{
+  "visible": "可见：",
+  "response": "指定响应：",
+  "all": "全部角色",
+  "none": "无指定受众",
+  "defaultResponse": "未指定，按会话规则响应",
+  "current": "当前主角色：",
+  "hidden": " 看不到此消息",
+  "hiddenHint": "当前主角色看不到这条消息。可将正文作为新消息发送。",
+  "separator": "、"
+}

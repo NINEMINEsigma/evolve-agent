@@ -1,6 +1,8 @@
 import { memo, useEffect, useState, type WheelEvent } from "react";
 import { ChatMessage, MessageContent } from "../types";
 import MessageBody from "./MessageBody";
+import MessageRoleTags from "../features/chat/MessageRoleTags";
+import { ALL_INPUT_CHARACTERS } from "../constants/inputTargets";
 import { contentToText, isLongChatMessage, toolCallSummary } from "../features/chat/messageCollapse";
 import MessageEditor from "./MessageEditor";
 import MessageAttachments from "./MessageAttachments";
@@ -112,7 +114,6 @@ const MessageItem = memo(function MessageItem({
   useEffect(() => {
     setAvatarImgFailed(false);
   }, [avatarUrl]);
-  const showMeta = m.visibleCharacters != null || m.requiresResponse != null;
 
   // 系统状态消息：居中灰色气泡，无头像、无编辑/删除/重新生成按钮
   if (m.isSystemStatus) {
@@ -222,21 +223,10 @@ const MessageItem = memo(function MessageItem({
 
         {primary && <div className="message-toolbar" data-chat-scope="toolbar">
           <span className="message-meta">
-            {m.edited ? "已编辑" : canEdit ? `#${m.messageIndex}` : ""}
-            {showMeta && (
-              <span className="message-meta-tags">
-                {m.visibleCharacters != null && m.visibleCharacters.length > 0 && (
-                  <span className="message-meta-tag" title={`Visible to: ${m.visibleCharacters.join(", ")}`}>
-                    V {m.visibleCharacters.length}
-                  </span>
-                )}
-                {m.requiresResponse && (
-                  <span className="message-meta-tag message-meta-tag-response">
-                    待响应
-                  </span>
-                )}
-              </span>
+            {(m.edited || canEdit) && (
+              <span className="message-meta-index">{m.edited ? "已编辑" : `#${m.messageIndex}`}</span>
             )}
+            <MessageRoleTags message={m} />
           </span>
           <div className="message-actions">
             {!isTool && isLong && (
@@ -278,8 +268,7 @@ const MessageItem = memo(function MessageItem({
             <div className="message-visibility-row">
               {agents.map((agent) => {
                 const curVisible = message.visibleCharacters || [];
-                const isAll = curVisible.includes("all-agents");
-                const isVisible = isAll || curVisible.includes(agent);
+                const isVisible = curVisible.includes(ALL_INPUT_CHARACTERS) || curVisible.includes(agent);
                 const isResponse = (message.responseCharacters || []).includes(agent);
                 const stateLabel = isResponse ? agent + " · 需响应" : isVisible ? agent + " · 仅可见" : agent + " · 隐藏";
                 const stateClass = isResponse ? "state-response" : isVisible ? "state-visible" : "state-none";

@@ -285,7 +285,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | TabDataProvider | 角色/动态空间/媒体/变量Hook | 每种唯一，预览不请求 |
 | useSessionGoals | summary与五个页面通道 | 各自Owner/revision/cursor，摘要不擦页面错误 |
 | characterAvatarStore/Sync | 实际会话身份与映射 | sid/generation/owner/revision，待用Profile不驱动 |
-| useGlobalTooltip | 唯一DOM浮层、隐藏timer、context活动/抑制宿主和临时MutationObserver | 多Agent仅名称/条行；限高内部滚动；仅可见context命中，关闭移除焦点项/活动引用并断开观察；按会话/主身份/模式/名单退役宿主 |
+| useGlobalTooltip | 唯一DOM浮层、隐藏timer、活动/抑制宿主和临时MutationObserver | 多Agent用量仅名称/条行，限高内部滚动；仅可见context浮层命中，按会话/主身份/模式/名单退役宿主；context与消息角色提示观察宿主卸载，后者还跟随宿主提示文本变化，关闭移除焦点项/活动引用并断开观察 |
 | useSessionVisualResource/ChatStyle | HEAD链、CSS请求、timer/controller | entry与目录独立，旧finally不改新代际 |
 | useAgentspace/MediaFilePreview | 文本/媒体标签、SSE、HEAD/player来源租约 | kind/id/path/epoch，播放器按effect释放 |
 | useLlmProfileEditor / useAgentLoopSettings | 内存草稿与写入不确定状态 | 不由读取覆盖脏值，不重放未知写入 |
