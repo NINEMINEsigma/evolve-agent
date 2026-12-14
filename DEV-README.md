@@ -179,7 +179,7 @@ custom_mods目录提供名称简介，正文按RecallMod或正式user关键词�
 
 压缩保会话、旋转换会话、摘要作载体。CompressHistory与CompressToolChains共享完整候选摘要准备；后者可在自身结果提交后压本链，前者排除当前链。所有候选备齐再修改，写盘失败不声称自动回滚。
 
-媒体实例与发送开关随History保存，关闭不删除载荷，也不禁止转发模型看原媒体。主请求隔离视图并发准备可见媒体，已保存描述不因兄弟失败回滚。Read按能力决定tool/user/描述，force_read_media_as_user禁止退回tool；ReadForward显式指定完整Profile一次逻辑调用，不能力探测或改投，不把原始媒体写调用方History。
+媒体实例与发送开关随History保存，关闭不删除载荷，也不禁止转发模型看原媒体。每次对话请求只允许最近 6 个可见媒体块原始输入，图片、音频、视频合计；更早的块仅在请求副本中关闭，使用可信描述、转发或占位符。主请求隔离视图并发准备可见媒体，已保存描述不因兄弟失败回滚。Read按能力决定tool/user/描述，force_read_media_as_user禁止退回tool；ReadForward显式指定完整Profile一次逻辑调用，不能力探测或改投，不把原始媒体写调用方History。
 
 SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭目标，关联稳定TODO并在真实空闲时事件驱动续行。主目标活跃豁免工具循环上限，子会话不豁免；中断/关闭结束目标，关闭不恢复审批模式。工具handle准备、after检查Loop/代际/轮次/取消后提交。目标/转移各v1严格存储，prepared恢复先读严格原索引。无额外总时长/token/无进展预算。
 

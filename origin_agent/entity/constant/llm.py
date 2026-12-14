@@ -25,6 +25,9 @@ SESSION_APPROVAL_MODE_ES_KEY: str = "v1"
 MODALITY_CAPABILITY_ES_FILENAME: str = "modality_capability_cache.es"
 MODALITY_CAPABILITY_ES_KEY: str = "v1"
 
+# 每次请求允许原始输入的最近可见媒体块数，图片、音频和视频合计。
+RECENT_RAW_MEDIA_LIMIT: int = 6
+
 # ReadForward 生成的多模态内容块载荷上限（字节，45 MiB）。
 # 仅约束工具构造的 JSON 内容块，不保证第三方 LLM SDK 最终 HTTP 请求体大小。
 READ_FORWARD_MAX_PAYLOAD_BYTES: int = 45 * 1024 * 1024

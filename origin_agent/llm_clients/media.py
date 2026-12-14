@@ -8,7 +8,10 @@ from functools import cache
 from typing import TYPE_CHECKING, NoReturn
 
 from abstract.llm.history_context import capture_model_messages
-from entity.constant import FORWARDED_AUDIO_TAG, FORWARDED_VIDEO_TAG, FORWARDED_VISION_TAG, SESSION_MEDIA_PLACEHOLDER_TEMPLATE
+from entity.constant import (
+    FORWARDED_AUDIO_TAG, FORWARDED_VIDEO_TAG, FORWARDED_VISION_TAG,
+    RECENT_RAW_MEDIA_LIMIT, SESSION_MEDIA_PLACEHOLDER_TEMPLATE,
+)
 from entity.error import ModalityForwardUnavailableError
 from entity.history_type import (
     AssistantReplyMessage, AudioBlock, History, ImageBlock, TextBlock, ToolResultMessage,
@@ -146,8 +149,6 @@ async def _prepare_media_request(
     occurrences: list[tuple[int, MessageBlockLocation, ImageBlock | AudioBlock | VideoBlock, bool]] = []
     for i, message in enumerate(request.messages):
         tool_path = isinstance(message, ToolResultMessage)
-        if tool_only and not tool_path:
-            continue
         use_presentation = isinstance(message, AssistantReplyMessage) and message.presentation is not None and not (
             reply_source is not None and message.source == reply_source and message.character_name == context.character_name
         )
@@ -155,6 +156,14 @@ async def _prepare_media_request(
             if location.presentation != use_presentation or not isinstance(block, (ImageBlock, AudioBlock, VideoBlock)):
                 continue
             occurrences.append((i, location, block, tool_path))
+
+    # Count all visible media before applying manual switches or path-specific handling.
+    # capture_model_messages deep-copies the blocks, so History retains the user's switches.
+    for _, _, block, _ in occurrences[:-RECENT_RAW_MEDIA_LIMIT]:
+        block.send_multimodal = False
+    if tool_only:
+        occurrences = [item for item in occurrences if item[3] or not item[2].send_multimodal]
+
     profile = context.llm_profile
     probe_required = profile is not None and bool(profile.model)
     capability = None

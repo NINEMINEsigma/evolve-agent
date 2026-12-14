@@ -74,7 +74,7 @@ Registry 持有真实异步任务、同步 Future 与线程池，取消等待不
 
 实际请求前 `prepare_mod_context` 处理未评估的正式顶层 user 原文，父 Agent 或人类来源均适用；工具内嵌输入不触发。`get_resource_session_id` 返回真实 `parent_session_id`。关联加载按自己的 `History.mod_load` 去重，不继承父 History 的已加载登记或正文。
 
-子会话用户直投、工具正文与嵌入媒体复用隔离请求视图和能力探测，使用子会话实例固定配置。用户媒体在模型支持时原样发送，否则由对应引用生成描述，缺少可用引用时明确报错。临时Agent仍只对工具结果走这层媒体准备。媒体身份/可信描述仅提交匹配子History内存，不调用主会话 persist。普通子Agent停止时保存，TaskAgent不保存。
+子会话用户直投、工具正文与嵌入媒体复用隔离请求视图和能力探测，使用子会话实例固定配置。最近 6 个可见媒体块中开启的用户媒体在模型支持时原样发送，否则由对应引用生成描述，缺少可用引用时明确报错。更早的媒体仅在请求副本关闭，使用可信描述、转发或占位符。临时Agent的非工具媒体也参与计数，最近且开启的非工具媒体仍直接交付。媒体身份/可信描述仅提交匹配子History内存，不调用主会话 persist。普通子Agent停止时保存，TaskAgent不保存。
 
 ParentAgentSink → SubAgentFeedback → subagent_update 保留正式媒体内容与 is_error；快照/恢复回放共用展示投影。前端按角色和调用 ID 幂等合并工具请求/结果及错误标志，非工具实时反馈仍追加。外层 result 是 JSON 字符串，feedback.content 可为块数组；父Agent纯文本反馈与子界面媒体展示是不同边界。success=false 只从 StructuredDataBlock 读取，不解析展示文本。历史工具参数须为合法 JSON 对象，非法数据不能伪装空字典。
 
