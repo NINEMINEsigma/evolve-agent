@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-Maintain shared long-term memory at `ws:dream-memory`. This root is shared across conversations; do not create a separate memory root for each session or person. Use it to retain useful facts, preferences, relationships, knowledge, methods, and commitments through explicit file operations.
+Maintain shared long-term memory at `ws:dream-memory`. This root is shared across conversations; do not create a separate memory root for each session or person. Use it to retain workspace conventions, user background and preferences, knowledge, methods, and commitments through explicit file operations.
 
 This mod provides guidance for active reading, writing, and organization. Neither this mod nor its loading hook starts background dreaming, selects a dreaming model, or creates a dedicated Tab. Loading this guidance does not execute writes, load a toolset, or expand tool permissions or approval authority.
 
@@ -10,19 +10,30 @@ This mod provides guidance for active reading, writing, and organization. Neithe
 
 | Region | Fixed summary file | Detail directory | Responsibility |
 |---|---|---|---|
-| Profile | `ws:dream-memory/profile/MEMORY.md` | `ws:dream-memory/profile/details` | Stable user facts, preferences, and interaction agreements. |
-| People | `ws:dream-memory/people/MEMORY.md` | `ws:dream-memory/people/details` | Facts about people and their relationships. |
+| Profile | `ws:dream-memory/profile/MEMORY.md` | `ws:dream-memory/profile/details` | Conventions specific to the workspace. |
+| People | `ws:dream-memory/people/MEMORY.md` | `ws:dream-memory/people/details` | The user's confirmed background, working habits, preferences, and boundaries. |
 | Topics | `ws:dream-memory/topics/MEMORY.md` | `ws:dream-memory/topics/details` | Project status, subject knowledge, and useful reference information. |
 | Lessons | `ws:dream-memory/lessons/MEMORY.md` | `ws:dream-memory/lessons/details` | Verified methods, causes of failures, and concrete improvements. |
 | Events | `ws:dream-memory/events/MEMORY.md` | `ws:dream-memory/events/details` | Important dated events, commitments, deadlines, and their current status. |
 
 Store an item in the most appropriate region. Keep essential content needed at the start of every conversation in the fixed `MEMORY.md`, and place supporting material or information needed only for specific tasks in detail files. When another region needs it, add a short reference rather than duplicating the full text.
 
+## People: the user, not a contact list
+
+Use these two detail files for the user. Create each only when needed and link it from `ws:dream-memory/people/MEMORY.md` using its complete logical path. Keep essential preferences and boundaries explicit in that summary.
+
+| Detail file | What to record |
+|---|---|
+| `ws:dream-memory/people/details/profile.md` | Confirmed professional background, areas of knowledge, skills, and working habits. |
+| `ws:dream-memory/people/details/preference.md` | Lasting delivery requirements, communication preferences, quality standards, and explicit behavioral boundaries. |
+
+Distinguish what the user usually does from what they expect you to do. For example, the user's habit of reviewing changes manually belongs in `profile.md`; their standing request to leave verification to them belongs in `preference.md`. A rule specific to this workspace belongs in the separate Profile region. Do not infer lasting preferences from one-off requests or create a file per person.
+
 ## Summary files and details
 
 Use UTF-8 Markdown. The five fixed `MEMORY.md` files are loaded directly into conversations. Use them for a carefully selected set of core reminders and references to detail files. Core reminders include the user's explicit dislikes and boundaries, essential interaction preferences, and unresolved issues or commitments that need continued attention across conversations. State the necessary content directly so the Agent can act on it without opening a detail file; do not reduce every entry to a topic label or path.
 
-Before adding a core reminder, ask whether omitting it would make a later conversation repeat a known mistake, disregard an important user preference, or lose track of an unresolved matter. Keep the concise fact or current unresolved state when that is the case. Put background, evidence, extended explanations, implementation details, and task-specific knowledge in `.md` files under the corresponding `details` directory. Use readable, stable detail filenames. Further topic directories are allowed. A short core reminder does not require a separate detail file unless there is useful supporting material to retain.
+Before adding a core reminder, ask whether omitting it would make a later conversation repeat a known mistake, disregard an important user preference, or lose track of an unresolved matter. Keep the concise fact or current unresolved state when that is the case. Put background, evidence, extended explanations, implementation details, and task-specific knowledge in `.md` files under the corresponding `details` directory. Outside People, use readable, stable detail filenames and add topic directories as needed. A short core reminder does not require a separate detail file unless there is useful supporting material to retain.
 
 The hook introduces each fixed file with a level-2 heading, such as `## ws:dream-memory/profile/MEMORY.md`. Start headings inside these five files at `###` (level 3), with `####` and deeper levels for subsections. Do not use `#` or `##` headings inside the fixed files.
 
