@@ -163,7 +163,11 @@ class StreamConsumer:
         reply_source: str | None = None
         first_chunk_seen: bool = False
 
-        # 计时变量 — 基于 time.monotonic() 增量到达时间记录
+        # 总输出只取首末到达时间，独立于可能交错的思考和正文区间。
+        output_start_ts: float | None = None
+        output_end_ts: float | None = None
+        streamed_names: dict[int, str] = {}
+        streamed_argument_indices: set[int] = set()
         reasoning_start_ts: float | None = None
         reasoning_end_ts: float | None = None
         content_start_ts: float | None = None
@@ -223,6 +227,7 @@ class StreamConsumer:
                         raise LLMAPIStatusError(chunk.error, status_code=chunk.error_code)
                     raise RuntimeError(chunk.error)
 
+                received_at = time.monotonic()
                 if not first_chunk_seen:
                     first_chunk_seen = True
                     if on_first_chunk is not None:
@@ -250,14 +255,14 @@ class StreamConsumer:
 
                 if content_delta:
                     if content_start_ts is None:
-                        content_start_ts = time.monotonic()
-                    content_end_ts = time.monotonic()
+                        content_start_ts = received_at
+                    content_end_ts = received_at
                     content += content_delta
 
                 if reasoning_delta:
                     if reasoning_start_ts is None:
-                        reasoning_start_ts = time.monotonic()
-                    reasoning_end_ts = time.monotonic()
+                        reasoning_start_ts = received_at
+                    reasoning_end_ts = received_at
                     reasoning_content += reasoning_delta
 
                 if chunk.completed_response is None and (
@@ -271,6 +276,17 @@ class StreamConsumer:
                 discarded = stream_calls.discard_attempt(chunk.discarded_tool_call_indices)
                 if discarded:
                     await self._sink.emit_tool_calls_discarded(session_id, stream_id, discarded)
+
+                # 按调用位置计时，不依赖展示绑定；重复的工具名和结束通知不延长区间。
+                tool_output = False
+                fragment = chunk.tool_call_delta or chunk.unbound_tool_delta
+                if fragment is not None:
+                    if fragment.args_delta:
+                        streamed_argument_indices.add(fragment.index)
+                        tool_output = True
+                    if fragment.name and streamed_names.get(fragment.index) != fragment.name:
+                        streamed_names[fragment.index] = fragment.name
+                        tool_output = True
 
                 if chunk.tool_call_delta is not None:
                     delta = stream_calls.accept_delta(chunk.tool_call_delta)
@@ -287,10 +303,21 @@ class StreamConsumer:
                 if chunk.completed_response is not None:
                     stream_calls.finish(chunk.completed_response.tool_calls, chunk.completed_response.reply_parts)
                 for call in new_calls:
+                    # 部分提供商只在完整调用中交付工具名或参数。
+                    index = stream_calls.by_id.get(call.id)
+                    if index is None or streamed_names.get(index) != call.name or (
+                        call.arguments and index not in streamed_argument_indices
+                    ):
+                        tool_output = True
                     stream_calls.published[call.id] = None
                     await self._sink.emit_stream_delta(
                         session_id, stream_id, tool_call=call, character_name=character_name,
                     )
+
+                if content_delta or reasoning_delta or tool_output:
+                    if output_start_ts is None:
+                        output_start_ts = received_at
+                    output_end_ts = received_at
 
                 if chunk.usage is not None:
                     usage = chunk.usage
@@ -366,11 +393,13 @@ class StreamConsumer:
         if content_start_ts is not None and content_end_ts is not None:
             content_duration_ms = int((content_end_ts - content_start_ts) * 1000)
 
-        total_duration_ms = reasoning_duration_ms + content_duration_ms
+        output_seconds = 0.0
+        if output_start_ts is not None and output_end_ts is not None:
+            output_seconds = output_end_ts - output_start_ts
         completion_tokens = response_usage.completion_tokens
         tokens_per_second = 0.0
-        if total_duration_ms > 0 and completion_tokens > 0:
-            tokens_per_second = round(completion_tokens / (total_duration_ms / 1000), 2)
+        if output_seconds > 0 and completion_tokens > 0:
+            tokens_per_second = round(completion_tokens / output_seconds, 2)
 
         metrics = MessageMetrics(
             reasoning_duration_ms=reasoning_duration_ms,

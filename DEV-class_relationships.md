@@ -128,7 +128,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | MultiAgentWorker | _request_provider、_required_character_name、_tools、_sink、_loop | 每请求材料提供者、目标校验与工具定义，不保存旧_system_prompts/_messages/_llm |
 | MultiAgentWorker | _round_id、_activity_id、_input_sequences、_stream_consumer、_tool_executor、_turn_counter | 单参与者本轮协作材料 |
 | MultiAgentWorker | _total_token_usage、_last_prompt_tokens、_on_context_limit | 本Worker结果/测量及工具后处理回调；有效用量逐次交Base登记，再更新局部计数；metrics及时提交，不保留延后索引列表 |
-| StreamConsumer | _sink、_cancel_event、_last_partial | 流发送/取消/当前部分结果；客户端与角色是consume实参，流结束及用量有效性属于单次调用 |
+| StreamConsumer | _sink、_cancel_event、_last_partial | 流发送/取消/当前部分结果；客户端与角色是consume实参，流结束、用量有效性及包含工具调用生成的首末输出计时属于单次调用 |
 | ToolExecutor | _loop、_tool_stats、_turn_counter、_cancel_cleanup_tasks、_runtime | 单Loop分发与清理等待；它非System，可持显式Runtime引用，无SDK字段 |
 | SessionMessageQueue | _loop、_runtime、_event_loop、_input_buffer、_wakeup | 输入唯一登记与所属循环，不是旧_pending裸deque |
 | SessionMessageQueue | _consumer_task、_round_tasks、_tool_reservations、_stop_task、_failures | consumer、真实child、预订与完整停止观察 |

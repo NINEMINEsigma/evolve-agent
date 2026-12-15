@@ -16,7 +16,7 @@ History A1V1 的普通消息以正式块列表保存。`message_view` 将空列�
 
 Responses 编解码器重建有序 output/input 项及 encrypted_content。Profile 显式启用推理深度时，流式与非流式请求都发送 `reasoning.summary="auto"`。流式摘要增量进入前端思考区，完成回复中的摘要保存到 `ReasoningPart.summary`，重新打开会话时由该字段恢复展示。Anthropic 编解码器按顺序回传 thinking/signature、redacted_thinking/data 及工具使用块。Chat Completions 端点提供 reasoning_details 时，客户端保存 text、summary、encrypted 的顺序、索引和凭据；只返回普通 reasoning_content 的端点沿纯文本路径。凭据只按端点实际提供的内容保存。部分签名不用于伪续传。
 
-Chat Completions 与 LMStudio 仍用 SDK 参数片段组装完整调用；前端展示从取得调用 ID 时开始，不补发先到的片段。流式请求中的 SDK HTTP 状态错误由客户端直接抛出 `LLMAPIStatusError`，保留原始 SDK 异常链，并从响应提取可用的短标识符字段（请求 ID、错误类型、错误码和参数名）。Chat Completions 和 Anthropic 的流式路径不把最终失败转换成文本块，不改变重试次数和退避；非重试 HTTP 错误（如 400）立即抛出，其他最终失败保留原异常。Anthropic 的非流式入口回退到流式收集时，原样传递流抛出的异常。
+Chat Completions 与 LMStudio 仍用 SDK 参数片段组装完整调用；前端展示从取得调用 ID 时开始，不补发先到的片段。这两个客户端及 Responses 在调用 ID 尚未确定时，通过内部 `StreamChunk.unbound_tool_delta` 传递先到的工具名或参数片段，仅用于输出速度计时，不用于展示、绑定或执行。流式请求中的 SDK HTTP 状态错误由客户端直接抛出 `LLMAPIStatusError`，保留原始 SDK 异常链，并从响应提取可用的短标识符字段（请求 ID、错误类型、错误码和参数名）。Chat Completions 和 Anthropic 的流式路径不把最终失败转换成文本块，不改变重试次数和退避；非重试 HTTP 错误（如 400）立即抛出，其他最终失败保留原异常。Anthropic 的非流式入口回退到流式收集时，原样传递流抛出的异常。
 
 Chat Completions 流式工具参数出现 JSON 语法错误并导致请求失败时，在原始解析异常上附加诊断，随现有流失败异常堆栈记录。诊断包含调用索引、本次请求声明过的工具名（未声明则用占位）、结束原因（缺失为 `None`，未识别则用占位）、拼接参数字符数、非空参数片段数，以及从 0 开始的 JSON 字符偏移。不记录参数正文或原始片段，不改变异常类型、流重试、工具执行或前端错误文本。
 

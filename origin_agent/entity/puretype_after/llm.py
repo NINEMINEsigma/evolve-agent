@@ -38,6 +38,8 @@ class StreamChunk(BaseModel):
     reasoning_delta: str | None = None
     tool_call: ToolCallRequest | None = None
     tool_call_delta: ToolCallDelta | None = None
+    # 尚未绑定调用 ID 的工具名或参数也参与计时，不传输展示片段。
+    unbound_tool_delta: ToolCallDelta | None = Field(default=None, exclude=True)
     # 同一流续传时，清理上一请求留下的未完成调用，不对外传输。
     discarded_tool_call_indices: tuple[int, ...] = Field(default=(), exclude=True)
     finish_reason: str | None = None

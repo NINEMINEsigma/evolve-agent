@@ -295,7 +295,9 @@ class ResponsesClient(BaseLLMClient):
                     elif event.type == "response.function_call_arguments.delta":
                         call_id = pending_calls.get(event.output_index)
                         if call_id is None:
-                            yield StreamChunk()
+                            yield StreamChunk(unbound_tool_delta=ToolCallDelta(
+                                index=event.output_index, args_delta=event.delta, phase=ToolCallDeltaPhase.APPEND,
+                            ))
                             continue
                         yield StreamChunk(tool_call_delta=ToolCallDelta(
                             id=call_id, index=event.output_index,

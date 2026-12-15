@@ -343,6 +343,11 @@ async def _consume_one_stream(
                 buffer.arguments += args_delta
                 buffer.argument_fragment_count += 1
             if not buffer.id:
+                if name_delta or args_delta:
+                    yield StreamChunk(unbound_tool_delta=ToolCallDelta(
+                        index=buffer.index, name=name_delta or "", args_delta=args_delta or "",
+                        phase=ToolCallDeltaPhase.APPEND,
+                    ))
                 continue
             if not had_id:
                 yield StreamChunk(tool_call_delta=buffer.delta(ToolCallDeltaPhase.START))

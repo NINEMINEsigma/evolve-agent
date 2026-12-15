@@ -102,6 +102,8 @@ IAgentSink.emit_usage_update(session_id, usage: TokenUsageRecord) 传正式模�
 
 StreamConsumer 每次 consume 显式接收 ManagedLLMClient/当前角色，不持共享客户端 setter。聚合 content/reasoning/tool_calls/usage，返回响应及用量是否可登记。首个请求和每次后续请求有独立 stream_id；300秒无任何数据触发明确 idle-timeout，数据到达重置计时。同时观察到取消和迭代结束时，仍可登记已消费的用量；普通数据块与取消同时就绪时优先取消。每次清空 partial 快照，强制取消时该快照仅用于回复收尾，未完成的工具调用不会进入快照。流自然结束但缺少 usage 时记录告警，正文仍可交付。
 
+每条回复的 `tokens_per_second` 使用 Provider 的 `completion_tokens` 除以本次流首末有效输出的单调时钟间隔（秒），保留两位小数。思考、正文、工具名与参数共用一个连续区间，阶段间隔计入，交错不重复累加。工具按流内位置记录，未绑定 ID 的增量也参与计时；完整调用首次提供工具名或非空参数时才补计。仅有重复快照、结束通知或 usage 的事件不延长计时，不计首个输出前的等待和工具执行。无正时间跨度或无输出 token 数时速度为 0，前端不显示。思考与正文各自的毫秒计时独立保留。该速度反映客户端收到输出的节奏，历史已保存的指标不重算。
+
 工具展示增量只在调用 ID 已确认且未与完整 History 或本流已有绑定冲突时发布。尚无绑定的展示片段直接略过，不暂存或补发；完整工具调用仍以原有 `tool_call` 事件交付。失败或续传只撤销本流实际发布、尚未提交的卡片，不影响已有 History。
 
 Parent在每条带metrics的assistant保存后、下一await前立即交付计时；Multi工具assistant同样即时提交，最终纯文本由级联正式保存后提交last_metrics，不保留collected_metrics或在异常收尾回写旧索引。普通merge_message_metrics仍为best-effort。Base.commit_prefix_compression保存新History并在原容器发布后，按保留消息新索引严格重映射现存metrics、失效用量，再由共享函数通知重载；重映射失败属于必要失败。

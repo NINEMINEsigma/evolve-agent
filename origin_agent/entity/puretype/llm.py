@@ -48,7 +48,7 @@ class MessageMetrics(BaseModel):
     """本轮 LLM 调用的 completion_tokens（来自 Usage）。"""
 
     tokens_per_second: float = 0.0
-    """token 输出速度 = completion_tokens / ((reasoning_ms + content_ms) / 1000）。"""
+    """输出 token 数除以首末有效输出之间的秒数，包含思考、正文和工具调用生成。"""
 
 
 class ReplyTextPart(BaseModel):
@@ -69,7 +69,7 @@ class ToolCallDeltaPhase(str, Enum):
 
 
 class ToolCallDelta(BaseModel):
-    """tool_call 参数生成期增量（仅展示用途，不参与聚合）。
+    """tool_call 参数生成期增量（用于计时和已绑定调用的展示，不参与聚合）。
 
     在 LLM 流式生成工具参数期间逐片产出，供前端打字机渲染。
     流末仍会产出完整 ToolCallRequest，聚合逻辑只认完整 tool_call。
