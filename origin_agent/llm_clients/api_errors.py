@@ -14,6 +14,10 @@ def _diagnostic_token(value: object) -> str | None:
     return None
 
 
+def _diagnostic_text(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def api_status_error(
     cause: Exception,
     *,
@@ -32,5 +36,6 @@ def api_status_error(
         request_id=_diagnostic_token(request_id),
         provider_code=_diagnostic_token(fields.get("code")),
         provider_type=_diagnostic_token(fields.get("type")),
-        param=_diagnostic_token(fields.get("param")),
+        param=_diagnostic_text(fields.get("param")),
+        provider_message=_diagnostic_text(fields.get("message")),
     )

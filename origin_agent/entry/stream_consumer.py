@@ -32,16 +32,25 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _bounded_provider_log_text(value: str | None) -> str | None:
+    # 每个诊断文本字段最多保留 4096 个字符，长值明确标记截断。
+    limit = 4096
+    if value is not None and len(value) > limit:
+        return value[:limit] + " [truncated]"
+    return value
+
+
 def report_stream_failure(
     error: Exception, *, session_id: str, character_name: str, stream_id: str,
 ) -> str:
     if isinstance(error, LLMAPIStatusError):
-        # SDK 异常链仍可供调用方检查，但响应正文可能回显私有输入，不进入聊天日志或 History。
+        # 只在运行日志记录选定的诊断字段，%r 转义换行，不展开 SDK 异常链。
         logger.error(
             "LLM request rejected | session=%s character=%s stream=%s http_status=%d "
-            "provider_type=%s provider_code=%s param=%s request_id=%s",
+            "provider_type=%s provider_code=%s param=%r request_id=%s provider_message=%r",
             session_id, character_name, stream_id, error.status_code,
-            error.provider_type, error.provider_code, error.param, error.request_id,
+            error.provider_type, error.provider_code, _bounded_provider_log_text(error.param),
+            error.request_id, _bounded_provider_log_text(error.provider_message),
         )
         return f"HTTP {error.status_code}"
     logger.error(

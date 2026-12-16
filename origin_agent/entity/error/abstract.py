@@ -18,6 +18,7 @@ class LLMAPIStatusError(RuntimeError):
         provider_code: str | None = None,
         provider_type: str | None = None,
         param: str | None = None,
+        provider_message: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -25,6 +26,7 @@ class LLMAPIStatusError(RuntimeError):
         self.provider_code = provider_code
         self.provider_type = provider_type
         self.param = param
+        self.provider_message = provider_message
 
 
 class LLMStreamInterrupted(Exception):

@@ -195,7 +195,7 @@ easysave 直接保存正式模型与引用。业务代码从 `entity.history_typ
 
 主会话和子会话继续使用 `A1V1`，不双写，也不兼容此前未完成的 `A1V1` 结构。选择旧开发结构时明确报错，不覆盖原文件或回退到早期 key。部署前保留备份；有效的 `v1`～`v3` 仍可按其存储格式读取。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
-模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链；聊天日志与会话状态的诊断字段见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
+模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断；前端和已保存的系统状态仍显示 HTTP 状态。详见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
 
 工具模块导出固定 TOOLSET 对象，AST 发现后显式注册/preheat。API 组件按类型发现并绑定。内置 LLM 客户端由 llm_clients.factory 注册，Profile 的 default_headers 与 client_kwargs 在 SDK 初始化时传递。模型配置 Tab 使用 JSON 文本框编辑，Header 与额外参数可能含凭据。未知客户端名在工厂边界报错。
 
