@@ -300,7 +300,6 @@ class MCPCore:
         factory: Callable[[], Coroutine[Any, Any, Any]],
         *,
         timeout: float,
-        startup: bool = False,
         owner: TaskOwner | None = None,
         admission: Callable | None = None
         ) -> Any:
@@ -311,7 +310,7 @@ class MCPCore:
             pass
         else:
             raise LifecycleFailure("Synchronous MCP bridge cannot block an event loop")
-        admit = admission or (self.setup_admission if startup else self.admission)
+        admit = admission or self.admission
         with admit():
             loop = self.mcp_loop
             if loop is None or not loop.is_running():
@@ -407,14 +406,14 @@ class MCPCore:
 
     def register(self, servers: dict[str, dict]) -> list[str]:
         self.ensure_loop()
-        return self.call(lambda: self._register(servers), timeout=MCP_BRIDGE_TIMEOUT_SECONDS, startup=True)
+        return self.call(lambda: self._register(servers), timeout=MCP_BRIDGE_TIMEOUT_SECONDS)
 
     async def _register(self, servers: dict[str, dict]) -> list[str]:
         lock = self._management_lock
         if lock is None:
             raise LifecycleFailure("MCP management lock is unavailable")
         async with lock:
-            with self.setup_admission():
+            with self.admission():
                 pass
             pending = {
                 name: config for name, config in servers.items()
@@ -482,6 +481,9 @@ class MCPCore:
         loop = self.mcp_loop
         if loop is None:
             return
+        # 关闭可能与首次连接并发；先等已创建的 MCP 循环完成初始化，再提交清理。
+        if not self._started.wait(SYSTEM_QUIESCE_TIMEOUT_SECONDS):
+            raise LifecycleFailure("MCP event loop did not start before cleanup")
         if not loop.is_running():
             if self._thread_error is not None:
                 raise self._thread_error

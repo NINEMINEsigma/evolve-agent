@@ -80,6 +80,10 @@ Parent/Multi终结通过entry.session_manager.assert_termination_target复核公
 
 `ISessionManager.goals` 暴露唯一 SessionGoalService 叶对象，Application 通过 `close_active_goals_for_shutdown` 关闭目标。Cron 的无待通知检查与同步队列 action 在既定锁序内完成，不跨锁读取模板或执行 I/O。`emit_approval_mode` 复用 HANDSFREE_MODE 消息。
 
+## MCP 客户端生命周期
+
+`IMCPSystem.activate()` 在网关就绪且 Runtime 进入 RUNNING 后由 Application 调用一次。它调度配置中的首次连接，不等待传输或工具发现。`refresh()` 等待首次连接结算后再读取最新配置；取消刷新不取消首次连接。`close_admission()` / `stop_calls()` 封闭并等待相关任务与真实工作交接。
+
 ## APIComponent 与 Gateway 装配
 
 `IGatewaySystem.interagent_mcp` 暴露 Gateway 持有的互联MCP叶服务，由 FastAPI lifespan 成对管理 SDK transport。主Loop的 `get_context_limits()` 提供每角色当前模型与上限的安全投影，独立于 `get_usage_snapshot()` 的最近请求测量。

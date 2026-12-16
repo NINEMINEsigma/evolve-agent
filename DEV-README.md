@@ -61,7 +61,7 @@ fast的__main__.py解析CLI/RuntimeContext、构建前端和日志后执行async
 
 Application继承AsyncArchitecture，一个进程只创建一次。util.system_manifest.build_system_manifest构造当前22个接口/实现配对；Application校验槽位重复、实现类型、缺失依赖与环，再串行注册，实际唤醒由framework依赖就绪驱动，不要求清单拓扑排序或单次register后立即awake。
 
-Logger为根；FileSystem只依赖Logger，Runtime依赖FileSystem和Logger。其余19个接口继承IDPRuntimeSystem，自动获得Runtime/Logger依赖。具体System按接口查询，不缓存Runtime或覆写公共runtime。全部注册/网关就绪后mark_running并激活Cron，开放新业务。完整槽位表见[类关系文档](DEV-class_relationships.md)。
+Logger为根；FileSystem只依赖Logger，Runtime依赖FileSystem和Logger。其余19个接口继承IDPRuntimeSystem，自动获得Runtime/Logger依赖。具体System按接口查询，不缓存Runtime或覆写公共runtime。全部注册/网关就绪后 mark_running，激活 Cron 并调度 MCP 客户端首次连接；业务输入不等待 MCP 连接或工具发现。完整槽位表见[类关系文档](DEV-class_relationships.md)。
 
 关闭由唯一shield协调task执行：
 

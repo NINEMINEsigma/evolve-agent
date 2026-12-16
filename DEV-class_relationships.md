@@ -53,7 +53,7 @@ classDiagram
 | ISessionManager | gateway/session_manager.py::SessionManager | 主索引管理器、当前/退役Loop、目标叶服务 |
 | ISubAgentOrchestrator | subagent/orchestrator.py::SubAgentOrchestrator | 父会话上下文、子run/启动/waiter/反馈交接 |
 | IDynamicEndpointSystem | component/dynamic_endpoints.py::DynamicEndpointSystem | 三元归属注册及持久化 |
-| IMCPSystem | abstract/mcp/system.py::MCPSystem | 外部MCP连接、客户端、动态工具 |
+| IMCPSystem | abstract/mcp/system.py::MCPSystem | 客户端、首次连接与刷新任务、动态工具 |
 | IToolDiscoverySystem | abstract/tools/discover.py::ToolDiscoverySystem | AST发现、导入、显式注册与预热流程 |
 | IGatewaySystem | gateway/system.py::GatewaySystem | APIComponent、FastAPI/socket/serve、路由Owner、导出叶服务 |
 

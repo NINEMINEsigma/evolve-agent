@@ -118,6 +118,7 @@ class Application(AsyncArchitecture):
                 await self.register(system, system_type=system_type)
             self.get_system(IRuntimeSystem).mark_running()
             self.get_system(ICronRouter).activate()
+            self.get_system(IMCPSystem).activate()
         except BaseException as startup_error:
             # 准备期间仍可能有在途文件工作，保留已绑定服务的架构查询。
             self._state = ApplicationState.STOPPING

@@ -6,7 +6,12 @@ from .runtime_system import IDPRuntimeSystem
 
 
 class IMCPSystem(IDPRuntimeSystem, ABC):
-    """Declare MCP refresh, status and shutdown admission operations."""
+    """Declare MCP activation, refresh, status and shutdown operations."""
+
+    @abstractmethod
+    def activate(self) -> None:
+        """Schedule initial connections after Gateway and Runtime are ready."""
+        ...
 
     @abstractmethod
     async def refresh(self) -> dict[str, dict[str, str | int | float | bool | None]]:

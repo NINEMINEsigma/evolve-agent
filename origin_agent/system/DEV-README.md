@@ -6,7 +6,7 @@
 
 `Application(AsyncArchitecture)` 一个进程只能创建一次。`current()` / `get()` 取得同一已创建实例，不使用惰性工厂；FAILED/CLOSED 后拒绝查询。
 
-`start(shutdown_callbacks=...)` 调用 `util.system_manifest.build_system_manifest(context)` 构造 22 个接口/实现配对，校验重复槽位、实现类型、依赖缺失及循环依赖，然后串行注册。清单顺序不必是拓扑顺序，也不要求每次 register 返回时该节点已唤醒；framework 按依赖就绪唤醒。全部注册后取得 Runtime、标记 RUNNING、激活 Cron，开放业务输入。
+`start(shutdown_callbacks=...)` 调用 `util.system_manifest.build_system_manifest(context)` 构造 22 个接口/实现配对，校验重复槽位、实现类型、依赖缺失及循环依赖，然后串行注册。清单顺序不必是拓扑顺序，也不要求每次 register 返回时该节点已唤醒；framework 按依赖就绪唤醒。全部注册并确认网关就绪后取得 Runtime、标记 RUNNING，激活 Cron 并调用 `IMCPSystem.activate()`。MCP 首次连接由 MCPSystem 后台持有，不阻塞业务准入或 Application.start 返回。
 
 清单首部为 Logger、FileSystem、Runtime。Logger 无 System 依赖；FileSystem 只依赖 Logger；Runtime 依赖 FileSystem 和 Logger；其余 19 个接口经 `IDPRuntimeSystem` 自动获得 Runtime 与 Logger 依赖。具体 System 另显式声明业务依赖。
 

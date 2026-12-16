@@ -143,6 +143,8 @@ class MCPSystem(IMCPSystem):
         self._work: MCPThreadWork | None = None
         self._requests: TaskOwner | None = None
         self._frozen = False
+        self._startup_servers: dict[str, dict[str, Any]] | None = None
+        self._initial_connection_task: asyncio.Task[None] | None = None
         # 校验或连接失败的 server 名称→摘要；跳过而非中止启动。
         self._rejected: dict[str, str] = {}
         self._stop_task: asyncio.Task[None] | None = None
@@ -178,9 +180,9 @@ class MCPSystem(IMCPSystem):
             )
             self._work.start()
             config, self._rejected = await self.work.run(self._load_config)
-            enabled = {name: value for name, value in config.items() if value.get("enabled", True)}
-            if enabled:
-                await self.work.run(lambda: self.core.register(enabled))
+            self._startup_servers = {
+                name: value for name, value in config.items() if value.get("enabled", True)
+            }
         except BaseException as original:
             # 失败 awake 的真实清理由公共准备任务持有，重复等待不重新释放。
             try:
@@ -264,12 +266,32 @@ class MCPSystem(IMCPSystem):
                 raise ApplicationStoppingError("MCPSystem admission is closed")
             yield
 
+    def activate(self) -> None:
+        with self._admission():
+            servers = self._startup_servers
+            if servers is None:
+                raise LifecycleFailure("MCPSystem activation requires a pending startup configuration")
+            self._startup_servers = None
+            if servers:
+                self._initial_connection_task = self.requests.create(
+                    self._connect_initial_servers(servers), name="mcp-initial-connections",
+                )
+
+    async def _connect_initial_servers(self, servers: dict[str, dict[str, Any]]) -> None:
+        with self._admission():
+            pass
+        await self.work.run(lambda: self.core.register(servers))
+
     async def refresh(self) -> dict[str, Any]:
         return await self.requests.run_request(
             self._refresh, name="mcp-refresh", admission=self._admission,
         )
 
     async def _refresh(self) -> dict[str, Any]:
+        initial = self._initial_connection_task
+        if initial is not None:
+            # 先结算启动配置；取消刷新不能取消首次连接，也不能让旧配置覆盖刷新。
+            await asyncio.shield(initial)
         config, self._rejected = await self.work.run(self._load_config)
         with self._admission():
             pass
