@@ -121,7 +121,7 @@ from .approval import (
     ToolCallMeta,
     ToolAllowlistEntry,
 )
-from .mcp import MCPBridgeCall, MCPOAuthProviderEntry
+from .mcp import MCPBridgeCall, MCPConfigLocation, MCPOAuthProviderEntry
 from .lifecycle import (
     ManagedTaskRecord,
     SyncToolCallRecord,
@@ -343,6 +343,7 @@ from .agentspace import (
     AgentspaceTrashEntry,
     AgentspaceOperationRequest,
     AgentspaceWriteRequest,
+    AgentspaceWriteResponse,
     AgentspacePathRequest,
     AgentspaceRenameRequest,
 )
@@ -394,6 +395,7 @@ __all__ = [
     "SessionVariablePoolResponse", "SessionVariableSnapshotNode",
     "SessionVariableSourceSnapshot", "SessionVariableInheritanceData",
     "MCPBridgeCall",
+    "MCPConfigLocation",
     "MCPOAuthProviderEntry",
     "ManagedTaskRecord",
     "SyncToolCallRecord",
@@ -596,6 +598,7 @@ __all__ = [
     "AgentspaceTrashEntry",
     "AgentspaceOperationRequest",
     "AgentspaceWriteRequest",
+    "AgentspaceWriteResponse",
     "AgentspacePathRequest",
     "AgentspaceRenameRequest",
 ]

@@ -42,5 +42,5 @@ export const ONBOARDING_TAB_GROUPS: readonly {
 }[] = [
   { label: "conversation", tabs: ["chat", "subagents", "characters"] },
   { label: "content", tabs: ["goals", "resources", "changes", "media", "variables", "site"] },
-  { label: "configuration", tabs: ["llm", "sandbox", "activity"] },
+  { label: "configuration", tabs: ["llm", "mcp", "sandbox", "activity"] },
 ];

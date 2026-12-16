@@ -7,7 +7,7 @@
 | 目录 | 职责 |
 |---|---|
 | pages/ | 首页、SPA兜底 |
-| system/、activity/ | 健康、全局循环配置、活动快照/SSE |
+| system/、activity/ | 健康、全局循环配置、MCP 配置定位、活动快照/SSE |
 | sessions/ | 列表、标签、元数据、状态、能力、资源、删除/分支/合并、文件记录 |
 | characters/ | 会话头像、角色档案 |
 | interactions/ | 审批、Ask、中断、厌恶 |
@@ -39,13 +39,15 @@ validate_api_routes 拒绝同文本路径同 HTTP 方法或同 WS 登记，仅�
 
 ## 请求与资源边界
 
-Request、WebSocket、session_id、订阅、Future、结果均为调用局部，不能放组件字段。真实任务归 Gateway TaskOwner、FrontendSink、Agentspace、导出叶服务或所属 System。普通成功值保留 BaseModel，二进制/文件/流式响应不套 JSON 外壳。
+Request、WebSocket、session_id、订阅、Future、结果均为调用局部，不能放组件字段。真实任务归 Gateway TaskOwner、FrontendSink、Agentspace、导出叶服务或所属 System。固定结构的 JSON 成功响应使用具体返回类型并显式登记同一 `response_model`。已有 BaseModel 时直接返回，端点需附加字段时使用明确的响应模型；抛出的 HTTP 异常不属于成功返回类型。二进制/文件/流式响应不套 JSON 外壳。
 
 共用前置条件、Profile投影、专属异常映射、有界导出读取放 api_support；仅一个端点使用的删除 scope、WS初始化、SSE编码留在端点。通知从 gateway.notifications 导入，静态产物路径/hash 使用 frontend_assets，server 仅保留工厂。公共文件、SPA、`/assets`、本地字体、离线导出阅读器及导出资源共用 `util.media_files.guess_file_media_type(path, charset=True)`；扩展名优先查统一 `HTTP_MIME_TYPES`，未登记才调用标准库，未知格式回退 `application/octet-stream`，不依赖操作系统注册表补全已登记类型。
 
 sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配器，与互联MCP调用相同业务函数，并经Gateway TaskOwner.run_request管理完整请求。合并不依赖已有浏览器Loop；终结按需加载目标。SessionOperationError与SessionAccessError经api_support的明确code表转换，保留来源/配置名称字段；未知错误不转普通业务拒绝。人工合并/分支默认手动、采用首来源配置；MCP的YOLO和全局缺省策略由其创建入口传入。
 
 新 /api、/dynamic 业务先经原生 ASGI 中间件要求 RUNNING；提交前经历 await 则按业务边界复检，不持准入锁跨 await/磁盘/模型。只有前置503带 request_accepted=false；在途失败可能已提交，不承诺回滚。格式/字段/参数错误用标准422，明确业务拒绝保留 code 和版本/路径/锁/proof 等专属信息，未知错误传播。已建流不因入口规则中断旧输出。
+
+`GET /api/mcp/config-location` 沿用网关业务准入，仅返回运行时配置指向的工作空间相对路径，不另设监听地址或 Host 限制。未配置、目标位于工作空间外或不符合编辑路径约定时明确拒绝。接口不读写配置正文，也不调用 MCPSystem。配置 Tab 复用 Agentspace 的 GET read/POST write 与锁、版本比较、路径授权。读取返回 `AgentspaceFileSnapshot`，写入返回 `AgentspaceWriteResponse`，即同一组快照字段外加顶层 `operation_id`；两个文件响应均使用 `Cache-Control: no-store`。这不改变通用 Agentspace 接口的访问权限。
 
 模型配置POST/PUT在display中通过route_class_override选择api_support/profile_routes.py的ProfileConfigurationRoute（继承GatewayAPIRoute），不改全局路由类或handler真实签名。它在Pydantic调用handler之前的验证边界投影RequestValidationError，仅保留loc/type及固定无值msg，不附带input/ctx/url/body。handler内再经api_support/profiles.validate_profile_client_options检查必需default_headers/client_kwargs的结构与有限JSON值，失败标准422且不写Store。该边界不验证SDK参数名称、重名或连通性，不吞SDK异常，不扩展到其他端点。
 

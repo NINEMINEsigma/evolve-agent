@@ -1,10 +1,12 @@
 """User-requested Shell stop, including cleanup pending."""
 
 import logging
-from typing import Any
+
 from fastapi import APIRouter
+
 from entity.constant import GatewayErrorCode
 from entity.error import ShellAccessError
+from entity.puretype import ShellStopResult
 from gateway.api_support.sessions import require_session
 from gateway.http_boundary import business_http_error
 from interface.api_component import APIComponent
@@ -16,9 +18,12 @@ logger = logging.getLogger(__name__)
 
 class StopSessionShellAPI(APIComponent):
     def display(self, router: APIRouter) -> None:
-        router.add_api_route("/api/sessions/{session_id}/shells/{shell_id}/stop", self.handler, methods=["POST"], name="stop_shell_endpoint")
+        router.add_api_route(
+            "/api/sessions/{session_id}/shells/{shell_id}/stop", self.handler, methods=["POST"],
+            name="stop_shell_endpoint", response_model=ShellStopResult,
+        )
 
-    async def handler(self, session_id: str, shell_id: str) -> Any:
+    async def handler(self, session_id: str, shell_id: str) -> ShellStopResult:
         """Stop a Shell belonging to the selected main session."""
         require_session(self.get_system(ISessionManager), session_id)
         logger.info("Stop Shell from frontend | session=%s shell=%s", session_id, shell_id)

@@ -1,0 +1,133 @@
+.mcp-config-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
+  padding-inline: clamp(14px, 4vw, 32px);
+  color: var(--text-primary);
+}
+
+.mcp-config-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 24px 16px;
+}
+
+.mcp-config-heading h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.mcp-config-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mcp-config-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+.mcp-config-servers {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mcp-config-server {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  min-height: 54px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.mcp-config-server strong {
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.mcp-config-server-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.mcp-config-transport { color: var(--text-secondary); }
+
+.mcp-config-badge {
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  white-space: nowrap;
+}
+
+.mcp-config-badge[data-state="enabled"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.mcp-config-badge[data-state="invalid"],
+.mcp-config-message--error { color: var(--status-warning); }
+
+.mcp-config-message,
+.mcp-config-status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.mcp-config-message {
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.mcp-config-status { color: var(--text-secondary); }
+
+.mcp-config-edit {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mcp-config-edit .mcp-config-editor {
+  flex: 1;
+  min-height: 180px;
+  resize: vertical;
+  padding: 12px;
+  font: 13px/1.55 ui-monospace, Consolas, monospace;
+}
+
+.mcp-config-edit-actions { justify-content: flex-end; }

@@ -47,6 +47,7 @@ class GatewayErrorCode(str, Enum):
     DYNAMIC_ENDPOINT_NOT_FOUND = "dynamic_endpoint_not_found"
     DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE = "dynamic_endpoint_target_unavailable"
     PROFILE_NOT_FOUND = "profile_not_found"
+    MCP_CONFIG_NOT_EDITABLE = "mcp_config_not_editable"
     PROFILE_CONFLICT = "profile_conflict"
     METADATA_PROFILE_UNAVAILABLE = "metadata_profile_unavailable"
     METADATA_GENERATION_FAILED = "metadata_generation_failed"

@@ -51,6 +51,7 @@ export function useTabSystem(ws: WebSocketState) {
       site: siteStatus.status === "ready",
       llm: true,
       sandbox: true,
+      mcp: true,
     }),
     [ws.sessionId, ws.subagentSessions, siteStatus.status, tabCapabilities.status,
       capabilitySnapshot?.session_id, capabilitySnapshot?.media_count, capabilitySnapshot?.variables_available],

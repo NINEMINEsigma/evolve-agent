@@ -110,6 +110,13 @@ export async function preparePreviewScene(options: PreviewOptions, signal: Abort
           }
           return visible(panel) && panel.getAttribute("data-goals-load-state") === "ready";
         }, local);
+      } else if (options.tab === "mcp") {
+        await waitFor(() => {
+          const panel = document.querySelector('[data-tab-panel="mcp"]');
+          const error = panel?.querySelector('[role="alert"]');
+          if (error) throw new Error(error.textContent ?? "Preview MCP configuration failed to load");
+          return visible(panel?.querySelector("[data-mcp-config-ready]") ?? null);
+        }, local);
       }
       root = document.querySelector(".app-layout")!;
     }

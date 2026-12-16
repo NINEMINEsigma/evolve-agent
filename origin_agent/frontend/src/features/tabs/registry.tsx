@@ -10,6 +10,8 @@ import SiteTab from "./SiteTab";
 import LlmTab from "./LlmTab";
 import ChatTab from "./ChatTab";
 import SandboxTab from "./SandboxTab";
+import McpConfigTab from "./McpConfigTab";
+import mcpConfigLabels from "./mcpConfigLabels.json";
 import VariablesTab from "./VariablesTab";
 import MediaInputTab from "./MediaInputTab";
 import FileChangesTab from "./FileChangesTab";
@@ -28,7 +30,7 @@ import {
 } from "./tabPreviewSelectors";
 
 /** Tab id union. Adding a future tab = one registry entry + one enabled derivation in useTabSystem. */
-export type TabId = "chat" | "goals" | "activity" | "resources" | "changes" | "media" | "variables" | "subagents" | "characters" | "site" | "llm" | "sandbox";
+export type TabId = "chat" | "goals" | "activity" | "resources" | "changes" | "media" | "variables" | "subagents" | "characters" | "site" | "llm" | "mcp" | "sandbox";
 
 /** Shared render context handed to every tab content layer. */
 export interface TabRenderContext {
@@ -145,6 +147,12 @@ const llmIcon = (
   </svg>
 );
 
+const mcpIcon = (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8 6v4m8-4v4M6 10h12v2a6 6 0 0 1-12 0v-2m6 8v3" />
+  </svg>
+);
+
 const sandboxIcon = (
   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
@@ -173,5 +181,6 @@ export const TAB_REGISTRY: readonly TabDefinition[] = [
   { id: "characters", title: "角色档案", icon: charactersIcon, render: (ctx) => <CharactersTab ctx={ctx} />, preview: selectCharactersPreview },
   { id: "site", title: "会话网页", icon: siteIcon, render: (ctx) => <SiteTab key={ctx.sessionId} ctx={ctx} />, preview: selectSitePreview },
   { id: "llm", title: "模型配置", icon: llmIcon, render: (ctx) => <LlmTab ctx={ctx} />, preview: selectLlmPreview },
+  { id: "mcp", title: mcpConfigLabels.title, icon: mcpIcon, render: (ctx) => <McpConfigTab active={ctx.activeTab === "mcp"} /> },
   { id: "sandbox", title: "动态沙盒空间", icon: sandboxIcon, render: (ctx) => <SandboxTab ctx={ctx} />, preview: selectSandboxPreview },
 ];

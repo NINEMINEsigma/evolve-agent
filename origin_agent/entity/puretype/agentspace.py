@@ -53,6 +53,10 @@ class AgentspaceFileSnapshot(BaseModel):
     modified_ns: int
 
 
+class AgentspaceWriteResponse(AgentspaceFileSnapshot):
+    operation_id: str
+
+
 class AgentspaceLockOwner(BaseModel):
     owner_id: str
     session_id: str

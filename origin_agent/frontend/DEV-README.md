@@ -30,7 +30,7 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 
 app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。普通与多Agent模式顶部都保留原长进度条和右侧百分比，不显示角色名或增加第二行；主条按当前会话已应用主身份查找，不猜名单第一项/最近响应者。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。审批入口在输入栏，命令菜单在Tab栏底部。
 
-Tab注册表包含chat/goals/activity/resources/changes/media/variables/subagents/characters/site/llm/sandbox。新增Tab同时更新注册、能力派生、唯一数据Owner、预览和引导分组，不复制计数常量。默认聊天，切会话render即屏蔽旧激活状态；禁用不切换，当前项变禁用则回聊天。TabStage以visibility保留外层挂载，Site iframe首次明确点击才创建，不因悬停或reloadKey预加载。
+Tab注册表包含chat/goals/activity/resources/changes/media/variables/subagents/characters/site/llm/mcp/sandbox。新增Tab同时更新注册、能力派生、唯一数据Owner、预览和引导分组，不复制计数常量。默认聊天，切会话render即屏蔽旧激活状态；禁用不切换，当前项变禁用则回聊天。TabStage以visibility保留外层挂载，Site iframe首次明确点击才创建，不因悬停或reloadKey预加载。
 
 TabRail桌面44px、移动40px，上部图标可滚动、footer固定。悬停/聚焦仅对启用且非当前项显示只读预览；无请求、刷新、切Tab或额外轮询，资源倒计时仅显示期间本地tick。Activity无preview。useAnchoredHoverPreview管理开启250ms/关闭120ms、Escape抑制、几何夹逼及成对清理；PopupLayer内tooltip无交互/焦点陷阱/aria-live。
 
@@ -171,6 +171,10 @@ SessionInfo必含continuations:string[]，严格拒绝缺失/非法，保留旧�
 force_read_media_as_user为必需bool，新建false/复制保留，原生checkbox仅名称+控件，保存/uncertain禁用；严格拒绝响应缺字段。它约束新Read交付，不替代History媒体发送开关。Profile删除提示当前请求及其工具批次保留副本，下一请求用替代或因无配置停止，不说整个长回复继续旧模型。
 
 全局审批/元数据/图片音频视频引用各有独立状态，保存即提交；审批引用与模式独立，缺后端不自动改手动。运行配置页独立Hook，激活读取无轮询，三字段严格解码；常态仅标题/实际有效值输入/保存与恢复默认。空白/null恢复默认，未读不硬编码90。脏草稿、busy、uncertain保刷新保护，单请求+代际；不确定禁写且用户显式重读，GET不证明旧PUT终止。
+
+## MCP 配置Tab
+
+首次激活时定位运行时配置文件，沿用网关业务准入和 Agentspace 版本化文本接口，不另限制网关监听地址。默认仅展示服务器名称、传输类型和配置启用状态，不显示命令、地址、凭据或本机路径，也不把配置状态当作连接状态；点击编辑才显示原始 JSON。确认缺文件、空配置、格式错误和读取失败分别展示。保存前检查 JSON 与基本服务器结构，复核位置并比较已读取版本；文件锁、冲突和保存结果不明只在相关操作时提示，冲突或结果不明保留草稿并要求重新读取，不自动覆盖或重试。普通 Tab 切换不清草稿；配置不进浏览器持久存储或右侧悬停预览。运行中的连接由现有 `MCPRefresh` 工具或重启重新加载，不随保存自动更新。
 
 ## 目标、文件修改、媒体与变量Tab
 

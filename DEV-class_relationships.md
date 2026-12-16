@@ -174,6 +174,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | 主会话终结/删除 | interrupt_for_termination、begin/is/end_session_delete、delete_session_runtime | 捕获身份停止和防并发恢复，不用取消状态冒充停妥 |
 | Frontend交互/连接 | IFrontendSink公开确认/提问/注册/关闭接口 | Sink持连接和Future，不读其内部映射 |
 | History/媒体/导出API | ensure_session_loop、Loop公开投影、媒体候选提交、export guard/capture | 骨架/页/资源索引可恢复已有主Loop；媒体与导出继续使用现有Loop契约 |
+| 浏览器 MCP 配置Tab | MCP 配置位置API、Agentspace版本化文件接口 | MCPSystem不增加配置缓存或管理端点；保存文件不刷新连接 |
 | MCPCore刷新 | MCPServerTask.connection_finished、shutdown | 先确认旧连接任务真实结束并完成资源关闭，才替换失败服务 |
 | HTTP/MCP会话变更 | gateway.session_lifecycle.create_main_session/merge_main_sessions/terminate_main_session | 无状态函数共用继承和终结，单次请求归Gateway TaskOwner；不新增System/叶对象或反向依赖 |
 | 互联MCP | SessionManager查询/直接模式创建/加载、Loop用量/对话/system状态投影、Profile名称列表、动态端点接口 | Gateway持MCP叶服务，单次上下文提供服务与origin，创建固定YOLO并返回端点 |
@@ -288,6 +289,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | useGlobalTooltip | 唯一DOM浮层、隐藏timer、活动/抑制宿主和临时MutationObserver | 多Agent用量仅名称/条行，限高内部滚动；仅可见context浮层命中，按会话/主身份/模式/名单退役宿主；context与消息角色提示观察宿主卸载，后者还跟随宿主提示文本变化，关闭移除焦点项/活动引用并断开观察 |
 | useSessionVisualResource/ChatStyle | HEAD链、CSS请求、timer/controller | entry与目录独立，旧finally不改新代际 |
 | useAgentspace/MediaFilePreview | 文本/媒体标签、SSE、HEAD/player来源租约 | kind/id/path/epoch，播放器按effect释放 |
+| McpConfigTab | 全局配置 JSON 草稿、版本与唯一读写请求 | 激活才读取；不持久化草稿；冲突和结果不明重新读取，不自动重发 |
 | useLlmProfileEditor / useAgentLoopSettings | 内存草稿与写入不确定状态 | 不由读取覆盖脏值，不重放未知写入 |
 | useSessionContextLimit | 当前会话权威选择、读取/保存/不确定状态及唯一请求 | Layout唯一持有，sid/generation隔离；不乐观翻转或重发未知写入，重读后以revision比较写入 |
 | useOnboardingTour | 临时布局、准备租约与观察器 | 不写业务/持久偏好，迟到准备先失效 |

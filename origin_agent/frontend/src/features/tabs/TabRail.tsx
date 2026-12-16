@@ -24,7 +24,7 @@ export default function TabRail({ tabs, activeTab, enabledTabs, onSwitch, render
   const hover = useAnchoredHoverPreview<TabId>({
     scopeKey,
     blocked: previewBlocked,
-    isEligible: (key) => enabledTabs[key] && key !== activeTab,
+    isEligible: (key) => enabledTabs[key] && key !== activeTab && tabs.some((tab) => tab.id === key && tab.preview !== undefined),
     showDelayMs: TAB_PREVIEW.SHOW_DELAY_MS,
     hideDelayMs: TAB_PREVIEW.HIDE_DELAY_MS,
     width: TAB_PREVIEW.WIDTH_PX,

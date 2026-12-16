@@ -77,7 +77,7 @@ export async function listDirectory(path: string): Promise<FileEntry[]> {
 export async function readFile(path: string, signal?: AbortSignal): Promise<FileSnapshot> {
   const snapshot = await requestJson<FileSnapshot>(
     `/api/agentspace/read?path=${encodeURIComponent(path)}`,
-    { signal },
+    { signal, cache: "no-store" },
   );
   return normalizeSnapshot(snapshot);
 }
@@ -87,15 +87,19 @@ export async function writeFile(
   content: string,
   expectedVersion: string | null,
   requestOperationId = operationId(),
+  signal?: AbortSignal,
 ): Promise<FileSnapshot> {
   const snapshot = await requestJson<FileSnapshot>(
     "/api/agentspace/write",
-    jsonInit("POST", {
-      path,
-      content,
-      expected_version: expectedVersion,
-      operation_id: requestOperationId,
-    }),
+    {
+      ...jsonInit("POST", {
+        path,
+        content,
+        expected_version: expectedVersion,
+        operation_id: requestOperationId,
+      }),
+      signal,
+    },
   );
   return normalizeSnapshot(snapshot);
 }

@@ -103,6 +103,8 @@ Base64 非空严格验证；图片 MIME 支持 png/jpeg/webp/gif/bmp/tiff/svg+xm
 
 MCPSystem 唤醒读取并校验配置，缺文件独占创建空 JSON；此时不连接服务器。Application 在网关就绪、Runtime 进入 RUNNING 后激活 MCPSystem，由其 TaskOwner 后台发起首次连接和工具发现，不阻塞应用启动。内置工具目录已先完成注册，MCP 工具在各服务器发现完成后才可用；连接本实例 `/mcp` 不需要特殊的配置名称或固定延时。手动 refresh 先等待首次连接结算再读取最新配置，取消 refresh 不取消首次连接。单 server 配置/连接失败（含 401/超时）记录失败摘要并跳过，不影响已连接服务器；停止、取消和生命周期错误传播。管理、RPC、通知和连接任务按 MCP 明确的传输/认证/协议错误类型声明预期错误边界，取消后迟到的相同错误不升级为全应用故障，未知错误和混合异常组内的未知成员仍上报。后台工具列表刷新失败记录摘要而保留原目录；接收的外部消息校验/传输错误记录并请求该连接重连。运行期重连耗尽只终止该服务连接，保留对象/工具与失败状态供查询，工具调用返回不可用；用户 refresh 会先等待旧连接真实清理，再重新建立已结束的连接任务。status/refresh 明确显示 errors，成功发现/刷新清除对应失败。刷新原子替换同名工具，仅注销消失项，MCPToolSet 不持连接。
 
+`MCP 配置Tab` 编辑 RuntimeContext 指定的工作空间内配置文件；它只保存 JSON，不触发连接、工具发现或 OAuth。运行状态继续由 MCPSystem 持有，通过现有 MCPRefresh 工具或重启重新加载。前端与网关边界见[端点文档](../gateway/apis/DEV-README.md)。
+
 MCPCore 持服务器、专用 loop/thread、stdio 进程、stderr、断路器与 OAuth Manager。stderr 为 append 行缓冲共享流，打开失败走连接错误边界；关闭已有流不再查架构。OAuth 目录0700、独占临时文件0600、flush/fsync与原子发布，按到期/mtime恢复；关闭不删凭据，明确重新授权才删除。OAuth本机HTTP回调的单客户端断连或读取期限超时只结束该请求，监听线程继续等待合法回调；未知handler错误仍传播。
 
 close_admission 拒绝新工作，stop_calls 等真实业务任务/交接结束；纯传输释放可交 Runtime 登记器，持久化/内部协议/必要交接失败不降级。停止中的已知外部传输错误只结束本连接；stdio 只有在进程、Job和全部流均已真实释放后才拆除关闭期间的明确断管/已关闭流错误，其他释放失败仍为LifecycleFailure。Windows Proactor关闭回调复用system的窄兼容恢复，不能全局忽略ConnectionResetError。cleanup_pending 明确尚未确认释放，不代表刷新全部成功。所有权和取消规则与 [system](../system/DEV-README.md) 一致。

@@ -25,7 +25,9 @@ export const DEMO_ASSETS = {
 } as const;
 export const PREVIEW_MEDIA_URLS = new Map<string, string>();
 
-export const TAB_IDS = ["chat", "goals", "activity", "resources", "changes", "media", "variables", "subagents", "characters", "site", "llm", "sandbox"] as const;
+export const TAB_IDS = ["chat", "goals", "activity", "resources", "changes", "media", "variables", "subagents", "characters", "site", "llm", "mcp", "sandbox"] as const;
+
+export const MCP_CONFIG_PATH = "mcp_config.json";
 
 export const GOAL_PREVIEW_SESSION_IDS = {
   todos: "preview-goals-todos",

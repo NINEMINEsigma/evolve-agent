@@ -7,6 +7,10 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class MCPConfigLocation(BaseModel):
+    path: str
+
+
 class MCPBridgeCall(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 

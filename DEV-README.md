@@ -197,6 +197,8 @@ easysave 直接保存正式模型与引用。业务代码从 `entity.history_typ
 
 模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断；前端和已保存的系统状态仍显示 HTTP 状态。详见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
 
+浏览器右侧的 MCP 配置Tab 使用工作空间的版本化文件接口展示服务器列表并编辑 MCP 客户端 JSON。保存不连接服务器，与对外 `/mcp` 互联服务无关。详见[前端文档](origin_agent/frontend/DEV-README.md#mcp-配置tab)。
+
 工具模块导出固定 TOOLSET 对象，AST 发现后显式注册/preheat。API 组件按类型发现并绑定。内置 LLM 客户端由 llm_clients.factory 注册，Profile 的 default_headers 与 client_kwargs 在 SDK 初始化时传递。模型配置 Tab 使用 JSON 文本框编辑，Header 与额外参数可能含凭据。未知客户端名在工厂边界报错。
 
 ## 开发与部署边界

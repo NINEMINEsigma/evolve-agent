@@ -2,7 +2,7 @@ import type { LlmProfile, ModalityType, DynamicSandboxSpaceWithAvailability } fr
 import { isJsonObject, isStringMap } from "@origin/utils/jsonValue";
 import type { PreviewRuntime } from "../types";
 import { createCharacterProfiles, createCharacterAvatars, ACTIVITY_OVERVIEW } from "../data/catalog";
-import { PREVIEW } from "../constants";
+import { PREVIEW, MCP_CONFIG_PATH } from "../constants";
 import { PreviewHttpError, PreviewValidationError, flag, integer, jsonResponse, objectBody, readBody, text } from "./contracts";
 import labels from "../content/zh-CN.json";
 
@@ -39,6 +39,11 @@ function sandboxInput(value: unknown): DynamicSandboxSpaceWithAvailability {
 export async function handleConfigRequest(request: Request, runtime: PreviewRuntime): Promise<Response | null> {
   const url = new URL(request.url), path = url.pathname, method = request.method;
   const store = runtime.store;
+  if (path === "/api/mcp/config-location" && method === "GET") {
+    const response = jsonResponse({ path: MCP_CONFIG_PATH });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
   if (path === "/api/llm/profiles") {
     if (method === "GET") return jsonResponse({ profiles: store.profiles });
     const body = await readBody(request);

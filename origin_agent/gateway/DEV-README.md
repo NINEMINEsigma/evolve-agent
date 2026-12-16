@@ -126,6 +126,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | `/api/llm/{profiles,clients}`、`/api/sessions/{id}/llm-profile` | Profile CRUD、客户端、持久化选择指针 |
 | `/api/approval/profile`、`/api/metadata/profile`、`/api/modality/profiles` | 全局用途引用 |
 | `/api/agent-loop/settings` | 全局max_tool_turns，null默认90，严格正安全整数 |
+| `/api/mcp/config-location` | 定位工作空间内的 MCP 配置文件；返回相对路径，不读取正文或触发连接 |
 | `/api/sessions/{id}/context-limit` | GET/PUT主会话超限处理方式，revision比较保存，回复中可修改 |
 | `/api/activity/{overview,events}` | 只读全局数量与连接后安全增量SSE |
 | `/api/agentspace/...` | 版本化编辑、垃圾桶、锁、独立编辑器SSE |

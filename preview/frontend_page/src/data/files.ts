@@ -1,4 +1,4 @@
-import { PREVIEW } from "../constants";
+import { PREVIEW, MCP_CONFIG_PATH } from "../constants";
 import content from "../content/zh-CN.json";
 import type { PreviewFile } from "../types";
 import { createCharacterProfiles } from "./catalog";
@@ -60,6 +60,9 @@ export function createSeedFiles(): PreviewFile[] {
     }
   }
 
+  addFile(MCP_CONFIG_PATH, JSON.stringify({
+    example: { url: "https://example.invalid/mcp", transport: "http", enabled: false },
+  }, null, 2) + "\n");
   addFile("preview.json", JSON.stringify({
     version: PREVIEW.version, session: PREVIEW.mainSession,
     persistence: "memory-only", contains_real_data: false,
