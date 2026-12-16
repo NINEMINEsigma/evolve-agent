@@ -1,6 +1,7 @@
 import type { ChatMessage, ContentBlock, DownloadInfo, MessageContent, PendingImage, PendingAudio, PendingVideo, SubagentSession } from "./types";
 import { WS_IN } from "./constants/ws";
 import { contentToText } from "./features/chat/messageCollapse";
+import { makeToolCardResult } from "./features/chat/toolCards";
 
 export function formatTimeSec(sec: number): string {
   if (!isFinite(sec) || sec < 0) return "0:00";
@@ -105,34 +106,30 @@ export function subagentFeedbackToChatMessages(session: SubagentSession): ChatMe
         messages.push({ role: "tool", content: parsed.content ?? msg.content ?? "", id, toolName: msg.tool_name, isError: msg.is_error });
         return;
       }
+      const result = makeToolCardResult(msg.content ?? null, {
+        content: parsed.content ?? msg.content ?? "",
+        imageMarkdown: parsed.imageMarkdown,
+        downloadInfo: parsed.downloadInfo,
+        isError: parsed.isError,
+      });
       const card = cards.get(msg.tool_call_id);
       if (card?.toolCard) {
-        card.content = parsed.content || msg.content || "";
+        card.content = result.content;
         card.toolCard = {
           ...card.toolCard,
           status: parsed.isError ? "failed" : "succeeded",
-          result: {
-            content: parsed.content || msg.content || "",
-            imageMarkdown: parsed.imageMarkdown,
-            downloadInfo: parsed.downloadInfo,
-            isError: parsed.isError,
-          },
+          result,
         };
       } else {
         const orphan: ChatMessage = {
           role: "tool",
-          content: parsed.content || msg.content || "",
+          content: result.content,
           id: `${baseId}-tool-result-${msg.tool_call_id}`,
           toolName: msg.tool_name,
           toolCard: {
             request: { toolCallId: msg.tool_call_id, toolName: msg.tool_name },
             status: parsed.isError ? "failed" : "succeeded",
-            result: {
-              content: parsed.content || msg.content || "",
-              imageMarkdown: parsed.imageMarkdown,
-              downloadInfo: parsed.downloadInfo,
-              isError: parsed.isError,
-            },
+            result,
           },
         };
         cards.set(msg.tool_call_id, orphan);

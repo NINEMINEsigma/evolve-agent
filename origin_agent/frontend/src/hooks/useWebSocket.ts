@@ -27,6 +27,7 @@ import { STORAGE_KEYS } from "../constants/storage";
 import { TIMING } from "../constants/timing";
 import { WS_CONNECTION_WELCOME_TEXT, WS_IN, WS_OUT } from "../constants/ws";
 import { extractContentBlocks, generateUUID, parseToolResult } from "../utils";
+import { makeToolCardResult } from "../features/chat/toolCards";
 import { chatRuntimeController } from "../features/chat/chatRuntimeController";
 import { useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
 import { isRegenerateTrimPayload } from "../features/chat/regenerateTrim";
@@ -557,14 +558,14 @@ export function useWebSocket() {
         useChatRuntimeStore.getState().completeLiveToolCall(
           message.tool_call_id,
           message.tool,
-          {
+          makeToolCardResult(message.result ?? null, {
             content: parsed.content ?? message.result ?? "",
             imageMarkdown: parsed.imageMarkdown,
             downloadInfo: parsed.downloadInfo,
             toolCallMeta: message.tool_call_meta,
             embeddedMessages: message.embedded_messages,
             isError: parsed.isError,
-          },
+          }),
           message.character_name,
         );
       }

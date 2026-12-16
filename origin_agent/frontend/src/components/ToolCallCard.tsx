@@ -3,7 +3,7 @@ import type { ChatMessage } from "../types";
 import MessageBody from "./MessageBody";
 import MessageAttachments from "./MessageAttachments";
 import EmbeddedToolMessages from "./EmbeddedToolMessages";
-import { toolCardSummary } from "../features/chat/toolCards";
+import { toolCardResultSizeLabel, toolCardSummary } from "../features/chat/toolCards";
 import { useMessageRenderEnvironment } from "./primitives/MessageRenderEnvironment";
 
 interface ToolCallCardProps {
@@ -26,6 +26,8 @@ export default function ToolCallCard({
   const [rawToolJson, setRawToolJson] = useState(false);
   const card = message.toolCard;
   if (!card) return null;
+  const summary = toolCardSummary(card);
+  const resultSize = toolCardResultSizeLabel(card.result);
   const collapsed = message.collapsed !== false;
   const resultMessage: ChatMessage | null = card.result ? {
     id: `${message.id}:result`,
@@ -54,9 +56,10 @@ export default function ToolCallCard({
           onUserHeightMutation?.();
           onToggleCollapse(message.id);
         }}
-        title={toolCardSummary(card)}
+        title={resultSize === null ? summary : `${summary} · ${resultSize}`}
       >
-        <span className="tool-call-summary-text">{toolCardSummary(card)}</span>
+        <span className="tool-call-summary-text">{summary}</span>
+        {resultSize !== null && <span className="tool-call-summary-size">{resultSize}</span>}
       </button>
       {!collapsed && (
         <div className="tool-call-detail message-content-collapsed" data-chat-scope="tool-detail">

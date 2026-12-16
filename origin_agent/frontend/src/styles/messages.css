@@ -441,6 +441,11 @@
   white-space: nowrap;
 }
 
+.tool-call-summary-size {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .tool-call-summary::before {
   content: '▶';
   font-size: 9px;

@@ -251,6 +251,7 @@ export interface ToolCardRequest {
 
 export interface ToolCardResult {
   content: MessageContent;
+  size: { characters: number; mediaBlocks: number } | null;
   imageMarkdown?: string;
   downloadInfo?: DownloadInfo;
   toolCallMeta?: ToolCallMeta;

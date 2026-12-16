@@ -1,0 +1,10 @@
+{
+  "status": {
+    "running": "执行中",
+    "succeeded": "已完成",
+    "failed": "失败",
+    "missing_result": "未返回结果"
+  },
+  "resultCharacters": "{count} 字符",
+  "resultMediaBlocks": "{count} 个多模态块"
+}

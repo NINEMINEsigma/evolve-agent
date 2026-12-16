@@ -1,5 +1,6 @@
 import type { ChatMessage, MessageContent, ToolCardData, ToolCardResult, ToolCardStatus } from "../../types";
 import type { HistoryToolCardDto } from "./types";
+import labels from "./toolCardLabels.json";
 
 export function toolCardLiveId(toolCallId: string): string {
   return `tool-card:${toolCallId}`;
@@ -11,15 +12,16 @@ export function historyToolCardToChatMessage(
   characterName: string | null | undefined,
   card: HistoryToolCardDto,
 ): ChatMessage {
-  const result: ToolCardResult | undefined = card.result_content == null && card.result_history_index == null
+  const resultContent = card.result_content ?? null;
+  const result = resultContent === null && card.result_history_index == null
     ? undefined
-    : {
-        content: card.result_content ?? "",
+    : makeToolCardResult(resultContent, {
+        content: resultContent ?? "",
         toolCallMeta: card.tool_call_meta ?? undefined,
         embeddedMessages: card.embedded_messages ?? undefined,
         isError: card.is_error,
         historyIndex: card.result_history_index ?? undefined,
-      };
+      });
   const data: ToolCardData = {
     request: {
       toolCallId: card.tool_call_id,
@@ -98,14 +100,16 @@ export function mergeToolCard(
 
 export function toolCardSummary(card: ToolCardData): string {
   const name = card.request.toolName || "tool";
-  const state = card.status === "running"
-    ? "执行中"
-    : card.status === "succeeded"
-      ? "已完成"
-      : card.status === "failed"
-        ? "失败"
-        : "未返回结果";
-  return `⚡ ${name} · ${state}`;
+  return `⚡ ${name} · ${labels.status[card.status]}`;
+}
+
+export function toolCardResultSizeLabel(result: ToolCardResult | undefined): string | null {
+  const size = result?.size;
+  if (!size) return null;
+  const characters = labels.resultCharacters.replace("{count}", size.characters.toLocaleString("zh-CN"));
+  if (size.mediaBlocks === 0) return characters;
+  const media = labels.resultMediaBlocks.replace("{count}", size.mediaBlocks.toLocaleString("zh-CN"));
+  return `${media} + ${characters}`;
 }
 
 export function hasVisibleAssistantContent(message: ChatMessage): boolean {
@@ -116,10 +120,27 @@ export function hasVisibleAssistantContent(message: ChatMessage): boolean {
   return Boolean(content || message.reasoningContent?.trim());
 }
 
-export function resultPatch(
-  content: MessageContent,
-  toolCallMeta?: ToolCardResult["toolCallMeta"],
-  extras?: Pick<ToolCardResult, "imageMarkdown" | "downloadInfo" | "embeddedMessages" | "isError" | "historyIndex">,
+function countCharacters(text: string): number {
+  let count = text.length;
+  for (const character of text) {
+    if (character.length === 2) count -= 1;
+  }
+  return count;
+}
+
+export function makeToolCardResult(
+  rawContent: MessageContent | null,
+  result: Omit<ToolCardResult, "size">,
 ): ToolCardResult {
-  return { content, toolCallMeta, ...extras };
+  if (rawContent === null) return { ...result, size: null };
+  if (typeof rawContent === "string") {
+    return { ...result, size: { characters: countCharacters(rawContent), mediaBlocks: 0 } };
+  }
+  let characters = 0;
+  let mediaBlocks = 0;
+  for (const block of rawContent) {
+    if (block.type === "text") characters += countCharacters(block.text);
+    else mediaBlocks += 1;
+  }
+  return { ...result, size: { characters, mediaBlocks } };
 }
