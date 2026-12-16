@@ -53,16 +53,13 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 进化状态 | logs/evolution.status中的备份/交换/完成等状态 | evolution status |
 | Application | 进程唯一AsyncArchitecture，持接口注册表并协调生命周期 | Application |
 | 运行时系统 | 配置、状态、准入同步边界、关闭信号/失败/清理登记器，不代替业务资源Owner | RuntimeSystem |
-| Logger System | 有界内存结构化活动事件，与标准logging并存 | ILoggerSystem / LoggerSystem |
-| 日志能力公共基类 | 自动声明Logger依赖并提供日志/活动转发，自身不注册 | ILoggableSystem |
-| Runtime依赖公共基类 | 自动依赖Runtime/Logger，绑定期间动态查询runtime，持关闭准备task | IDPRuntimeSystem |
-| 日志终止边界 | Logger自身注销后不通过缓存/备用出口延长该能力；不代表全部标准日志已迁移 | logger shutdown boundary |
+| Runtime依赖公共基类 | 自动依赖Runtime，绑定期间动态查询runtime，持关闭准备task | IDPRuntimeSystem |
 | 关闭准备 | 解绑前完成依赖型工作与必要释放/纯资源交接，成功不等于允许pending资源均已释放 | shutdown preparation |
 | 只落历史关闭 | 停止模型/新业务，按顺序提交已接受输入；重启不自动补跑，Task不新增持久化 | history-only shutdown |
 | 预期错误边界 | 业务Owner按明确异常类型声明已知拒绝/断连；请求仍获原异常，后台/取消交接不因此触发全局失败；未知错误及LifecycleFailure保持传播 | expected error boundary / expected_error |
 | 资源清理待完成 | 观察期限到但真实资源未证释放，继续持有并跟踪；不降级内部/持久化/必要交接失败，最终硬截止5秒 | resource cleanup pending |
 | 原生PTY访问串行化 | 同ConPTY写、中断、关闭和查询共用生命周期同步边界 | native PTY access serialization |
-| 物理文件系统 | 同步通用物理I/O System，只依赖Logger，不解释逻辑路径或拥有返回流 | FileSystem / IFileSystem |
+| 物理文件系统 | 同步通用物理I/O System，无其他 System 依赖，不解释逻辑路径或拥有返回流 | FileSystem / IFileSystem |
 | 沙盒文件接口 | 逻辑授权与命名空间边界，物理访问委托FileSystem | Sandbox file API |
 | 前置辅助模块 | util中可在装配前导入的辅助模块；运行I/O仍需函数内查询FS。system_manifest是显式延迟构造System例外 | pre-runtime utility module |
 | 异常定义包 | entity/error唯一集中定义origin自定义异常/控制信号，公共显式导出，保留Exception家族 | exception definitions package |
@@ -251,7 +248,6 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 只读已有数据 | null未知、[]已空，读中/旧值/错误分别表达 | read-only loaded data |
 | 聊天Tab / 聊天区 | 消息、倒计时与输入 / 虚拟消息列表 | ChatTab / ChatArea |
 | 目标Tab | 当前目标/关联TODO、全量概览、折叠历史/日志，只提供取消写操作 | GoalsTab |
-| 全局活动状态看板Tab / 活动大盘 | 只读全局KPI与当前观察事件，不控制资源 | ActivityDashboardTab |
 | 资源Tab | History资源、Shell、Cron、动态端点 | ResourcesTab |
 | 文件修改Tab | 成功文件操作的可见路径目录树，无正文/diff/撤销 | FileChangesTab |
 | 操作次数 | 所有成功目标操作，含隐藏删除；Move全局一次 | operation_count |
@@ -312,8 +308,6 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 聊天区样式暂停开关 / 舞台层暂停开关 | 按会话独立控制视觉加载 | chat style / stage pause toggle |
 | 公开样式选择器契约 | data-chat-scope、data-message-role等稳定选择器；embedded-messages/embedded-message分别标识嵌入组/局部气泡，不是新的顶层message | public style selector contract |
 | 会话离线导出 | 空闲主会话现存完整History与受支持媒体/style/stage的有界离线只读包；非Site/备份，不恢复已删原文 | offline session export |
-| 结构化活动事件 | 消息接收/响应流/工具安全元数据，不含正文/参数/结果/密钥 | structured activity event |
-| 活动事件SSE | 唯一全局连接，仅建立后的增量，无历史/断线补发 | activity event SSE |
 
 视觉目录签名跳过.git但不扩大隐藏目录过滤，权限/ZIP不因此改变。两阶段不是原子快照；未点击Site不加载正文，HEAD成功不证明CSS真实加载。离线导出与独立预览均不等同运行时工作空间。
 

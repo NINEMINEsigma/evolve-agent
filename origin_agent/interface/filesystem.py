@@ -10,11 +10,10 @@ from pathlib import Path
 from typing import Any, BinaryIO, Literal, TextIO, TypeVar, overload
 
 from easysave import EasySaveConfig
+from framework import AsyncSystem
 from pydantic import BaseModel
 
 from entity.constant.filesystem import FILESYSTEM_ATOMIC_TMP_SUFFIX, FILESYSTEM_READ_DEFAULT_LINES
-
-from .logger_system import ILoggableSystem
 
 PhysicalPath = str | Path
 BinaryMode = Literal["rb", "wb", "ab", "xb", "r+b", "w+b", "a+b", "x+b"]
@@ -46,7 +45,7 @@ class IFileSystemEntry(ABC):
     def stat(self, *, follow_symlinks: bool = True) -> os.stat_result: ...
 
 
-class IFileSystem(ILoggableSystem, ABC):
+class IFileSystem(AsyncSystem, ABC):
     """Provide physical operations; callers own returned streams and descriptors."""
 
     @abstractmethod

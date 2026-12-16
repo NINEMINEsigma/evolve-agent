@@ -14,7 +14,6 @@ from interface.tool_registry import IToolRegistry
 
 import json
 import logging
-import time
 import re
 import uuid
 from typing import Any, Awaitable, Callable, TYPE_CHECKING
@@ -28,14 +27,10 @@ from interface.session_manager import ISessionManager
 
 from entity.puretype import (
     Role,
-    MessageMetrics,
     LLMProfile,
     HistoryRowLink,
     SessionHistoryRowKind,
     MainSessionActivityPhase,
-    ActivityEventKind,
-    ActivityEventPhase,
-    ActivityEventStatus,
 )
 from entity.gentype import RefWrapper
 from entity.history_type import AssistantReplyMessage, ToolResultMessage, index_tool_pairs
@@ -94,7 +89,6 @@ class MultiAgentWorker:
         loop: IMainSessionLoop,
         round_id: str,
         activity_id: str,
-        input_sequences: list[int],
         on_context_limit: Callable[[str, LLMProfile], Awaitable[ContextLimitAction]],
         required_character_name: str | None = None,
         ) -> None:
@@ -106,7 +100,6 @@ class MultiAgentWorker:
         self._loop: IMainSessionLoop = loop
         self._round_id: str = round_id
         self._activity_id: str = activity_id
-        self._input_sequences: list[int] = list(input_sequences)
         self._on_context_limit = on_context_limit
         # 流式消费器：每轮 LLM 调用会生成独立 stream_id，避免多轮文本互相覆盖
         self._stream_consumer = StreamConsumer(
@@ -189,43 +182,6 @@ class MultiAgentWorker:
             response_characters=response_characters,
         )
 
-    async def _emit_stream_done(
-        self,
-        session_id: str,
-        stream_id: str,
-        finish_reason: str,
-        *,
-        content: str = "",
-        metrics: MessageMetrics | None = None,
-        discard: bool = False,
-        started_at: float,
-        ) -> None:
-        await self._sink.emit_stream_done(
-            session_id,
-            stream_id,
-            finish_reason,
-            content=content,
-            metrics=metrics,
-            discard=discard,
-        )
-        status = (
-            ActivityEventStatus.interrupted
-            if finish_reason == "cancelled"
-            else ActivityEventStatus.failed
-            if finish_reason == "error"
-            else ActivityEventStatus.succeeded
-        )
-        self._loop.record_activity_event(
-            ActivityEventKind.agent_response,
-            ActivityEventPhase.completed,
-            status,
-            activity_id=self._activity_id,
-            input_sequences=self._input_sequences,
-            stream_id=stream_id,
-            character_name=self.character_name,
-            duration_ms=max(0, int((time.monotonic() - started_at) * 1000)),
-        )
-
     async def run(self, *, require_tool_call: bool = False) -> WorkerResult:
         scope = LLMClientScope(
             self._loop.loop.app.get_system(IRuntimeSystem),
@@ -263,7 +219,6 @@ class MultiAgentWorker:
         3. 当 LLM 返回纯文本时 → 解析 DSL 标签 → 推送干净内容到前端 → 返回 WorkerResult
         """
         stream_id = ""  # 兜底初值：若循环体未执行，_error_result 会自动生成
-        stream_started_at = time.monotonic()
         self._turn_counter.value = 0
         first_request_pending = require_tool_call
         while True:
@@ -296,21 +251,10 @@ class MultiAgentWorker:
             turn = self._turn_counter.value
             # 每轮 LLM 调用使用独立 stream_id，确保前端把本轮文本固化为独立消息
             stream_id = f"multi_{self.character_name}_{uuid.uuid4().hex[:8]}_{turn}"
-            stream_started_at = time.monotonic()
-            self._loop.record_activity_event(
-                ActivityEventKind.agent_response,
-                ActivityEventPhase.started,
-                ActivityEventStatus.active,
-                activity_id=self._activity_id,
-                input_sequences=self._input_sequences,
-                stream_id=stream_id,
-                character_name=self.character_name,
-            )
             if self._loop.loop.is_interrupted():
                 return await self._error_result(
                     "Interrupted",
                     stream_id=stream_id,
-                    started_at=stream_started_at,
                 )
 
             self._loop.loop.set_main_session_activity_phase(
@@ -333,7 +277,6 @@ class MultiAgentWorker:
                 if request_profile is None:
                     return await self._error_result(
                         "No LLM Profile is selected.", stream_id=stream_id,
-                        started_at=stream_started_at,
                     )
                 client = scope.get_client(request_profile)
                 context = ToolContext(
@@ -358,7 +301,6 @@ class MultiAgentWorker:
                 return await self._error_result(
                     f"Multimodal preprocessing failed: {exc}",
                     stream_id=stream_id,
-                    started_at=stream_started_at,
                 )
 
             async def _mark_streaming(started_stream_id: str) -> None:
@@ -390,13 +332,12 @@ class MultiAgentWorker:
                 partial = self._stream_consumer.partial_result(finish_reason="cancelled")
                 partial_content = partial.content if partial else ""
                 partial_metrics = partial.metrics if partial else None
-                await self._emit_stream_done(
+                await self._sink.emit_stream_done(
                     self._loop.loop.session_id,
                     stream_id,
                     "cancelled",
                     content=partial_content,
                     metrics=partial_metrics,
-                    started_at=stream_started_at,
                 )
                 raise
             except Exception as exc:
@@ -409,7 +350,6 @@ class MultiAgentWorker:
                 return await self._error_result(
                     f"LLM error: {reason}",
                     stream_id=stream_id,
-                    started_at=stream_started_at,
                 )
 
             if has_complete_usage:
@@ -422,13 +362,12 @@ class MultiAgentWorker:
                 await self._loop.loop._push_usage_update(self._loop.loop.session_id)
 
             # 发送 stream_done，固化本轮自然语言文本到前端
-            await self._emit_stream_done(
+            await self._sink.emit_stream_done(
                 self._loop.loop.session_id,
                 stream_id,
                 resp.finish_reason,
                 content=resp.content or "",
                 metrics=resp.metrics,
-                started_at=stream_started_at,
             )
 
             # 文本结果把测量事实交给级联；工具批次结束后必须重新检查有效测量。
@@ -525,7 +464,6 @@ class MultiAgentWorker:
                             character_name=self.character_name,
                             llm_profile=request_profile,
                             activity_id=self._activity_id,
-                            input_sequences=self._input_sequences,
                             stream_id=stream_id,
                         )
 
@@ -637,7 +575,6 @@ class MultiAgentWorker:
                     "Empty response",
                     raw_text=text,
                     reasoning=resp.reasoning_content,
-                    started_at=stream_started_at,
                 )
 
             parsed = self._parse_routing_tags(text)
@@ -666,7 +603,6 @@ class MultiAgentWorker:
         return await self._error_result(
             f"Max tool turns ({max_tool_turns}) exceeded",
             stream_id=stream_id,
-            started_at=stream_started_at,
         )
 
     # -- 辅助方法 ---------------------------------------------------------
@@ -677,7 +613,6 @@ class MultiAgentWorker:
         raw_text: str = "",
         reasoning: str | None = None,
         stream_id: str = "",
-        started_at: float | None = None,
         ) -> WorkerResult:
         """构造错误占位结果，同时推送错误文本到前端。"""
         had_goal = self._loop.loop.app.get_system(ISessionManager).goals.is_running(self._loop.loop.session_id)
@@ -691,7 +626,7 @@ class MultiAgentWorker:
             stream_id=stream_id,
             character_name=self.character_name,
         )
-        await self._emit_text(text, stream_id=stream_id, started_at=started_at)
+        await self._emit_text(text, stream_id=stream_id)
         if had_goal:
             self._loop.loop.append_system_status(text, session_id=self._loop.loop.session_id)
         return WorkerResult(
@@ -715,7 +650,6 @@ class MultiAgentWorker:
         self,
         text: str,
         stream_id: str = "",
-        started_at: float | None = None,
         ) -> None:
         """将一段文本以流式方式推送到前端（stream_delta + stream_done）。
 
@@ -730,11 +664,10 @@ class MultiAgentWorker:
                 delta=text,
                 character_name=self.character_name,
             )
-        await self._emit_stream_done(
+        await self._sink.emit_stream_done(
             self._loop.loop.session_id,
             stream_id,
             "error",
             content=text,
-            started_at=started_at or time.monotonic(),
         )
 

@@ -7,7 +7,7 @@
 | 目录 | 职责 |
 |---|---|
 | pages/ | 首页、SPA兜底 |
-| system/、activity/ | 健康、全局循环配置、MCP 配置定位、活动快照/SSE |
+| system/ | 健康、全局循环配置、MCP 配置定位 |
 | sessions/ | 列表、标签、元数据、状态、能力、资源、删除/分支/合并、文件记录 |
 | characters/ | 会话头像、角色档案 |
 | interactions/ | 审批、Ask、中断、厌恶 |

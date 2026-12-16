@@ -2,7 +2,7 @@
 
 ## 归属与模块
 
-`ApprovalSystem` 经 `IApprovalSystem` 装配，显式依赖 Profile Store、FileSystem，继承 Runtime/Logger 依赖。它唯一持有模式 Store、后端管理器、白名单和 TaskOwner；叶对象不是 System，导入不创建运行实例。业务经 Application 的接口槽位取得服务。
+`ApprovalSystem` 经 `IApprovalSystem` 装配，显式依赖 Profile Store、FileSystem，继承 Runtime 依赖。它唯一持有模式 Store、后端管理器、白名单和 TaskOwner；叶对象不是 System，导入不创建运行实例。业务经 Application 的接口槽位取得服务。
 
 | 文件 | 职责 |
 |---|---|

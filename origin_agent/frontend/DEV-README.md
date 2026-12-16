@@ -30,13 +30,13 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 
 app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。普通与多Agent模式顶部都保留原长进度条和右侧百分比，不显示角色名或增加第二行；主条按当前会话已应用主身份查找，不猜名单第一项/最近响应者。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。审批入口在输入栏，命令菜单在Tab栏底部。
 
-Tab注册表包含chat/goals/activity/resources/changes/media/variables/subagents/characters/site/llm/mcp/sandbox。新增Tab同时更新注册、能力派生、唯一数据Owner、预览和引导分组，不复制计数常量。默认聊天，切会话render即屏蔽旧激活状态；禁用不切换，当前项变禁用则回聊天。TabStage以visibility保留外层挂载，Site iframe首次明确点击才创建，不因悬停或reloadKey预加载。
+Tab注册表包含chat/goals/resources/changes/media/variables/subagents/characters/site/llm/mcp/sandbox。新增Tab同时更新注册、能力派生、唯一数据Owner、预览和引导分组，不复制计数常量。默认聊天，切会话render即屏蔽旧激活状态；禁用不切换，当前项变禁用则回聊天。TabStage以visibility保留外层挂载，Site iframe首次明确点击才创建，不因悬停或reloadKey预加载。
 
-TabRail桌面44px、移动40px，上部图标可滚动、footer固定。悬停/聚焦仅对启用且非当前项显示只读预览；无请求、刷新、切Tab或额外轮询，资源倒计时仅显示期间本地tick。Activity无preview。useAnchoredHoverPreview管理开启250ms/关闭120ms、Escape抑制、几何夹逼及成对清理；PopupLayer内tooltip无交互/焦点陷阱/aria-live。
+TabRail桌面44px、移动40px，上部图标可滚动、footer固定。悬停/聚焦仅对启用且非当前项显示只读预览；无请求、刷新、切Tab或额外轮询，资源倒计时仅显示期间本地tick。useAnchoredHoverPreview管理开启250ms/关闭120ms、Escape抑制、几何夹逼及成对清理；PopupLayer内tooltip无交互/焦点陷阱/aria-live。
 
 角色档案按roleplay/task展示真实提示词/引用/错误，配置来自全局接口，运行状态仅当前会话。资源Tab含资源/Shell/Cron/动态端点，动态端点key为[agent_name,name]组合，显示后端已编码相对URL。Shell cleanup未完成保留行，HTTP200不等于释放；Cron触发回执不等于执行，不能伪增计数。
 
-引导由Layout唯一useOnboardingTour管理，完成标记evolve_onboarding_completed不版本化。开屏退场、会话ready/可见且无活动/交互/覆盖层才自动尝试；一次启动消费本页资格。完成/跳过/关闭/Escape才写标记，中断不写。每步before统一切展示，2秒总预算等待目标真实可见且两帧稳定；准备期可跳过。导航栏/输入临时钉住不写偏好、不聚焦或改草稿。完整面板步骤居中，其他定向；切会话/断线/锁定/隐藏/外部模态中断，迟到租约失效。退出仅同会话恢复起始Tab/焦点，不激活Site/Activity或进行业务写入。
+引导由Layout唯一useOnboardingTour管理，完成标记evolve_onboarding_completed不版本化。开屏退场、会话ready/可见且无活动/交互/覆盖层才自动尝试；一次启动消费本页资格。完成/跳过/关闭/Escape才写标记，中断不写。每步before统一切展示，2秒总预算等待目标真实可见且两帧稳定；准备期可跳过。导航栏/输入临时钉住不写偏好、不聚焦或改草稿。完整面板步骤居中，其他定向；切会话/断线/锁定/隐藏/外部模态中断，迟到租约失效。退出仅同会话恢复起始Tab/焦点，不激活Site或进行业务写入。
 
 ## 输入、目标与投递状态
 
@@ -208,7 +208,7 @@ sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_sty
 
 本地rename与SSE moved共用applyPathMove，先失效两侧/后代请求；同类保标签重载，跨类干净关闭提示重开，脏文本保模式/草稿。operation_id防重，在失效前早退；无ID事件不宣称文件对象事务身份。文本快照/冲突核对kind/id/path/epoch/generation。关活动标签优先右再左。Monaco统一由main启动前配置，同源Vite Worker，无CDN，拒绝时沿库降级。
 
-## 导出、活动与公开样式
+## 导出、性能遥测与公开样式
 
 离线导出捕获已恢复空闲主History，不依赖在线DOM/过滤/折叠，含思考/扩展/工具/嵌入；不含独立子会话、变量、Site或普通下载附件。确认敏感内容后有界收资源、ZIP准备、服务端verify成功才下载。切sid/锁定/活动取消；明确不可用资源占位，未知故障/整体超限全失败，不截历史冒成功。
 
@@ -220,7 +220,7 @@ sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_sty
 
 预算：原History64MiB、响应96MiB、20,000消息/40,000行、单资源32MiB、资源128MiB/1,024项/16层、归档输入192MiB；单请求30秒、全程180秒。取消释放请求/队列/ZIP worker/Blob URL，专项source/proof验证后才做缺失占位。
 
-Activity Tab只读，唯一activityEventBus按订阅建/关EventSource，代际隔离；overview3秒、事件只观察窗口。Canvas缓存静态层，rAF/ResizeObserver成对释放，减少动画时静止低亮。性能遥测默认关闭，最多5000条结构/耗时事件，不记录正文/附件/参数/密钥，关闭释放observer/timer。
+性能遥测默认关闭，最多5000条结构/耗时事件，不记录正文/附件/参数/密钥，关闭释放observer/timer。
 
 公开CSS根.chat-area，稳定data-chat-scope为message/bubble/content/reasoning/tool-call/tool-detail/embedded-messages/embedded-message/code/attachments/toolbar/meta/waiting；embedded-messages表示工具结果的嵌入消息组，embedded-message表示局部单条气泡，不作为顶层message枚举。单条嵌入气泡的data-message-role=user、data-character-name为实际发送者；顶层data-character-hovered沿原联动，不将局部气泡混入顶层角色悬停。内部类名不承诺兼容。功能CSS限所属作用域，主题变量集中，不将界面实现细节塞入产品流程。
 

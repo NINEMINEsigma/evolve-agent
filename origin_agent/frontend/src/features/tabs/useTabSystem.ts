@@ -41,7 +41,6 @@ export function useTabSystem(ws: WebSocketState) {
     () => ({
       chat: true,
       goals: true,
-      activity: true,
       resources: true,
       changes: true,
       media: capabilityConfirmed && mediaCount > 0,

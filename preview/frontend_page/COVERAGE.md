@@ -79,7 +79,6 @@
 | 审批/提问 | approval/question | 原输入栏变形、允许/拒绝/选择/分页/提交 | 待执行 |
 | 空/归档会话 | empty/archived | 原空态和只读状态、归档可分支 | 待执行 |
 | 目标与待办 | tab=goals | 原组件及七路内存协议、取消只变当前预览，不运行模型 | 待执行 |
-| 活动大盘 | tab=activity | 原Canvas与24条有限示例事件，不是真实性能数据 | 待执行 |
 | 资源 | tab=resources | 本地图片/下载，演示Shell停止、Cron触发/取消 | 待执行 |
 | 文件修改 | tab=changes | 严格同revision摘要与目录树，固定记录 | 待执行 |
 | 媒体输入 | tab=media | 独立图片实例与本地资源，发送开关只改内存 | 待执行 |
@@ -113,12 +112,11 @@
 | approval/metadata/toolchain-summary/modality profile | useLlmProfiles | 原用途状态、模拟广播，不连模型 |
 | agent-loop/settings | features/agentLoopSettings/api | 原三字段AgentLoopSettingsState |
 | characters、sandbox-spaces、skills | 对应正式hook/API | 原角色/沙盒DTO，技能固定 |
-| activity overview与事件 | useActivityDashboard/activityEventBus | 原ActivityOverview/ActivityEvent，有限序列 |
 | agentspace CRUD/trash/locks/SSE | agentspaceApi/useAgentspace/RichInput | 原文件DTO与版本，虚拟内容不落盘 |
 | file-picker、file_upload | useUploadManager | 固定选择回执或用户本地文件内存处理 |
 | 会话视觉HEAD | useSessionVisualResource | 最终本地URL、版本Header，未部署404 |
 | /ws/chat | useWebSocketConnection | 内存握手/消息/心跳/关闭，非原生网络连接 |
-| /api/activity/events、/api/agentspace/events | 两个正式SSE客户端 | 内存EventTarget，关闭撤销订阅 |
+| /api/agentspace/events | 正式编辑器 SSE 客户端 | 内存EventTarget，关闭撤销订阅 |
 
 未知接口、外部fetch、未知WebSocket/SSE与未登记导航均拒绝并显示预览故障，不以空响应伪装成功。会话export REST被适配hook替代，出现此类请求属于漏接错误。
 

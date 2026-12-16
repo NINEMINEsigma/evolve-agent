@@ -1,7 +1,7 @@
 import type { LlmProfile, ModalityType, DynamicSandboxSpaceWithAvailability } from "@origin/types";
 import { isJsonObject, isStringMap } from "@origin/utils/jsonValue";
 import type { PreviewRuntime } from "../types";
-import { createCharacterProfiles, createCharacterAvatars, ACTIVITY_OVERVIEW } from "../data/catalog";
+import { createCharacterProfiles, createCharacterAvatars } from "../data/catalog";
 import { PREVIEW, MCP_CONFIG_PATH } from "../constants";
 import { PreviewHttpError, PreviewValidationError, flag, integer, jsonResponse, objectBody, readBody, text } from "./contracts";
 import labels from "../content/zh-CN.json";
@@ -153,8 +153,6 @@ export async function handleConfigRequest(request: Request, runtime: PreviewRunt
     runtime.events.broadcast({ type: "system", session_id: sessionId, content: JSON.stringify({ main_agent_identity: payload.identity }) });
     return jsonResponse(payload);
   }
-  if (path === "/api/activity/overview" && method === "GET") return jsonResponse({ ...ACTIVITY_OVERVIEW,
-    session_count: store.sessions.size, active_loop_count: [...store.sessions.values()].filter((session) => session.activity !== null).length });
   if (path === "/api/skills/list" && method === "GET") return jsonResponse({ skills: [{ name: "research", description: labels.script.summary }, { name: "frontend", description: labels.script.title }] });
   if (path === "/api/sandbox-spaces/pick-directory" && method === "POST") return jsonResponse({ selected: true, path: "D:\\Projects\\demo" });
   if (path === "/api/sandbox-spaces") {

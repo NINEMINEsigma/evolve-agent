@@ -1,6 +1,6 @@
 # interface/ — System、事件与端点组件契约
 
-本包定义公开接口和公共能力基类，不实现业务服务，不创建 Application、连接或后台任务。System 查询、依赖与装配使用 `I...` 槽位，具体资源仍归业务实现；当前装配为 22 个 System，APIComponent 和能力基类不另占槽位。
+本包定义公开接口和公共能力基类，不实现业务服务，不创建 Application、连接或后台任务。System 查询、依赖与装配使用 `I...` 槽位，具体资源仍归业务实现；当前装配为 21 个 System，APIComponent 和能力基类不另占槽位。
 
 ## 继承与生命周期
 
@@ -10,10 +10,8 @@ IAgentSink.emit_stream_delta 的 `reply_part` 传递某个输出位置的正文�
 
 | 契约 | 基类与用途 |
 |---|---|
-| `ILoggerSystem` | 直接继承 framework `AsyncSystem`，日志根槽位 |
-| `ILoggableSystem` | 继承 AsyncSystem，自动声明 Logger 依赖并转发日志/活动事件；不是槽位 |
-| `IFileSystem` / `IRuntimeSystem` | 继承 ILoggableSystem；FileSystem 只依赖 Logger，Runtime 另依赖 FileSystem |
-| `IDPRuntimeSystem` | 继承 ILoggableSystem，自动声明 Runtime 依赖，通过只读 runtime 属性查询；不是槽位 |
+| `IFileSystem` / `IRuntimeSystem` | 直接继承 framework `AsyncSystem`；FileSystem 无 System 依赖，Runtime 依赖 FileSystem |
+| `IDPRuntimeSystem` | 继承 `AsyncSystem`，自动声明 Runtime 依赖，通过只读 runtime 属性查询；不是槽位 |
 | 其余 19 个业务接口 | 继承 IDPRuntimeSystem；IFrontendSink 另继承 IAgentSink |
 
 具体 System 不缓存 Runtime 或覆写公共查询属性。关闭准备和失败启动清理任务由 IDPRuntimeSystem 持有，在架构绑定期间完成真实工作与必要交接；解绑后的生命周期钩子只核对结果。详细时序见 [system](../system/DEV-README.md)。
@@ -88,7 +86,7 @@ Parent/Multi终结通过entry.session_manager.assert_termination_target复核公
 
 `IGatewaySystem.interagent_mcp` 暴露 Gateway 持有的互联MCP叶服务，由 FastAPI lifespan 成对管理 SDK transport。主Loop的 `get_context_limits()` 提供每角色当前模型与上限的安全投影，独立于 `get_usage_snapshot()` 的最近请求测量。
 
-`APIComponent(AsyncComponent, ABC)` 是非持久化组件。只读 gateway 经 framework parent_system 核对 IGatewaySystem，get_system 委托该父对象；不缓存 Application/Runtime/Logger。
+`APIComponent(AsyncComponent, ABC)` 是非持久化组件。只读 gateway 经 framework parent_system 核对 IGatewaySystem，get_system 委托该父对象；不缓存 Application/Runtime。
 
 - `priority: ClassVar[int]` 默认 0，数值小者先，同值保留确定性发现顺序；1000 保留给唯一末尾 SPA 声明，普通组件必须更小。
 - `display(router)` 显式登记 URL、方法、name、响应模型；不从类名生成路径。

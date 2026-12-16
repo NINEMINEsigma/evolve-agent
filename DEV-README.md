@@ -59,9 +59,9 @@ fast的__main__.py解析CLI/RuntimeContext、构建前端和日志后执行async
 
 ## Application与System生命周期
 
-Application继承AsyncArchitecture，一个进程只创建一次。util.system_manifest.build_system_manifest构造当前22个接口/实现配对；Application校验槽位重复、实现类型、缺失依赖与环，再串行注册，实际唤醒由framework依赖就绪驱动，不要求清单拓扑排序或单次register后立即awake。
+Application继承AsyncArchitecture，一个进程只创建一次。util.system_manifest.build_system_manifest构造当前21个接口/实现配对；Application校验槽位重复、实现类型、缺失依赖与环，再串行注册，实际唤醒由framework依赖就绪驱动，不要求清单拓扑排序或单次register后立即awake。
 
-Logger为根；FileSystem只依赖Logger，Runtime依赖FileSystem和Logger。其余19个接口继承IDPRuntimeSystem，自动获得Runtime/Logger依赖。具体System按接口查询，不缓存Runtime或覆写公共runtime。全部注册/网关就绪后 mark_running，激活 Cron 并调度 MCP 客户端首次连接；业务输入不等待 MCP 连接或工具发现。完整槽位表见[类关系文档](DEV-class_relationships.md)。
+FileSystem 无 System 依赖，是关闭级联的根；Runtime 依赖 FileSystem。其余19个接口继承IDPRuntimeSystem，自动获得Runtime依赖。具体System按接口查询，不缓存Runtime或覆写公共runtime。诊断使用 Python 标准库 `logging`，不依赖 System 生命周期。全部注册/网关就绪后 mark_running，激活 Cron 并调度 MCP 客户端首次连接；业务输入不等待 MCP 连接或工具发现。完整槽位表见[类关系文档](DEV-class_relationships.md)。
 
 关闭由唯一shield协调task执行：
 
@@ -69,7 +69,7 @@ Logger为根；FileSystem只依赖Logger，Runtime依赖FileSystem和Logger。�
 2. 停止主/子回复及真实工具工作，取消路由/元数据/审批/媒体任务并解除交互等待。
 3. 子Agent未消费输入落自身History并保存，反馈一次性交主会话；主会话按sequence只落History，不调模型/标题/摘要/旋转。TaskAgent不持久化。
 4. 提交完成后关闭WS/SSE/serve；等待失败awake清理、真实工具屏障和逆依赖关闭准备。
-5. 仅调用一次framework的shoudown_system(ILoggerSystem)根级联。成功后使用局部Runtime引用关闭清理生产者并drain；级联失败不继续最终drain。
+5. 仅调用一次framework的shoudown_system(IFileSystem)根级联。成功后使用局部Runtime引用关闭清理生产者并drain；级联失败不继续最终drain。
 
 失败启动在准备期间保持STOPPING，collect_failed_awake_systems只筛同槽位仍绑定、未awake的IDPRuntimeSystem，不接管生命周期。全部必要准备成功后进入FAILED；准备失败保留依赖/主循环直到硬截止。公共基类在解绑前完成依赖型释放，解绑后钩子只核对。Runtime watchdog硬截止5秒，超时os._exit(1)，成功路径在asyncio.run及默认线程池结束后解除。
 
@@ -206,5 +206,7 @@ easysave 直接保存正式模型与引用。业务代码从 `entity.history_typ
 origin只放正式运行/构建必需文件，不放测试源/配置/夹具。严禁在origin前端运行pnpm/npm；开发助手AI不运行校验、测试、构建、run.py/check_env.py或启动应用。Git只用diff/log，写操作由用户执行；不使用批量编辑脚本。
 
 开发助手AI不读/搜/改workspace代码，运行日志等非代码只读，具体历史须获得授权。History优先dev_helpers/read_history.py先summary后小范围正文，用媒体占位，不直接把Base64送上下文；只处理可信本地数据，不启动应用或写盘。
+
+活动大盘已移除。覆盖部署时，须在保留业务数据与进化内容的前提下，从复用的运行副本定向清理旧 `frontend/src/features/activity/` 和 `gateway/apis/activity/` 两个目录。前端 TypeScript 构建会检查整个 `src`，即使旧大盘组件已不再被导入，残留源码仍会被检查；网关也会自动发现并尝试导入残留端点。清理后再构建并重启，浏览器刷新后使用新前端。
 
 源码修改不会自动同步已初始化fast。合并复制保留删/迁文件，force_init亦不清fast独有文件且会重置其他空间；用户先保护进化内容与业务数据，再按范围部署、处理残留、构建和重启。前后端/类型/扩展协议成组升级，生成skills需定向同步而非覆盖用户修改。开发助手命令仅显式调用才加载入口，RIPER-5模式与Codex/Cursor交互模式及项目Agent提示器模式相互独立。

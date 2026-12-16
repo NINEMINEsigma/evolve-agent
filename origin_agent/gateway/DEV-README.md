@@ -128,7 +128,6 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | `/api/agent-loop/settings` | 全局max_tool_turns，null默认90，严格正安全整数 |
 | `/api/mcp/config-location` | 定位工作空间内的 MCP 配置文件；返回相对路径，不读取正文或触发连接 |
 | `/api/sessions/{id}/context-limit` | GET/PUT主会话超限处理方式，revision比较保存，回复中可修改 |
-| `/api/activity/{overview,events}` | 只读全局数量与连接后安全增量SSE |
 | `/api/agentspace/...` | 版本化编辑、垃圾桶、锁、独立编辑器SSE |
 | `/api/skills/list`、`/api/file-picker` | 技能目录、宿主选择器 |
 | `/dynamic/{session_id}/{agent_name}/{endpoint_name}` | 动态定向输入 |
@@ -180,6 +179,6 @@ SessionExportService为Gateway叶服务，无History缓存，只读已恢复空�
 
 固定随意聊聊 ID 或实际/索引类型为 colloquy 的会话不能归档、参与自动旋转。SessionManager.archive 在目标、索引与端点效果前拒绝；rotate_session 在移除来源 Loop、改 ID 和资源交接前同时检查来源/目的；chat.SessionManager.archive 在 strict/non-strict 的任何写入前再次保护。使用既有 COLLOQUY_OPERATION_FORBIDDEN/SessionAccessError，不新增协议。ensure_colloquy_session 不自动解归档、拼接历史或迁回资源；已错误归档的固定会话与随机后继须在另行核实后恢复，源码升级本身不代表已解锁。
 
-自动延续继承审批模式，手工分支/合并默认手动；Shell断线不停止，旋转迁移，终结/删除/应用退出停止。活动SSE只发连接后事件，不补历史、不带正文/参数。全局循环配置保存后各Loop下一检查生效，不中断当前批次，不广播；超时不能证明PUT未提交。
+自动延续继承审批模式，手工分支/合并默认手动；Shell断线不停止，旋转迁移，终结/删除/应用退出停止。全局循环配置保存后各Loop下一检查生效，不中断当前批次，不广播；超时不能证明PUT未提交。
 
 新增/修改协议须同步DTO、组件、前端与预览，更新所属主题而非追加覆盖记录。合并复制保留目标独有文件，移动端点需用户保护进化内容后处理残留并完整重启。开发助手AI不操作运行时副本，不运行测试、校验、构建或应用。

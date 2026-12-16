@@ -108,13 +108,6 @@ from .session_variables import (
 )
 from .resource_cleanup import CleanupReservationState, CleanupState
 from .subprocess import SubprocessCreationState
-from .activity import (
-    ACTIVITY_EVENT_BUFFER_SIZE,
-    ACTIVITY_EVENT_QUEUE_SIZE,
-    ACTIVITY_SSE_HEARTBEAT_SECONDS,
-    ACTIVITY_SSE_EVENT_NAME,
-    ACTIVITY_SSE_GAP_EVENT_NAME,
-)
 from .application import (
     ApplicationState,
     ShutdownReason,
@@ -555,11 +548,6 @@ __all__ = [
     "DOM_TEXT_SUMMARY_CHARS",
     "QUERY_MAX_RESULTS",
     "QUERY_MAX_RESULTS_HARD",
-    "ACTIVITY_EVENT_BUFFER_SIZE",
-    "ACTIVITY_EVENT_QUEUE_SIZE",
-    "ACTIVITY_SSE_HEARTBEAT_SECONDS",
-    "ACTIVITY_SSE_EVENT_NAME",
-    "ACTIVITY_SSE_GAP_EVENT_NAME",
     "ApplicationState",
     "ShutdownReason",
     "TaskOwnership",

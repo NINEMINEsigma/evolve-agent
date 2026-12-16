@@ -54,7 +54,7 @@ reply_scope 在等待处理锁前登记回复请求，覆盖消息、队列轮�
 
 `request_interrupt` 捕获目标 task，设置取消、终止所属活动子进程，先协作等待，超时只取消该轮；返回 idle/cancelled/timeout/failed/not_found。finally 在 task 完成前清旧取消，后续输入不继承。`interrupt_for_termination` 复用 expected task 身份，确认 idle/cancelled 且无另一活动轮，不自等；失败不以目标 cancelled 状态替代真实停止。
 
-主会话活动快照覆盖排队、预处理、模型、工具与接续，is_active 不等同 `_processing`。活动 ID 与安全事件复用同一事实；Logger 事件不含正文/参数/结果，不替代聊天 WS，不写 History。全局工具循环值每次条件检查读取，保留计数周期/重置规则，目标活跃时主会话豁免；在途请求/整批工具正常收尾。
+主会话活动快照覆盖排队、预处理、模型、工具与接续，is_active 不等同 `_processing`。全局工具循环值每次条件检查读取，保留计数周期/重置规则，目标活跃时主会话豁免；在途请求/整批工具正常收尾。
 
 ## Profile 与会话身份
 

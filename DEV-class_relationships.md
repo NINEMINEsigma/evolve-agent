@@ -7,12 +7,9 @@
 ```mermaid
 classDiagram
     AsyncArchitecture <|-- Application
-    AsyncSystem <|-- ILoggerSystem
-    AsyncSystem <|-- ILoggableSystem
-    ILoggableSystem <|-- IFileSystem
-    ILoggableSystem <|-- IRuntimeSystem
-    ILoggableSystem <|-- IDPRuntimeSystem
-    ILoggerSystem <|-- LoggerSystem
+    AsyncSystem <|-- IFileSystem
+    AsyncSystem <|-- IRuntimeSystem
+    AsyncSystem <|-- IDPRuntimeSystem
     IFileSystem <|-- FileSystem
     IRuntimeSystem <|-- RuntimeSystem
     IDPRuntimeSystem <|-- ISessionManager
@@ -25,16 +22,14 @@ classDiagram
     IToolRegistry <|-- ToolRegistry
     IFrontendSink <|-- FrontendSink
     Application o-- AsyncSystem : interface slots
-    ILoggableSystem ..> ILoggerSystem : dependency
     IDPRuntimeSystem ..> IRuntimeSystem : dependency and lookup
     RuntimeSystem --> IFileSystem : dependency
 ```
 
-图中仅展开代表性业务接口。当前清单由util.system_manifest.build_system_manifest(context)返回22组配对，次序如下；接口为唯一注册/依赖/查询槽位，具体类型只在装配入口构造。
+图中仅展开代表性业务接口。当前清单由util.system_manifest.build_system_manifest(context)返回21组配对，次序如下；接口为唯一注册/依赖/查询槽位，具体类型只在装配入口构造。
 
 | 槽位 | 实现位置 | 所有权 |
 |---|---|---|
-| ILoggerSystem | system/logger.py::LoggerSystem | 有界安全活动事件与订阅 |
 | IFileSystem | system/filesystem/::FileSystem | 同步物理I/O能力，无业务资源Owner |
 | IRuntimeSystem | system/runtime.py::RuntimeSystem | 配置、状态、准入、关闭/失败、清理登记器、循环配置 |
 | ISubprocessRunner | system/subprocess_utils.py::SubprocessRunner | 创建中/运行中子进程、消费者与退出交接 |
@@ -57,7 +52,7 @@ classDiagram
 | IToolDiscoverySystem | abstract/tools/discover.py::ToolDiscoverySystem | AST发现、导入、显式注册与预热流程 |
 | IGatewaySystem | gateway/system.py::GatewaySystem | APIComponent、FastAPI/socket/serve、路由Owner、导出叶服务 |
 
-Logger无System依赖，FileSystem只依赖Logger，Runtime依赖二者；其余19个接口继承IDPRuntimeSystem。ILoggableSystem和IDPRuntimeSystem不是槽位。清单顺序不作为拓扑约束，framework按依赖唤醒；Application只检查图完整性/重复/类型/环。
+FileSystem 无 System 依赖，Runtime 依赖 FileSystem；其余19个接口继承IDPRuntimeSystem，自动获得Runtime依赖。IDPRuntimeSystem 不是槽位。清单顺序不作为拓扑约束，framework按依赖唤醒；Application只检查图完整性/重复/类型/环。
 
 Application自身只保启动上下文、状态、唯一关闭task与失败集合，不保存服务镜像、Runtime缓存、注册类型副表。collect_failed_awake_systems(architecture, systems)位于util/system_lifecycle.py，只按原顺序筛IDPRuntimeSystem、同槽位实例、非空system_slot且未awake者，不注册/关闭或查询Application。
 
@@ -126,7 +121,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | ParentAgentLoop | _frontend_sink、_lifecycle、_tool_executor、_stream_consumer、_event_loop | 组合协作者，无_llm字段 |
 | MultiAgentLoop | _agents、_agent_names、_main_agent_name、_sink、_session_rotated_notify | 参与档案/主槽位、串行路由与旋转通知 |
 | MultiAgentWorker | _request_provider、_required_character_name、_tools、_sink、_loop | 每请求材料提供者、目标校验与工具定义，不保存旧_system_prompts/_messages/_llm |
-| MultiAgentWorker | _round_id、_activity_id、_input_sequences、_stream_consumer、_tool_executor、_turn_counter | 单参与者本轮协作材料 |
+| MultiAgentWorker | _round_id、_activity_id、_stream_consumer、_tool_executor、_turn_counter | 单参与者本轮协作材料 |
 | MultiAgentWorker | _total_token_usage、_last_prompt_tokens、_on_context_limit | 本Worker结果/测量及工具后处理回调；有效用量逐次交Base登记，再更新局部计数；metrics及时提交，不保留延后索引列表 |
 | StreamConsumer | _sink、_cancel_event、_last_partial | 流发送/取消/当前部分结果；客户端与角色是consume实参，流结束、用量有效性及包含工具调用生成的首末输出计时属于单次调用 |
 | ToolExecutor | _loop、_tool_stats、_turn_counter、_cancel_cleanup_tasks、_runtime | 单Loop分发与清理等待；它非System，可持显式Runtime引用，无SDK字段 |

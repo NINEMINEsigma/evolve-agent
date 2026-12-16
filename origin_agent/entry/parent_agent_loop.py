@@ -23,7 +23,6 @@ from interface.tool_registry import IToolRegistry
 import asyncio
 import json
 import logging
-import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, TYPE_CHECKING
@@ -36,7 +35,6 @@ from entity.puretype import (
     MessageContent, LLMProfile, MessageMetrics, QueuedMessage, HistoryRowLink,
     MainAgentIdentity, MainAgentRequestSnapshot,
     SessionHistoryRowKind, MainSessionActivitySource, MainSessionActivityPhase,
-    ActivityEventKind, ActivityEventPhase, ActivityEventStatus,
     ContextLimitMode,
 )
 from entity.gentype import RefWrapper
@@ -268,7 +266,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         activity_source: MainSessionActivitySource = MainSessionActivitySource.other,
         activity_id: str | None = None,
         require_tool_call: bool = False,
-        input_sequences: list[int] | None = None,
         **kwargs
         ) -> str:
         sid = self.session_id
@@ -280,7 +277,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             activity_source,
             character_name=self.current_character_agent,
         )
-        input_sequences = list(input_sequences or [])
         regenerating = activity_source is MainSessionActivitySource.regenerate
 
 
@@ -331,7 +327,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
                     reply = await self._run_tool_loop(
                         sid, activity_id=active_id,
-                        input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
                         initial_request=initial_request,
                         regenerating=regenerating,
@@ -430,7 +425,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
 
                     reply = await self._run_tool_loop(
                         sid, activity_id=activity_id,
-                        input_sequences=[],
                         initial_request=initial_request,
                     )
                     if reply:
@@ -463,7 +457,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         sid: str,
         *,
         activity_id: str,
-        input_sequences: list[int] | None = None,
         require_tool_call: bool = False,
         initial_request: MainAgentRequestSnapshot | None = None,
         regenerating: bool = False,
@@ -482,7 +475,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         # 预初始化：有效上限始终为正整数，但动态边界也可能直接结束已有计数。
         # 循环退出后的超限路径仍需引用最后一个流的状态。
         stream_id: str = ""
-        stream_started_at: float = time.monotonic()
 
         scope = LLMClientScope(self.app.get_system(IRuntimeSystem), owner=f"main:{sid}")
         primary_error: BaseException | None = None
@@ -517,24 +509,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 # 无法转发（无引用 Profile）→ 终止本轮并持久化配置指引供前端展示；
                 # 探针/转发途中的 provider 错误 → 降级为用户可见错误，不穿透炸轮次。
                 stream_id = uuid.uuid4().hex[:12]
-                stream_started_at = time.monotonic()
-                self.record_activity_event(
-                    ActivityEventKind.agent_response,
-                    ActivityEventPhase.started,
-                    ActivityEventStatus.active,
-                    activity_id=activity_id,
-                    input_sequences=input_sequences,
-                    stream_id=stream_id,
-                    character_name=request_character_name,
-                )
                 request_profile = request_snapshot.llm_profile
                 if request_profile is None:
                     err_text = "No LLM Profile is selected."
                     await self._emit_persisted_system_status(sid, err_text)
                     await self._emit_stream_done(
                         sid, stream_id, "error", content="", metrics=None,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
                     )
                     if regenerating:
                         raise RegenerationFailedError(err_text, history_status_written=True)
@@ -555,8 +535,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     await self._emit_persisted_system_status(sid, str(exc))
                     await self._emit_stream_done(
                         sid, stream_id, "error", content="", metrics=None,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
                     )
                     if regenerating:
                         raise RegenerationFailedError(str(exc), history_status_written=True) from exc
@@ -572,8 +550,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     await self._emit_persisted_system_status(sid, err_text)
                     await self._emit_stream_done(
                         sid, stream_id, "error", content="", metrics=None,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
                     )
                     if regenerating:
                         raise RegenerationFailedError(err_text, history_status_written=True) from exc
@@ -629,8 +605,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     await self._emit_stream_done(
                         sid, stream_id, "cancelled",
                         content=partial_content, metrics=partial_metrics,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
                     )
                     if regenerating:
                         raise
@@ -645,8 +619,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     await self._emit_persisted_system_status(sid, err_text)
                     await self._emit_stream_done(
                         sid, stream_id, "error", content="", metrics=None,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
                     )
                     if regenerating:
                         raise RegenerationFailedError(err_text, history_status_written=True) from llm_exc
@@ -661,8 +633,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     await self._emit_stream_done(
                         sid, stream_id, "cancelled",
                         content=resp.content or "", metrics=resp.metrics,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
                     )
                     if resp.content:
                         msg_index = self._append(
@@ -698,8 +668,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 await self._emit_stream_done(
                     sid, stream_id, resp.finish_reason,
                     content=resp.content or "", metrics=resp.metrics,
-                    activity_id=activity_id, input_sequences=input_sequences,
-                    started_at=stream_started_at,
                 )
 
                 if not resp.tool_calls:
@@ -789,7 +757,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             character_name=request_character_name,
                             llm_profile=request_profile,
                             activity_id=activity_id,
-                            input_sequences=input_sequences,
                             stream_id=stream_id,
                         )
                         tool_msg = prepared.message
@@ -842,8 +809,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     await self._emit_persisted_system_status(sid, "工具链异常中断")
                     await self._emit_stream_done(
                         sid, stream_id, "error", content="", metrics=None,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
                     )
                     if regenerating:
                         raise RegenerationFailedError(f"Tool loop failed: {error}") from error
@@ -882,11 +847,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
             "Tool-call loop exceeded max turns (%d) for session=%s",
             max_tool_turns, sid,
         )
-        await self._emit_stream_done(
-                        sid, stream_id, "error", content="", metrics=None,
-                        activity_id=activity_id, input_sequences=input_sequences,
-                        started_at=stream_started_at,
-                    )
+        await self._emit_stream_done(sid, stream_id, "error", content="", metrics=None)
         status_text = limit_template.replace("{{MAX_TOOL_TURNS}}", str(max_tool_turns))
         status_index = self.append_system_status(status_text, session_id=sid)
         await self._frontend_sink.emit_system_message(
@@ -974,7 +935,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     activity_source_for_items([item.payload for item in items]),
                     character_name=self.current_character_agent,
                 )
-                input_sequences = [item.sequence for item in items]
                 self.register_round_task(current_task)
                 registered = True
                 self._processing = True
@@ -1063,7 +1023,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         reply = await self._run_tool_loop(
                             sid,
                             activity_id=activity_id,
-                            input_sequences=input_sequences,
                             require_tool_call=require_tool_call,
                             initial_request=initial_request,
                         )
@@ -1281,11 +1240,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         metrics: MessageMetrics | None = None,
         *,
         discard: bool = False,
-        activity_id: str | None = None,
-        input_sequences: list[int] | None = None,
-        started_at: float | None = None,
         ) -> None:
-        character_name = self.current_character_agent
         try:
             await self._frontend_sink.emit_stream_done(
                 session_id, stream_id, finish_reason,
@@ -1298,28 +1253,6 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 "Failed to emit stream_done for session=%s stream=%s",
                 session_id, stream_id, exc_info=True,
             )
-        finally:
-            if activity_id is not None:
-                status = (
-                    ActivityEventStatus.interrupted
-                    if finish_reason == "cancelled"
-                    else ActivityEventStatus.failed
-                    if finish_reason == "error"
-                    else ActivityEventStatus.succeeded
-                )
-                self.record_activity_event(
-                    ActivityEventKind.agent_response,
-                    ActivityEventPhase.completed,
-                    status,
-                    activity_id=activity_id,
-                    input_sequences=input_sequences,
-                    stream_id=stream_id,
-                    character_name=character_name,
-                    duration_ms=(
-                        max(0, int((time.monotonic() - started_at) * 1000))
-                        if started_at is not None else None
-                    ),
-                )
 
     # ========================================================================
     # 会话管理（业务级）

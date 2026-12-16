@@ -252,16 +252,6 @@ from .session_goals import (
     GoalCancelRequest, GoalCancelResponse, GoalMutationGuard,
     GoalPromptSnapshot, GoalContinuationTransfer, GoalContinuationHandoff, GoalRecoveryIndex,
 )
-from .activity import (
-    ActivityEventKind,
-    ActivityEventPhase,
-    ActivityEventStatus,
-    ActivityEventDraft,
-    ActivityEvent,
-    ActivityStreamGap,
-    ActivityOverview,
-    ActivityStreamItem,
-)
 from .session_export import (
     SessionExportStamp, SessionExportHistorySnapshot, SessionExportVisualEntry,
     SessionExportLimits, SessionExportSnapshotResponse, SessionExportResourceSource,
@@ -525,15 +515,6 @@ __all__ = [
     "QueuedMessage",
     "MainSessionInterruptResult",
     "ToolChainSpan",
-    # activity
-    "ActivityEventKind",
-    "ActivityEventPhase",
-    "ActivityEventStatus",
-    "ActivityEventDraft",
-    "ActivityEvent",
-    "ActivityStreamGap",
-    "ActivityOverview",
-    "ActivityStreamItem",
     # agent
     "AgentProfile",
     "SubRuntimeContext",

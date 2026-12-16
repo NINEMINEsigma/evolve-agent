@@ -67,7 +67,7 @@ class RegenerateResponseAPI(APIComponent):
                 visible_characters=result.visible_characters,
                 response_characters=result.response_characters,
                 activity_source=MainSessionActivitySource.regenerate, activity_id=activity_id,
-                input_sequences=[], require_tool_call=payload.require_tool_call,
+                require_tool_call=payload.require_tool_call,
             )
         except (RegenerationFailedError, RegenerationInterruptedError) as exc:
             failure = exc

@@ -13,7 +13,6 @@ from interface.filesystem import IFileSystem
 from interface.frontend_sink import IFrontendSink
 from interface.gateway_system import IGatewaySystem
 from interface.llm_profile_store import ILLMProfileStore
-from interface.logger_system import ILoggerSystem
 from interface.lsp_manager import ILSPManager
 from interface.mcp_system import IMCPSystem
 from interface.modality_capability_system import IModalityCapabilitySystem
@@ -52,7 +51,6 @@ def build_system_manifest(
     from system.agentspace.service import AgentspaceService
     from system.llm_profile_store import LLMProfileStore
     from system.filesystem import FileSystem
-    from system.logger import LoggerSystem
     from system.lsp import LSPManager
     from system.modality_capability import ModalityCapabilitySystem
     from system.runtime import RuntimeSystem
@@ -62,7 +60,6 @@ def build_system_manifest(
     from system.subprocess_utils import SubprocessRunner
 
     return [
-        (ILoggerSystem, LoggerSystem()),
         (IFileSystem, FileSystem()),
         (IRuntimeSystem, RuntimeSystem(context)),
         (ISubprocessRunner, SubprocessRunner()),

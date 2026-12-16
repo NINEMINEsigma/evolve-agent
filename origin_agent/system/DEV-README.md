@@ -6,9 +6,9 @@
 
 `Application(AsyncArchitecture)` 一个进程只能创建一次。`current()` / `get()` 取得同一已创建实例，不使用惰性工厂；FAILED/CLOSED 后拒绝查询。
 
-`start(shutdown_callbacks=...)` 调用 `util.system_manifest.build_system_manifest(context)` 构造 22 个接口/实现配对，校验重复槽位、实现类型、依赖缺失及循环依赖，然后串行注册。清单顺序不必是拓扑顺序，也不要求每次 register 返回时该节点已唤醒；framework 按依赖就绪唤醒。全部注册并确认网关就绪后取得 Runtime、标记 RUNNING，激活 Cron 并调用 `IMCPSystem.activate()`。MCP 首次连接由 MCPSystem 后台持有，不阻塞业务准入或 Application.start 返回。
+`start(shutdown_callbacks=...)` 调用 `util.system_manifest.build_system_manifest(context)` 构造 21 个接口/实现配对，校验重复槽位、实现类型、依赖缺失及循环依赖，然后串行注册。清单顺序不必是拓扑顺序，也不要求每次 register 返回时该节点已唤醒；framework 按依赖就绪唤醒。全部注册并确认网关就绪后取得 Runtime、标记 RUNNING，激活 Cron 并调用 `IMCPSystem.activate()`。MCP 首次连接由 MCPSystem 后台持有，不阻塞业务准入或 Application.start 返回。
 
-清单首部为 Logger、FileSystem、Runtime。Logger 无 System 依赖；FileSystem 只依赖 Logger；Runtime 依赖 FileSystem 和 Logger；其余 19 个接口经 `IDPRuntimeSystem` 自动获得 Runtime 与 Logger 依赖。具体 System 另显式声明业务依赖。
+清单首部为 FileSystem、Runtime。FileSystem 无 System 依赖；Runtime 依赖 FileSystem；其余 19 个接口经 `IDPRuntimeSystem` 自动获得 Runtime 依赖。具体 System 另显式声明业务依赖。运行诊断使用 Python 标准库 `logging`，控制台和文件输出继续由启动入口配置。
 
 Application 不维护服务镜像、Runtime 缓存或第二份注册清单字段。装配清单与失败唤醒筛选是 util 函数，生命周期决策仍在 Application。
 
@@ -22,13 +22,13 @@ Application 不维护服务镜像、Runtime 缓存或第二份注册清单字段
 4. 子Agent未消费输入先落各自 History，反馈一次性交给主会话；主会话按投递顺序严格落 History。临时Agent不持久化；此阶段不调用模型、标题、摘要或旋转。
 5. History 完成后关闭 WS/SSE 与服务器。
 6. 等待失败唤醒实例准备、真实工具工作屏障，再按 framework 依赖栈局部逆序等待 `prepare_shutdown()`。
-7. 一次调用 `shoudown_system(ILoggerSystem)`，由 framework 从根级联关闭依赖方。成功后用函数局部 Runtime 引用关闭清理生产者并 drain；根级联失败不继续最终 drain。
+7. 一次调用 `shoudown_system(IFileSystem)`，由 framework 从根级联关闭依赖方。成功后用函数局部 Runtime 引用关闭清理生产者并 drain；根级联失败不继续最终 drain。
 
 注册/唤醒失败先进入 STOPPING，通过 `collect_failed_awake_systems` 筛出同槽位仍绑定且未唤醒的 Runtime 依赖实例。全部准备完成后才进入 FAILED 并执行根级联，确保准备期间非 System 文件入口仍可查询 FileSystem；Runtime 仍拒绝新业务。准备失败/取消保留依赖与主循环到硬截止，不在 finally 提前写终态。尚无 Runtime 时不创建备用实例。纯端口占用拒绝可正常退出，混合启动/清理失败保留异常组并按失败退出。
 
 `IDPRuntimeSystem` 持有唯一关闭准备和失败启动清理 task；真正 `virtual_shotdown()` 在解绑后只核对准备结果，不重新查询服务或执行依赖型释放。具体实现不缓存 Runtime 或覆写公共 `runtime` 查询属性。
 
-Runtime 的 daemon watchdog 硬截止为 5 秒，超时 `os._exit(1)`。App 持有 ExitStack，经 start 登记解除回调，在 `asyncio.run` 和默认线程池结束后才解除。必要业务/持久化失败不能当作进化成功。Logger 开始自身注销后不延长其日志能力；仍存在的标准 logging 路径不代表已全面实现统一日志终止边界。
+Runtime 的 daemon watchdog 硬截止为 5 秒，超时 `os._exit(1)`。App 持有 ExitStack，经 start 登记解除回调，在 `asyncio.run` 和默认线程池结束后才解除。必要业务/持久化失败不能当作进化成功。
 
 ## 任务与真实资源所有权
 
@@ -132,9 +132,7 @@ SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段versi
 
 变量和文件修改记录的资源主会话归属不会因旧子Agent仍在运行自动改变。直接写入与聚合记录、History 不是跨文件事务；必要记录保存失败仍承担生命周期失败责任。
 
-## Logger 与全局工具循环配置
-
-Logger 持有 `ActivityLoggerComponent`，保存最近 256 条非持久化安全活动事件和有界订阅队列；不收集消息正文、工具参数、结果或密钥，不创建/结束主会话 activity。标准 logging 负责诊断。跨字段事件矩阵验证在业务模块，不放 puretype。
+## 全局工具循环配置
 
 Runtime 持有 `AgentLoopSettingsStore`，存储 `workspace/agent_loop_settings.es` v1；`max_tool_turns=null` 使用 `MAX_TOOL_TURNS`（90），允许 1 至 JavaScript 安全整数上界，严格拒绝 bool/字符串/小数。GET 查缓存，缺文件不创建；未知 key、损坏或正式备份冲突失败。唯一锁内候选保存/替换成功后发布缓存，失败只清理本次资源，不自动恢复。每次循环条件检查读有效内存值，不中断在途请求/批次。
 

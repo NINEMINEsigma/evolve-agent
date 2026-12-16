@@ -12,13 +12,11 @@ from system.context import RuntimeContext
 from entity.error import LifecycleFailure
 from framework import AsyncSystem
 
-from .logger_system import ILoggableSystem
-
 if TYPE_CHECKING:
     from system.resource_cleanup import CleanupProducer, ResourceCleanupRegistry
 
 
-class IRuntimeSystem(ILoggableSystem, ABC):
+class IRuntimeSystem(AsyncSystem, ABC):
     """Declare the process-wide runtime contract for state, admission and shutdown.
 
     Runtime-dependent Systems read lifecycle state through this slot; physical
@@ -152,14 +150,9 @@ class IRuntimeSystem(ILoggableSystem, ABC):
         ...
 
 
-class IDPRuntimeSystem(ILoggableSystem):
-    def __init__(
-        self, 
-        dependencies: Iterable[type[AsyncSystem]] = []
-        ) -> None:
-        super().__init__(
-            list(dependencies) + [IRuntimeSystem]
-            )
+class IDPRuntimeSystem(AsyncSystem):
+    def __init__(self, dependencies: Iterable[type[AsyncSystem]] = ()) -> None:
+        super().__init__((*dependencies, IRuntimeSystem))
         self._shutdown_preparation_task: asyncio.Task[None] | None = None
         self._startup_cleanup_task: asyncio.Task[None] | None = None
 

@@ -2,7 +2,7 @@
 
 ## 服务与依赖
 
-Application 通过 `IFileSystem` 槽位持有唯一 `FileSystem`。接口继承 `ILoggableSystem`，只依赖 Logger，不继承 `IDPRuntimeSystem`，不查询 Application、Runtime 或 Sandbox。依赖方向为 `Runtime → FileSystem → Logger`。
+Application 通过 `IFileSystem` 槽位持有唯一 `FileSystem`。接口直接继承 `AsyncSystem`，不依赖其他 System，不查询 Application、Runtime 或 Sandbox。Runtime 依赖 FileSystem；应用关闭时从 FileSystem 级联注销。
 
 所有方法同步执行，调用方负责线程、取消、等待以及返回流/fd/目录扫描上下文的关闭。服务没有线程池、后台任务、缓存或业务锁，唤醒/注销不执行资源操作。业务关闭准备必须在依赖解绑前等待文件工作；失败启动在准备完成前保持 STOPPING，以保留架构查询能力，Runtime 仍拒绝新业务。
 

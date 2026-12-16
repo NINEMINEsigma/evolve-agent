@@ -439,7 +439,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         activity_source: MainSessionActivitySource = MainSessionActivitySource.other,
         activity_id: str | None = None,
         require_tool_call: bool = False,
-        input_sequences: list[int] | None = None,
         **kwargs
         ) -> str:
         """处理用户消息入口；整个串行级联共享一次主会话活动。"""
@@ -447,7 +446,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         self._disgust_event.clear()
         owns_activity = activity_id is None
         active_id = activity_id or self.ensure_main_session_activity(activity_source)
-        input_sequences = list(input_sequences or [])
         regenerating = activity_source is MainSessionActivitySource.regenerate
         try:
             async with self.reply_scope():
@@ -499,7 +497,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
                     action = await self._cascade(
                         _response, activity_id=active_id,
-                        input_sequences=input_sequences,
                         require_tool_call=require_tool_call,
                         initial_main_request=initial_main_request,
                         regenerating=regenerating,
@@ -593,7 +590,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 activity_id = self.ensure_main_session_activity(
                     activity_source_for_items([item.payload for item in items]),
                 )
-                input_sequences = [item.sequence for item in items]
                 self.register_round_task(current_task)
                 registered = True
                 self._processing = True
@@ -673,7 +669,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             cascade_chars = list(self._agent_names)
                         action = await self._cascade(
                             cascade_chars, activity_id=activity_id,
-                            input_sequences=input_sequences,
                             require_tool_call=require_tool_call,
                             required_initial_character=target,
                             initial_main_request=initial_main_request,
@@ -770,7 +765,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                     action = await self._cascade(
                         [self.primary_agent_name] if continuation is not None else list(self._agent_names),
                         activity_id=activity_id,
-                        input_sequences=[],
                         initial_main_request=initial_main_request,
                     )
                     if not self.is_current_session_loop():
@@ -791,16 +785,16 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
     # -- 级联调度 ----------------------------------------------------------
 
-    async def _consume_character_inputs(self, character_name: str) -> list[int]:
-        """Commit a queued participant's callbacks before constructing its Worker."""
+    async def _consume_character_inputs(self, character_name: str) -> bool:
+        """Commit queued callbacks and report whether the participant received any."""
         reservation_id = uuid.uuid4().hex
         queue = self._message_queue
         items = queue.reserve_character_inputs(character_name, reservation_id=reservation_id)
         try:
             if not items:
-                return []
+                return False
             await self._commit_input_deliveries(items)
-            return [item.sequence for item in items]
+            return True
         finally:
             queue.release_input_reservation(reservation_id)
 
@@ -838,7 +832,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         response_characters: list[str],
         *,
         activity_id: str,
-        input_sequences: list[int],
         require_tool_call: bool = False,
         required_initial_character: str | None = None,
         initial_main_request: MainAgentRequestSnapshot | None = None,
@@ -941,15 +934,14 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
 
             # ── 执行单个 Agent ──
             try:
-                received_sequences = await self._consume_character_inputs(char)
+                received_inputs = await self._consume_character_inputs(char)
                 if self.is_interrupted() or (
                     self.app.get_system(IRuntimeSystem).state is not ApplicationState.RUNNING
                 ):
                     return ContextLimitAction.STOP
-                if (received_sequences or char == required_initial_character) and not self.can_respond_as(char):
+                if (received_inputs or char == required_initial_character) and not self.can_respond_as(char):
                     await self.report_unavailable_dynamic_target(char)
                     return ContextLimitAction.STOP
-                step_input_sequences = list(dict.fromkeys([*input_sequences, *received_sequences]))
                 agent_requires_tool = char in pending_required_characters
                 pending_required_characters.discard(char)
                 # 非主参与者不消费入口快照，首次主槽位分发前清空级联局部值。
@@ -960,10 +952,9 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 result = await self._run_single_agent(
                     char,
                     activity_id=activity_id,
-                    input_sequences=step_input_sequences,
                     is_final_round=is_final,
                     require_tool_call=agent_requires_tool,
-                    required_character_name=char if received_sequences or char == required_initial_character else None,
+                    required_character_name=char if received_inputs or char == required_initial_character else None,
                     initial_main_request=initial_request,
                 )
             except asyncio.CancelledError:
@@ -1134,7 +1125,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         character_name: str,
         *,
         activity_id: str,
-        input_sequences: list[int],
         is_final_round: bool = False,
         require_tool_call: bool = False,
         required_character_name: str | None = None,
@@ -1190,7 +1180,6 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 loop=self,
                 round_id=round_id,
                 activity_id=activity_id,
-                input_sequences=input_sequences,
                 on_context_limit=self._check_worker_context_limit,
                 required_character_name=required_character_name,
             )

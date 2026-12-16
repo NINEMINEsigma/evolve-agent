@@ -15,9 +15,9 @@ from entity.constant import ApplicationState, ShutdownReason
 from entity.error import LifecycleFailure
 from interface.approval_system import IApprovalSystem
 from interface.cron_router import ICronRouter
+from interface.filesystem import IFileSystem
 from interface.frontend_sink import IFrontendSink
 from interface.gateway_system import IGatewaySystem
-from interface.logger_system import ILoggerSystem
 from interface.mcp_system import IMCPSystem
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IDPRuntimeSystem, IRuntimeSystem
@@ -187,12 +187,12 @@ class Application(AsyncArchitecture):
         self, *, failed_awake_systems: Sequence[IDPRuntimeSystem] = (),
         startup_failure: bool = False,
     ) -> None:
-        """Prepare while bound, cascade from Logger, then drain resource cleanup."""
+        """Prepare while bound, cascade from FileSystem, then drain resource cleanup."""
         # 启动失败可能没有Runtime或只有未唤醒实例；正常路径通过get_system获取。
         runtime = self.has_system(IRuntimeSystem)
         if runtime is not None and runtime.is_awake:
             runtime = self.get_system(IRuntimeSystem)
-        # NOTE: 根级联会移除Runtime，后续资源清理只使用这个局部引用，不再输出日志。
+        # 根级联会移除 Runtime，后续资源清理只使用这个局部引用。
         if runtime is not None and runtime.shutdown_reason is None:
             runtime.request_shutdown(ShutdownReason.NORMAL)
         try:
@@ -204,7 +204,7 @@ class Application(AsyncArchitecture):
         if startup_failure:
             # 所有依赖使用型工作已退出，才允许终态拒绝后续架构查询。
             self._state = ApplicationState.FAILED
-        await self.shoudown_system(ILoggerSystem)
+        await self.shoudown_system(IFileSystem)
         failures: list[BaseException] = []
         if runtime is not None:
             runtime.cleanup.close_producers()
@@ -271,7 +271,7 @@ class Application(AsyncArchitecture):
         await gateway.stop_server()
 
     async def shutdown(self) -> None:
-        """单一协调任务：业务停止 → 从 Logger 根节点级联注销；重复请求等待同一任务。"""
+        """单一协调任务：业务停止 → 从 FileSystem 根节点级联注销；重复请求等待同一任务。"""
         task = self._shutdown_task
         if task is None:
             task = asyncio.create_task(self._shutdown_impl(), name="application-shutdown")

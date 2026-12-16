@@ -102,7 +102,6 @@ HTTP、聊天 WebSocket 与服务端事件订阅均由浏览器内固定演示�
 | 会话视觉定制 | `/?scene=visual` |
 | 初始引导 | `/?scene=onboarding` |
 | 目标与待办 | `/?scene=showcase&tab=goals` |
-| 活动大盘 | `/?scene=showcase&tab=activity` |
 | 资源/任务 | `/?scene=showcase&tab=resources` |
 | 文件修改 | `/?scene=showcase&tab=changes` |
 | 媒体输入 | `/?scene=showcase&tab=media` |

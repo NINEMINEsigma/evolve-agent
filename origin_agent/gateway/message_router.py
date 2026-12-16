@@ -64,10 +64,6 @@ from entity.puretype import (
     ClientInfo,
     QueuedMessage,
     SessionInfo,
-    ActivityEventDraft,
-    ActivityEventKind,
-    ActivityEventPhase,
-    ActivityEventStatus,
 )
 from entry.agent_support.multimodal import summarize_message_for_log
 from util.message_content import parse_content_blocks
@@ -304,15 +300,6 @@ class MessageRouter:
                 require_tool_call=msg.require_tool_call and not loop.is_active(),
             )
             main_sequence = loop.loop.message_queue.accept(item, ready=False)
-            Application.current().get_system(IGatewaySystem).record_activity(
-                ActivityEventDraft(
-                    kind=ActivityEventKind.message_received,
-                    phase=ActivityEventPhase.observed,
-                    status=ActivityEventStatus.observed,
-                    session_id=self.sid,
-                    input_sequences=[main_sequence],
-                )
-            )
 
         return _AcceptedUserMessage(
             sequence=main_sequence,

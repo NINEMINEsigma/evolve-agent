@@ -1,7 +1,6 @@
 import type {
   CharacterAvatarsResponseDto, CharacterProfilesResponseDto, LlmProfile,
 } from "@origin/types";
-import type { ActivityEvent, ActivityOverview } from "@origin/features/activity/types";
 import { PREVIEW } from "../constants";
 import content from "../content/zh-CN.json";
 import type { PreviewCatalog } from "../types";
@@ -91,54 +90,3 @@ export function createCharacterAvatars(sessionId: string, soulFile: string, revi
   };
 }
 
-export const ACTIVITY_OVERVIEW: ActivityOverview = {
-  session_count: 7, active_loop_count: 2, tool_count: 42, toolset_count: 9,
-};
-
-export function createActivityEvents(): ActivityEvent[] {
-  const events: ActivityEvent[] = [];
-  function append(event: Omit<ActivityEvent, "sequence" | "timestamp">): void {
-    const sequence = events.length + 1;
-    events.push({
-      ...event, sequence,
-      timestamp: new Date(PREVIEW.epochMs - 24000 + sequence * 650).toISOString(),
-    });
-  }
-
-  // 四轮完整活动：两次工具、一处工具、两轮纯文本，总计固定 24 条事件。
-  const rounds = [
-    { sessionId: PREVIEW.mainSession, character: "main-agent", tools: ["Read", "Write"] },
-    { sessionId: PREVIEW.multiSession, character: "Research", tools: ["Read"] },
-    { sessionId: PREVIEW.multiSession, character: "Design", tools: [] },
-    { sessionId: PREVIEW.mainSession, character: "main-agent", tools: [] },
-  ];
-  rounds.forEach((round, roundIndex) => {
-    const base = {
-      session_id: round.sessionId, activity_id: `preview-activity-${roundIndex + 1}`,
-      input_sequences: [roundIndex + 1], stream_id: null,
-      tool_call_id: null, character_name: round.character, tool_name: null,
-      duration_ms: null,
-    };
-    append({ ...base, kind: "message_received", phase: "observed", status: "observed", character_name: "end-user" });
-    for (let turn = 0; turn <= round.tools.length; turn++) {
-      const streamId = `${base.activity_id}-stream-${turn}`;
-      append({ ...base, kind: "agent_response", phase: "started", status: "active", stream_id: streamId });
-      append({
-        ...base, kind: "agent_response", phase: "completed", status: "succeeded",
-        stream_id: streamId, duration_ms: 420,
-      });
-      const toolName = round.tools[turn];
-      if (toolName === undefined) continue;
-      const toolCallId = `${base.activity_id}-tool-${turn}`;
-      append({
-        ...base, kind: "tool_call", phase: "started", status: "active",
-        stream_id: streamId, tool_call_id: toolCallId, tool_name: toolName,
-      });
-      append({
-        ...base, kind: "tool_call", phase: "completed", status: "succeeded",
-        stream_id: streamId, tool_call_id: toolCallId, tool_name: toolName, duration_ms: 184,
-      });
-    }
-  });
-  return events;
-}
