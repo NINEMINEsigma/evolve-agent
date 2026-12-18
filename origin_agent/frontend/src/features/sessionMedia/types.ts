@@ -1,3 +1,10 @@
+export const MEDIA_POLICIES = ["auto", "no_forward", "fixed_forward"] as const;
+export type MediaPolicy = typeof MEDIA_POLICIES[number];
+
+export function isMediaPolicy(value: unknown): value is MediaPolicy {
+  return MEDIA_POLICIES.some((policy) => policy === value);
+}
+
 export type MediaType = "image" | "audio" | "video";
 export type MediaRole = "user" | "assistant" | "system" | "tool";
 
@@ -10,37 +17,31 @@ export interface SessionMediaItemDto {
   character_name: string | null;
   source_path: string | null;
   tool_call_id: string | null;
-  send_multimodal: boolean;
+  media_policy: MediaPolicy;
   has_forward_description: boolean;
   mime_type: string | null;
   inline_payload_chars: number | null;
   preview_available: boolean;
 }
 
-export interface SessionMediaAggregateDto {
-  total_count: number;
-  enabled_count: number;
-  disabled_count: number;
-  enabled_inline_payload_chars: number;
-  disabled_inline_payload_chars: number;
-  enabled_unknown_payload_count: number;
-  disabled_unknown_payload_count: number;
+export interface SessionMediaPolicyTotalsDto {
+  count: number;
+  inline_payload_chars: number;
+  unknown_payload_count: number;
 }
 
-export interface SessionMediaListResponseDto {
+export interface SessionMediaAggregateDto {
+  total_count: number;
+  policy_totals: Record<MediaPolicy, SessionMediaPolicyTotalsDto>;
+}
+
+export interface SessionMediaListResponseDto extends SessionMediaAggregateDto {
   session_id: string;
   history_count: number;
-  total_count: number;
   offset: number;
   limit: number;
   editable: boolean;
   items: SessionMediaItemDto[];
-  enabled_count: number;
-  disabled_count: number;
-  enabled_inline_payload_chars: number;
-  disabled_inline_payload_chars: number;
-  enabled_unknown_payload_count: number;
-  disabled_unknown_payload_count: number;
 }
 
 export interface SessionMediaUpdateResponseDto {
@@ -59,7 +60,7 @@ export interface UseSessionMediaState {
   itemErrors: Readonly<Record<string, string>>;
   refresh: () => Promise<void>;
   setOffset: (offset: number) => void;
-  setEnabled: (item: SessionMediaItemDto, enabled: boolean) => Promise<void>;
+  setPolicy: (item: SessionMediaItemDto, policy: MediaPolicy) => Promise<void>;
 }
 
 export interface MediaGalleryTileProps {
@@ -77,7 +78,7 @@ export interface MediaDetailsWindowProps {
   disabled: boolean;
   pending: boolean;
   error: string | null;
-  onSetEnabled: (enabled: boolean) => void;
+  onSetPolicy: (policy: MediaPolicy) => void;
   onClose: () => void;
 }
 

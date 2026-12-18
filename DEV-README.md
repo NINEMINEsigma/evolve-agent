@@ -179,7 +179,7 @@ custom_mods目录提供名称简介，正文按RecallMod或正式user关键词�
 
 压缩保会话、旋转换会话、摘要作载体。CompressHistory与CompressToolChains共享完整候选摘要准备；后者可在自身结果提交后压本链，前者排除当前链。所有候选备齐再修改，写盘失败不声称自动回滚。
 
-媒体实例与发送开关随History保存，关闭不删除载荷，也不禁止转发模型看原媒体。每次对话请求只允许最近 6 个可见媒体块原始输入，图片、音频、视频合计；更早的块仅在请求副本中关闭，使用可信描述、转发或占位符。主请求隔离视图并发准备可见媒体，已保存描述不因兄弟失败回滚。Read按能力决定tool/user/描述，force_read_media_as_user禁止退回tool；ReadForward显式指定完整Profile一次逻辑调用，不能力探测或改投，不把原始媒体写调用方History。
+媒体实例与发送策略随 History 保存。完整对话请求正文超过 20 MiB 时，自动媒体只原样保留最新连续且累计不超过 10 MiB 的整块，其余改用描述或占位符。不转发保留原件或明确拒绝，固定转发始终走描述或占位；两者不占 10 MiB。策略和预算不删除载荷，描述模型仍可能收到原媒体。详细计量与续传见[内置客户端](origin_agent/llm_clients/DEV-README.md)。Read 按能力决定 tool/user/描述，force_read_media_as_user 禁止退回 tool；ReadForward 显式指定完整 Profile 一次逻辑调用，不探测能力或改投，不写原媒体到调用方 History。
 
 SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭目标，关联稳定TODO并在真实空闲时事件驱动续行。主目标活跃豁免工具循环上限，子会话不豁免；中断/关闭结束目标，关闭不恢复审批模式。工具handle准备、after检查Loop/代际/轮次/取消后提交。目标/转移各v1严格存储，prepared恢复先读严格原索引。无额外总时长/token/无进展预算。
 
@@ -191,9 +191,9 @@ SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭
 
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
-easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。普通消息以 `TextBlock`、`StructuredDataBlock` 和其他正式块承载正文；`AssistantReplyMessage.parts` 按顺序保存正文、推理和工具调用。用户上下文扩展带模式，与原始输入分开存储。模型请求按完整历史推导末用户，不另存末用户引用。读取依次选择 `A1V1`、`v3`、`v2`、`v1`，所选格式不合约即失败，不回退。`v1`～`v3` 只在读取时转换为当前模型；旧工具结果沿用独立解析规则，非空旧后缀整体转为扩展块。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
+easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。普通消息以 `TextBlock`、`StructuredDataBlock` 和其他正式块承载正文；`AssistantReplyMessage.parts` 按顺序保存正文、推理和工具调用。用户上下文扩展带模式，与原始输入分开存储。模型请求按完整历史推导末用户，不另存末用户引用。读取依次选择 `A1V2`、`A1V1`、`v3`、`v2`、`v1`，所选格式不合约即失败，不回退。`v1`～`v3` 只在读取时转换为当前模型；旧工具结果沿用独立解析规则，非空旧后缀整体转为扩展块。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
 
-主会话和子会话继续使用 `A1V1`，不双写，也不兼容此前未完成的 `A1V1` 结构。选择旧开发结构时明确报错，不覆盖原文件或回退到早期 key。部署前保留备份；有效的 `v1`～`v3` 仍可按其存储格式读取。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
+主会话和普通子会话仅写 `A1V2`。有效的 `A1V1` 严格检查旧字段后在内存中迁移：旧 `true` 转自动，旧 `false` 转固定转发；未完成的旧开发结构仍拒绝。部署前备份存档并同时部署后端与正式前端，独立预览也需配套更新。已存在的旧 key 不再更新，回滚时不能把它当作最新历史。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
 模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断；前端和已保存的系统状态仍显示 HTTP 状态。详见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
 

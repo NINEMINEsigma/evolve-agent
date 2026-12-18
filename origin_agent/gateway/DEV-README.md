@@ -115,7 +115,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | `/api/sessions`、`/api/tags` | 列表、标签、标题、自动元数据、置顶、终结、分支、合并、永久删除 |
 | `/api/sessions/{id}/status` | exists/occupied/processing/activity；不创建Loop，删除中exists=false。默认包含视觉资源，include_visual_resources=false跳过视觉读取 |
 | `/api/sessions/{id}/history/{skeleton,page,resources}` | 全历史骨架/追加后缀、索引页、资源索引 |
-| `/api/sessions/{id}/history/media...` | 媒体实例页、严格开关保存、按需原媒体 |
+| `/api/sessions/{id}/history/media...` | 媒体实例页、严格策略保存、按需原媒体 |
 | `/api/sessions/{id}/messages...`、`/regenerate`、`/resume`、`/regenerate-summary` | 编辑/删除、重生成、从现有History续工具链、摘要 |
 | `/api/sessions/{id}/variables`、`/tab-capabilities` | 变量池与轻量Tab能力 |
 | `/api/sessions/{id}/file-changes...` | 文件修改摘要与分页 |
@@ -139,9 +139,9 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 
 History REST是整体History的读取投影。完整骨架和追加后缀都带live_history_links，仅包含本次骨架中身份明确的行。assistant流身份随正式消息存在于进程内，重启后旧消息仍按History行ID读取。tool_call_id配对本地请求/结果，结果可从下一页更新上一页的锚点卡，正文页仅声明本页覆盖范围。assistant 行的 `reply_parts` 按顺序投影正文和思考。修改在活动时返回 409，保存后发送 `history_updated`，前端取消旧页并重取。媒体位置按正式正文、回复正文部件及嵌入正文依序编号，嵌入显示发送者，承载工具保留 Role 和调用 ID。
 
-媒体页默认100、最多500，不带Base64/描述正文；六个enabled/disabled数量、inline字符及未知载荷数量是全History聚合。PUT必须真实bool的send_multimodal与expected_send_multimodal，严格保存候选后返回权威状态；处理中允许修改，仅影响下一请求。已加载归档GET可补旧身份，用户PUT403；无Loop/旋转409，缺失404。补身份可能严格写盘并传播失败，不能声称所有GET纯读。
+媒体页默认 100、最多 500，不带 Base64 或描述正文。每项含 `media_policy`，`policy_totals` 对全部 History 返回 `auto`、`no_forward`、`fixed_forward` 的数量、内联字符数与未知载荷数。PUT 严格接受 `media_policy` 和 `expected_media_policy`，先比较期望策略再保存，提交后返回权威值；处理中允许改下一逻辑请求的策略。归档 PUT 403，无 Loop/旋转 409，缺失 404；GET 补旧身份可能写盘并传播失败。
 
-媒体content仅解码一个块，HTTP(S)307由浏览器读取，服务端不抓URL；无临时文件/Range，nosniff，SVG加sandbox CSP。关闭不减少磁盘体积。超时须GET确认，不自动重试PUT。清单不含独立子会话、Markdown或未提交上传。
+媒体content仅解码一个块，HTTP(S)307由浏览器读取，服务端不抓URL；无临时文件/Range，nosniff，SVG加sandbox CSP。修改发送策略不减少磁盘体积。超时须GET确认，不自动重试PUT。清单不含独立子会话、Markdown或未提交上传。
 
 变量REST复用AgentspaceService.session_variables，值/meta/issues与工具一致；无需Loop，归档/随意聊聊可读。tab-capabilities因媒体依赖已加载Loop，未就绪/旋转409，仅返回数量和可展示内容标志。变量有界线程读取，scan_complete=false明确不完整，错误保留path，不伪空。变量在ws:sessions资源目录，聊天永久删除不自动清理这些文件。
 
@@ -175,7 +175,7 @@ SessionExportService为Gateway叶服务，无History缓存，只读已恢复空�
 
 ## 持久化与维护
 
-默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json、history.es（A1V1）、summary.txt、token_usage.json、context_limit.es及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。context_limit.es使用独立v1 key，缺文件默认rotate/0，坏key/字段/备份失败，不复制到新会话。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略。
+默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json、history.es（A1V2）、summary.txt、token_usage.json、context_limit.es及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。context_limit.es使用独立v1 key，缺文件默认rotate/0，坏key/字段/备份失败，不复制到新会话。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略。
 
 固定随意聊聊 ID 或实际/索引类型为 colloquy 的会话不能归档、参与自动旋转。SessionManager.archive 在目标、索引与端点效果前拒绝；rotate_session 在移除来源 Loop、改 ID 和资源交接前同时检查来源/目的；chat.SessionManager.archive 在 strict/non-strict 的任何写入前再次保护。使用既有 COLLOQUY_OPERATION_FORBIDDEN/SessionAccessError，不新增协议。ensure_colloquy_session 不自动解归档、拼接历史或迁回资源；已错误归档的固定会话与随机后继须在另行核实后恢复，源码升级本身不代表已解锁。
 

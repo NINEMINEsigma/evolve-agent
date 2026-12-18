@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import AsyncIterable, AsyncIterator, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -17,12 +17,13 @@ import openai
 from openai.types.chat import ChatCompletion, ChatCompletionChunk, ChatCompletionMessage
 
 from abstract.llm.client import BaseLLMClient
-from abstract.llm.history_context import HistoryContext
+from abstract.llm.history_context import HistoryContext, MediaWireObserver
 from entity.constant import BACKOFF_BASE, LLM_DEFAULT_REASONING_EFFORT, LLM_RETRY_COUNT
 from entity.error import LLMAPIStatusError, LLMStreamInterrupted
 from entity.history_type import History, ReasoningPart, ReplyPart, index_tool_pairs
 from entity.puretype import JSONObject, LLMProfile, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
-from entity.puretype_after import LLMResponse, StreamChunk
+from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
+from llm_clients.message_view import request_template_reader
 from llm_clients.api_errors import api_status_error
 from llm_clients.chat_reasoning import chat_reply_parts, merge_detail_deltas
 from llm_clients.formats import messages_to_openai_list
@@ -162,16 +163,33 @@ class OpenAILLMClient(BaseLLMClient):
 
     async def _prepare_request(
         self, history: History, character: str, context: HistoryContext | None,
-    ) -> tuple[list[dict[str, Any]], set[str]]:
+    ) -> tuple[PreparedMultimodalRequest, set[str]]:
         occupied_ids = set(index_tool_pairs(tuple(history.iter_messages())))
-        # Chat 始终发送通用正文；来源只用于同角色的 reasoning_details。
-        view = await self.prepare_context(history, character, context)
-        return messages_to_openai_list(
-            view.messages, current_character_agent=character,
-            last_user_message=view.last_user_message,
-            source=self._source,
-            template_reader=read_template,
-        ), occupied_ids
+        return await self.prepare_context(history, character, context), occupied_ids
+
+    def _encode_request(
+        self, view: PreparedMultimodalRequest, *, character: str, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, stream: bool, require_tool_call: bool,
+        template_reader: Callable[[str], str], observe_media: MediaWireObserver | None = None,
+        resume_parts: Sequence[ReplyPart] = (), resume_calls: Sequence[ToolCallRequest] = (),
+    ) -> dict[str, Any]:
+        messages = messages_to_openai_list(
+            view.messages, current_character_agent=character, last_user_message=view.last_user_message,
+            source=self._source, template_reader=template_reader, observe_media=observe_media,
+        )
+        if resume_parts:
+            messages = _build_resume_messages(messages, resume_parts, resume_calls, template_reader=template_reader)
+        return self._build_kwargs(messages, tools, stream, response_format, require_tool_call=require_tool_call)
+
+    def _encode_initial_stream_request(
+        self, view: PreparedMultimodalRequest, *, character: str, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+        observe_media: MediaWireObserver | None, template_reader: Callable[[str], str],
+    ) -> dict[str, Any]:
+        return self._encode_request(
+            view, character=character, tools=tools, response_format=response_format, stream=True,
+            require_tool_call=require_tool_call, observe_media=observe_media, template_reader=template_reader,
+        )
 
     async def chat(
         self,
@@ -183,14 +201,17 @@ class OpenAILLMClient(BaseLLMClient):
         context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> LLMResponse:
-        messages, occupied_ids = await self._prepare_request(history, character, context)
+        view, occupied_ids = await self._prepare_request(history, character, context)
         local_names = _local_tool_names(tools)
-        kwargs = self._build_kwargs(
-            messages, tools, stream=False, response_format=response_format,
-            require_tool_call=require_tool_call,
-        )
+        reader = context.request_template_reader() if context is not None else request_template_reader(read_template)
+        kwargs = await self.build_request_body(view, context, lambda candidate, observe: self._encode_request(
+            candidate, character=character, tools=tools, stream=False, response_format=response_format,
+            require_tool_call=require_tool_call, template_reader=reader, observe_media=observe,
+        ))
 
         for attempt in range(LLM_RETRY_COUNT):
+            if context is not None:
+                context.require_request_ready()
             try:
                 completion = cast(ChatCompletion, await self._client.chat.completions.create(**kwargs))
                 break
@@ -229,20 +250,39 @@ class OpenAILLMClient(BaseLLMClient):
         context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> AsyncIterator[StreamChunk]:
-        original_messages, occupied_ids = await self._prepare_request(history, character, context)
+        view, occupied_ids = await self._prepare_request(history, character, context)
         local_names = _local_tool_names(tools)
         call_ids = set(occupied_ids)
         next_tool_index = 0
         parts: list[ReplyPart] = []
         calls: list[ToolCallRequest] = []
+        reader = context.request_template_reader() if context is not None else request_template_reader(read_template)
+        if context is not None:
+            await self.prepare_stream_request(history, character, context, tools=tools, response_format=response_format,
+                                              require_tool_call=require_tool_call)
+            initial = context.find_initial_stream_body(self, tools=tools, response_format=response_format,
+                                                       require_tool_call=require_tool_call)
+            if initial is None:
+                raise RuntimeError("Initial Chat Completions stream body is missing")
+        else:
+            initial = await self.build_request_body(view, None, lambda candidate, observe: self._encode_initial_stream_request(
+                candidate, character=character, tools=tools, response_format=response_format,
+                require_tool_call=require_tool_call, observe_media=observe, template_reader=reader,
+            ))
+        kwargs = initial
+        resume_size = (0, 0)
 
         for attempt in range(LLM_RETRY_COUNT):
             state = _ChatAttempt()
-            kwargs = self._build_kwargs(
-                _build_resume_messages(original_messages, parts, calls) if parts else original_messages,
-                tools, stream=True, response_format=response_format,
-                require_tool_call=require_tool_call,
-            )
+            if parts and resume_size != (len(parts), len(calls)):
+                kwargs = await self.build_request_body(view, context, lambda candidate, observe: self._encode_request(
+                    candidate, character=character, tools=tools, response_format=response_format, stream=True,
+                    require_tool_call=require_tool_call, template_reader=reader, observe_media=observe,
+                    resume_parts=parts, resume_calls=calls,
+                ))
+                resume_size = (len(parts), len(calls))
+            if context is not None:
+                context.require_request_ready()
             retry_error: Exception | None = None
             try:
                 stream = cast(openai.AsyncStream[ChatCompletionChunk], await self._client.chat.completions.create(**kwargs))
@@ -388,6 +428,7 @@ async def _retry_wait(attempt: int, error: Exception) -> None:
 
 def _build_resume_messages(
     original_messages: list[dict[str, Any]], parts: Sequence[ReplyPart], completed_calls: Sequence[ToolCallRequest],
+    *, template_reader: Callable[[str], str],
 ) -> list[dict[str, Any]]:
     messages = list(original_messages)
     text = reply_body_text(parts)
@@ -398,7 +439,7 @@ def _build_resume_messages(
             assistant["reasoning_content"] = reasoning
         messages.append(assistant)
 
-    continuation = read_template("llm/stream_resume.txt")
+    continuation = template_reader("llm/stream_resume.txt")
     if completed_calls:
         # 尚未执行的调用不能作为 assistant.tool_calls 发送，否则协议会要求伪造结果。
         calls = [{"id": call.id, "name": call.name, "arguments": call.arguments} for call in completed_calls]

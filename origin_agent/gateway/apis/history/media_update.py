@@ -19,7 +19,7 @@ class HistoryMediaUpdateAPI(APIComponent):
         loop = require_media_loop(self.get_system(ISessionManager), session_id, writable=True)
         response.headers["Cache-Control"] = "no-store"
         try:
-            return loop.loop.set_session_media_enabled(media_id, payload.send_multimodal, payload.expected_send_multimodal)
+            return loop.loop.set_session_media_policy(media_id, payload.media_policy, payload.expected_media_policy)
         except HistoryMediaNotFoundError as exc:
             raise business_http_error(404, GatewayErrorCode.MEDIA_NOT_FOUND, str(exc), details={"media_id": media_id}) from exc
         except HistoryMediaConflictError as exc:

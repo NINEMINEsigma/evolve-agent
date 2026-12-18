@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from copy import deepcopy
 from typing import Any
 
@@ -15,7 +15,7 @@ from openai.types.responses.response_output_item import ResponseOutputItem
 from abstract.llm.client import BaseLLMClient
 from llm_clients.responses_format import responses_input
 from llm_clients.responses_codec import decode_items
-from abstract.llm.history_context import HistoryContext
+from abstract.llm.history_context import HistoryContext, MediaWireObserver
 from llm_clients.api_errors import api_status_error
 from entity.history_type import History, index_tool_pairs
 from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
@@ -175,12 +175,13 @@ class ResponsesClient(BaseLLMClient):
     def _request(
         self, view: PreparedMultimodalRequest, tools: list[dict[str, Any]] | None,
         response_format: dict[str, str] | None, character: str,
-        require_tool_call: bool,
+        require_tool_call: bool, *, stream: bool, template_reader: Callable[[str], str],
+        observe_media: MediaWireObserver | None = None,
     ) -> dict[str, Any]:
         profile = self._profile
-        input_items = responses_input(view, character, self._scope, read_template)
+        input_items = responses_input(view, character, self._scope, template_reader, observe_media=observe_media)
         request: dict[str, Any] = {
-            "model": profile.model, "max_output_tokens": profile.max_output_tokens, "input": input_items,
+            "model": profile.model, "max_output_tokens": profile.max_output_tokens, "input": input_items, "stream": stream,
         }
         request["store"] = False
         request["include"] = ["reasoning.encrypted_content"]
@@ -203,6 +204,14 @@ class ResponsesClient(BaseLLMClient):
             request["tool_choice"] = "required"
         return request
 
+    def _encode_initial_stream_request(
+        self, view: PreparedMultimodalRequest, *, character: str, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+        observe_media: MediaWireObserver | None, template_reader: Callable[[str], str],
+    ) -> dict[str, Any]:
+        return self._request(view, tools, response_format, character, require_tool_call, stream=True,
+                             template_reader=template_reader, observe_media=observe_media)
+
     async def _prepare_responses_view(
         self, history: History, character: str, context: HistoryContext | None,
     ) -> tuple[PreparedMultimodalRequest, frozenset[str]]:
@@ -215,9 +224,15 @@ class ResponsesClient(BaseLLMClient):
         context: HistoryContext | None = None, require_tool_call: bool = False,
     ) -> LLMResponse:
         view, occupied = await self._prepare_responses_view(history, character, context)
-        request = self._request(view, tools, response_format, character, require_tool_call)
+        reader = context.request_template_reader() if context is not None else read_template
+        request = await self.build_request_body(view, context, lambda candidate, observe: self._request(
+            candidate, tools, response_format, character, require_tool_call, stream=False,
+            template_reader=reader, observe_media=observe,
+        ))
+        if context is not None:
+            context.require_request_ready()
         try:
-            response = await self._client.responses.create(**request, stream=False)
+            response = await self._client.responses.create(**request)
         except openai.APIStatusError as exc:
             raise api_status_error(
                 exc, status_code=exc.status_code, body=exc.body, request_id=exc.request_id,
@@ -230,14 +245,27 @@ class ResponsesClient(BaseLLMClient):
         context: HistoryContext | None = None, require_tool_call: bool = False,
     ) -> AsyncIterator[StreamChunk]:
         view, occupied = await self._prepare_responses_view(history, character, context)
-        request = self._request(view, tools, response_format, character, require_tool_call)
+        if context is not None:
+            await self.prepare_stream_request(history, character, context, tools=tools, response_format=response_format,
+                                              require_tool_call=require_tool_call)
+            request = context.find_initial_stream_body(self, tools=tools, response_format=response_format,
+                                                       require_tool_call=require_tool_call)
+            if request is None:
+                raise RuntimeError("Initial Responses stream body is missing")
+        else:
+            request = await self.build_request_body(view, None, lambda candidate, observe: self._encode_initial_stream_request(
+                candidate, character=character, tools=tools, response_format=response_format,
+                require_tool_call=require_tool_call, observe_media=observe, template_reader=read_template,
+            ))
         pending_calls: dict[int, str] = {}
         call_positions: dict[str, int] = {}
         done_items: dict[int, dict[str, Any]] = {}
         summary = _StreamSummary()
         streamed_text = False
+        if context is not None:
+            context.require_request_ready()
         try:
-            async with await self._client.responses.create(**request, stream=True) as stream:
+            async with await self._client.responses.create(**request) as stream:
                 async for event in stream:
                     if event.type == "error":
                         raise RuntimeError(f"Responses stream error {event.code}: {event.message}")

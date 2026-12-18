@@ -163,7 +163,7 @@ def _copy_block(block: FormalBlock, budget: _CopyBudget, depth: int) -> Generato
 
 def _visit_media_metadata(block: IMediaBlock, budget: _CopyBudget, depth: int) -> None:
     budget.scalars(
-        depth, block.media_id, block.send_multimodal, block.source_path, block.source_tool_call_id,
+        depth, block.media_id, block.media_policy, block.source_path, block.source_tool_call_id,
         block.forward_result_content, block.forward_result_verified,
     )
 

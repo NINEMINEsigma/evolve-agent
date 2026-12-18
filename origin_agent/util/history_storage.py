@@ -10,7 +10,9 @@ from typing import Never
 from easysave import raw_load, ref_token, root_token, type_token, value_token
 from pydantic import BaseModel, JsonValue
 
-from entity.constant import HISTORY_A1V1_KEY, HISTORY_READ_KEYS, HISTORY_TEXT_STORAGE_PREFIX, LEGACY_HISTORY_VERSION
+from entity.constant import (
+    HISTORY_A1V1_KEY, HISTORY_A1V2_KEY, HISTORY_READ_KEYS, HISTORY_TEXT_STORAGE_PREFIX, LEGACY_HISTORY_VERSION,
+)
 from entity.history_type import History, check_history_links, normalize_history
 from entity.history_type.A1V1 import message_models as models
 from entity.history_type.registry import history_root
@@ -56,7 +58,19 @@ def _invalid_constant(value: str) -> Never:
     raise ValueError(f"Non-finite JSON number in History storage: {value}")
 
 
-def _check_storage_graph(graph: dict[str, object], names: dict[str, type], expected: type, *, strict: bool) -> None:
+_A1V1_MEDIA_FIELDS: dict[type, frozenset[str]] = {
+    models.ImageBlock: frozenset({"kind", "image_url", "media_id", "send_multimodal", "source_path",
+                                  "source_tool_call_id", "forward_result_content", "forward_result_verified"}),
+    models.AudioBlock: frozenset({"kind", "data", "format", "media_id", "send_multimodal", "source_path",
+                                  "source_tool_call_id", "forward_result_content", "forward_result_verified"}),
+    models.VideoBlock: frozenset({"kind", "video_url", "media_id", "send_multimodal", "source_path",
+                                  "source_tool_call_id", "forward_result_content", "forward_result_verified"}),
+}
+
+
+def _check_storage_graph(graph: dict[str, object], names: dict[str, type], expected: type, *, key: str) -> None:
+    strict = key in (HISTORY_A1V1_KEY, HISTORY_A1V2_KEY)
+    legacy_media_fields: list[dict[str, object]] = []
     root = graph.get(root_token)
     if not isinstance(root, dict) or not isinstance(token := root.get(type_token), str) or names.get(token) is not expected:
         raise TypeError("History root does not match its storage key")
@@ -101,8 +115,13 @@ def _check_storage_graph(graph: dict[str, object], names: dict[str, type], expec
                 if not isinstance(value, dict):
                     raise TypeError("Invalid History mapping node")
                 # 在对象恢复前比较框架声明字段，避免默认值掩盖缺失字段。
-                if strict and cls is not dict and set(value) != cls.model_fields.keys():
-                    raise ValueError("Missing or unknown fields in A1V1 stored model")
+                old_fields = _A1V1_MEDIA_FIELDS.get(cls) if key == HISTORY_A1V1_KEY else None
+                if old_fields is not None:
+                    if set(value) != old_fields or type(value["send_multimodal"]) is not bool:
+                        raise ValueError("Invalid A1V1 stored media fields")
+                    legacy_media_fields.append(value)
+                elif strict and cls is not dict and set(value) != cls.model_fields.keys():
+                    raise ValueError(f"Missing or unknown fields in {key} stored model")
                 stack.extend((False, child) for child in value.values())
             elif issubclass(cls, Enum):
                 if not isinstance(value, str) or value.startswith(ref_token):
@@ -115,6 +134,9 @@ def _check_storage_graph(graph: dict[str, object], names: dict[str, type], expec
     # raw_load also visits reference table entries that are not used by the root.
     if set(graph) != visited:
         raise ValueError("Unreachable objects in History storage")
+
+    for fields in legacy_media_fields:
+        fields["media_policy"] = "auto" if fields.pop("send_multimodal") else "fixed_forward"
 
 
 def decode_history_bytes(
@@ -140,7 +162,7 @@ def decode_history_snapshot(
     names = config.namespace
     if names is None:
         raise ValueError("History type table is missing")
-    _check_storage_graph(graph, names, expected, strict=selected == HISTORY_A1V1_KEY)
+    _check_storage_graph(graph, names, expected, key=selected)
     loaded = raw_load(graph, config=config, ignore_missing_fields=selected == LEGACY_HISTORY_VERSION)
     if type(loaded) is not expected:
         raise TypeError("Restored History root does not match its storage key")

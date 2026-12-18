@@ -1,17 +1,38 @@
 """Request-local context provider contract."""
 
 from typing import Protocol
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from entity.history_type import (
-    AssistantReplyMessage, History, HistoryMessage, ModelMessage, ToolResultMessage, UserMessage,
+    AssistantReplyMessage, AudioBlock, History, HistoryMessage, ImageBlock, ModelMessage, ToolResultMessage, UserMessage, VideoBlock,
     index_tool_pairs, is_visible_to_model,
 )
 from entity.puretype_after import PreparedMultimodalRequest
 from util.message_content import copy_message_content
 
 
+MediaWireObserver = Callable[[ImageBlock | AudioBlock | VideoBlock, dict[str, Any]], None]
+RequestBodyEncoder = Callable[[PreparedMultimodalRequest, MediaWireObserver | None], dict[str, Any]]
+
+
 class HistoryContext(Protocol):
+    async def build_request_body(self, encode: RequestBodyEncoder) -> dict[str, Any]: ...
+
+    def require_request_ready(self) -> None: ...
+
+    def request_template_reader(self) -> Callable[[str], str]: ...
+
+    def find_initial_stream_body(
+        self, owner: object, *, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+    ) -> dict[str, Any] | None: ...
+
+    def remember_initial_stream_body(
+        self, owner: object, body: dict[str, Any], *, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+    ) -> None: ...
+
     async def prepare(
         self, history: History, character: str, *, reply_source: str | None = None,
     ) -> PreparedMultimodalRequest: ...

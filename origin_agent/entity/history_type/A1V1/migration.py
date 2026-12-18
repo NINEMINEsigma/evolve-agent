@@ -86,8 +86,10 @@ def _media_block(block: ImageBlock | AudioBlock | VideoBlock, media_ids: set[str
         if block.media_id in media_ids:
             raise ValueError("Duplicate persisted History media identity")
         media_ids.add(block.media_id)
-    if type(block.send_multimodal) is not bool or type(block.forward_result_verified) is not bool:
-        raise TypeError("History media switches must be booleans")
+    if type(block.media_policy) is not str or block.media_policy not in ("auto", "no_forward", "fixed_forward"):
+        raise ValueError("Invalid History media policy")
+    if type(block.forward_result_verified) is not bool:
+        raise TypeError("History media verification must be boolean")
     _text(block.source_path, optional=True)
     _text(block.source_tool_call_id, optional=True)
     _text(block.forward_result_content, optional=True)
@@ -438,7 +440,9 @@ def _legacy_media(block: LegacyImageBlock | LegacyAudioBlock | LegacyVideoBlock)
     else:
         raise TypeError("Unsupported legacy media block")
     converted.media_id = block.media_id
-    converted.send_multimodal = block.send_multimodal
+    if type(block.send_multimodal) is not bool:
+        raise TypeError("Legacy History media switch must be boolean")
+    converted.media_policy = "auto" if block.send_multimodal else "fixed_forward"
     converted.source_path = block.source_path
     converted.source_tool_call_id = block.source_tool_call_id
     converted.forward_result_verified = block.forward_result_verified

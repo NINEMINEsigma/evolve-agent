@@ -10,10 +10,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
-from abstract.llm.history_context import HistoryContext, capture_model_messages
+from abstract.llm.history_context import HistoryContext, MediaWireObserver, RequestBodyEncoder, capture_model_messages
+from abstract.llm.payload_budget import measure_request_body
 from entity.history_type import History
 from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
 
@@ -44,6 +45,36 @@ class BaseLLMClient(ABC):
         if context is not None:
             return await context.prepare(history, character, reply_source=self._history_reply_source)
         return capture_model_messages(tuple(history.iter_messages()), character)
+
+    async def build_request_body(
+        self, view: PreparedMultimodalRequest, context: HistoryContext | None, encode: RequestBodyEncoder,
+    ) -> dict[str, Any]:
+        if context is not None:
+            return await context.build_request_body(encode)
+        body = encode(view, None)
+        measure_request_body(body, {})
+        return body
+
+    def _encode_initial_stream_request(
+        self, view: PreparedMultimodalRequest, *, character: str, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+        observe_media: MediaWireObserver | None, template_reader: Callable[[str], str],
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
+    async def prepare_stream_request(
+        self, history: History, character: str, context: HistoryContext, *, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None = None, require_tool_call: bool = False,
+    ) -> None:
+        view = await self.prepare_context(history, character, context)
+        options = dict(tools=tools, response_format=response_format, require_tool_call=require_tool_call)
+        if context.find_initial_stream_body(self, **options) is not None:
+            return
+        reader = context.request_template_reader()
+        body = await self.build_request_body(view, context, lambda candidate, observe: self._encode_initial_stream_request(
+            candidate, character=character, observe_media=observe, template_reader=reader, **options,
+        ))
+        context.remember_initial_stream_body(self, body, **options)
 
     @abstractmethod
     async def aclose(self) -> None:

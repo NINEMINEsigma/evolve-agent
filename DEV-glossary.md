@@ -171,7 +171,9 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 历史更新指令 | 已保存非追加History变更后要求前端整体失效重载，不刷新页面/重放工具 | history_updated |
 | 客户端传输诊断 | 关键REST超时的脱敏诊断，仅本地通知与Gateway warning，无正文/History | client transport diagnostic |
 | Agentspace事件 | 文件/锁/resync元数据，聊天走已有WS，独立编辑器走SSE | AgentspaceEvent |
-| 媒体实例 | History每次进入的独立媒体身份/开关，关闭仅影响后续请求视图，不删载荷或禁止转发原媒体 | History media instance |
+| 媒体实例 | 每次进入 History 的独立媒体身份和发送策略，不与源文件绑定 | History media instance |
+| 媒体发送策略 | 自动、不转发、固定转发；仅影响后续请求视图，不删除原载荷 | media_policy / auto / no_forward / fixed_forward |
+| 自动媒体预算 | 完整请求超过 20 MiB 时，只保留不超过 10 MiB 的自动原媒体最新连续后缀 | automatic media budget |
 | 压缩 | 摘要替换早期上下文并保留当前会话；Colloquy沿完整轮次边界滑窗，保持固定 ID | compression |
 | Agent上下文用量快照 | 按会话和实际角色名保存最近请求的占用、模型及上限；null表示尚无有效测量，0表示已测零；会话累计消耗独立保留 | Agent context usage snapshot |
 | 用量修订号 | 同一会话用量提交/失效时递增，用于拒绝迟到快照；新会话独立计数 | usage revision |
@@ -252,7 +254,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 文件修改Tab | 成功文件操作的可见路径目录树，无正文/diff/撤销 | FileChangesTab |
 | 操作次数 | 所有成功目标操作，含隐藏删除；Move全局一次 | operation_count |
 | 逻辑路径条目数 | 当前可见文件/实际目录条目，包含可见deleted，排除合成父目录 | file_count / directory_count |
-| 媒体输入Tab | 独立媒体相册、详情与下一请求发送开关 | MediaInputTab |
+| 媒体输入Tab | 独立媒体相册、详情与下一请求的三态发送策略 | MediaInputTab |
 | 会话变量池 / 会话变量Tab | ws:sessions/<id>/variables的标量/meta事实 / 只读卡片 | SessionVariableService / VariablesTab |
 | 子会话Tab / 子会话卡片 | 顶层Tab内切独立子会话；底部输入栏只向当前子会话直投 / 单流与轮次导航 | SubagentsTab / SubagentCard |
 | 角色档案Tab | 全部角色只读配置，包含错误/提示词 | CharactersTab |

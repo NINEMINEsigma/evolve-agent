@@ -174,7 +174,7 @@ export class PreviewStore {
     this.syncMessageMedia(id, row);
     return row;
   }
-  syncMessageMedia(id: string, row: HistoryContentRowDto): void {
+  syncMessageMedia(id: string, row: HistoryContentRowDto, previousContent?: MessageContent): void {
     const session = this.session(id);
     const previous = session.media.filter((item) => item.history_index === row.history_index);
     session.media = session.media.filter((item) => item.history_index !== row.history_index);
@@ -186,13 +186,20 @@ export class PreviewStore {
         ? `data:audio/${block.input_audio.format};base64,${block.input_audio.data}` : block.video_url.url;
       const available = url.startsWith("data:image/") || url.startsWith("data:audio/") || url.startsWith("data:video/")
         || url.startsWith(`blob:${location.origin}/`) || Object.values(DEMO_ASSETS).some((asset) => url === asset);
-      const old = previous.find((item) => item.block_index === index && item.media_type === type);
-      const mediaId = old?.media_id ?? this.nextId("preview-media");
+      const formerBlock = Array.isArray(previousContent) ? previousContent[index] : undefined;
+      const samePayload = block.type === "image_url" && formerBlock?.type === "image_url"
+        ? block.image_url.url === formerBlock.image_url.url
+        : block.type === "video_url" && formerBlock?.type === "video_url"
+          ? block.video_url.url === formerBlock.video_url.url
+          : block.type === "input_audio" && formerBlock?.type === "input_audio"
+            && block.input_audio.data === formerBlock.input_audio.data && block.input_audio.format === formerBlock.input_audio.format;
+      const old = samePayload ? previous.find((item) => item.block_index === index && item.media_type === type) : undefined;
+      const mediaId = old?.media_id ?? `1${(++this.sequence).toString(16).padStart(31, "0")}`;
       PREVIEW_MEDIA_URLS.set(`${id}/${mediaId}`, available ? url : "");
       session.media.push({ media_id: mediaId, history_index: row.history_index, block_index: index, media_type: type,
         role: row.role === "assistant" ? "assistant" : row.role === "system" ? "system" : "user",
         character_name: row.character_name ?? null, source_path: old?.source_path ?? null, tool_call_id: null,
-        send_multimodal: old?.send_multimodal ?? true, has_forward_description: old?.has_forward_description ?? false,
+        media_policy: old?.media_policy ?? "auto", has_forward_description: old?.has_forward_description ?? false,
         mime_type: url.startsWith("data:") ? url.slice(5, url.indexOf(";")) : type === "image" ? "image/svg+xml" : null,
         inline_payload_chars: url.startsWith("data:") ? url.slice(url.indexOf(",") + 1).length : null, preview_available: available });
     });

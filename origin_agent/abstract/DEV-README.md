@@ -49,7 +49,7 @@ OpenAI 转换器逐消息按类型/角色可见性转换，批量接口复用单
 
 客户端通过工具消息的 get_content 取得有序正文、独立 call_meta 和 embedded_messages。模型副本把绝对毫秒换为带毫秒/UTC偏移的可读时间，耗时/偏移数值保留，权威 call_meta 不变。to_summary_dict 使用纯文本投影。
 
-模板 reader 只沿角色对话转换链传递，不进入普通消息 JSON/格式化 kwargs。主会话媒体能力与实例开关由 entry 在请求副本上准备，客户端不识别 media_id、开关或内部来源，不额外抓取 URL。
+模板读取器仅沿请求编码与续传路径传递，不进入 JSON。HistoryContext 负责媒体策略和请求级视图；内置客户端按实际 Provider 结构登记媒体节点并在发送前计量，不把实例 ID 写入 Provider 正文，也不额外抓取 URL。完整正文计量与自动后缀选择位于 `abstract/llm/payload_budget.py`。
 
 ## 类型化工具与四阶段
 

@@ -2,8 +2,9 @@ import { SESSION_MEDIA } from "../../constants/sessionMedia";
 import { TIMING } from "../../constants/timing";
 import { RequestTimeoutError } from "../../services/fetchWithTimeout";
 import { decodeHttpError, type HttpResponseError } from "../../services/httpErrors";
-import type {
-  SessionMediaItemDto, SessionMediaListResponseDto, SessionMediaUpdateResponseDto,
+import {
+  isMediaPolicy, MEDIA_POLICIES, type MediaPolicy, type SessionMediaItemDto,
+  type SessionMediaListResponseDto, type SessionMediaPolicyTotalsDto, type SessionMediaUpdateResponseDto,
 } from "./types";
 
 export class SessionMediaRequestError extends Error {
@@ -45,10 +46,23 @@ function flag(value: unknown): boolean {
   return value;
 }
 
+function policy(value: unknown): MediaPolicy {
+  if (!isMediaPolicy(value)) throw new Error("Invalid media policy");
+  return value;
+}
+
+function totals(payload: unknown): SessionMediaPolicyTotalsDto {
+  const value = record(payload, ["count", "inline_payload_chars", "unknown_payload_count"]);
+  const count = integer(value.count);
+  const unknownCount = integer(value.unknown_payload_count);
+  if (unknownCount > count) throw new Error("Inconsistent media policy totals");
+  return { count, inline_payload_chars: integer(value.inline_payload_chars), unknown_payload_count: unknownCount };
+}
+
 function item(payload: unknown): SessionMediaItemDto {
   const value = record(payload, [
     "media_id", "history_index", "block_index", "media_type", "role", "character_name",
-    "source_path", "tool_call_id", "send_multimodal", "has_forward_description",
+    "source_path", "tool_call_id", "media_policy", "has_forward_description",
     "mime_type", "inline_payload_chars", "preview_available",
   ]);
   const mediaId = text(value.media_id);
@@ -69,7 +83,7 @@ function item(payload: unknown): SessionMediaItemDto {
     media_id: mediaId, history_index: integer(value.history_index), block_index: integer(value.block_index),
     media_type: mediaType, role, character_name: nullableText(value.character_name),
     source_path: source, tool_call_id: nullableText(value.tool_call_id),
-    send_multimodal: flag(value.send_multimodal), has_forward_description: flag(value.has_forward_description),
+    media_policy: policy(value.media_policy), has_forward_description: flag(value.has_forward_description),
     mime_type: nullableText(value.mime_type),
     inline_payload_chars: value.inline_payload_chars === null ? null : integer(value.inline_payload_chars),
     preview_available: flag(value.preview_available),
@@ -79,8 +93,7 @@ function item(payload: unknown): SessionMediaItemDto {
 export function decodeSessionMediaList(payload: unknown, expectedSessionId: string): SessionMediaListResponseDto {
   const value = record(payload, [
     "session_id", "history_count", "total_count", "offset", "limit", "editable", "items",
-    "enabled_count", "disabled_count", "enabled_inline_payload_chars", "disabled_inline_payload_chars",
-    "enabled_unknown_payload_count", "disabled_unknown_payload_count",
+    "policy_totals",
   ]);
   const sessionId = text(value.session_id);
   if (sessionId !== expectedSessionId) throw new Error("Media response belongs to a different session");
@@ -97,23 +110,18 @@ export function decodeSessionMediaList(payload: unknown, expectedSessionId: stri
     || items.some((entry) => entry.history_index >= historyCount)) {
     throw new Error("Inconsistent media response page");
   }
-  // 全 History 聚合：非负安全整数，且与总页数/各状态数量保持一致性。
-  const enabledCount = integer(value.enabled_count);
-  const disabledCount = integer(value.disabled_count);
-  const enabledInline = integer(value.enabled_inline_payload_chars);
-  const disabledInline = integer(value.disabled_inline_payload_chars);
-  const enabledUnknown = integer(value.enabled_unknown_payload_count);
-  const disabledUnknown = integer(value.disabled_unknown_payload_count);
-  if (enabledCount + disabledCount !== total
-    || enabledUnknown > enabledCount || disabledUnknown > disabledCount) {
+  const groups = record(value.policy_totals, MEDIA_POLICIES);
+  const policyTotals = {
+    auto: totals(groups.auto),
+    no_forward: totals(groups.no_forward),
+    fixed_forward: totals(groups.fixed_forward),
+  };
+  if (MEDIA_POLICIES.reduce((sum, key) => sum + policyTotals[key].count, 0) !== total) {
     throw new Error("Inconsistent media aggregate");
   }
   return {
     session_id: sessionId, history_count: historyCount, total_count: total,
-    offset, limit, editable: flag(value.editable), items,
-    enabled_count: enabledCount, disabled_count: disabledCount,
-    enabled_inline_payload_chars: enabledInline, disabled_inline_payload_chars: disabledInline,
-    enabled_unknown_payload_count: enabledUnknown, disabled_unknown_payload_count: disabledUnknown,
+    offset, limit, editable: flag(value.editable), items, policy_totals: policyTotals,
   };
 }
 
@@ -206,15 +214,15 @@ export function fetchSessionMedia(
 }
 
 export function updateSessionMedia(
-  sessionId: string, mediaId: string, sendMultimodal: boolean,
-  expectedSendMultimodal: boolean, signal: AbortSignal,
+  sessionId: string, mediaId: string, mediaPolicy: MediaPolicy,
+  expectedMediaPolicy: MediaPolicy, signal: AbortSignal,
 ): Promise<SessionMediaUpdateResponseDto> {
   return request(`${mediaUrl(sessionId)}/${encodeURIComponent(mediaId)}`, {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ send_multimodal: sendMultimodal, expected_send_multimodal: expectedSendMultimodal }),
+    body: JSON.stringify({ media_policy: mediaPolicy, expected_media_policy: expectedMediaPolicy }),
   }, signal, (payload) => {
     const result = decodeSessionMediaUpdate(payload, sessionId, mediaId);
-    if (result.item.send_multimodal !== sendMultimodal) throw new Error("Media update did not confirm the requested state");
+    if (result.item.media_policy !== mediaPolicy) throw new Error("Media update did not confirm the requested policy");
     return result;
   });
 }

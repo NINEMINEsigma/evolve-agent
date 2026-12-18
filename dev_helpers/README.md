@@ -36,13 +36,13 @@ python dev_helpers/read_history.py --path "D:\__TEMP__\evolve-agent\workspace\se
 ### 输出约定
 
 - easysave 负责还原共享引用、容器和枚举；项目类型映射负责稳定名解析。输出复用 `type_format()`，保留消息、块的 `__type`、磁盘消息顺序和未配对调用。最后一条用户消息的索引由 `messages` 推导，不是独立持久字段。
-- `ImageBlock.image_url`、`VideoBlock.video_url`、`AudioBlock.data` 均替换为占位对象，包括媒体类型、编码、MIME类型及原载荷字符数；普通远程媒体URL同样不输出。`media_id`、来源、工具关联、发送开关、可信描述标记及文字描述仍保留。
+- `ImageBlock.image_url`、`VideoBlock.video_url`、`AudioBlock.data` 均替换为占位对象，包括媒体类型、编码、MIME类型及原载荷字符数；普通远程媒体URL同样不输出。`media_id`、来源、工具关联、发送策略 `media_policy`、可信描述标记及文字描述仍保留。
 - 普通文本中的内联 data URL 也替换为短标记。它不是通用秘密脱敏器：任意文本/字典中的无前缀Base64、密钥和用户正文不保证被识别，输出仍可能含敏感信息。
 - `media_counts` / `media_inventory` 描述整份 History 的媒体块出现位置，不按 URL 或内容去重，不输出真实载荷。
 - `range` 使用原消息的 0-based 半开区间 `[start, stop)`，`remaining` 是该区间后的消息数。`--summary` 不输出正文；它仍统计全历史媒体。
 - 默认 `--start 0 --limit 10`。每个文字字段默认最多4000字符，可通过 `--max-text-chars` 调整；超限追加明确标记，并在 `truncated_fields` 列出字段位置。工具参数/结果中的JSON字符串被截断后不能作为完整JSON使用。需要全文时显式提高有限上限并缩小消息范围。
 - 总JSON输出默认最多24000字符，由 `--max-output-chars` 调整；超预算直接失败，不打印正文，也不截出无效JSON。媒体清单过大时摘要也可能超预算，需明确提高上限。
-- `source` 包含输入路径、实际磁盘 key、读取字节数及 SHA-256；`history_type` 表示转换后的 `A1V1::History`。默认依次选择 A1V1、v3、v2、v1；显式 `--key` 必须存在且受支持。选中不合约的格式直接报错，不回退。
+- `source` 包含输入路径、实际磁盘 key、读取字节数及 SHA-256；`history_type` 表示转换后的 `A1V2::History`。默认依次选择 A1V2、A1V1、v3、v2、v1；显式 `--key` 必须存在且受支持。选中不合约的格式直接报错，不回退。
 - 上下文扩展的诊断输出使用解码后的 `tag`、`text` 和 `mode`，不包含序列化转义前缀。
 
 ### 安全与失败行为

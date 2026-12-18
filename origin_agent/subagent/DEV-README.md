@@ -74,11 +74,11 @@ Registry 持有真实异步任务、同步 Future 与线程池，取消等待不
 
 实际请求前 `prepare_mod_context` 处理未评估的正式顶层 user 原文，父 Agent 或人类来源均适用；工具内嵌输入不触发。`get_resource_session_id` 返回真实 `parent_session_id`。关联加载按自己的 `History.mod_load` 去重，不继承父 History 的已加载登记或正文。
 
-子会话用户直投、工具正文与嵌入媒体复用隔离请求视图和能力探测，使用子会话实例固定配置。最近 6 个可见媒体块中开启的用户媒体在模型支持时原样发送，否则由对应引用生成描述，缺少可用引用时明确报错。更早的媒体仅在请求副本关闭，使用可信描述、转发或占位符。临时Agent的非工具媒体也参与计数，最近且开启的非工具媒体仍直接交付。媒体身份/可信描述仅提交匹配子History内存，不调用主会话 persist。普通子Agent停止时保存，TaskAgent不保存。
+子会话用户直投、工具正文与嵌入媒体使用实例固定配置，复用隔离视图、能力探测和 20/10 MiB 自动媒体预算。临时 Agent 的非工具媒体也按同一能力与预算策略处理。身份及可信描述只提交匹配的子 History 内存，不调用主会话保存；普通子 Agent 停止时保存，临时 Agent 不保存。
 
 ParentAgentSink → SubAgentFeedback → subagent_update 保留正式媒体内容与 is_error；快照/恢复回放共用展示投影。前端按角色和调用 ID 幂等合并工具请求/结果及错误标志，非工具实时反馈仍追加。外层 result 是 JSON 字符串，feedback.content 可为块数组；父Agent纯文本反馈与子界面媒体展示是不同边界。success=false 只从 StructuredDataBlock 读取，不解析展示文本。历史工具参数须为合法 JSON 对象，非法数据不能伪装空字典。
 
-主会话媒体输入控制不枚举或修改独立子History；Multi共享主History因而遵守其开关。子会话加载 filesystem 工具集即可使用 `Read`；原始媒体按实例 Profile 的能力和 `force_read_media_as_user` 通过工具结果或批次末尾的后续用户消息送给模型，也可由引用 Profile 转文字。后续用户消息在子会话快照及回放投影中保留原媒体，不新增实时通知。
+主会话媒体输入控制不枚举或修改独立子 History；Multi 共享主 History，因而遵守其媒体发送策略。子会话加载 filesystem 工具集即可使用 `Read`；原始媒体按实例 Profile 的能力和 `force_read_media_as_user` 通过工具结果或批次末尾的后续用户消息送给模型，也可由引用 Profile 转文字。后续用户消息在子会话快照及回放投影中保留原媒体，不新增实时通知。
 
 ## 资源、停止与持久化
 
@@ -90,7 +90,7 @@ Shell 所有权为父主会话 ID + 自身角色名，不是子会话 ID。回�
 
 停止先等真实 run/tool 收尾，再按顺序把未消费 Inbox 落内存 History，最后严格保存普通子Agent到 `ws:tmp/<session_id>.es`。长期保留由Agent自行移动。只有显式 history_path 才恢复，失败拒绝启动。保存通过 IFileSystem，验证正式 History 后直接保存 BaseModel，不 model_dump，不额外声称跨文件原子性。
 
-History 写 A1V1。普通子Agent和TaskAgent把自身 History 和实例 Profile 对应的请求上下文交给客户端。客户端按角色构造上下文并交付正式回复，只有本地调用进入权限与配对流程。普通子Agent停止时保存，TaskAgent 只保留本次运行内存。全局 max_tool_turns 每次条件检查读取，默认90。
+History 写 A1V2。普通子Agent和TaskAgent把自身 History 和实例 Profile 对应的请求上下文交给客户端。客户端按角色构造上下文并交付正式回复，只有本地调用进入权限与配对流程。普通子Agent停止时保存，TaskAgent 只保留本次运行内存。全局 max_tool_turns 每次条件检查读取，默认90。
 
 ## 开发要求
 

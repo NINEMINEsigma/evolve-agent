@@ -177,7 +177,7 @@ def build_view(history: History, start: int = 0, limit: int = 10,
                 "media_id": block.media_id,
                 "source_path": block.source_path,
                 "source_tool_call_id": block.source_tool_call_id,
-                "send_multimodal": block.send_multimodal,
+                "media_policy": block.media_policy,
                 "format": block.format if isinstance(block, AudioBlock) else None,
                 "payload": media_placeholder(payload, kind),
             })

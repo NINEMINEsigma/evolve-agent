@@ -192,6 +192,16 @@ class ManagedLLMClient(BaseLLMClient):
         self._require_open()
         return await self._client.prepare_context(history, character, context)
 
+    async def prepare_stream_request(
+        self, history: History, character: str, context: HistoryContext, *, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None = None, require_tool_call: bool = False,
+    ) -> None:
+        self._require_open()
+        await self._client.prepare_stream_request(
+            history, character, context, tools=tools, response_format=response_format,
+            require_tool_call=require_tool_call,
+        )
+
     def _require_open(self) -> None:
         if asyncio.get_running_loop() is not self._runtime.loop:
             raise LifecycleFailure("LLM client used from a foreign event loop")

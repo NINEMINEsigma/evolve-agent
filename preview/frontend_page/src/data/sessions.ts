@@ -88,9 +88,9 @@ function addCover(session: PreviewSession): void {
     { type: "image_url", image_url: { url: DEMO_ASSETS.cover } },
   ]);
   session.media.push({
-    media_id: `${session.info.id}-cover`, history_index: historyIndex, block_index: 1,
+    media_id: "00000000000000000000000000000001", history_index: historyIndex, block_index: 1,
     media_type: "image", role: "user", character_name: "end-user",
-    source_path: "ws:assets/cover.svg", tool_call_id: null, send_multimodal: true,
+    source_path: "ws:assets/cover.svg", tool_call_id: null, media_policy: "auto",
     has_forward_description: true, mime_type: "image/svg+xml", inline_payload_chars: null,
     preview_available: true,
   });

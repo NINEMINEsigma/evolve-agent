@@ -41,6 +41,7 @@ from entity.puretype import (
     SessionHistoryPageResponse,
     SessionHistoryResourcesResponse,
     SessionMediaListResponse,
+    MediaPolicy,
     SessionMediaUpdateResponse,
     TokenUsageRecord,
     AgentContextLimit,
@@ -1012,23 +1013,23 @@ class BaseAgentLoop(ABC):
         self.ensure_media_identity()
         return find_history_media(self._history, media_id).block.model_copy()
 
-    def set_session_media_enabled(
+    def set_session_media_policy(
         self,
         media_id: str,
-        send_multimodal: bool,
-        expected_send_multimodal: bool
-        ) -> SessionMediaUpdateResponse:
+        media_policy: MediaPolicy,
+        expected_media_policy: MediaPolicy,
+    ) -> SessionMediaUpdateResponse:
         """候选先写盘，再修改原实例；不等待完整回复的处理锁。"""
         self.ensure_media_identity()
         occurrence = find_history_media(self._history, media_id)
         block = occurrence.block
-        if block.send_multimodal != send_multimodal:
-            if block.send_multimodal != expected_send_multimodal:
-                raise HistoryMediaConflictError("Media sending state changed; refresh before retrying")
-            replacement = block.model_copy(update={"send_multimodal": send_multimodal})
+        if block.media_policy != expected_media_policy:
+            raise HistoryMediaConflictError("Media policy changed; refresh before retrying")
+        if block.media_policy != media_policy:
+            replacement = block.model_copy(update={"media_policy": media_policy})
             candidate = build_media_history_candidate(self._history, occurrence, replacement)
             self._persist_history_value(self.session_id, candidate)
-            block.send_multimodal = send_multimodal
+            block.media_policy = media_policy
         return SessionMediaUpdateResponse(
             session_id=self.session_id, item=project_media_item(occurrence),
         )

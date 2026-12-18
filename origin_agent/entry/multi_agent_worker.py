@@ -290,7 +290,11 @@ class MultiAgentWorker:
                 request = AgentHistoryContext.for_agent(context, main_identity=request_snapshot.main_identity,
                     role_prompts=tuple(request_snapshot.system_prompts), mode="multi", final_round=request_snapshot.final_round,
                 )
-                await client.prepare_context(source_history, self.character_name, request)
+                request_requires_tool = first_request_pending
+                await client.prepare_stream_request(
+                    source_history, self.character_name, request, tools=self._tools,
+                    require_tool_call=request_requires_tool,
+                )
             except Exception as exc:
                 if requires_lifecycle_propagation(exc):
                     raise
@@ -312,7 +316,6 @@ class MultiAgentWorker:
                 )
 
             try:
-                request_requires_tool = first_request_pending
                 first_request_pending = False
                 resp, has_complete_usage = await self._stream_consumer.consume(
                     self._loop.loop.session_id,

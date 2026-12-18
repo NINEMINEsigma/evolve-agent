@@ -82,8 +82,10 @@ from .session_file_changes import (
     SessionFileChangesData, SessionFileChangesSummary, SessionFileChangesPage,
 )
 from .session_media import (
+    MediaPolicy,
     SessionMediaItem,
     SessionMediaListResponse,
+    SessionMediaPolicyTotals,
     SessionMediaUpdateRequest,
     SessionMediaUpdateResponse,
 )
@@ -145,6 +147,7 @@ from .modality import (
     ModalityProfileStates,
 )
 from .llm import (
+    RequestPayloadMeasurement,
     ToolCallRequest,
     Usage,
     MessageMetrics,
@@ -375,8 +378,10 @@ __all__ = [
     "SessionExportLimits", "SessionExportSnapshotResponse", "SessionExportResourceSource",
     "SessionExportResourceRequest", "SessionExportResourceProof",
     "SessionExportVerifyRequest", "SessionExportVerifyResponse", "SessionExportResourceIssue",
+    "MediaPolicy",
     "SessionMediaItem",
     "SessionMediaListResponse",
+    "SessionMediaPolicyTotals",
     "SessionMediaUpdateRequest",
     "SessionMediaUpdateResponse",
     "ModalityDescriptionResult",
@@ -438,6 +443,7 @@ __all__ = [
     "ToolCallMeta",
     "ToolAllowlistEntry",
     # llm
+    "RequestPayloadMeasurement",
     "ToolCallRequest",
     "Usage",
     "MessageMetrics",

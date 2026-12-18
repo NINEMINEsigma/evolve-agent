@@ -1,4 +1,4 @@
-"""Current A1V1 message graph and History migration entry points."""
+"""Current History message graph and migration entry points."""
 
 from .history_tool_pairing import index_tool_pairs
 from .message_models import (

@@ -9,7 +9,7 @@ import type { TabRenderContext } from "./registry";
 
 export default function MediaInputTab({ ctx }: { ctx: TabRenderContext }): ReactElement {
   const active = ctx.activeTab === "media";
-  const { page, offset, loading, error, stale, pendingIds, itemErrors, refresh, setOffset, setEnabled } =
+  const { page, offset, loading, error, stale, pendingIds, itemErrors, refresh, setOffset, setPolicy } =
     useTabData().media;
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
@@ -51,7 +51,7 @@ export default function MediaInputTab({ ctx }: { ctx: TabRenderContext }): React
       {pendingIds.size > 0 && !page && <div className="session-media-empty" role="status">{labels.waitingUpdates}</div>}
       {error && <div className="session-media-warning" role="alert">
         <p>{labels.readFailed}{page ? ` ${labels.stale}` : ""}</p>
-        <details className="session-media-error-details"><summary>{labels.errorDetails}</summary><pre>{error}</pre></details>
+        <details className="session-media-error-details"><summary tabIndex={0}>{labels.errorDetails}</summary><pre>{error}</pre></details>
       </div>}
       {stale && page && !error && <div className="session-media-warning" role="status">{labels.confirming}</div>}
       {page && page.total_count === 0 && <div className="session-media-empty">{labels.empty}</div>}
@@ -76,7 +76,7 @@ export default function MediaInputTab({ ctx }: { ctx: TabRenderContext }): React
       {selected && <MediaDetailsWindow key={`${ctx.sessionId}:${selected.media_id}`} item={selected} sessionId={ctx.sessionId}
         disabled={stale || page?.editable !== true || ctx.currentSessionArchived}
         pending={pendingIds.has(selected.media_id)} error={itemErrors[selected.media_id] ?? null}
-        onSetEnabled={(enabled) => void setEnabled(selected, enabled)} onClose={closeDetails} />}
+        onSetPolicy={(policy) => void setPolicy(selected, policy)} onClose={closeDetails} />}
     </div>}
   </div>;
 }

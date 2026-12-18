@@ -527,7 +527,12 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                                     character_name=request_character_name, llm_profile=request_profile),
                         main_identity=request_snapshot.identity,
                     )
-                    await client.prepare_context(source_history, request_character_name, request)
+                    request_requires_tool = first_request_pending
+                    request_tools = self._get_tool_definitions()
+                    await client.prepare_stream_request(
+                        source_history, request_character_name, request, tools=request_tools,
+                        require_tool_call=request_requires_tool,
+                    )
                 except ModalityForwardUnavailableError as exc:
                     logger.warning(
                         "Modality forward unavailable | session=%s error=%s", sid, exc,
@@ -571,11 +576,10 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     )
 
                 try:
-                    request_requires_tool = first_request_pending
                     first_request_pending = False
                     resp, has_complete_usage = await self._stream_consumer.consume(
                         sid, source_history,
-                        self._get_tool_definitions(),
+                        request_tools,
                         stream_id,
                         character_name=request_character_name,
                         llm=client,

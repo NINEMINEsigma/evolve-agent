@@ -20,7 +20,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import AsyncGenerator, Iterator, Sequence
+from collections.abc import AsyncGenerator, Callable, Iterator, Sequence
 from contextlib import aclosing
 from copy import deepcopy
 from itertools import count
@@ -33,11 +33,12 @@ import httpx
 from anthropic.types import Message, MessageDeltaUsage, Usage as AnthropicUsage
 
 from abstract.llm.client import BaseLLMClient
-from abstract.llm.history_context import HistoryContext
+from abstract.llm.history_context import HistoryContext, MediaWireObserver
 from entity.error import LLMAPIStatusError, LLMStreamInterrupted
 from entity.history_type import History, ReasoningPart, ReplyBodyPart, ReplyPart, ReplyToolCallPart, TextBlock, index_tool_pairs
 from entity.puretype import JSONObject, LLMProfile, ToolCallDelta, ToolCallDeltaPhase, ToolCallRequest, Usage
-from entity.puretype_after import LLMResponse, StreamChunk
+from entity.puretype_after import LLMResponse, PreparedMultimodalRequest, StreamChunk
+from llm_clients.message_view import request_template_reader
 from llm_clients.anthropic_codec import decode_block, encode_blocks
 from llm_clients.api_errors import api_status_error
 from llm_clients.formats import messages_to_anthropic_list
@@ -176,36 +177,58 @@ class AnthropicLLMClient(BaseLLMClient):
         require_tool_call: bool = False,
     ) -> LLMResponse:
         """Fall back to streaming when the SDK requires it for this request."""
-        kwargs, occupied = await self._prepare_request(history, tools, character, context, require_tool_call)
+        view, occupied = await self._prepare_request(history, character, context)
+        reader = context.request_template_reader() if context is not None else request_template_reader(read_template)
+        kwargs = await self.build_request_body(view, context, lambda candidate, observe: self._encode_request(
+            candidate, character=character, tools=tools, stream=False, require_tool_call=require_tool_call,
+            observe_media=observe, template_reader=reader,
+        ))
         try:
-            return await self._chat_non_stream(kwargs, occupied)
+            return await self._chat_non_stream(kwargs, occupied, context)
         except Exception as exc:
             if not _is_streaming_required_error(exc):
                 raise
-            logger.info("Anthropic requires streaming for this request; using the prepared view")
-            return await _collect_stream_to_response(self._stream_request(kwargs, occupied))
+            logger.info("Anthropic requires streaming for this request; preparing its streaming body")
+        return await _collect_stream_to_response(self._stream_request(
+            view, occupied, character=character, context=context, tools=tools, require_tool_call=require_tool_call,
+        ))
 
     async def _prepare_request(
-        self,
-        history: History,
-        tools: list[dict[str, Any]] | None,
-        character: str,
-        context: HistoryContext | None,
-        require_tool_call: bool,
-    ) -> tuple[dict[str, Any], frozenset[str]]:
+        self, history: History, character: str, context: HistoryContext | None,
+    ) -> tuple[PreparedMultimodalRequest, frozenset[str]]:
         occupied = frozenset(index_tool_pairs(tuple(history.iter_messages())))
-        view = await self.prepare_context(history, character, context)
-        messages, system = messages_to_anthropic_list(
-            view.messages, character,
-            last_user_message=view.last_user_message,
-            source=self._source,
-            template_reader=read_template,
-        )
-        anthropic_tools = _openai_tools_to_anthropic(tools) if tools else None
-        return self._build_kwargs(messages, system, anthropic_tools, require_tool_call=require_tool_call), occupied
+        return await self.prepare_context(history, character, context), occupied
 
-    async def _chat_non_stream(self, kwargs: dict[str, Any], occupied: frozenset[str]) -> LLMResponse:
+    def _encode_request(
+        self, view: PreparedMultimodalRequest, *, character: str, tools: list[dict[str, Any]] | None,
+        stream: bool, require_tool_call: bool, template_reader: Callable[[str], str],
+        observe_media: MediaWireObserver | None = None, retained: Sequence[ReplyPart] = (),
+    ) -> dict[str, Any]:
+        messages, system = messages_to_anthropic_list(
+            view.messages, character, last_user_message=view.last_user_message, source=self._source,
+            template_reader=template_reader, observe_media=observe_media,
+        )
+        if retained:
+            messages = _build_resume_messages(messages, retained, template_reader=template_reader)
+        anthropic_tools = _openai_tools_to_anthropic(tools) if tools else None
+        return self._build_kwargs(messages, system, anthropic_tools, stream=stream, require_tool_call=require_tool_call)
+
+    def _encode_initial_stream_request(
+        self, view: PreparedMultimodalRequest, *, character: str, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+        observe_media: MediaWireObserver | None, template_reader: Callable[[str], str],
+    ) -> dict[str, Any]:
+        return self._encode_request(
+            view, character=character, tools=tools, stream=True, require_tool_call=require_tool_call,
+            template_reader=template_reader, observe_media=observe_media,
+        )
+
+    async def _chat_non_stream(
+        self, kwargs: dict[str, Any], occupied: frozenset[str], context: HistoryContext | None,
+    ) -> LLMResponse:
         for attempt in range(LLM_RETRY_COUNT):
+            if context is not None:
+                context.require_request_ready()
             try:
                 response: Any = await self._client.messages.create(**kwargs)
                 return _parse_message(response, self._source, occupied)
@@ -248,24 +271,48 @@ class AnthropicLLMClient(BaseLLMClient):
         context: HistoryContext | None = None,
         require_tool_call: bool = False,
     ) -> AsyncGenerator[StreamChunk, None]:
-        kwargs, occupied = await self._prepare_request(history, tools, character, context, require_tool_call)
-        async with aclosing(self._stream_request(kwargs, occupied)) as stream:
+        if context is not None:
+            await self.prepare_stream_request(history, character, context, tools=tools, require_tool_call=require_tool_call)
+        view, occupied = await self._prepare_request(history, character, context)
+        async with aclosing(self._stream_request(
+            view, occupied, character=character, context=context, tools=tools, require_tool_call=require_tool_call,
+        )) as stream:
             async for chunk in stream:
                 yield chunk
 
     async def _stream_request(
-        self, kwargs: dict[str, Any], occupied: frozenset[str],
+        self, view: PreparedMultimodalRequest, occupied: frozenset[str], *, character: str,
+        context: HistoryContext | None, tools: list[dict[str, Any]] | None, require_tool_call: bool,
     ) -> AsyncGenerator[StreamChunk, None]:
-        original_messages: list[dict[str, Any]] = kwargs["messages"]
+        reader = context.request_template_reader() if context is not None else request_template_reader(read_template)
+        initial = (context.find_initial_stream_body(self, tools=tools, response_format=None,
+                                                   require_tool_call=require_tool_call) if context is not None else None)
+        if initial is None:
+            initial = await self.build_request_body(view, context, lambda candidate, observe: self._encode_initial_stream_request(
+                candidate, character=character, tools=tools, response_format=None, require_tool_call=require_tool_call,
+                observe_media=observe, template_reader=reader,
+            ))
+            if context is not None:
+                context.remember_initial_stream_body(self, initial, tools=tools, response_format=None,
+                                                     require_tool_call=require_tool_call)
+        kwargs = initial
         retained: list[ReplyPart] = []
+        resume_length = 0
         used_call_ids = set(occupied)
         next_index = count()
 
         for attempt in range(LLM_RETRY_COUNT):
-            messages = _build_resume_messages(original_messages, retained)
+            if len(retained) != resume_length:
+                kwargs = await self.build_request_body(view, context, lambda candidate, observe: self._encode_request(
+                    candidate, character=character, tools=tools, stream=True, require_tool_call=require_tool_call,
+                    template_reader=reader, observe_media=observe, retained=retained,
+                ))
+                resume_length = len(retained)
+            if context is not None:
+                context.require_request_ready()
             state = _StreamAttempt()
             try:
-                stream = await self._client.messages.create(**{**kwargs, "messages": messages, "stream": True})
+                stream = await self._client.messages.create(**kwargs)
                 async with stream, aclosing(_consume_one_stream(stream, state, used_call_ids, next_index)) as chunks:
                     async for chunk in chunks:
                         yield chunk
@@ -440,6 +487,7 @@ def _convert_status_error(exc: anthropic.APIStatusError) -> LLMAPIStatusError:
 def _build_resume_messages(
     original_messages: list[dict[str, Any]],
     parts: Sequence[ReplyPart],
+    *, template_reader: Callable[[str], str],
 ) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     has_calls = False
@@ -454,7 +502,7 @@ def _build_resume_messages(
     if not blocks:
         return original_messages
 
-    prompt = read_template("llm/stream_resume.txt")
+    prompt = template_reader("llm/stream_resume.txt")
     if has_calls:
         prompt += "\nThe listed tool calls are pending local execution. Do not emit them again."
     return [

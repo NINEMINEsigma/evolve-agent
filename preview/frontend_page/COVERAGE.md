@@ -107,7 +107,7 @@
 | confirm、ask | useSessionStore | 固定待办幂等消费，不执行模型/工具 |
 | tool-resources、subagents、shells、cron-tasks | useWebSocket、ResourcesTab | 原资源DTO、配对所属会话 |
 | tab-capabilities、file-changes | useSessionTabCapabilities/useSessionFileChanges | 原严格解码器，不添加非约定字段 |
-| history/media、variables | useSessionMedia/useSessionVariables | 原媒体/变量DTO；媒体content改为本地资源URL |
+| history/media、variables | useSessionMedia/useSessionVariables | 原媒体/变量 DTO；媒体页模拟三态策略和全 History 聚合，媒体资源改为本地预览 URL，不模拟请求字节预算 |
 | llm/profiles、llm/clients | useLlmProfiles | 原Profile目录与CRUD回执，密钥不写存储 |
 | approval/metadata/toolchain-summary/modality profile | useLlmProfiles | 原用途状态、模拟广播，不连模型 |
 | agent-loop/settings | features/agentLoopSettings/api | 原三字段AgentLoopSettingsState |

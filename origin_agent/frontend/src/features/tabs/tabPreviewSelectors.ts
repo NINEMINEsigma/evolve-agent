@@ -236,14 +236,16 @@ export function selectMediaPreview(input: TabPreviewInput): TabPreviewModel {
     return { sections: [noticeSection("media", L.mediaEmpty)], nextEvent: null, footnote: L.openTabHint };
   }
   const percent = (count: number) => `${Math.round(formatPreviewRatio(count, aggregate.total_count))}%`;
-  const rows: TabPreviewRow[] = [
-    row("media-enabled", L.mediaEnabled, `${aggregate.enabled_count} · ${percent(aggregate.enabled_count)}`),
-    row("enabled-payload", L.inlinePayloadChars, formatPreviewPayloadChars(aggregate.enabled_inline_payload_chars)),
-    row("enabled-unknown", L.unknownPayload, String(aggregate.enabled_unknown_payload_count), aggregate.enabled_unknown_payload_count > 0 ? "muted" : "normal"),
-    row("media-disabled", L.mediaDisabled, `${aggregate.disabled_count} · ${percent(aggregate.disabled_count)}`),
-    row("disabled-payload", L.inlinePayloadChars, formatPreviewPayloadChars(aggregate.disabled_inline_payload_chars)),
-    row("disabled-unknown", L.unknownPayload, String(aggregate.disabled_unknown_payload_count), aggregate.disabled_unknown_payload_count > 0 ? "muted" : "normal"),
-  ];
+  const labels = { auto: L.mediaAuto, no_forward: L.mediaNoForward, fixed_forward: L.mediaFixedForward };
+  const policies = ["auto", "no_forward", "fixed_forward"] as const;
+  const rows = policies.flatMap((policy) => {
+    const totals = aggregate.policy_totals[policy];
+    return [
+      row(`media-${policy}`, labels[policy], `${totals.count} · ${percent(totals.count)}`),
+      row(`${policy}-payload`, L.inlinePayloadChars, formatPreviewPayloadChars(totals.inline_payload_chars)),
+      row(`${policy}-unknown`, L.unknownPayload, String(totals.unknown_payload_count), totals.unknown_payload_count > 0 ? "muted" : "normal"),
+    ];
+  });
   const notice = media.error !== null || media.stale ? L.cachedSnapshot : null;
   return { sections: [section("media", rows, null, notice)], nextEvent: null, footnote: L.openTabHint };
 }
