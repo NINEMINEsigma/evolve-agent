@@ -13,6 +13,7 @@ import { useCharacterAvatarUrl } from "../features/characterAvatars/characterAva
 import { useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
 import { useMessageRenderEnvironment } from "./primitives/MessageRenderEnvironment";
 import { hueFromString } from "../utils/color";
+import { findNestedScrollConsumer } from "../features/chat/nestedScroll";
 
 const CHINESE_NICKNAME_PREFIXES = new Set(["小", "阿", "老", "大"]);
 
@@ -91,6 +92,7 @@ const MessageItem = memo(function MessageItem({
 
   const handoffWheelAtBoundary = (event: WheelEvent<HTMLDivElement>) => {
     const current = event.currentTarget;
+    if (findNestedScrollConsumer(event.target, current, event.deltaY)) return;
     const { scrollTop, scrollHeight, clientHeight } = current;
     const canScroll = scrollHeight > clientHeight;
     if (!canScroll || event.deltaY === 0) return;
