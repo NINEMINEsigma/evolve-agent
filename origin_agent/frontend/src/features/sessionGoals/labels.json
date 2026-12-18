@@ -12,6 +12,7 @@
   "waitingCron": "等待定时任务结果，暂不自动继续",
   "running": "持续执行中",
   "cancel": "取消当前目标",
+  "keepGoal": "保留目标",
   "cancelConfirm": "确定取消这个目标吗？会停止自动继续并中断当前回复，保留已有日志和待办。",
   "cancelling": "正在取消…",
   "cancelSuccess": "目标已取消；本次回复中断已确认。",

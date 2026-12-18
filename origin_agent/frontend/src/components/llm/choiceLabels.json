@@ -1,0 +1,8 @@
+{
+  "loading": "正在读取…",
+  "unset": "未配置",
+  "unavailable": "{name}（目录中不可用）",
+  "modelUnset": "未设置模型",
+  "endpointUnset": "未设置端点",
+  "reference": "引用配置"
+}

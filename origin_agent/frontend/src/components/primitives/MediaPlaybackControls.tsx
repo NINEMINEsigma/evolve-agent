@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import type { ReactElement, RefObject } from "react";
-import { mediaInputLabels as labels } from "./labels";
+import type { RefObject } from "react";
+import labels from "./mediaPlaybackLabels.json";
+import "../../styles/media-playback.css";
 
 interface MediaPlaybackControlsProps {
   player: RefObject<HTMLMediaElement | null>;
@@ -8,6 +9,8 @@ interface MediaPlaybackControlsProps {
   video: boolean;
   failed: boolean;
 }
+
+const initialPlayback = { duration: 0, currentTime: 0, playing: false, muted: false, volume: 1 };
 
 function readPlayback(element: HTMLMediaElement) {
   const duration = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : 0;
@@ -26,22 +29,28 @@ function formatTime(seconds: number): string {
   return `${minutes}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export default function MediaPlaybackControls({ player, container, video, failed }: MediaPlaybackControlsProps): ReactElement {
-  const [playback, setPlayback] = useState({ duration: 0, currentTime: 0, playing: false, muted: false, volume: 1 });
+export default function MediaPlaybackControls({ player, container, video, failed }: MediaPlaybackControlsProps) {
+  const [playback, setPlayback] = useState(initialPlayback);
   const [fullscreen, setFullscreen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
   useEffect(() => {
     const element = player.current;
     if (!element) return;
     const synchronize = () => setPlayback(readPlayback(element));
+    const clearError = () => setActionError(null);
     const events = ["loadedmetadata", "durationchange", "timeupdate", "seeking", "play", "pause", "ended", "volumechange", "emptied"];
     events.forEach((event) => element.addEventListener(event, synchronize));
+    element.addEventListener("loadstart", clearError);
     synchronize();
-    return () => events.forEach((event) => element.removeEventListener(event, synchronize));
-  }, [player]);
+    return () => {
+      events.forEach((event) => element.removeEventListener(event, synchronize));
+      element.removeEventListener("loadstart", clearError);
+    };
+  }, [player, video]);
 
   useEffect(() => {
-    if (!video) return;
+    if (!video || !document.fullscreenEnabled) return;
     const synchronize = () => setFullscreen(document.fullscreenElement === container.current);
     document.addEventListener("fullscreenchange", synchronize);
     return () => document.removeEventListener("fullscreenchange", synchronize);
@@ -51,7 +60,7 @@ export default function MediaPlaybackControls({ player, container, video, failed
     const element = player.current;
     if (!element) return;
     setActionError(null);
-    if (!element.paused) {
+    if (!element.paused && !element.ended) {
       element.pause();
       return;
     }
@@ -75,30 +84,30 @@ export default function MediaPlaybackControls({ player, container, video, failed
     }
   };
 
-  return <span className="session-media-player-controls" role="group" aria-label={labels.playbackControls}>
-    <span className="session-media-player-progress">
-      <span>{formatTime(playback.currentTime)}</span>
-      <input className="session-media-slider" type="range" min={0} max={playback.duration} step="any"
+  return <span className="media-playback-controls" data-player-part="panel" role="group" aria-label={labels.playbackControls}>
+    <span className="media-playback-progress">
+      <span data-player-part="current-time">{formatTime(playback.currentTime)}</span>
+      <input className="media-playback-slider" data-player-part="timeline" type="range" min={0} max={playback.duration} step="any"
         aria-label={labels.seek} aria-valuetext={formatTime(playback.currentTime)} value={playback.currentTime}
         disabled={failed || playback.duration === 0} onChange={(event) => {
           const element = player.current;
           if (element) element.currentTime = event.currentTarget.valueAsNumber;
         }} />
-      <span>{playback.duration > 0 ? formatTime(playback.duration) : "—"}</span>
+      <span data-player-part="duration">{playback.duration > 0 ? formatTime(playback.duration) : "—"}</span>
     </span>
-    <span className="session-media-player-actions">
-      <button className="session-media-control" type="button" disabled={failed}
+    <span className="media-playback-actions">
+      <button className="media-playback-button" data-player-part="play" type="button" disabled={failed}
         onClick={() => void togglePlayback()}>{playback.playing ? labels.pause : labels.play}</button>
-      <button className="session-media-control" type="button" disabled={failed} aria-pressed={playback.muted}
+      <button className="media-playback-button" type="button" disabled={failed} aria-pressed={playback.muted}
         onClick={() => { if (player.current) player.current.muted = !player.current.muted; }}>{labels.mute}</button>
-      <input className="session-media-slider session-media-volume" type="range" min={0} max={1} step={0.05}
+      <input className="media-playback-slider media-playback-volume" type="range" min={0} max={1} step={0.05}
         aria-label={labels.volume} value={playback.volume} disabled={failed} onChange={(event) => {
           const element = player.current;
           if (element) element.volume = event.currentTarget.valueAsNumber;
         }} />
-      {video && document.fullscreenEnabled && <button className="session-media-control" type="button"
+      {video && document.fullscreenEnabled && <button className="media-playback-button" type="button" disabled={failed}
         onClick={() => void toggleFullscreen()}>{fullscreen ? labels.exitFullscreen : labels.fullscreen}</button>}
     </span>
-    {actionError && <span className="session-media-player-error" role="alert">{actionError}</span>}
+    {actionError && !failed && <span className="media-playback-error" role="alert">{actionError}</span>}
   </span>;
 }

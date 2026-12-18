@@ -22,6 +22,10 @@ let savePending = false;
 let profileLoadSequence = 0;
 
 const profileSelect = document.getElementById('profile-select');
+const profileSelectValue = document.getElementById('profile-select-value');
+const profileOptions = document.getElementById('profile-options');
+const profilePicker = document.getElementById('profile-picker');
+let selectedProfileKey = '';
 const btnNewProfile = document.getElementById('btn-new-profile');
 const btnSaveProfile = document.getElementById('btn-save-profile');
 const btnLaunch = document.getElementById('btn-launch');
@@ -69,7 +73,8 @@ function clearError() {
 function updateControls() {
   if (!fieldDefinitions) return;
   const blocked = formBusy || launchPending || editingProfile || !launcherState || !launcherState.canLaunch;
-  profileSelect.disabled = blocked;
+  profileSelect.disabled = blocked || !profileOptions.childElementCount;
+  if (profileSelect.disabled) closeProfileOptions();
   btnNewProfile.disabled = blocked;
   btnSaveProfile.disabled = blocked || !currentProfile;
   btnLaunch.disabled = blocked || !currentProfile;
@@ -91,7 +96,14 @@ async function init() {
   pythonPathInput.addEventListener('input', updatePythonDescription);
   updatePythonDescription();
   window.dispatchEvent(new Event('launcher-ui-ready'));
-  profileSelect.addEventListener('change', loadSelectedProfile);
+  profileSelect.addEventListener('click', () => {
+    if (profileOptions.hidden) openProfileOptions();
+    else closeProfileOptions();
+  });
+  profilePicker.addEventListener('keydown', handleProfileChoiceKeys);
+  profilePicker.addEventListener('focusout', (event) => {
+    if (!profilePicker.contains(event.relatedTarget)) closeProfileOptions();
+  });
   btnNewProfile.addEventListener('click', onNewProfile);
   btnSaveProfile.addEventListener('click', onSaveProfile);
   btnLaunch.addEventListener('click', onLaunch);
@@ -126,15 +138,59 @@ async function init() {
   }
 }
 
+function closeProfileOptions(restoreFocus = false) {
+  if (restoreFocus && !profileSelect.disabled) profileSelect.focus();
+  profileOptions.hidden = true;
+  profileSelect.setAttribute('aria-expanded', 'false');
+}
+
+function openProfileOptions(edge) {
+  if (profileSelect.disabled) return;
+  const options = Array.from(profileOptions.children);
+  profileOptions.hidden = false;
+  profileSelect.setAttribute('aria-expanded', 'true');
+  const target = edge === 'last' ? options[options.length - 1] : edge === 'first' ? options[0]
+    : options.find((option) => option.getAttribute('aria-pressed') === 'true') || options[0];
+  target.focus();
+}
+
+function handleProfileChoiceKeys(event) {
+  if (profileSelect.disabled) return;
+  if (event.key === 'Escape' && !profileOptions.hidden) {
+    event.preventDefault();
+    closeProfileOptions(true);
+    return;
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+  if (profileOptions.hidden && (event.key === 'Home' || event.key === 'End')) return;
+  event.preventDefault();
+  if (profileOptions.hidden) {
+    openProfileOptions(event.key === 'ArrowUp' ? 'last' : 'first');
+    return;
+  }
+  const options = Array.from(profileOptions.children);
+  const current = options.indexOf(document.activeElement);
+  const last = options.length - 1;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+    : event.key === 'ArrowDown' ? (current === last ? 0 : current + 1) : (current <= 0 ? last : current - 1);
+  options[next].focus();
+}
+
+function selectProfileKey(key) {
+  selectedProfileKey = key;
+  profileSelectValue.textContent = key || fieldDefinitions.ui.noProfiles;
+  for (const option of profileOptions.children) {
+    option.setAttribute('aria-pressed', String(option.dataset.profileKey === key));
+  }
+}
+
 async function loadProfiles(preferredKey = null) {
   const profiles = await api.config.listProfiles();
-  profileSelect.replaceChildren();
+  closeProfileOptions();
+  profileOptions.replaceChildren();
   if (profiles.length === 0) {
     currentProfile = null;
-    const option = document.createElement('option');
-    option.value = '';
-    option.textContent = fieldDefinitions.ui.noProfiles;
-    profileSelect.appendChild(option);
+    selectProfileKey('');
     const hint = document.createElement('p');
     hint.className = 'hint';
     hint.textContent = fieldDefinitions.ui.createFirstProfile;
@@ -142,17 +198,26 @@ async function loadProfiles(preferredKey = null) {
     return;
   }
   for (const name of profiles) {
-    const option = document.createElement('option');
-    option.value = name;
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.tabIndex = -1;
+    option.dataset.profileKey = name;
     option.textContent = name;
-    profileSelect.appendChild(option);
+    option.addEventListener('click', async () => {
+      closeProfileOptions(true);
+      if (name === currentProfile) return;
+      selectProfileKey(name);
+      await loadSelectedProfile();
+      if (document.activeElement === document.body) profileSelect.focus();
+    });
+    profileOptions.appendChild(option);
   }
-  profileSelect.value = profiles.includes(preferredKey) ? preferredKey : profiles[0];
+  selectProfileKey(profiles.includes(preferredKey) ? preferredKey : profiles[0]);
   await loadSelectedProfile();
 }
 
 async function loadSelectedProfile() {
-  const key = profileSelect.value;
+  const key = selectedProfileKey;
   const sequence = ++profileLoadSequence;
   currentProfile = null;
   saveSucceeded = false;

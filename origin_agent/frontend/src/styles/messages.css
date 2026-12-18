@@ -563,13 +563,15 @@
   margin: 0.5em 0;
 }
 
+.message-audio-player { width: 440px; }
+
 .message-video-player {
-  max-width: 100%;
-  max-height: 320px;
-  width: auto;
-  height: auto;
-  border-radius: 6px;
+  width: fit-content;
+  min-width: min(100%, 280px);
 }
+
+.message-video-player video { max-height: 320px; }
+.message-video-player:fullscreen video { max-height: none; }
 
 .message-error {
   justify-content: center;

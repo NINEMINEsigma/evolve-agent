@@ -57,7 +57,7 @@ export default function AgentLoopSettingsPage({ active }: { active: boolean }) {
           <p>{uncertain ? labels.unknownSave : editor.readStatus === "error" ? labels.readFailed : labels.saveFailed}</p>
           <button type="button" className="llm-text-button" disabled={requestPending}
             onClick={() => void editor.refresh()}>{labels.retry}</button>
-          <details><summary>{labels.errorDetails}</summary><p>{editor.error}</p></details>
+          <details className="ui-disclosure"><summary>{labels.errorDetails}</summary><p>{editor.error}</p></details>
         </div>}
       </section>
     </div>

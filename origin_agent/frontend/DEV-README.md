@@ -6,6 +6,8 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 
 所有项目绘制的可见控件按根目录 [界面样式规则](../../AGENTS.md#界面样式规则) 使用项目样式。保留 HTML 的交互语义不等于保留浏览器外观：下拉弹层、播放器、提示和错误折叠等也要检查。可复用的控件优先复用；旧界面仍有默认外观时，不能据此为新增界面开例外。
 
+正式前端和离线阅读器共用 `form-controls.css` 的复选框、折叠标题和进度条样式，按控件启用，保留原元素的语义。`ConfirmationDialog` 使用项目窗口、遮罩和按钮样式，默认聚焦取消按钮；浏览器只提供模态焦点管理和 Escape 取消。项目内确认不调用系统弹窗，系统级离页提示仍使用 `beforeunload`。
+
 ## 模块与状态归属
 
 | 模块 | 唯一职责/状态 |
@@ -53,6 +55,8 @@ SubagentManager持逐ID可交互确认。新epoch清运行确认，旧running缓
 严格user_message_delivery与独立mainConsumption合并在pendingMessages。回执和回显可乱序；主回显/工具消费证明主接受+消费，部分子失败可与主等待并存。30秒仅将未确认接收目标标未知，已接受长等待不算投递超时；断线丢消费回显显示消费未知，不按正文猜ID、不重发。失败/超时也发页面操作通知，输入栏收起仍可见；唯一可取消deadline timer不持正文。
 
 同sid历史失效保留pending，真切会话/新聊天清除，不持久化。InputDeliveryNotices默认折叠，展开复用MessageBody/附件与既有灯箱。无等待的终态最多10条/12,582,912 UTF16单元（估算24MiB），超大单条释放content保留4096字符预览，旧终态按预算回收；真实待消费保护，此预算不代表全部浏览器内存。关闭提示不撤销输入。
+
+输入栏与历史消息编辑器将待发送音视频保留为有序附件标记；预览按钮打开使用公共 `MediaPlayer` 的项目窗口。播放器不进入草稿 HTML 或发送正文，旧草稿在还原时转换原生播放栏；附件顺序、资源类型和提交格式不变。
 
 输入栏非空普通桌面会话使用hidden/peek/open抽屉，底部/悬停/聚焦和活动交互钉住；空会话/触摸保持完整。任务进度不阻止收起，审批/Ask有热区提示。Ask按题保存选项+文本草稿，切页复用RichInput，末页整表提交或跳过；Confirm先原因后参数。@目录选择继续下钻，文件才插引用；查询中Enter/Tab不误发，路径内/不触发skill菜单。
 
@@ -106,7 +110,7 @@ tool_result必含is_error:boolean，正文原生块保序，parseToolResult显�
 
 工具调用卡片标题在结果正文到达后常显字符数；含图片、音频或视频时显示「N 个多模态块 + M 字符」。计数基于前端收到的结果正文，在 JSON 美化前按 Unicode 码点统计文字，不计媒体载荷、调用参数或嵌入用户消息，不代表模型 token 或当前上下文占用。正文缺失不显示统计，空正文显示 0 字符。实时聊天、历史页、独立子会话与离线阅读器共用计数和展示规则，不改变传输或存储格式。
 
-嵌入用户消息由EmbeddedToolMessages在工具详情之外唯一展示为小型气泡；ToolCallCard及普通孤立工具结果共用该组件，成功/失败均保留有效输入。每条气泡最大240px、含标题的整组最大640px，变量集中在variables.css；标题不收缩，整组列表和每条气泡分别滚动并可键盘聚焦，短内容不占满高度。每条完整content按原顺序交MessageBody，文字保持现有纯文本能力，图片/音频/视频随所属消息进入同一气泡，保留灯箱和原生控件，不自动播放。单条音频宽320px且不超过气泡宽度。发送者/source/timestamp保留并可折行，system用户消息沿现有偏好筛选，全隐藏时不留空组。
+嵌入用户消息由EmbeddedToolMessages在工具详情之外唯一展示为小型气泡；ToolCallCard及普通孤立工具结果共用该组件，成功/失败均保留有效输入。每条气泡最大240px、含标题的整组最大640px，变量集中在variables.css；标题不收缩，整组列表和每条气泡分别滚动并可键盘聚焦，短内容不占满高度。每条完整content按原顺序交MessageBody，文字保持现有纯文本能力，图片/音频/视频随所属消息进入同一气泡，保留灯箱，音视频使用项目播放控件且不自动播放。单条音频宽320px且不超过气泡宽度。发送者/source/timestamp保留并可折行，system用户消息沿现有偏好筛选，全隐藏时不留空组。
 
 嵌入气泡不形成新History行、messageIndex或user轮次，不带独立编辑/删除/重新生成操作。组件顶层useId与过滤前原索引派生内部key/媒体消息ID，避免同一renderId从live交接到历史时因message.id变化重建媒体；工具详情折叠及原始JSON切换也不卸载嵌入组。真实离屏卸载、切会话或整体历史失效仍按既有生命周期，不持久化内部滚动/播放状态。独立子会话反馈当前没有携带嵌入数组，组件复用不等于扩展该传输协议。
 
@@ -118,26 +122,28 @@ tool_result必含is_error:boolean，正文原生块保序，parseToolResult显�
 
 MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式规范化不改行内/围栏代码，未闭合公式保留文字，未知命令降级，长块公式局部横滚。HTML走既有SafeHtml隔离边界；目标报告等安全Markdown不启用raw HTML。
 
-### Agent 正文原生媒体
+聊天正文块、工具结果和嵌入消息的结构化音视频使用公共 `MediaPlayer`。`MediaPlaybackControls` 同时供媒体输入详情和 Agentspace 文件预览使用，提供播放/暂停、进度、静音、音量及支持时的视频全屏；音视频元素保留解码、事件和资源解析，不启用浏览器控制栏或自动播放。独立前端预览和离线阅读器复用相同组件；离线资源仍经过原解析器，不回源。此路径和下节直接渲染的 Markdown 媒体分开。
 
-仅普通 Agent 消息字符串正文经 `MarkdownRenderer` 直接渲染的带控件 `<audio>` / `<video>` 使用 `agent-media.css`；主会话、多Agent、独立子会话和离线阅读器复用该皮肤。标记由渲染器写入，SafeHtml、用户消息、工具参数和结果、审批/Ask、附件及在线无 `controls` 的媒体不启用。保持原生控件、播放行为和资源解析不变。音频默认高 44px、最大宽 440px；视频在容器宽度、760px 和 75vh 的限制内保留 16:9 展示区，画面完整显示，非 16:9 内容可留边。Chromium 音频可在原生 enclosure 上绘制边框和渐变，非标准伪元素仅作增强；能识别选择器但未实际绘制时允许缺少强调边框或渐变，保留原生控件和标准尺寸、焦点等样式。
+### Agent 正文播放器
+
+直接渲染的 Markdown 音视频使用公共项目控件：在线仅替换声明了 `controls` 的媒体，无 `controls` 的媒体保持原有播放入口；离线保留播放能力、不启用自动播放。只有普通 Agent 正文播放器应用 `agent-media.css`，标记由渲染器写入，附件、工具与审批内容及独立隔离的 HTML 不使用该皮肤。音频默认最大宽 440px，视频在宽度和高度限制内保留 16:9 展示区。折叠、复选框、进度条和量值条保留 HTML 语义，使用项目外观。
 
 在 `ws:sessions/<session_id>/chat-style/index.css` 中，可以在有效规则内设置变量或直接设置 CSS 属性：
 
 ```css
-audio[controls][data-chat-media="audio"] {
+[data-chat-media-player="audio"] {
   --chat-style-media-audio-max-width: 400px;
   --chat-style-media-play-button-color: #a78bfa;
 }
 
-video[controls][data-chat-media="video"] {
+[data-chat-media-player="video"] {
   box-shadow: none;
 }
 ```
 
-使用示例中的精确选择器（保留属性顺序和双引号；可直接附加 `:focus-visible`）时，只含声明或注释、无嵌套的规则也作用于当前主会话的独立子会话。音频选择器还支持附加 `::-webkit-media-controls-` 加 `enclosure`、`panel`、`play-button`、`current-time-display`、`time-remaining-display`、`timeline` 中的一个；分别写独立规则。顶层以及 `@media`、`@supports`、`@container` 内的上述叶子规则可用。其他选择器、规则内嵌套及仅设在 `.chat-area` 上的祖先变量不扩张到独立子会话。不新增会话样式请求或注入实例。
+使用示例中的精确选择器时，只含声明或注释、无嵌套的规则也作用于当前主会话的独立子会话。可附加 `:focus-within`，或用空格追加 `[data-player-part="panel"]`、`play`、`current-time`、`duration`、`timeline` 中的一个部件选择器。顶层以及 `@media`、`@supports`、`@container` 内的上述叶子规则可用。其他选择器、规则内嵌套及仅设在 `.chat-area` 上的祖先变量不扩张到独立子会话。
 
-普通声明按浏览器默认、系统默认层、未分层会话样式、在线同一节点同一属性的 Agent 内联 `style` 由低到高。标准 CSS 的 `!important`、变量继承和伪元素层叠仍适用，宿主内联声明不直接作用于控件伪元素。变量默认值在使用处回退，避免覆盖主聊天区的继承值。
+原先精确匹配的 `audio[controls][data-chat-media="audio"]` / `video[controls][data-chat-media="video"]` 叶子选择器会映射到项目播放器，`:focus-visible` 映射到 `:focus-within`。旧 Chromium 音频部件选择器会映射到对应的项目部件；剩余时间部件映射到总时长。转换不改写 `@supports` 条件，也不保证依赖浏览器内部布局的声明效果完全相同。新样式请使用项目属性。在线内联样式仍应用于播放外框；离线不保留媒体内联样式。
 
 | 变量后缀（统一前缀 `--chat-style-media-`） | 默认值 | 用途 |
 |---|---|---|
@@ -168,25 +174,25 @@ SessionInfo必含continuations:string[]，严格拒绝缺失/非法，保留旧�
 
 手动终结独享timeoutMs=null，保留Abort/HTTP/解码错误；同步按sid登记唯一请求和terminating状态。有效成功先失效旧列表并本地归档已有条目，再独立刷新列表/标签，读取失败不撤销成功。切会话不取消已提交终结或跳回，通知有页面代际；失败只补一次列表、不重发/轮询。没有有效成功回执不等于后端已停。永久删除仅HTTP明确成功才移除，删当前转随意聊聊。
 
-模型配置三页为模型配置、全局配置引用、全局运行配置，保持挂载与草稿；模型按客户端/端点/Profile分组，单详情展开，连接/生成/多模态/人格常显分区。推理深度值原样提交，Provider拒绝沿错误链；不由前端按客户端猜过滤。密钥不进只读详情或浏览器存储。
+模型配置三页为模型配置、全局配置引用、全局运行配置，保持挂载与草稿；选择字段复用 `ChoiceField`，选项按需要分组，方向键移动焦点，Enter/Space 确认，Escape 关闭并归还焦点。选择前不修改草稿或发起保存。模型按客户端/端点/Profile分组，单详情展开，连接/生成/多模态/人格常显分区。推理深度值原样提交，Provider拒绝沿错误链；不由前端按客户端猜过滤。密钥不进只读详情或浏览器存储。
 
 待用Profile只由顶部主徽章选择，每sid键evolve_session_llm_profile:<encoded id>，本地明确选择优先，无值才读服务端指针。空sid不继承，读取失败不写空，不读旧全局键；新会话按新ID恢复。发送主目标/重生成才提交，resume不使用待用值。外部变更不覆盖编辑草稿，网络不确定先确认，成功后刷新失败不再创建。
 
 连接分区提供default_headers与client_kwargs两个独立JSON文本框：Header仅字符串键值，额外参数仅SDK初始化而非每次模型请求。草稿保留原文，空白按空对象解析；非法JSON或顶层非对象显示字段错误，保存/uncertain均禁用。新建不继承选项，复制深隔离并保留值；响应缺任一字段明确失败，不补空掩盖部署混用。只读详情仅显示设置状态，编辑态可见原JSON，帮助文案提醒凭据截图风险，不新增日志或浏览器持久化。sameLlmProfile/sameLlmProfileDraft按JSON内容比较，对象键顺序/缩进不算变化，数组顺序与bool/number差异保留；非法草稿算脏。SDK重名和未知参数不在前端预判，保存不证明连接可用。旧KSCC名称可能在原配置的编辑选项中保留，但不表示服务端还能加载，用户自行改选。
 
-force_read_media_as_user为必需bool，新建false/复制保留，原生checkbox仅名称+控件，保存/uncertain禁用；严格拒绝响应缺字段。它约束新 Read 交付，不替代 History 媒体发送策略。Profile删除提示当前请求及其工具批次保留副本，下一请求用替代或因无配置停止，不说整个长回复继续旧模型。
+force_read_media_as_user为必需bool，新建false/复制保留，复选框保留 HTML 语义、使用项目外观，保存/uncertain禁用；严格拒绝响应缺字段。它约束新 Read 交付，不替代 History 媒体发送策略。Profile删除提示当前请求及其工具批次保留副本，下一请求用替代或因无配置停止，不说整个长回复继续旧模型。
 
 全局审批/元数据/图片音频视频引用各有独立状态，保存即提交；审批引用与模式独立，缺后端不自动改手动。运行配置页独立Hook，激活读取无轮询，三字段严格解码；常态仅标题/实际有效值输入/保存与恢复默认。空白/null恢复默认，未读不硬编码90。脏草稿、busy、uncertain保刷新保护，单请求+代际；不确定禁写且用户显式重读，GET不证明旧PUT终止。
 
 ## MCP 配置Tab
 
-首次激活时定位运行时配置文件，沿用网关业务准入和 Agentspace 版本化文本接口，不另限制网关监听地址。默认仅展示服务器名称、传输类型和配置启用状态，不显示命令、地址、凭据或本机路径，也不把配置状态当作连接状态；点击编辑才显示原始 JSON。确认缺文件、空配置、格式错误和读取失败分别展示。保存前检查 JSON 与基本服务器结构，复核位置并比较已读取版本；文件锁、冲突和保存结果不明只在相关操作时提示，冲突或结果不明保留草稿并要求重新读取，不自动覆盖或重试。普通 Tab 切换不清草稿；配置不进浏览器持久存储或右侧悬停预览。运行中的连接由现有 `MCPRefresh` 工具或重启重新加载，不随保存自动更新。
+首次激活时定位运行时配置文件，沿用网关业务准入和 Agentspace 版本化文本接口，不另限制网关监听地址。默认仅展示服务器名称、传输类型和配置启用状态，不显示命令、地址、凭据或本机路径，也不把配置状态当作连接状态；点击编辑才显示原始 JSON。确认缺文件、空配置、格式错误和读取失败分别展示。保存前检查 JSON 与基本服务器结构，复核位置并比较已读取版本；文件锁、冲突和保存结果不明只在相关操作时提示，冲突或结果不明保留草稿并要求重新读取，不自动覆盖或重试。普通 Tab 切换不清草稿；取消编辑或重新读取会丢弃脏草稿时，先通过项目确认窗口询问，关闭窗口保留草稿。配置不进浏览器持久存储或右侧悬停预览。运行中的连接由现有 `MCPRefresh` 工具或重启重新加载，不随保存自动更新。
 
 ## 目标、文件修改、媒体与变量Tab
 
 目标由useTabSystem唯一useSessionGoals，以实际ws.sessionId归属；summary单在途、结算后2秒、隐藏暂停。todos/history/detail/goalTodos/journal五通道各有epoch/controller/loading/error/stale，summary成功不抹页错误。分页保持同revision连续前缀，409只补summary和0页一次；历史首屏headIds与遍历游标分开，变化后不跳缺口。日志固定summary上界，coveredThrough/after/through/before独立，空筛选也推进覆盖，每动作最多五页。
 
-目标页所有宽度紧凑单列：当前目标及关联TODO、全量四状态概览、默认收起历史条目、收起全部会话日志。无独立会话TODO卡；当前目标按in_active_goal和revision筛选，保留未过滤分页前沿，旧关联不能当新事实。关闭/来源快照在历史条目，运行目标不重复清单。同一时刻只展开一目标或全部日志，展开状态与Hook选择分离，不因刷新自动展开。独立TODO仍在全量计数及goal_id=null日志。状态紫/青蓝/绿/黄/红配文字数量，不只靠色；报告安全Markdown。取消固定goal ID，目标终态与真实interrupt分开，POST不重发。查询15秒、取消30秒；data-goals-load-state标必要首载，后台保旧页。
+目标页所有宽度紧凑单列：当前目标及关联TODO、全量四状态概览、默认收起历史条目、收起全部会话日志。无独立会话TODO卡；当前目标按in_active_goal和revision筛选，保留未过滤分页前沿，旧关联不能当新事实。关闭/来源快照在历史条目，运行目标不重复清单。同一时刻只展开一目标或全部日志，展开状态与Hook选择分离，不因刷新自动展开。独立TODO仍在全量计数及goal_id=null日志。状态紫/青蓝/绿/黄/红配文字数量，不只靠色；报告安全Markdown。取消先在项目确认窗口固定当前目标 ID，提交前复核仍为当前可取消的目标；切换会话、离开目标 Tab 或目标变化时丢弃未确认的操作。目标终态与真实interrupt分开，POST不重发。查询15秒、取消30秒；data-goals-load-state标必要首载，后台保旧页。
 
 文件修改Hook串行3秒摘要，激活时顺序取得同revision全部可见分页才替换树，隐藏暂停/取消；404清空，其他错误保过期快照。目录优先自然排序，真实目录有徽章，合成父目录不计数；新增绿、修改黄、原有删除红、新增后删除隐藏。Copy/Move长源目标路径在操作信息独占行折行，名称单行省略。只读，不提供打开/diff/撤销，预览仅用摘要。
 
@@ -210,7 +216,7 @@ sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_sty
 
 媒体扩展名集中agentspaceMedia：图片png/jpg/jpeg/gif/webp/avif/bmp/ico/svg，音频mp3/wav/ogg/oga/flac/aac/m4a/opus/weba，视频mp4/m4v/webm/ogv/mov。ogg按音频/webm按视频，浏览器决定解码；其他沿文本/415，不嗅探转码或Office/PDF/HTML预览。仅活跃媒体HEAD15秒，再浏览器GET同源逐段编码/files/ws，visual_raw=1及revision；HEAD不是下载总预算/快照。失败明确、用户重试，无模型/缓存/自动重试。
 
-图片img/棋盘/现有灯箱，SVG不iframe执行；音视频metadata、controls、playsInline且不自动播。切换/改名/关闭/卸载取消HEAD、暂停清src并释放effect自身租约，迟到租约直接释放。SSE只增媒体previewRevision，resync全失效，不读非活跃正文。
+图片img/棋盘/现有灯箱，SVG不iframe执行；音视频用公共 `MediaPlayer`，仅预载元数据，视频内联播放，不启用浏览器控件或自动播放。切换/改名/关闭/卸载取消HEAD、暂停清src并释放effect自身租约，迟到租约直接释放。SSE只增媒体previewRevision，resync全失效，不读非活跃正文。
 
 本地rename与SSE moved共用applyPathMove，先失效两侧/后代请求；同类保标签重载，跨类干净关闭提示重开，脏文本保模式/草稿。operation_id防重，在失效前早退；无ID事件不宣称文件对象事务身份。文本快照/冲突核对kind/id/path/epoch/generation。关活动标签优先右再左。Monaco统一由main启动前配置，同源Vite Worker，无CDN，拒绝时沿库降级。
 
@@ -222,7 +228,7 @@ sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_sty
 
 只收内联及允许同源文件/字体，不代理跨源或自动回源；CSS/HTML/经典脚本有限静态依赖，不执行脚本发现。chat style即使在线暂停也收，stage重新运行不恢复内存。offline阅读器独立Vite固定viewer.js/css，复用渲染/公开样式，不导App/Router/chat store/Monaco；归档含index.html/manifest/README，file://可开，无CDN/Gateway依赖。受支持脚本无allow-same-origin隔离，CSP不宣称完整恶意代码沙盒。
 
-主 History 中直接渲染的原生媒体复用在线默认皮肤和归档后的会话覆盖；独立子会话不在导出范围。继续净化媒体内联 `style`，不放宽资源策略：直接 `src` 未归档时显示占位，不能解析的子 `<source>` 被移除但不替换整个播放器，不能解析的 `poster` 被省略。已导出的 HTML 内嵌旧阅读器和样式；部署后须重新导出才能看到新皮肤。
+主 History 中直接渲染的 Markdown 播放器复用在线默认皮肤和归档后的会话覆盖；独立子会话不在导出范围。继续净化媒体内联 `style`，不放宽资源策略：直接 `src` 未归档时显示占位，不能解析的子 `<source>` 被移除但不替换整个播放器，不能解析的 `poster` 被省略。已导出的 HTML 内嵌旧阅读器和样式；部署后须重新导出才能看到新皮肤。
 
 预算：原History64MiB、响应96MiB、20,000消息/40,000行、单资源32MiB、资源128MiB/1,024项/16层、归档输入192MiB；单请求30秒、全程180秒。取消释放请求/队列/ZIP worker/Blob URL，专项source/proof验证后才做缺失占位。
 
@@ -237,5 +243,7 @@ tooltip通过document捕获覆盖Portal，先instanceof Element/Node检查再clo
 preview/frontend_page直接复用正式入口/组件/样式/资源，在独立工程精确替换storage、媒体URL、Site ZIP、录音、导出及编辑器媒体来源租约等适配点；HTTP/WS/SSE在正式模块求值前内存模拟。固定材料不读真实会话/工作空间，不调模型/设备/进程；原生媒体/iframe/Worker使用登记资源。正式代码不加预览分支，偏好独立前缀；详情见根preview文档。
 
 严禁在origin_agent/frontend运行pnpm/npm或放测试源码。前端安装/构建发生于运行时副本，由用户执行；普通重启不自动同步origin，force_init合并fast也不是无损或干净部署。包/协议变更需成组部署并刷新。tsconfig对历史测试残留及退役MediaInputCard的精确排除仅用于运行副本构建防御，不授权origin留测试或扩大目录排除，正式import仍参与编译。
+
+本次将共享播放控件从 `features/sessionMedia/MediaPlaybackControls.tsx` 移入 `components/primitives/`。使用合并覆盖部署时，用户须在运行副本的 `frontend/src/features/sessionMedia/` 定向清理旧 `MediaPlaybackControls.tsx`；否则 TypeScript 仍会检查旧文件，而旧文件引用的媒体 Tab 专用播放文案已经迁出。离线阅读器与独立预览须重新构建，旧导出文件不会自动更新。
 
 IDE对嵌套前端的类型感知不能当验证结论。开发助手AI不运行类型检查、lint、测试、构建或应用；维护直接更新相应设计主题，运行验收由用户执行并记录于任务材料，不追加到本设计文档。

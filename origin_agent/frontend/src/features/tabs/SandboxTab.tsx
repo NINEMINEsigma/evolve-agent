@@ -209,7 +209,7 @@ export default function SandboxTab({ ctx }: { ctx: TabRenderContext }) {
                   <label className="llm-profile-label">用途描述</label>
                   <textarea className="llm-profile-input dynamic-sandbox-description" value={draft.description} onChange={(e) => updateField("description", e.target.value)} disabled={!editing} placeholder="说明这个空间的用途" />
                   <label className="dynamic-sandbox-readonly">
-                    <input type="checkbox" checked={draft.is_readonly} onChange={(e) => updateField("is_readonly", e.target.checked)} disabled={!editing} />
+                    <input className="ui-checkbox" type="checkbox" checked={draft.is_readonly} onChange={(e) => updateField("is_readonly", e.target.checked)} disabled={!editing} />
                     仅允许 Sandbox 文件 API 读取
                   </label>
                   {!editing && <button className="modal-btn modal-btn--secondary" onClick={startEdit} disabled={busy}>编辑</button>}

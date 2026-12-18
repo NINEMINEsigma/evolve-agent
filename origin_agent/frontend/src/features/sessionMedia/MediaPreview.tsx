@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { SESSION_MEDIA } from "../../constants/sessionMedia";
 import { mediaContentUrl } from "./api";
 import { formatMediaLabel, mediaInputLabels as labels } from "./labels";
-import MediaPlaybackControls from "./MediaPlaybackControls";
+import MediaPlaybackControls from "../../components/primitives/MediaPlaybackControls";
 import type { MediaPreviewProps, MediaType } from "./types";
 
 function MediaTypeIcon({ mediaType }: { mediaType: MediaType }): ReactElement {

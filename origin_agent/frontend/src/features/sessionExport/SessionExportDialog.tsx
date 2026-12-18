@@ -45,7 +45,7 @@ export default function SessionExportDialog({ controller }: { controller: Sessio
         <div role="status" aria-live="polite">{exportLabels[phase]}</div>
         {progress.total > 0 && (
           <div className="session-export-progress">
-            <progress max={Math.max(1, progress.total)} value={progress.completed} />
+            <progress className="ui-progress" aria-label={exportLabels[phase]} max={progress.total} value={progress.completed} />
             <span>{progress.completed} / {progress.total} · {(progress.bytes / 1024 / 1024).toFixed(1)} MiB · {exportLabels.issues}: {progress.issues}</span>
           </div>
         )}

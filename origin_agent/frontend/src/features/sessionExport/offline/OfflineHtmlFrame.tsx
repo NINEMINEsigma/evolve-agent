@@ -68,7 +68,7 @@ export default function OfflineHtmlFrame({ html, runtime, baseUrl, onIssue, defa
     <div className={`offline-html-frame${className ? ` ${className}` : ""}`}>
       {!stage && <button type="button" onClick={() => setExpanded((value) => !value)}>{expanded ? exportLabels.collapse : exportLabels.frameOpen}</button>}
       {expanded && blobUrl && <iframe ref={iframeRef} src={blobUrl} sandbox="allow-scripts" referrerPolicy="no-referrer" title="offline-html" style={{ width: "100%", height: stage ? "100%" : `${height}px`, border: 0, display: "block" }} />}
-      {!stage && <details><summary>{exportLabels.source}</summary><pre>{html}</pre></details>}
+      {!stage && <details className="ui-disclosure"><summary>{exportLabels.source}</summary><pre>{html}</pre></details>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { ChatMessage, ContentBlock, DownloadInfo, MessageContent, PendingImage, PendingAudio, PendingVideo, SubagentSession } from "./types";
 import { WS_IN } from "./constants/ws";
+import { createPendingMediaChip, readPendingMediaChip } from "./utils/pendingMediaChip";
 import { contentToText } from "./features/chat/messageCollapse";
 import { makeToolCardResult } from "./features/chat/toolCards";
 
@@ -233,12 +234,12 @@ export function contentBlocksToHtml(blocks: ContentBlock[], images: PendingImage
         : `data:audio/${block.input_audio.format};base64,${block.input_audio.data}`;
       const entry = Array.from(audioMap.entries()).find(([, au]) => au.dataUrl === dataUrl);
       const id = entry ? entry[0] : generateUUID();
-      html += `<span class="input-inline-audio" contenteditable="false" data-audio-id="${id}" data-audio-src="${dataUrl}"><audio src="${dataUrl}" controls></audio><button type="button" class="input-inline-remove">x</button></span>`;
+      html += createPendingMediaChip("audio", id, dataUrl).outerHTML;
     } else if (block.type === "video_url") {
       const videoUrl = block.video_url.url;
       const entry = Array.from(videoMap.entries()).find(([, vd]) => vd.dataUrl === videoUrl);
       const id = entry ? entry[0] : generateUUID();
-      html += `<span class="input-inline-video" contenteditable="false" data-video-id="${id}" data-video-src="${videoUrl}"><video src="${videoUrl}" controls></video><button type="button" class="input-inline-remove">x</button></span>`;
+      html += createPendingMediaChip("video", id, videoUrl).outerHTML;
     }
   }
   return html;
@@ -326,8 +327,8 @@ export function extractContentBlocks(el: HTMLDivElement | null, images: PendingI
       // 直接从 DOM 提取音频，不依赖 mediaPositions map 或 data 属性
       if (el.classList?.contains("input-inline-audio")) {
         flushText();
-        const audioEl = el.querySelector("audio");
-        const src = audioEl?.getAttribute("src") || "";
+        const { id, src: stored } = readPendingMediaChip(el);
+        const src = stored || (id ? audioMap.get(id)?.dataUrl : undefined) || "";
         // 支持带 codec 的格式，如 data:audio/webm;codecs=opus;base64,...
         const match = src.match(/^data:audio\/([^;]+)(?:;[^;]*)*;base64,(.+)$/);
         if (match) {
@@ -340,8 +341,8 @@ export function extractContentBlocks(el: HTMLDivElement | null, images: PendingI
       // 直接从 DOM 提取视频，不依赖 mediaPositions map 或 data 属性
       if (el.classList?.contains("input-inline-video")) {
         flushText();
-        const videoEl = el.querySelector("video");
-        const src = videoEl?.getAttribute("src") || "";
+        const { id, src: stored } = readPendingMediaChip(el);
+        const src = stored || (id ? videoMap.get(id)?.dataUrl : undefined) || "";
         const match = src.match(/^data:video\/([^;]+)(?:;[^;]*)*;base64,(.+)$/);
         if (match) {
           blocks.push({ type: "video_url", video_url: { url: src } });

@@ -28,8 +28,12 @@
 
     <!-- Profile 选择栏 -->
     <div class="profile-bar">
-      <label for="profile-select">配置方案</label>
-      <select id="profile-select" disabled></select>
+      <label id="profile-select-label" for="profile-select">配置方案</label>
+      <div id="profile-picker" class="profile-picker">
+        <button id="profile-select" type="button" class="profile-choice-trigger" aria-expanded="false"
+          aria-controls="profile-options" aria-labelledby="profile-select-label profile-select-value" disabled><span id="profile-select-value">—</span></button>
+        <div id="profile-options" class="profile-options" role="group" aria-labelledby="profile-select-label" hidden></div>
+      </div>
       <button id="btn-new-profile" class="btn btn-small" disabled>新建</button>
       <button id="btn-save-profile" class="btn btn-small" disabled>保存到 Profile</button>
     </div>

@@ -5,6 +5,12 @@ import { DIMENSIONS } from "../constants/dimensions";
 import { TIMING } from "../constants/timing";
 import { fetchJsonWithTimeout } from "../services/fetchJsonWithTimeout";
 import errorLabels from "../services/httpErrorLabels.json";
+import { createPendingMediaChip, migratePendingMediaChips, pendingMediaSelector, readPendingMediaChip } from "../utils/pendingMediaChip";
+import MediaPlayer from "./primitives/MediaPlayer";
+import ProjectDialog from "./primitives/ProjectDialog";
+import mediaLabels from "./primitives/mediaPlaybackLabels.json";
+
+const inlineAttachmentSelector = `.input-inline-image, ${pendingMediaSelector}`;
 
 interface RichInputProps {
   value: string;
@@ -115,6 +121,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   useImperativeHandle(ref, () => innerRef.current!);
   const divRef = innerRef;
   const [isEmpty, setIsEmpty] = useState(!value);
+  const [mediaPreview, setMediaPreview] = useState<ReturnType<typeof readPendingMediaChip> | null>(null);
   const [mention, setMention] = useState<MentionState>(MENTION_NONE);
   const [mentionError, setMentionError] = useState<{ trigger: string; query: string; message: string } | null>(null);
   const mentionLoadGeneration = useRef(0);
@@ -135,7 +142,9 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     const currentText = el.innerText || "";
     if (value !== el.innerHTML && value !== currentText) {
       el.innerHTML = value;
-      setIsEmpty(!el.innerText?.trim() && !el.querySelector(".input-inline-image"));
+      migratePendingMediaChips(el);
+      setMediaPreview(null);
+      setIsEmpty(!el.innerText?.trim() && !el.querySelector(inlineAttachmentSelector));
       autoResize();
     }
   }, [value]);
@@ -149,7 +158,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
         node.remove();
       }
     });
-    setIsEmpty(!el.innerText?.trim() && !el.querySelector(".input-inline-image"));
+    setIsEmpty(!el.innerText?.trim() && !el.querySelector(inlineAttachmentSelector));
   }, [pendingImages]);
 
   useEffect(() => {
@@ -186,22 +195,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
       const existing = el.querySelector(`[data-audio-id="${audio.id}"]`);
       if (existing) continue;
       
-      // 创建音频元素
-      const wrapper = document.createElement("span");
-      wrapper.className = "input-inline-audio";
-      wrapper.contentEditable = "false";
-      wrapper.dataset.audioId = audio.id;
-      wrapper.dataset.audioSrc = audio.dataUrl;
-      wrapper.innerHTML = `<audio src="${audio.dataUrl}" controls></audio><button type="button" class="input-inline-remove">x</button>`;
-      wrapper.querySelector(".input-inline-remove")?.addEventListener("click", () => {
-        onRemoveAudio(audio.id);
-        wrapper.remove();
-        notifyChange();
-        autoResize();
-      });
-      
-      // 插入到输入框末尾
-      el.appendChild(wrapper);
+      el.appendChild(createPendingMediaChip("audio", audio.id, audio.dataUrl));
     }
     
     notifyChange();
@@ -217,20 +211,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
       const existing = el.querySelector(`[data-video-id="${video.id}"]`);
       if (existing) continue;
 
-      const wrapper = document.createElement("span");
-      wrapper.className = "input-inline-video";
-      wrapper.contentEditable = "false";
-      wrapper.dataset.videoId = video.id;
-      wrapper.dataset.videoSrc = video.dataUrl;
-      wrapper.innerHTML = `<video src="${video.dataUrl}" controls></video><button type="button" class="input-inline-remove">×</button>`;
-      wrapper.querySelector(".input-inline-remove")?.addEventListener("click", () => {
-        onRemoveVideo(video.id);
-        wrapper.remove();
-        notifyChange();
-        autoResize();
-      });
-
-      el.appendChild(wrapper);
+      el.appendChild(createPendingMediaChip("video", video.id, video.dataUrl));
     }
 
     notifyChange();
@@ -242,7 +223,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     if (!el) return;
     const html = el.innerHTML;
     const text = el.innerText || "";
-    setIsEmpty(!text.trim() && !el.querySelector(".input-inline-image"));
+    setIsEmpty(!text.trim() && !el.querySelector(inlineAttachmentSelector));
     onChange(html, text);
   };
 
@@ -267,8 +248,10 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   }, []);
 
   useEffect(() => {
-    if (disabled) setMention(MENTION_NONE);
-    else autoResize();
+    if (disabled) {
+      setMention(MENTION_NONE);
+      setMediaPreview(null);
+    } else autoResize();
   }, [disabled, autoResize]);
 
   // ── mention 核心逻辑 ─────────────────────────────────────────
@@ -436,7 +419,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (disabled || e.nativeEvent.isComposing) return;
+    if (disabled || e.nativeEvent.isComposing || (e.target instanceof Element && e.target.closest("button"))) return;
     const m = mentionRef.current;
     const mentionActive = m !== MENTION_NONE;
     const menuOpen = mentionActive && m.items.length > 0;
@@ -503,32 +486,31 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   };
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    const removeBtn = target.closest(".input-inline-remove") as HTMLButtonElement | null;
-    if (removeBtn) {
-      const imgWrapper = removeBtn.closest(".input-inline-image") as HTMLSpanElement | null;
-      if (imgWrapper) {
-        const id = imgWrapper.dataset.imageId;
-        if (id) onRemoveImage(id);
-        imgWrapper.remove();
-        e.preventDefault();
+    if (disabled || !(e.target instanceof Element)) return;
+    const target = e.target;
+    const mediaChip = target.closest(pendingMediaSelector);
+    if (mediaChip && target.closest(".input-inline-preview, .input-inline-remove")) {
+      e.preventDefault();
+      const media = readPendingMediaChip(mediaChip);
+      if (target.closest(".input-inline-preview")) {
+        if (media.src) setMediaPreview(media);
+      } else {
+        mediaChip.remove();
+        if (media.id) (media.kind === "audio" ? onRemoveAudio : onRemoveVideo)(media.id);
         notifyChange();
         autoResize();
-        return;
       }
-      const audioWrapper = removeBtn.closest(".input-inline-audio") as HTMLSpanElement | null;
-      if (audioWrapper) {
-        const id = audioWrapper.dataset.audioId;
-        if (id) onRemoveAudio(id);
-        audioWrapper.remove();
-        e.preventDefault();
-        notifyChange();
-        autoResize();
-        return;
-      }
+      return;
     }
-    if (!target.closest(".mention-menu")) {
-      // onBlur 会处理
+    const removeBtn = target.closest(".input-inline-remove");
+    const imgWrapper = removeBtn?.closest<HTMLSpanElement>(".input-inline-image");
+    if (imgWrapper) {
+      const id = imgWrapper.dataset.imageId;
+      if (id) onRemoveImage(id);
+      imgWrapper.remove();
+      e.preventDefault();
+      notifyChange();
+      autoResize();
     }
   };
 
@@ -596,37 +578,13 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
         const result = await onPasteAudio(file);
         if (!result) continue;
         const { id, dataUrl } = result;
-        const wrapper = document.createElement("span");
-        wrapper.className = "input-inline-audio";
-        wrapper.contentEditable = "false";
-        wrapper.dataset.audioId = id;
-        wrapper.dataset.audioSrc = dataUrl;
-        wrapper.innerHTML = `<audio src="${dataUrl}" controls></audio><button type="button" class="input-inline-remove">x</button>`;
-        wrapper.querySelector(".input-inline-remove")?.addEventListener("click", () => {
-          onRemoveAudio(id);
-          wrapper.remove();
-          notifyChange();
-          autoResize();
-        });
-        insertNodeAtCursor(wrapper);
+        insertNodeAtCursor(createPendingMediaChip("audio", id, dataUrl));
       }
       for (const file of videoFiles) {
         const result = await onPasteVideo(file);
         if (!result) continue;
         const { id, dataUrl } = result;
-        const wrapper = document.createElement("span");
-        wrapper.className = "input-inline-video";
-        wrapper.contentEditable = "false";
-        wrapper.dataset.videoId = id;
-        wrapper.dataset.videoSrc = dataUrl;
-        wrapper.innerHTML = `<video src="${dataUrl}" controls></video><button type="button" class="input-inline-remove">×</button>`;
-        wrapper.querySelector(".input-inline-remove")?.addEventListener("click", () => {
-          onRemoveVideo(id);
-          wrapper.remove();
-          notifyChange();
-          autoResize();
-        });
-        insertNodeAtCursor(wrapper);
+        insertNodeAtCursor(createPendingMediaChip("video", id, dataUrl));
       }
       notifyChange();
       autoResize();
@@ -672,6 +630,14 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
           position={mention.position}
         />
       )}
+      {mediaPreview && !disabled && <ProjectDialog
+        title={mediaPreview.kind === "audio" ? mediaLabels.previewAudio : mediaLabels.previewVideo}
+        onClose={() => setMediaPreview(null)} actions={
+          <button type="button" data-dialog-initial-focus className="modal-btn modal-btn--secondary"
+            onClick={() => setMediaPreview(null)}>{mediaLabels.closePreview}</button>
+        }>
+        <MediaPlayer kind={mediaPreview.kind} src={mediaPreview.src} />
+      </ProjectDialog>}
       {isEmpty && placeholder && (
         <div className="rich-input-placeholder">{placeholder}</div>
       )}

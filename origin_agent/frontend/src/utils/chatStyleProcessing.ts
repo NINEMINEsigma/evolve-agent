@@ -41,18 +41,25 @@ function isPortableMediaLeafRule(rule: Rule): boolean {
   return false;
 }
 
-const portableMediaSelectors = new Set([
-  CHAT_STYLE_SELECTORS.audioPlayer,
-  `${CHAT_STYLE_SELECTORS.audioPlayer}:focus-visible`,
-  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-enclosure`,
-  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-panel`,
-  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-play-button`,
-  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-current-time-display`,
-  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-time-remaining-display`,
-  `${CHAT_STYLE_SELECTORS.audioPlayer}::-webkit-media-controls-timeline`,
-  CHAT_STYLE_SELECTORS.videoPlayer,
-  `${CHAT_STYLE_SELECTORS.videoPlayer}:focus-visible`,
-].map((selector) => `${CHAT_STYLE.SCOPE_SELECTOR} ${selector}`));
+const audio = CHAT_STYLE_SELECTORS.audioPlayer;
+const video = CHAT_STYLE_SELECTORS.videoPlayer;
+const oldAudio = 'audio[controls][data-chat-media="audio"]';
+const oldVideo = 'video[controls][data-chat-media="video"]';
+const portableMediaSelectors = new Map<string, string>([
+  [audio, audio], [video, video],
+  [`${audio}:focus-within`, `${audio}:focus-within`], [`${video}:focus-within`, `${video}:focus-within`],
+  [oldAudio, audio], [oldVideo, video],
+  [`${oldAudio}:focus-visible`, `${audio}:focus-within`], [`${oldVideo}:focus-visible`, `${video}:focus-within`],
+]);
+for (const [oldPart, newPart] of [
+  ["enclosure", ""], ["panel", ' [data-player-part="panel"]'],
+  ["play-button", ' [data-player-part="play"]'], ["current-time-display", ' [data-player-part="current-time"]'],
+  ["time-remaining-display", ' [data-player-part="duration"]'], ["timeline", ' [data-player-part="timeline"]'],
+]) {
+  portableMediaSelectors.set(`${oldAudio}::-webkit-media-controls-${oldPart}`, `${audio}${newPart}`);
+  portableMediaSelectors.set(`${audio}${newPart}`, `${audio}${newPart}`);
+  portableMediaSelectors.set(`${video}${newPart}`, `${video}${newPart}`);
+}
 
 function extendMediaRuleScope(rule: Rule): void {
   if (!isPortableMediaLeafRule(rule)) return;
@@ -60,9 +67,12 @@ function extendMediaRuleScope(rule: Rule): void {
   let changed = false;
   const selectors = rule.selectors.map((selector) => {
     const trimmed = selector.trim();
-    if (!portableMediaSelectors.has(trimmed)) return selector;
+    const prefix = `${CHAT_STYLE.SCOPE_SELECTOR} `;
+    if (!trimmed.startsWith(prefix)) return selector;
+    const target = portableMediaSelectors.get(trimmed.slice(prefix.length));
+    if (target === undefined) return selector;
     changed = true;
-    return `${CHAT_STYLE.MEDIA_SCOPE_SELECTOR}${trimmed.slice(CHAT_STYLE.SCOPE_SELECTOR.length)}`;
+    return `${CHAT_STYLE.MEDIA_SCOPE_SELECTOR} ${target}`;
   });
   if (changed) rule.selectors = selectors;
 }

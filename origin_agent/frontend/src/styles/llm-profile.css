@@ -83,10 +83,6 @@
   display: flex; align-items: center; gap: 10px; min-height: 44px; min-width: 0; cursor: pointer;
 }
 .llm-read-media-toggle__control span { min-width: 0; overflow-wrap: anywhere; }
-.llm-read-media-toggle input[type="checkbox"] {
-  width: 18px; height: 18px; min-width: 18px; min-height: 18px; padding: 0;
-  flex: 0 0 18px; accent-color: var(--accent);
-}
 .llm-field .llm-json-input { min-height: 120px; resize: vertical; font-family: ui-monospace, Consolas, monospace; line-height: 1.5; }
 .llm-field-help { font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .llm-field-error { font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }

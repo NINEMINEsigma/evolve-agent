@@ -5,6 +5,7 @@ import App from "./App";
 import { configureMonacoEnvironment } from "./services/monacoEnvironment";
 import "./styles/variables.css";
 import "./styles/base.css";
+import "./styles/form-controls.css";
 import "./styles/splash.css";
 import "./styles/skeleton.css";
 import "./styles/sidebar.css";

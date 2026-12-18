@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { AgentspaceMediaSourceLease, AgentspaceMediaType } from "../../types";
 import { acquireAgentspaceMediaSource } from "../../services/agentspaceMediaApi";
 import Lightbox from "../Lightbox";
+import MediaPlayer from "../primitives/MediaPlayer";
 import labels from "./mediaLabels.json";
 
 export interface MediaFilePreviewProps {
@@ -23,7 +24,7 @@ type PreviewState =
       mimeType: string;
       size: number | null;
       isCurrent(): boolean;
-      attachPlayer(element: HTMLAudioElement | HTMLVideoElement | null): void;
+      attachPlayer(element: HTMLMediaElement | null): void;
     };
 
 export default function MediaFilePreview({ path, name, mediaType, cacheKey, onRefresh }: MediaFilePreviewProps) {
@@ -36,7 +37,7 @@ export default function MediaFilePreview({ path, name, mediaType, cacheKey, onRe
     const controller = new AbortController();
     let active = true;
     let lease: AgentspaceMediaSourceLease | null = null;
-    let player: HTMLAudioElement | HTMLVideoElement | null = null;
+    let player: HTMLMediaElement | null = null;
     const stopPlayer = () => {
       const element = player;
       player = null;
@@ -46,7 +47,7 @@ export default function MediaFilePreview({ path, name, mediaType, cacheKey, onRe
         element.load();
       }
     };
-    const attachPlayer = (element: HTMLAudioElement | HTMLVideoElement | null) => {
+    const attachPlayer = (element: HTMLMediaElement | null) => {
       if (element === null) {
         stopPlayer();
       } else if (active) {
@@ -109,20 +110,12 @@ export default function MediaFilePreview({ path, name, mediaType, cacheKey, onRe
                 aria-label={labels.enlarge} onClick={() => setLightboxOpen(true)}>{labels.enlarge}</button>}
             </>
           )}
-          {currentSource && mediaType === "audio" && (
-            <audio
-              src={currentSource.url} controls preload="metadata" ref={currentSource.attachPlayer}
-              aria-label={labels.audioLabel.replace("{name}", name)}
-              onLoadedMetadata={() => { if (currentSource.isCurrent()) setLoaded(true); }}
-              onError={() => {
-                if (currentSource.isCurrent()) setSource({ status: "error", message: labels.loadFailed });
-              }}
-            />
-          )}
-          {currentSource && mediaType === "video" && (
-            <video
-              src={currentSource.url} controls preload="metadata" playsInline ref={currentSource.attachPlayer}
-              aria-label={labels.videoLabel.replace("{name}", name)}
+          {currentSource && mediaType !== "image" && (
+            <MediaPlayer
+              key={currentSource.identity}
+              kind={mediaType} src={currentSource.url} className="agentspace-media-player"
+              label={(mediaType === "audio" ? labels.audioLabel : labels.videoLabel).replace("{name}", name)}
+              onPlayer={currentSource.attachPlayer}
               onLoadedMetadata={() => { if (currentSource.isCurrent()) setLoaded(true); }}
               onError={() => {
                 if (currentSource.isCurrent()) setSource({ status: "error", message: labels.loadFailed });

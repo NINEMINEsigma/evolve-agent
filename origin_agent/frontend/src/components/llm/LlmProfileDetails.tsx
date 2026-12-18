@@ -1,4 +1,5 @@
 import { useId } from "react";
+import ChoiceField from "../primitives/ChoiceField";
 import type { ReactNode } from "react";
 import type { LlmProfile } from "../../types";
 import type { LlmProfileDraft, LlmProfileJsonField } from "../../types/llmProfileUi";
@@ -31,12 +32,10 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
     const value = draft[key] ?? "";
     const error = validation.errors[key];
     return <div className={`llm-field${options?.full ? " llm-field--full" : ""}`} key={key}>
-      <label htmlFor={`${id}-${key}`}>{label}</label>
-      {options?.choices ? <select id={`${id}-${key}`} value={String(value)} disabled={disabled}
-        aria-invalid={!!error} aria-describedby={error ? `${id}-${key}-error` : undefined}
-        onChange={(event) => editor.updateField(key, key.endsWith("_profile") ? event.target.value || null : event.target.value)}>
-        {options.choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-      </select> : <input id={`${id}-${key}`} type={options?.type ?? "text"} value={String(value)}
+      <label id={`${id}-${key}-label`} htmlFor={`${id}-${key}`}>{label}</label>
+      {options?.choices ? <ChoiceField id={`${id}-${key}`} labelId={`${id}-${key}-label`} value={String(value)} disabled={disabled}
+        invalid={!!error} describedBy={error ? `${id}-${key}-error` : undefined} options={options.choices}
+        onChange={(selected) => editor.updateField(key, key.endsWith("_profile") ? selected || null : selected)} /> : <input id={`${id}-${key}`} type={options?.type ?? "text"} value={String(value)}
         disabled={disabled} placeholder={options?.placeholder} autoComplete={key === "api_key" ? "new-password" : "off"}
         inputMode={key === "temperature" ? "decimal" : key.endsWith("_tokens") ? "numeric" : undefined}
         aria-invalid={!!error} aria-describedby={error ? `${id}-${key}-error` : undefined}
@@ -114,7 +113,7 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
       <section className="llm-section"><h4>多模态分工</h4><div className="llm-field-grid">
         <div className="llm-field llm-field--full llm-read-media-toggle">
           <label className="llm-read-media-toggle__control" htmlFor={`${id}-force-read-media-as-user`}>
-            <input id={`${id}-force-read-media-as-user`} type="checkbox"
+            <input className="ui-checkbox" id={`${id}-force-read-media-as-user`} type="checkbox"
               checked={draft.force_read_media_as_user} disabled={disabled}
               onChange={(event) => editor.updateField("force_read_media_as_user", event.target.checked)} />
             <span>{readMediaLabels.label}</span>

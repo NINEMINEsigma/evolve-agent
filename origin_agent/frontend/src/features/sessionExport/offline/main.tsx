@@ -14,6 +14,7 @@ import { decodeExportSnapshot } from "../api";
 import OfflineViewer from "./OfflineViewer";
 import "../../../styles/variables.css";
 import "../../../styles/base.css";
+import "../../../styles/form-controls.css";
 import "../../../styles/chat.css";
 import "../../../styles/messages.css";
 import "../../../styles/agent-media.css";
