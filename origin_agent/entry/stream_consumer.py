@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from http import HTTPStatus
 from typing import Any, Awaitable, Callable, TYPE_CHECKING
 
 from system.llm_clients import ManagedLLMClient
@@ -42,9 +43,10 @@ def _bounded_provider_log_text(value: str | None) -> str | None:
 
 def report_stream_failure(
     error: Exception, *, session_id: str, character_name: str, stream_id: str,
+    for_system_status: bool = False,
 ) -> str:
     if isinstance(error, LLMAPIStatusError):
-        # 只在运行日志记录选定的诊断字段，%r 转义换行，不展开 SDK 异常链。
+        # 运行日志保留选定的诊断字段，%r 转义换行，不展开 SDK 异常链。
         logger.error(
             "LLM request rejected | session=%s character=%s stream=%s http_status=%d "
             "provider_type=%s provider_code=%s param=%r request_id=%s provider_message=%r",
@@ -52,7 +54,26 @@ def report_stream_failure(
             error.provider_type, error.provider_code, _bounded_provider_log_text(error.param),
             error.request_id, _bounded_provider_log_text(error.provider_message),
         )
-        return f"HTTP {error.status_code}"
+        status = f"HTTP {error.status_code}"
+        if not for_system_status:
+            return status
+
+        # 自由文本只进入模型不可见的系统状态；认证相关说明可能回显凭据。
+        if error.provider_message and error.status_code not in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            message = " ".join(error.provider_message.split())
+            limit = 1024  # 气泡中最多保留的错误说明字符数。
+            if len(message) > limit:
+                message = message[:limit] + " [truncated]"
+            if message:
+                status = f"{status}: {message}"
+        details = [
+            f"{label}: {value}" for label, value in (
+                ("type", error.provider_type),
+                ("code", error.provider_code),
+                ("request ID", error.request_id),
+            ) if value
+        ]
+        return f"{status} ({'; '.join(details)})" if details else status
     logger.error(
         "LLM stream failed | session=%s character=%s stream=%s",
         session_id, character_name, stream_id, exc_info=error,

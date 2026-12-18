@@ -64,6 +64,8 @@ SubagentManager持逐ID可交互确认。新epoch清运行确认，旧running缓
 
 `stream_done.discard` 在提交缓冲增量后立即移除对应临时 Agent 行，失败原因沿正式系统消息显示。
 
+普通主会话（含随意聊聊）的流式 HTTP 请求失败由系统状态气泡显示。实时回显、历史页和离线阅读器将后端提交的状态作为纯文本展示；可用时包含上游说明及请求 ID，长文本在气泡内换行，不使用 HTML 或 Markdown 渲染。旧状态只显示当时保存的内容，不补读运行日志。
+
 重新生成失败且 `history_status_written` 为 true 时，前端主动同步已提交的 History，从系统状态显示错误。其他失败继续使用操作提示。
 
 ## WebSocket、HTTP与活动

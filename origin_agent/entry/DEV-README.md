@@ -110,7 +110,7 @@ Parent在每条带metrics的assistant保存后、下一await前立即交付计�
 
 读取与取消竞速，Managed 流负责真实读取结束后的唯一关闭，外部不能并发 aclose 或取消登记器关闭 task。逻辑请求 Scope 在 finally 独立尝试退役、metrics、文件锁释放，单失败原样，多失败并组。
 
-内置客户端抛出的流式失败沿读取路径传递，不重建为通用错误。普通主会话（含随意聊聊）和多Agent模式对单独的 `LLMAPIStatusError` 记录会话、角色、流、HTTP 状态以及可用的请求 ID、错误类型、错误码、Provider 的 `message` 与 `param`。后两项允许自由文本，日志转义换行，每个字段最多保留 4096 个字符并标记截断；不输出整个原始 SDK 响应或异常链。该诊断只进入运行日志，前端和已保存的系统状态仍只显示 HTTP 状态。其他流失败仍记录异常堆栈，生命周期失败和组合清理错误沿既有边界处理。
+内置客户端抛出的流式失败沿读取路径传递，不重建为通用错误。普通主会话（含随意聊聊）和多Agent模式对单独的 `LLMAPIStatusError` 记录会话、角色、流、HTTP 状态以及可用的请求 ID、错误类型、错误码、Provider 的 `message` 与 `param`。后两项允许自由文本，日志转义换行，每个字段最多保留 4096 个字符并标记截断；不输出整个原始 SDK 响应或异常链。普通主会话（含随意聊聊）的系统状态消息在 HTTP 状态后附上可用的 Provider 说明、错误类型、错误码和请求 ID，经既有 History 提交与实时回显路径显示。同一说明合并空白、最多保留 1024 个字符并标记截断；401/403 不显示自由文本说明，`param` 始终只进运行日志。没有可展示的诊断时仍显示 HTTP 状态。多Agent模式的失败占位可能作为回复进入模型上下文，仍只使用 HTTP 状态。其他流失败仍记录异常堆栈，生命周期失败和组合清理错误沿既有边界处理。
 
 FrontendSink 是 IFrontendSink System，持 WS、确认/提问 Future 和 TaskOwner；ParentAgentSink 是普通 IAgentSink 实现，转发子反馈/审批。新交互仅 RUNNING，STOPPING 保留旧输出直到关闭发送，关闭发送观察限1秒。网络断线/明确超时可放弃网络输出，不回滚 History；明确断线包括ConnectionResetError、ConnectionAbortedError、BrokenPipeError及框架WebSocketDisconnect；发送/关闭和终局观察按异常组逐叶拆分，FrontendSink的请求Owner声明相同预期类型，避免取消交接后再次升级。构造/序列化错误传播。
 

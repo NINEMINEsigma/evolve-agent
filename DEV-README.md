@@ -195,7 +195,7 @@ easysave 直接保存正式模型与引用。业务代码从 `entity.history_typ
 
 主会话和普通子会话仅写 `A1V2`。有效的 `A1V1` 严格检查旧字段后在内存中迁移：旧 `true` 转自动，旧 `false` 转固定转发；未完成的旧开发结构仍拒绝。部署前备份存档并同时部署后端与正式前端，独立预览也需配套更新。已存在的旧 key 不再更新，回滚时不能把它当作最新历史。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
-模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断；前端和已保存的系统状态仍显示 HTTP 状态。详见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
+模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断。普通主会话（含随意聊聊）的系统状态消息同时显示可用的上游错误说明、类型、错误码和请求 ID；多Agent模式的失败占位仍只显示 HTTP 状态。详见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
 
 浏览器右侧的 MCP 配置Tab 使用工作空间的版本化文件接口展示服务器列表并编辑 MCP 客户端 JSON。保存不连接服务器，与对外 `/mcp` 互联服务无关。详见[前端文档](origin_agent/frontend/DEV-README.md#mcp-配置tab)。
 

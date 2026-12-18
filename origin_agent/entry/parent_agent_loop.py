@@ -618,6 +618,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                         raise
                     reason = report_stream_failure(
                         llm_exc, session_id=sid, character_name=request_character_name, stream_id=stream_id,
+                        for_system_status=True,
                     )
                     err_text = f"Model request failed: {reason}"
                     await self._emit_persisted_system_status(sid, err_text)
