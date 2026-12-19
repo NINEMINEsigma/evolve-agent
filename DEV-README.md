@@ -177,7 +177,7 @@ Agentspace提供版本化编辑、垃圾桶、回复轮次文件锁、事件、�
 
 custom_mods目录提供名称简介，正文按RecallMod或正式user关键词加载。`History.mod_load` 按角色记录已交付的名称，仅对关联加载去重；显式读取及关键词直接命中可重读。普通 custom_mods: 文件读取不渲染、不跟随关联、不写登记。详见[功能指导文档](custom_mods/DEV-README.md)。
 
-压缩保会话、旋转换会话、摘要作载体。CompressHistory与CompressToolChains共享完整候选摘要准备；后者可在自身结果提交后压本链，前者排除当前链。所有候选备齐再修改，写盘失败不声称自动回滚。
+压缩保会话、旋转换会话、摘要作载体。CompressHistory与CompressToolChains共享完整候选摘要准备；后者可在自身结果提交后压本链，前者排除当前链。所有候选备齐再修改，写盘失败不声称自动回滚。GetSessionMeta只读返回当前主会话ID、标题、角色、审批模式、前端连接状态、最近有效上下文测量与当前生效上限（配置0使用默认上限）及自动超限方式；提示词指导按剩余容量与下一步预计工作量判断主动压缩时机而非固定已用百分比，且非YOLO模式主动压缩前检查前端连接，断开时审批入口直接拒绝、不保留挂起确认。
 
 媒体实例与发送策略随 History 保存。完整对话请求正文超过 20 MiB 时，自动媒体只原样保留最新连续且累计不超过 10 MiB 的整块，其余改用描述或占位符。不转发保留原件或明确拒绝，固定转发始终走描述或占位；两者不占 10 MiB。策略和预算不删除载荷，描述模型仍可能收到原媒体。详细计量与续传见[内置客户端](origin_agent/llm_clients/DEV-README.md)。Read 按能力决定 tool/user/描述，force_read_media_as_user 禁止退回 tool；ReadForward 显式指定完整 Profile 一次逻辑调用，不探测能力或改投，不写原媒体到调用方 History。
 

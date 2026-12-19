@@ -79,8 +79,10 @@ _COMPRESS_HISTORY_SCHEMA = {
 - When older conversation rounds need to be replaced by a summary to reduce context.
 - A request to write or display a summary alone does not request history compression.
 
-## Important
-- This is a critical operation: manual and handsfree modes require user approval; YOLO mode bypasses approval.
+## Timing and Confirmation
+- Before proactive compression, call `GetSessionMeta` and compare `context_usage.remaining_tokens` with the expected size of your next work (planned reads, tool output, and long replies), not a fixed used percentage. A small window is not urgent merely because usage crossed a low fixed percentage; a large window can still be exhausted by one large read or tool chain, so do not wait until the last moment. Re-check before large planned reads, long tool chains, or long replies when headroom may be insufficient, and keep enough headroom for the rest of the task.
+- `prompt_tokens` is the latest completed-request measurement, not live: material added after that request is not counted, and null means unmeasured. Automatic over-limit handling (`context_limit_mode`) is only a fallback: `rotate` creates a new session with a new ID; `compress` compresses in place with a generic cutoff. Proactive compression lets you keep this session and write a targeted summary, but it is irreversible.
+- This is a critical operation: YOLO mode bypasses approval; manual and handsfree modes require user approval through the connected frontend. Before calling proactively outside YOLO, check `GetSessionMeta`: do so only when `frontend_connected` is true; otherwise ask the user to confirm at the frontend first. If the frontend is disconnected, approval is denied rather than left pending.
 - This tool has no execution timeout: generating one summary per compressed tool chain may take a while.
 - Do NOT compress the current round (the last user message and your response).
 

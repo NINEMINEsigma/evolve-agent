@@ -9,6 +9,11 @@ if TYPE_CHECKING:
     from entry.base_agent_loop import IMainSessionLoop
 
 
+def effective_context_limit(profile: LLMProfile) -> int:
+    """Return the context limit used by budget checks; 0 uses the Profile default."""
+    return profile.max_context_tokens or LLMProfile().max_context_tokens
+
+
 def is_session_context_over_limit(
     main_loop: IMainSessionLoop, *, request: tuple[str, LLMProfile] | None = None,
 ) -> bool:
@@ -19,7 +24,7 @@ def is_session_context_over_limit(
         if prompt_tokens == 0 or profile is None:
             continue
         max_output = profile.max_output_tokens or LLMProfile().max_output_tokens
-        max_context = profile.max_context_tokens or LLMProfile().max_context_tokens
+        max_context = effective_context_limit(profile)
         # Dropping the fractional token is exact when comparing >= an integer limit.
         reserve = min(CONTEXT_OUTPUT_RESERVE_CAP, max_output // CONTEXT_OUTPUT_RESERVE_DIVISOR)
         if prompt_tokens + reserve + CONTEXT_BUDGET_MARGIN >= max_context:

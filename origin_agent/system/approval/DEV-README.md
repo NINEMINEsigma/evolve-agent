@@ -36,6 +36,8 @@ Store 在实际文件操作通过私有只读属性查询 FileSystem，不传递
 
 普通、随意聊聊及多Agent参与者共用 ToolExecutor → execute_with_approval。
 
+前端未连接时，向用户请求确认直接返回系统拒绝，不创建持久挂起等待；已连接后断开也会拒绝该会话的挂起确认。GetSessionMeta 向 Agent 暴露当前审批模式与当前会话前端 WebSocket 连接状态，供非 YOLO 模式主动发起 critical 工具前判断；连接状态不证明用户正在观看。
+
 | 模式 | safe | write | dangerous | critical |
 |---|---|---|---|---|
 | 手动 | 直接执行 | 直接执行 | 白名单或用户确认 | 用户确认，不使用白名单 |

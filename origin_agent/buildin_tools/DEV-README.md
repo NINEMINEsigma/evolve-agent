@@ -25,6 +25,7 @@ accepts_following_calls 在审批/执行前决定批次前缀；after 不能回�
 | `tools/skills.py` / `mods.py` | RecallSkill/CreateSkill、RecallMod；core 工具集 |
 | `tools/ask_question.py` / `progress_tools.py` | Ask 多问题表单、进度更新与清空 |
 | `tools/compress_history.py` / `compress_tool_chains.py` | 会话摘要压缩与独立工具链压缩 |
+| `tools/session_meta.py` | GetSessionMeta：当前会话ID/标题/角色、审批模式、前端连接、上下文测量与上限、自动超限方式 |
 | `tools/session_search.py` / `session_query.py` | ReadSession/RecallSession、ListSessions |
 | `tools/session_goals.py` | 七项主Agent专用 TODO/目标工具 |
 | `tools/sandbox_spaces.py` / `refresh_identity.py` / `lsp.py` | 动态空间、会话身份刷新、LSP |
@@ -93,7 +94,9 @@ ReadForward 是 filesystem 的 safe/EVERY、async/no_timeout 无状态工具，�
 
 ## 压缩与 History 更新
 
-工具选择提示词将用户意图明确映射：压缩会话/会话历史使用 CompressHistory；压缩工具链/会话中的工具链使用 CompressToolChains，不要求用户额外强调“仅”。两者不得互相替代，也不因用户只请求其中一种而连续调用两者；单纯要求输出摘要不代表修改 History。该规则同步于两个工具 schema、core 目录说明和 tools 提示模板。
+工具选择提示词将用户意图明确映射：压缩会话/会话历史使用 CompressHistory；压缩工具链/会话中的工具链使用 CompressToolChains，不要求用户额外强调“仅”。两者不得互相替代，也不因用户只请求其中一种而连续调用两者；单纯要求输出摘要不代表修改 History。该规则、压缩时机与前端确认要求同步于两个工具 schema、core 工具集说明和 base/tools 提示模板。
+
+主动压缩时机与确认由提示词教导，不改变自动预算判定或压缩后处理：先用 GetSessionMeta 读取实际剩余容量、当前生效上限与最近测量，按下一步预计工作量（计划读取、工具输出、长回复）判断，不用固定已用百分比。小窗口在低占比时不应急于压缩，大窗口在单次大读取或长工具链面前也不能拖到接近上限；prompt_tokens 仅为最近一次已完成请求的测量，之后追加的材料未计入，null 表示未测；自动超限处理（rotate/compress）只是兜底。两种压缩工具仍为 critical：YOLO 免审批，手动与脱手模式需用户经已连接前端确认；提示要求在非 YOLO 模式主动调用前检查 GetSessionMeta，仅 frontend_connected=true 时发起，否则先请用户在前端确认。前端断开时既有审批入口立即拒绝而非保留挂起确认，连通性仅表示前端 WebSocket 连接，不证明用户正在观看。
 
 两种压缩工具均 core/MAIN/critical/no_timeout，不向多Agent、子/临时Agent扩展。handle 仅准备调用材料，after 在自己的结果提交后重新扫描完整工具链。共享 `_history_compression.py` 准备非持久化 ToolChainReplacement，阈值4000字符，摘要 Profile 未设置则回退目标会话配置。
 
@@ -106,6 +109,8 @@ discarded_tool_call_ids 只用于内部移除事实与 suppress 校验，不让�
 ## 会话、目标与模式
 
 ListSessions 为 core/safe/MAIN|MULTI_AGENT，在主 loop 同步捕获，普通子/临时不可用。status 省略/null为全部，active/archived 区分归档，loaded_only 严格 bool，offset/limit 严格整数（0起，默认20/最多100）；不夹取/忽略未知字段。按原 last_activity_at 降序、ID升序，0不改用创建时间而展示 null，置顶不影响。只返概况，不读 History/创建 Loop，跨页非快照；正文用 ReadSession。RecallSession 在线程池检索。
+
+GetSessionMeta 为 core/safe/MAIN|MULTI_AGENT、无参数只读查询（async handle 在运行时事件循环执行，以便读取本 Loop 自动超限设置）。返回当前会话 ID、会话索引标题、执行角色名、会话审批模式、frontend_connected（IFrontendSink 当前会话 WebSocket 是否已注册）、context_usage（当前角色最近有效 prompt_tokens，可为 null；当前请求固定 Profile 的生效 max_context_tokens，配置 0 使用默认 Profile 上限，无 Profile 为 null；remaining_tokens 二者皆有效时相减；model）及 context_limit_mode（rotate/compress，随意聊聊固定 compress）。prompt_tokens 是最近一次已完成请求测量，不实时计入之后提交的工具结果，读取用量快照可触发首次加载；不读/改 History、不改变审批或连接。会话未在索引中返回明确错误。
 
 内置 ReadSession 要求显式提供 0 起的 `start_index`（包含）和 `end_index`（不包含），替代原 `index`/`length` 请求参数。请求跨度超过 100 时自动缩短至 100 个消息位置，并在成功结果中附 `_note`；会话末尾之后的位置不返回条目。先按原有用户/助手消息序号选区间，再省略最终投影 `content` 为空字符串的条目，不返回工具调用或工具结果。响应的消息 `index` 与 `total_conversation_messages` 仍按省略前的序列计算，与 RecallSession 的命中序号兼容。响应的 `end_index` 是应用跨度上限后的右边界，不随会话实际长度变动；若小于 `total_conversation_messages`，可将其用作下一次的 `start_index`。互联MCP的同名工具维持原参数和序号口径。
 

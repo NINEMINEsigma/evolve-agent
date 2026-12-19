@@ -66,10 +66,14 @@ _COMPRESS_TOOL_CHAINS_SCHEMA = {
 - When the user asks to compress tool chains or the session's tool chains.
 - To replace older conversation rounds with a session summary, use CompressHistory instead.
 
+## Timing and Confirmation
+- Before proactive compression, call `GetSessionMeta` and compare `context_usage.remaining_tokens` with the expected size of your next work (planned reads, tool output, and long replies), not a fixed used percentage. A small window is not urgent merely because usage crossed a low fixed percentage; a large window can still be exhausted by one large read or tool chain, so do not wait until the last moment. Re-check before large planned reads, long tool chains, or long replies when headroom may be insufficient.
+- `prompt_tokens` is the latest completed-request measurement, not live: material added after that request is not counted, and null means unmeasured. Automatic over-limit handling (`context_limit_mode`) is only a fallback; use this tool when chains dominate context and their raw calls and results are no longer needed, and use CompressHistory when conversation rounds need a summary.
+- This is a critical operation: YOLO mode bypasses approval; manual and handsfree modes require user approval through the connected frontend. Before calling proactively outside YOLO, check `GetSessionMeta`: do so only when `frontend_connected` is true; otherwise ask the user to confirm at the frontend first. If the frontend is disconnected, approval is denied rather than left pending.
+
 ## Side Effects
 - Compression is irreversible: original tool requests and results, including media in those chains, are replaced by summaries.
 - One model request per eligible chain may incur time and cost. There is no tool execution timeout; user interruption remains available.
-- This is a critical operation: manual and handsfree modes require user approval; YOLO mode bypasses approval.
 - Successful compression persists History and invalidates the previous prompt token count. Persistence failures propagate and are not reported as success.
 - When this invocation's own chain is compressed, its live tool card is replaced by the chain summary on the frontend.""",
     "parameters": {

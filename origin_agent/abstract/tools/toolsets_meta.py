@@ -14,8 +14,13 @@ from abstract.tools.tool import BaseToolSet
 BUILTIN_TOOLSETS = (
     BaseToolSet(
         name="core",
-        description="Essential tools: ask questions, list sessions and loaded main-session Loops, search sessions, compress conversation history with CompressHistory or tool chains with CompressToolChains, manage session TODOs and goals, manage skills, load toolsets.",
-        usage_guide="The main Agent can use ReadTodos/UpdateTodos independently, or StartGoal to enter persistent goal mode; maintain progress notes and explicitly CloseGoal with a report.",
+        description="Essential tools: ask questions, list sessions and loaded main-session Loops, search sessions, inspect own session metadata with GetSessionMeta, compress conversation history with CompressHistory or tool chains with CompressToolChains, manage session TODOs and goals, manage skills, load toolsets.",
+        usage_guide="""The main Agent can use ReadTodos/UpdateTodos independently, or StartGoal to enter persistent goal mode; maintain progress notes and explicitly CloseGoal with a report.
+
+Context and compression conventions:
+- Call GetSessionMeta to read this session's ID, title, character name, approval mode, frontend connection state, latest prompt token measurement, effective context limit, remaining tokens, and automatic context-limit mode.
+- When compression tools are available, decide whether to compress from remaining tokens and the expected size of the next work, not from a fixed used percentage. A small window with ample room does not need early compression; a large window can still be exhausted by one large read or tool chain. Re-check before large planned reads, long tool chains, or long replies when headroom may be insufficient. `prompt_tokens` reflects the last completed model request only (messages and tool results added after it are not counted); null means unmeasured.
+- CompressHistory replaces older conversation rounds with your summary; CompressToolChains only summarizes complete tool chains. Both are critical. Outside YOLO mode they require user confirmation through a connected frontend: call them proactively only when approval_mode is "yolo" or frontend_connected is true; otherwise ask the user to confirm at the frontend first. Automatic over-limit handling is only a fallback.""",
         loaded_by_default=True,
     ),
     BaseToolSet(
