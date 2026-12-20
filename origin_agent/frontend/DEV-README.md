@@ -34,7 +34,7 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 
 ## 布局、导航与引导
 
-app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。普通与多Agent模式顶部都保留原长进度条和右侧百分比，不显示角色名或增加第二行；主条按当前会话已应用主身份查找，不猜名单第一项/最近响应者。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。审批入口在输入栏，命令菜单在Tab栏底部。
+app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。桌面导航栏使用边缘抽屉，在右键菜单、搜索框聚焦或会话重命名期间钉住，不随鼠标离开热区自动收回。普通与多Agent模式顶部都保留原长进度条和右侧百分比，不显示角色名或增加第二行；主条按当前会话已应用主身份查找，不猜名单第一项/最近响应者。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。审批入口在输入栏，命令菜单在Tab栏底部。
 
 Tab注册表包含chat/goals/resources/changes/media/variables/subagents/characters/site/llm/mcp/sandbox。新增Tab同时更新注册、能力派生、唯一数据Owner、预览和引导分组，不复制计数常量。默认聊天，切会话render即屏蔽旧激活状态；禁用不切换，当前项变禁用则回聊天。TabStage以visibility保留外层挂载，Site iframe首次明确点击才创建，不因悬停或reloadKey预加载。
 

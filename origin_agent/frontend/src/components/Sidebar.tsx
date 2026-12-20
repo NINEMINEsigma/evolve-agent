@@ -340,7 +340,10 @@ export default function Sidebar({
   forcePin,
 }: SidebarProps) {
   const [searchFocused, setSearchFocused] = useState(false);
-  const drawer = useEdgeDrawer({ active: !isMobile, pinned: contextMenuOpen || !!forcePin });
+  const drawer = useEdgeDrawer({
+    active: !isMobile,
+    pinned: contextMenuOpen || !!forcePin || searchFocused || renamingSessionId !== null,
+  });
   const currentSession = sessions.find((s) => s.id === sessionId);
   const { parents: parentSessions, continuations: continuationSessions } = getRelatedSessions(currentSession, sessions);
   const asideClassName = isMobile
