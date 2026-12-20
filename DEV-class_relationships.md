@@ -107,7 +107,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | Application | _startup_context、_state、_shutdown_task、_shutdown_failures | 装配输入与协调状态，无业务服务镜像 |
 | RuntimeSystem | _context、_lock、_state、_loop、_shutdown_event、_shutdown_reason、_failures | 进程准入/生命周期，不持会话身份 |
 | RuntimeSystem | _cleanup、_llm_cleanup_producer、_agent_loop_settings、_input_sequence、_shutdown_deadline | 清理登记、循环配置、全局输入序号、5秒watchdog |
-| BaseAgentLoop | _history、_session_store、_history_failure、_token_record、_token_record_loaded | 正典历史、严格保存状态、会话累计与按角色最近请求快照；明确加载状态不靠零值猜测，Multi共用 |
+| BaseAgentLoop | _history、_session_store、_history_failure、_token_record、_token_record_loaded、_context_usage_reminder | 正典历史、严格保存状态、会话累计与按角色最近请求快照、工具结果阈值提醒监听；明确加载状态不靠零值猜测，Multi共用 |
 | CharacterConversationMessage | _display_stream_id | 当前进程正式assistant消息的流身份，通过公开绑定与读取接口访问。骨架按当前行索引投影关联，easysave不保存私有属性 |
 | BaseAgentLoop | _inbox、_cancel_event、_disgust_event | 输入与轮次信号，公开访问cancel/is_interrupted |
 | BaseAgentLoop | _active_llm_profile、_session_manager | 已提交根选择、主会话管理接口，非请求SDK |
@@ -153,6 +153,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | ToolContext | get_resource_session_id、get_sink、is_interrupted | BaseAgentLoop/子类提供资源父ID、Sink与取消状态，不读旧protected字段 |
 | 工具/Loop/API | Application.current().get_system(I...) | framework注册表唯一实例，不用Application旧服务属性 |
 | ToolExecutor/Registry/ShowTool | is_toolset_loaded、get_effective_visible_tool_names、get_tool_availability_scope | Loop统一加载/范围/可用性，Task叠safe |
+| ToolExecutor | collect_tool_result_reminders | 工具结果准备时由Loop监听器生成上下文占用内嵌提醒；触发状态归Loop，不写独立存储 |
 | LoadToolset与prompt | load_toolsets、get_loaded_toolsets | Loop保存加载意图并动态计算目录 |
 | 文件工具 | ToolContext.agentspace_access、Sandbox文件接口（含write_bytes_atomic） | 明确路径round锁与逻辑授权；二进制默认不覆盖、完整写入后发布，实际FS由业务层查询 |
 | Worker/ToolExecutor | IMainSessionLoop.loop的history/cancel_event/get_sink/persist_history等 | 使用公开Loop视图，不借Worker缓存复制History |

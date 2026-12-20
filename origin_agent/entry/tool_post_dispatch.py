@@ -7,10 +7,10 @@ from interface.tool_registry import IToolRegistry
 
 import asyncio
 from typing import TYPE_CHECKING, Protocol
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from entity.history_type import ToolCallMeta, ToolResultMessage, UserMessage
+from entity.history_type import EmbeddedUserMessage, ToolCallMeta, ToolResultMessage, UserMessage
 from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.puretype_after import ReservedToolInputs, ToolOutput, ToolResultNotification
 from abstract.tools.tool import ToolExecution, ToolPostprocessEffect
@@ -176,6 +176,7 @@ def prepare_tool_result(
     end_time_offset_ms: int, session_id: str, tool_call_id: str, character_name: str,
     input_injector: ToolInputInjector | None = None,
     execution: ToolExecution | None = None,
+    extra_embedded_messages: Sequence[EmbeddedUserMessage] = (),
 ) -> PreparedToolResult:
     try:
         meta = ToolCallMeta(
@@ -189,7 +190,7 @@ def prepare_tool_result(
         )
         message = make_tool_result_message(
             output, tool_call_id=tool_call_id, character_name=character_name,
-            call_meta=meta, embedded_messages=reserved.messages,
+            call_meta=meta, embedded_messages=(*reserved.messages, *extra_embedded_messages),
         )
         check_error_result_effects(output)
         if output.loaded_mod_names:

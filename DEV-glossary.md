@@ -157,6 +157,7 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 消息后纯类型 | 可依赖messages及前期类型，独立导出，不由前期或messages反向引入 | post-message pure types / entity.puretype_after |
 | 结构化数据块 | 保存JSON对象，到模型/传输边界编码，不猜媒体或重复存字符串 | StructuredDataBlock |
 | 嵌入用户消息 | 工具期间输入的正式正文/媒体与来源，由结果承载；前端以详情外的小型气泡展示完整有序多模态内容，不形成顶层user轮次 | EmbeddedUserMessage |
+| 上下文占用提醒 | 工具结果准备时监听最近完成请求测量越过50%/75%阈值并附加一次的内嵌用户消息；按会话+角色进程内记录，测量失效或交接后复位，非持久设置/提示词钩子 | context usage reminder / ContextUsageReminderListener |
 | 入站缓冲 / 出站缓冲 | 异步输入与输出/反馈缓冲概念，具体实现使用正式登记表 | inbox / outbox |
 | 输入投递记录 | 进程内sequence、原payload、准备/提交状态，不是可重启执行的持久队列 | InputDelivery |
 | 输入投递回执 | client_message_id逐目标accepted/rejected；主仅队列登记，子仅Inbox注入，不保证持久化/回复 | user message delivery receipt |

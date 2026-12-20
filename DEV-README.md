@@ -116,7 +116,7 @@ flowchart LR
     Gateway -->|骨架含明确行关联，正文按页返回| UI
 ```
 
-输入登记、接收、History提交、消费、回复完成是不同事实。聊天Tab只投主会话；子会话Tab的输入栏只投当前打开的独立子会话，发送前复核资格，失败不改投。子会话直投的文字与媒体按正文块保序进入独立 History，模型能力按子会话实例固定配置决定。主回执accepted只证明队列登记，子回执证明Inbox注入；严格保存后才PERSISTED/通知，APPENDED失败不能重放。工具中补充为正式EmbeddedUserMessage，不新建顶层轮次；Read的user_blocks则是批次末尾独立后续user。
+输入登记、接收、History提交、消费、回复完成是不同事实。聊天Tab只投主会话；子会话Tab的输入栏只投当前打开的独立子会话，发送前复核资格，失败不改投。子会话直投的文字与媒体按正文块保序进入独立 History，模型能力按子会话实例固定配置决定。主回执accepted只证明队列登记，子回执证明Inbox注入；严格保存后才PERSISTED/通知，APPENDED失败不能重放。工具中补充为正式EmbeddedUserMessage，不新建顶层轮次；Read的user_blocks则是批次末尾独立后续user。工具结果监听在结果准备时按该角色最近完整请求的分角色测量与固定 Profile 有效上限检查上下文占用，越过 50%/75% 阈值时各附加一次内嵌用户消息提醒，仍不新建顶层轮次；已触发阈值只在进程内按会话+角色记录，不改变持久化格式。
 
 工具采用before→handle→History commit→after。TypedTool[S]/TypedToolExecution[S]保留具体调用状态，ToolOutput分有序blocks/is_error/user_blocks；ToolResultMessage把正文、call_meta、embedded_messages分开。共享工具不保存调用材料；批次accepts_following_calls在审批执行前截断。主体异常不运行after，正常业务错误仍运行；after替换正文保元信息，不额外产生follow-up。
 
@@ -185,7 +185,7 @@ SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭
 
 ## 模型、存储与扩展开发
 
-主会话用量保存在 token_usage.json v2，TokenUsageRecord 保存会话累计消耗、单调 revision 和按实际角色名的最近请求测量（prompt_tokens/max_context_tokens/model）。null 表示无有效测量，真实零值独立保留；旧无版本文件只迁移累计消耗，无法归属的占用不猜测。流自然结束、清理成功且收到明确 usage 时，Parent/Multi 按本次请求登记一次，Worker 结束不再累计。提前中断或缺少 usage 时保留原 Agent上下文用量快照和用量修订号。压缩与人工历史修改使测量失效且修订号递增，普通追加不重算占用；同会话清空仍保留累计消耗。模式切换深复制交接完整记录，旋转换新会话才归零。快照查询供既有传输与未来查询复用，不新增公开端点；独立子/临时Agent不并入本统计。
+主会话用量保存在 token_usage.json v2，TokenUsageRecord 保存会话累计消耗、单调 revision 和按实际角色名的最近请求测量（prompt_tokens/max_context_tokens/model）。null 表示无有效测量，真实零值独立保留；旧无版本文件只迁移累计消耗，无法归属的占用不猜测。工具结果监听使用这些最近请求测量按固定 Profile 有效上限判断 50%/75% 阈值并在内嵌提醒中交付，触发状态不进入 token_usage 存储。流自然结束、清理成功且收到明确 usage 时，Parent/Multi 按本次请求登记一次，Worker 结束不再累计。提前中断或缺少 usage 时保留原 Agent上下文用量快照和用量修订号。压缩与人工历史修改使测量失效且修订号递增，普通追加不重算占用；同会话清空仍保留累计消耗。模式切换深复制交接完整记录，旋转换新会话才归零。快照查询供既有传输与未来查询复用，不新增公开端点；独立子/临时Agent不并入本统计。
 
 既有 WS/HTTP 用量统一传 usage 正式快照，旧 token_usage/context_tokens 标量传输退役。前端按 sid/revision 拒绝迟到快照，只展示实际名单，使用请求记录中的上限。Header保持28px，顶部主Agent长条不显示角色名；tooltip在普通/多Agent模式都保留标题、主Agent百分比/已用/剩余与会话累计，仅将多Agent进度区域扩展为逐角色名称/进度条列表，超过五行在容器内纵向滚动，不展示模型信息。后端、正式前端、预览须成组部署并刷新，不混用旧协议；不变更 History/Profile/easysave key。
 

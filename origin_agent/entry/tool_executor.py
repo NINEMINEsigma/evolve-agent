@@ -26,6 +26,7 @@ from entity.puretype import (
 from entity.gentype import RefWrapper
 from entity.constant import TOOL_TASK_CANCEL_CLEANUP_TIMEOUT, ApplicationState
 from entity.puretype_after import ToolOutput
+from entity.history_type import EmbeddedUserMessage
 from entry.base_agent_loop import BaseAgentLoop, ToolContext, IMainSessionLoop
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
 from abstract.tools.tool import ToolExecution
@@ -152,6 +153,24 @@ class ToolExecutor:
         await self._cancel_child_task(task, phase)
         raise ToolInterrupted(phase)
 
+    def _tool_result_reminders(
+        self,
+        *,
+        session_id: str,
+        character_name: str,
+        llm_profile: LLMProfile | None,
+        tool_name: str,
+        tool_call_id: str,
+    ) -> tuple[EmbeddedUserMessage, ...]:
+        """Attach Loop-owned tool-result listener reminders to this result."""
+        return self._loop.loop.collect_tool_result_reminders(
+            session_id=session_id,
+            character_name=character_name,
+            llm_profile=llm_profile,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id,
+        )
+
     async def execute(
         self,
         tc: ToolCallRequest,
@@ -195,6 +214,10 @@ class ToolExecutor:
                 application_time_ms=application_time_ms, approval_duration_ms=0,
                 invocation_start_offset_ms=0, invocation_duration_ms=0, end_time_offset_ms=0,
                 session_id=session_id, tool_call_id=tc.id, character_name=char_name,
+                extra_embedded_messages=self._tool_result_reminders(
+                    session_id=session_id, character_name=char_name, llm_profile=llm_profile,
+                    tool_name=tc.name, tool_call_id=tc.id,
+                ),
             )
 
         args = dict(tc.arguments)
@@ -449,6 +472,10 @@ class ToolExecutor:
             character_name=char_name,
             input_injector=self._loop.get_tool_input_injector(character_name=char_name),
             execution=execution,
+            extra_embedded_messages=self._tool_result_reminders(
+                session_id=session_id, character_name=char_name, llm_profile=llm_profile,
+                tool_name=tc.name, tool_call_id=tc.id,
+            ),
         )
 
         result_msg.stop_current_round = bool(

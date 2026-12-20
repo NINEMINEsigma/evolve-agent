@@ -69,9 +69,9 @@ from entity.puretype import (
 from llm_clients.message_view import message_suffixes
 from util.assistant_content import build_reply_parts, reply_reasoning_text
 from entity.history_type import (
-    AssistantReplyMessage, CharacterConversationMessage, ContextExtensionBlock, ExtensionMode,
-    History, HistoryMessage, FormalBlock, IMediaBlock as MediaBlock, ReplyBodyPart, TextBlock, ToolResultMessage,
-    UserMessage as HistoryUserMessage,
+    AssistantReplyMessage, CharacterConversationMessage, ContextExtensionBlock, EmbeddedUserMessage,
+    ExtensionMode, History, HistoryMessage, FormalBlock, IMediaBlock as MediaBlock, ReplyBodyPart, TextBlock,
+    ToolResultMessage, UserMessage as HistoryUserMessage,
 )
 from entity.constant import (
     ApplicationState, InputDeliveryState, ShutdownReason,
@@ -98,6 +98,7 @@ from entity.error import (
     HistoryMediaConflictError,
     HistoryMediaNotFoundError,
 )
+from entry.context_usage_reminder import ContextUsageReminderListener
 from entry.history_media import (
     build_media_history_candidate,
     count_history_media,
@@ -395,6 +396,7 @@ class BaseAgentLoop(ABC):
         self._history_failure: HistoryPersistenceError | None = None
         self._token_record: TokenUsageRecord = TokenUsageRecord()
         self._token_record_loaded = False
+        self._context_usage_reminder = ContextUsageReminderListener()
         # gateway SessionManager 引用（由 server 层注入，用于旋转/归档）；
         # 仅主会话 loop 使用，子 Agent loop 保持 None
         self._session_manager: ISessionManager | None = None
@@ -762,6 +764,27 @@ class BaseAgentLoop(ABC):
         context = self._token_record.agents.get(name)
         return context.prompt_tokens if context is not None else 0
 
+    def collect_tool_result_reminders(
+        self,
+        *,
+        session_id: str,
+        character_name: str,
+        llm_profile: LLMProfile | None,
+        tool_name: str,
+        tool_call_id: str,
+    ) -> tuple[EmbeddedUserMessage, ...]:
+        """Observe a prepared tool result and return runtime embedded reminders."""
+        if self.is_interrupted():
+            return ()
+        return tuple(self._context_usage_reminder.observe_tool_result(
+            session_id=session_id,
+            character_name=character_name,
+            prompt_tokens=self.get_context_tokens(character_name),
+            llm_profile=llm_profile,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id,
+        ))
+
     def record_request_usage(
         self, *, session_id: str, character_name: str, usage: Usage, profile: LLMProfile,
     ) -> None:
@@ -801,11 +824,13 @@ class BaseAgentLoop(ABC):
         if self._session_store is not None:
             self._session_store.write_token_usage(self.session_id, candidate)
         self._token_record = candidate
+        self._context_usage_reminder.clear()
 
     def adopt_token_usage(self, record: TokenUsageRecord) -> None:
         """Adopt settled same-session usage without sharing mutable state or saving early."""
         self._token_record = TokenUsageRecord.model_validate(record).model_copy(deep=True)
         self._token_record_loaded = True
+        self._context_usage_reminder.clear()
 
     def handoff_token_usage(self, old_sid: str, new_sid: str) -> None:
         """把当前用量原样封存到来源会话，再为延续会话换上独立的空记录。
@@ -820,6 +845,7 @@ class BaseAgentLoop(ABC):
             self._session_store.write_token_usage(new_sid, candidate)
         self._token_record = candidate
         self._token_record_loaded = True
+        self._context_usage_reminder.clear()
 
     async def _push_usage_update(self, session_id: str) -> None:
         """推送 token 消耗到前端。"""
@@ -887,6 +913,7 @@ class BaseAgentLoop(ABC):
         """设置当前 loop 的 session ID（供 gateway 层旋转/替换 loop 时使用）。"""
         if self.session_id != session_id:
             self._session_export_epoch += 1
+            self._context_usage_reminder.clear()
         self.session_id = session_id
 
     def _persist_history_value(
@@ -1198,6 +1225,7 @@ class BaseAgentLoop(ABC):
     def clear_session(self) -> None:
         """清理当前 session 的持久化数据。"""
         logger.info("Clearing session | session=%s", self.session_id)
+        self._context_usage_reminder.clear()
         if self._session_store is None:
             return
         session_path = self._session_store.session_dir(self.session_id)

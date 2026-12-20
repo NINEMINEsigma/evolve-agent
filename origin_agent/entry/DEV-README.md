@@ -15,6 +15,7 @@
 | `multi_agent_worker.py` | 单参与者一次完整工具循环，局部客户端 Scope、StreamConsumer、ToolExecutor |
 | `session_message_queue.py` | SessionMessageQueue，输入消费、轮次任务与 Loop handoff |
 | `tool_executor.py` / 工具提交与后处理模块 | 审批、Registry 调用、正式结果、预订和 after 协调 |
+| `context_usage_reminder.py` | 工具结果上下文占用监听与阈值嵌入提醒；触发状态归 Loop，按会话+角色进程内记录 |
 | `stream_consumer.py` / `stream_history_link.py` | 流聚合/取消/计时和实时到正典行关联 |
 | `session_manager.py` | Parent 持有的 LoopSessionManager，恢复、终结、旋转和用量交接 |
 | `context_budget.py` | 主会话共用的同步超限检测，按当前参与角色或指定请求检查，不修改历史 |
@@ -75,6 +76,8 @@ Responses 客户端对本轮未声明的本地函数标记 dispatch_error。Tool
 ToolExecutor 负责取消、参数解析、权限、审批、Registry、工具通知与 postprocess。handler 的真实异步 task/同步 Future 归 Registry，取消等待不代表执行停止；超过前台清理窗口的任务仍有强引用和异常观察。
 
 流程为 prepare_tool_result → store_tool_result → after_committed/必要回填 → emit。PreparedToolResult 持正式 ToolResultMessage、call_meta、输入预订、通知及 Read follow-up。排队补充转 EmbeddedUserMessage，绑定真实结果后提交；它属于工具结果，不另开顶层 user。after 只替换正文/is_error，保留元信息/嵌入/预订，不新增 follow-up。只有未 APPENDED 预订可释放，消费回执恰好一次。
+
+工具结果准备前由 Loop 的 `collect_tool_result_reminders` 调用上下文占用监听：读取当前角色最近完整请求测量和固定请求 Profile 的有效上下文上限，只在本次新越过 50%/75% 阈值时各生成一条 `EmbeddedUserMessage`（系统发送者、来源 `context_usage`、仅对该角色可见的正文），连同排队输入按顺序嵌入正式 `ToolResultMessage`，不形成顶层 user、不改变用量修订号或持久化结构；早期拒绝/错误结果沿同一附加路径，中断结果与独立子/临时Agent不触发。监听器按会话+角色记录最高已触发阈值，用量回落到更低阈值或测量清空/压缩失效/旋转/模式交接/换会话/清空会话时复位，之后再次越过重新提醒；提醒正文来自模板，缺失时按生命周期失败传播。
 
 ToolCallMeta 绝对毫秒在主审批前采一次，本地文本从同值派生；耗时/相对偏移用单调时钟。正式正文不再携带框架暗字段，模型 get_content 生成时间副本，前端/History 保留数值事实。展示 TextBlock 原样，StructuredDataBlock 按显示规则过滤内部字段；媒体、mod、嵌入与错误标志独立保留。
 
