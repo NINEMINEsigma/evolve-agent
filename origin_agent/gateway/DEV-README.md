@@ -127,7 +127,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | `/api/sessions/{id}/shells...`、`/cron-tasks...` | 长期Shell/Cron列表、停止/触发/取消 |
 | `/api/confirm/{request_id}`、`/api/ask/{request_id}`、`/api/interrupt/{session_id}` | 审批、按题回答、中断权威结果 |
 | `/api/characters/{avatars,profiles}` | 会话头像与动态角色档案，无密钥 |
-| `/api/llm/{profiles,clients}`、`/api/sessions/{id}/llm-profile` | Profile CRUD、客户端、持久化选择指针 |
+| `/api/llm/{profiles,clients,soul-files}`、`/api/sessions/{id}/llm-profile` | Profile CRUD、客户端、可选SOUL文件、持久化选择指针 |
 | `/api/approval/profile`、`/api/metadata/profile`、`/api/modality/profiles` | 全局用途引用 |
 | `/api/agent-loop/settings` | 全局max_tool_turns，null默认90，严格正安全整数 |
 | `/api/mcp/config-location` | 定位工作空间内的 MCP 配置文件；返回相对路径，不读取正文或触发连接 |

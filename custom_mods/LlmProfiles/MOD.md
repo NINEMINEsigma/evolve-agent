@@ -20,7 +20,7 @@ HTTP payloads represent these references as Profile names or JSON null. Do not c
 
 ## Frontend workflow
 
-Use the model profiles Tab to manage Profile definitions. Global configuration references select approval, metadata, tool-chain summary, and modality fallback Profiles.
+Use the model profiles Tab to manage Profile definitions. The SOUL selector lists existing files in the agentspace root: `SOUL.md` is the default, and additional files use `SOUL_<name>.md`. Refresh the list after creating or renaming files. Legacy paths remain in existing Profiles until edited; new or updated Profiles must select a listed file. Global configuration references select approval, metadata, tool-chain summary, and modality fallback Profiles.
 
 The header is the session's pending Profile selection entry. Selecting a Profile there does not immediately update the server's current selection. Sending a main-session message or requesting regeneration submits the selected name; resume uses the server's current Profile and does not submit a new selection.
 

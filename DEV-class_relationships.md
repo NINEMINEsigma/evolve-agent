@@ -284,6 +284,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | useAgentspace/MediaFilePreview | 文本/媒体标签、SSE、HEAD/player来源租约 | kind/id/path/epoch，播放器按effect释放 |
 | McpConfigTab | 全局配置 JSON 草稿、版本与唯一读写请求 | 激活才读取；不持久化草稿；冲突和结果不明重新读取，不自动重发 |
 | useLlmProfileEditor / useAgentLoopSettings | 内存草稿与写入不确定状态 | 不由读取覆盖脏值，不重放未知写入 |
+| useLlmProfiles | 可选SOUL文件列表及读取请求 | 读取结果不改草稿，未知/缺失禁保存，过期请求不能覆盖新目录 |
 | useSessionContextLimit | 当前会话权威选择、读取/保存/不确定状态及唯一请求 | Layout唯一持有，sid/generation隔离；不乐观翻转或重发未知写入，重读后以revision比较写入 |
 | useOnboardingTour | 临时布局、准备租约与观察器 | 不写业务/持久偏好，迟到准备先失效 |
 | SessionExport controller | 捕获、资源队列、ZIP worker/Blob | sid/generation，verify后下载，取消释放 |

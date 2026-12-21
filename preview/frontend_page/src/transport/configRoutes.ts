@@ -1,5 +1,6 @@
 import type { LlmProfile, ModalityType, DynamicSandboxSpaceWithAvailability } from "@origin/types";
 import { isJsonObject, isStringMap } from "@origin/utils/jsonValue";
+import { DEFAULT_SOUL_FILE, isSoulFileName } from "@origin/constants/llmProfile";
 import type { PreviewRuntime } from "../types";
 import { createCharacterProfiles, createCharacterAvatars } from "../data/catalog";
 import { PREVIEW, MCP_CONFIG_PATH } from "../constants";
@@ -39,6 +40,15 @@ function sandboxInput(value: unknown): DynamicSandboxSpaceWithAvailability {
 export async function handleConfigRequest(request: Request, runtime: PreviewRuntime): Promise<Response | null> {
   const url = new URL(request.url), path = url.pathname, method = request.method;
   const store = runtime.store;
+  const listSoulFiles = () => [...store.files.values()]
+    .filter((file) => file.kind === "file" && isSoulFileName(file.path))
+    .map((file) => file.path)
+    .sort((a, b) => Number(b === DEFAULT_SOUL_FILE) - Number(a === DEFAULT_SOUL_FILE) || a.localeCompare(b));
+  if (path === "/api/llm/soul-files" && method === "GET") {
+    const response = jsonResponse({ files: listSoulFiles() });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
   if (path === "/api/mcp/config-location" && method === "GET") {
     const response = jsonResponse({ path: MCP_CONFIG_PATH });
     response.headers.set("Cache-Control", "no-store");
@@ -53,6 +63,7 @@ export async function handleConfigRequest(request: Request, runtime: PreviewRunt
       if (!profile.name.trim()) throw new PreviewValidationError([{ loc: method === "POST" ? ["body", "name"] : ["body", "profile", "name"], msg: "Profile name cannot be blank", type: "value_error" }]);
       if (original && !store.profiles.some((item) => item.name === original)) throw new PreviewHttpError(404, "profile_not_found", "Profile does not exist");
       if (store.profiles.some((item) => item.name === profile.name && item.name !== original)) throw new PreviewHttpError(409, "profile_conflict", "Profile name is already used");
+      if (!listSoulFiles().includes(profile.soul_file)) throw new PreviewHttpError(409, "profile_conflict", "Select an existing SOUL.md or SOUL_<name>.md file in the agentspace root");
       const exists = (name: string | null) => name === null || name === profile.name || store.profiles.some((item) => item.name === name);
       if (![profile.vision_image_profile, profile.audio_profile, profile.vision_video_profile].every(exists)) throw new PreviewHttpError(409, "profile_conflict", "Unknown referenced profile");
       store.profiles = store.profiles.filter((item) => item.name !== original);
@@ -148,7 +159,7 @@ export async function handleConfigRequest(request: Request, runtime: PreviewRunt
   if (path === "/api/characters/avatars" && method === "GET") {
     const sessionId = text(url.searchParams.get("session_id"), ["query", "session_id"]);
     const session = store.session(sessionId);
-    const soulFile = store.profiles.find((profile) => profile.name === session.profileName)?.soul_file || "SOUL.md";
+    const soulFile = store.profiles.find((profile) => profile.name === session.profileName)?.soul_file || DEFAULT_SOUL_FILE;
     const payload = createCharacterAvatars(sessionId, soulFile, session.revision + 1);
     runtime.events.broadcast({ type: "system", session_id: sessionId, content: JSON.stringify({ main_agent_identity: payload.identity }) });
     return jsonResponse(payload);

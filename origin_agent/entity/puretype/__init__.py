@@ -62,7 +62,7 @@ from .context_limit import (
 from .hooks import MessageHookDefinition
 from .loop_continuation import LoopContinuationState
 from .soul import (
-    SoulFileSelection, MainAgentIdentity, MainAgentRequestSnapshot,
+    SoulFilesResponse, SoulFileSelection, MainAgentIdentity, MainAgentRequestSnapshot,
     AgentRequestSnapshot,
 )
 from .tool_state import (
@@ -369,7 +369,7 @@ __all__ = [
     "SessionConversationItem", "SessionConversationPage",
     "MessageHookDefinition",
     "LoopContinuationState",
-    "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
+    "SoulFilesResponse", "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
     "AgentRequestSnapshot",
     "JSONObject", "JSONValue",
     "GoalMutationToolState",

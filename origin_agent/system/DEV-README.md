@@ -94,7 +94,9 @@ Store在投影、创建和候选/最终提交前隔离可变选项；update在�
 
 ## SOUL、身份与提示词
 
-`soul.resolve_soul_files` 沿 Profile.soul_file 选择正文，完整文件名追加 `.meta` 得同级元数据。可选元数据读取只在明确缺失、I/O、解码和格式边界记录诊断，不读取另一个 SOUL 的 meta。主角色名由各主会话 Loop 的身份快照持有，Runtime 不维护进程全局名称。
+`LLMProfileStore.list_soul_files()` 每次通过 FileSystem 扫描工作空间根目录，只列真实普通文件 `SOUL.md`（默认，存在时固定首项）和大小写精确匹配的 `SOUL_<非空名称>.md`；不含子目录、链接/reparse、元数据文件或路径分隔符/控制字符。POST/PUT 新建、复制和编辑配置在持久化前重新检查所选完整文件名是否在当前列表中，不存在或不合规则明确拒绝，不自动改投默认项。列表不缓存、不读正文。既有任意路径或缺失文件引用不改写，运行仍按既有解析规则读取；编辑旧配置时须重新选择有效文件。字段与持久化语义不变，Profile key 仍为 v2.2。
+
+`soul.resolve_soul_files` 沿 Profile.soul_file 选择正文，空值使用 SOUL.md，完整文件名追加 `.meta` 得同级元数据。可选元数据读取只在明确缺失、I/O、解码和格式边界记录诊断，不读取另一个 SOUL 的 meta。主角色名由各主会话 Loop 的身份快照持有，Runtime 不维护进程全局名称。
 
 头像服务接收已应用 `MainAgentIdentity` 和必需 session_id，线程不回查 Loop；通过 Sandbox 绑定读取并执行 5 MiB 上限。身份在请求准备边界更新，头像按会话 owner/revision 发布。详细交接规则见 entry。
 

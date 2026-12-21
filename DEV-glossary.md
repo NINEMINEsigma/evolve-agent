@@ -121,6 +121,7 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 请求固定配置 | 主Agent每逻辑请求完整独立副本，提示词/媒体/重试/普通工具批次共用 | request Profile snapshot |
 | 实例固定配置 | 普通子/非主参与者创建时固定；Task在工具执行时取父最新固定，源删除不终止实例 | instance Profile snapshot |
 | 客户端作用域 | 执行范围内持有/复用客户端，退出退役并跟踪真实关闭，非全局池/System | LLM client scope |
+| SOUL 文件 | 主Agent人格正文；默认SOUL.md，其他新选择为工作空间根目录的SOUL_<名称>.md，完整文件名追加.meta；旧路径不自动改写 | SOUL file / LLMProfile.soul_file |
 | 主Agent身份快照 | 主Loop已应用角色名和所选SOUL来源，owner及实例内revision，非持久化 | main Agent identity snapshot |
 | 主Agent角色名 | 主Loop身份中的character_name，所选SOUL完整名称追加.meta读取；默认main-agent，非Runtime全局值 | main Agent character name |
 | 主Agent改名隔离 | 不同名按不同角色History可见性，不重写旧消息/建别名/继承私有上下文；同名沿同角色 | main Agent rename isolation |

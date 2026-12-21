@@ -121,6 +121,11 @@ class ILLMProfileStore(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def list_soul_files(self) -> list[str]:
+        """Discover selectable SOUL filenames in the agentspace root."""
+        ...
+
+    @abstractmethod
     def snapshot_profile(self, profile: LLMProfile) -> LLMProfile:
         """Return a complete, identity-preserving graph copy of a root-owned Profile."""
         ...

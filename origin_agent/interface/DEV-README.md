@@ -48,7 +48,7 @@ create/create_with_context新增keyword-only `approval_mode: ApprovalMode=Approv
 
 主会话终结通过entry.session_manager.assert_termination_target复核公开get_session_export_guard及message_queue.is_idle_for_background_input；无跨类protected访问。保存配置恢复只对不存在名称返回None，真正文件损坏传播。互联ReadSession的role可为system、character_name可null，分页包含已保存系统状态，模型系统提示词仍不公开。
 
-`ILLMProfileStore.snapshot_profile` 校验根身份并复制完整图。主会话 `capture_active_llm_profile()` 返回请求快照，set_profile 不创建 SDK。`replace_loops_using_profile` 同步更新所有主选择，switched/pending 表达当前请求状态，不中途改变在途快照。`IRuntimeSystem.llm_cleanup_producer` 提供唯一 LLM 清理预约者；`BaseLLMClient.aclose` 是插件必需契约。
+`ILLMProfileStore.list_soul_files()` 无缓存扫描工作空间根目录，返回可选完整文件名，默认 SOUL.md 存在时排首位；创建及更新 Profile 在保存前复用此检查，旧引用不自动迁移。`ILLMProfileStore.snapshot_profile` 校验根身份并复制完整图。主会话 `capture_active_llm_profile()` 返回请求快照，set_profile 不创建 SDK。`replace_loops_using_profile` 同步更新所有主选择，switched/pending 表达当前请求状态，不中途改变在途快照。`IRuntimeSystem.llm_cleanup_producer` 提供唯一 LLM 清理预约者；`BaseLLMClient.aclose` 是插件必需契约。
 
 `IModalityCapabilitySystem.modality_blocks()` 返回 `list[FormalBlock]`，供用户消息和工具结果的模态探针直接构造正式正文。
 
