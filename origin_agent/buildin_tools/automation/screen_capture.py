@@ -21,7 +21,7 @@ from typing import * # type: ignore
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
 from buildin_tools.automation._win32 import get_client_rect, user32 as window_user32
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from entity.error import SandboxError
 
 if TYPE_CHECKING:
@@ -284,7 +284,6 @@ class ScreenCaptureTool(TypedTool[None]):
             schema=_SCREEN_CAPTURE_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

@@ -16,13 +16,12 @@ It receives a non-persistent deep snapshot of the parent main session's active L
 
 ## Tool scope
 
-A temporary Agent may use only tools that satisfy all of these conditions:
+A temporary Agent may use only tools that satisfy both of these conditions:
 
 - Their toolset is loaded in that temporary sub-session.
-- Their availability includes `TASKAGENT`.
 - Their registered danger level is `safe`.
 
-Loading another toolset does not authorize non-safe or otherwise unavailable tools. Temporary Agents do not enter parent-Agent or approval-model approval. YOLO does not expand this scope.
+Loading another toolset does not authorize tools above the `safe` danger-level cap. Temporary Agents do not enter parent-Agent or approval-model approval. YOLO does not expand this scope.
 
 Do not assign work that requires writes, dangerous operations, or approval and then assume a mode change can make it executable.
 

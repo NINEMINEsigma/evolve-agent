@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error
 from util.tool_results import output_from_data
 from entity.constant import SESSION_VARIABLES_READ_TOOL_NAME, SESSION_VARIABLES_READ_TOOL_RESULT_MAX_CHARS
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 if TYPE_CHECKING:
     # 仅类型引用；运行期在 handler 内惰性导入，避免工具发现期的导入环。
@@ -62,7 +62,6 @@ class ReadSessionVariablesTool(TypedTool[None]):
             schema=_READ_SESSION_VARIABLES_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
             max_result_size_chars=SESSION_VARIABLES_READ_TOOL_RESULT_MAX_CHARS,
         )
 

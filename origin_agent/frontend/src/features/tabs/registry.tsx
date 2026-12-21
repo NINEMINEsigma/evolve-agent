@@ -41,7 +41,6 @@ export interface TabRenderContext {
   sessionId: string;
   // chat tab
   inputTourPinned: boolean;
-  onToggleMessageVisibility: (messageId: string, agentName: string) => void;
   setLightboxSrc: (src: string | null) => void;
   currentSessionArchived: boolean;
   stageState: SessionStageState;

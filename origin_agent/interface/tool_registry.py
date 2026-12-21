@@ -4,7 +4,6 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, TypeAlias
 
 from entity.puretype import (
-    ToolAvailability,
     ToolBatchDecision,
     ToolCallRequest,
     ToolDangerLevel,
@@ -69,21 +68,6 @@ class IToolRegistry(IDPRuntimeSystem, ABC):
     @abstractmethod
     def get_toolset_for_tool(self, name: str) -> str | None:
         """Return the toolset owning one registered tool."""
-        ...
-
-    @abstractmethod
-    def get_availability(self, name: str) -> ToolAvailability:
-        """Return one tool's availability scope."""
-        ...
-
-    @abstractmethod
-    def get_definitions_for_availability(
-        self,
-        scope: ToolAvailability,
-        tool_names: set[str] | None = None,
-        quiet: bool = False
-        ) -> list[ToolPayload]:
-        """Build schemas filtered by availability and runtime checks."""
         ...
 
     @abstractmethod
@@ -167,20 +151,18 @@ class IToolRegistry(IDPRuntimeSystem, ABC):
     @abstractmethod
     def get_definitions_for_loaded_toolsets(
         self,
-        scope: ToolAvailability,
         loaded_toolsets: set[str],
         quiet: bool = False
         ) -> list[ToolPayload]:
-        """Build schemas filtered by loaded toolsets and availability."""
+        """Build schemas filtered by loaded toolsets and runtime checks."""
         ...
 
     @abstractmethod
     def get_toolset_catalog(
         self,
-        scope: ToolAvailability,
         loaded_toolsets: set[str]
         ) -> list[ToolsetCatalogEntry]:
-        """Build the visible toolset catalog for one Agent scope."""
+        """Build the visible toolset catalog for the session's loaded toolsets."""
         ...
 
     @abstractmethod

@@ -2,7 +2,6 @@ import { memo, useEffect, useState, type WheelEvent } from "react";
 import { ChatMessage, MessageContent } from "../types";
 import MessageBody from "./MessageBody";
 import MessageRoleTags from "../features/chat/MessageRoleTags";
-import { ALL_INPUT_CHARACTERS } from "../constants/inputTargets";
 import { contentToText, isLongChatMessage, toolCallSummary } from "../features/chat/messageCollapse";
 import MessageEditor from "./MessageEditor";
 import MessageAttachments from "./MessageAttachments";
@@ -46,8 +45,6 @@ const MessageItem = memo(function MessageItem({
   isAfterLastUser,
   streaming,
   waiting,
-  agents,
-  onToggleMessageVisibility,
   onUserHeightMutation,
   animateEntry,
 }: {
@@ -63,8 +60,6 @@ const MessageItem = memo(function MessageItem({
   isAfterLastUser?: boolean;
   streaming?: boolean;
   waiting?: boolean;
-  agents?: string[];
-  onToggleMessageVisibility?: (messageId: string, agentName: string) => void;
   onUserHeightMutation?: () => void;
   animateEntry?: boolean;
 }) {
@@ -266,27 +261,6 @@ const MessageItem = memo(function MessageItem({
               </button>
             )}
           </div>
-          {agents && agents.length > 0 && message.visibleCharacters != null && (
-            <div className="message-visibility-row">
-              {agents.map((agent) => {
-                const curVisible = message.visibleCharacters || [];
-                const isVisible = curVisible.includes(ALL_INPUT_CHARACTERS) || curVisible.includes(agent);
-                const isResponse = (message.responseCharacters || []).includes(agent);
-                const stateLabel = isResponse ? agent + " · 需响应" : isVisible ? agent + " · 仅可见" : agent + " · 隐藏";
-                const stateClass = isResponse ? "state-response" : isVisible ? "state-visible" : "state-none";
-                return (
-                  <button
-                    key={agent}
-                    type="button"
-                    className={`message-visibility-dot ${stateClass}`}
-                    onClick={() => onToggleMessageVisibility?.(message.id, agent)}
-                    data-tooltip={stateLabel}
-                    title={stateLabel}
-                  />
-                );
-              })}
-            </div>
-          )}
         </div>}
       </div>
     </div>

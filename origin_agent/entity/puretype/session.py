@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Any, Literal
 
 from entity.constant.session_goals import SESSION_GOAL_ID_PATTERN
+from entity.constant.tools import DEFAULT_LOADED_TOOLSET_NAME
 from ._base import MessageContent, TypedMessageContent
 from .llm import MessageMetrics, ReplyDisplayPart
 from .session_visual import SessionVisualResources
@@ -10,17 +11,8 @@ from .token_usage import TokenUsageRecord
 from .ws import HistoryRowLink
 
 # ---------------------------------------------------------------------------
-# Loop Types
+# Session Types
 # ---------------------------------------------------------------------------
-
-class Loop(str, Enum):
-    '''
-    用于映射运行时主会话使用的loop
-    '''
-    parent = "parent"
-    multi = "multi"
-    colloquy = "colloquy"
-
 
 class SessionStatus(str, Enum):
     """会话生命周期状态。"""
@@ -126,17 +118,6 @@ class SessionRuntimeStatus(BaseModel):
     visual_resources: SessionVisualResources | None = None
 
 
-class LoopMeta(BaseModel):
-    loopType: Loop = Loop.parent
-    '''
-    对应的loop类型
-    '''
-    agents: list[str]|None = None
-    '''
-    mutli loop时用于指定导入的agents
-    '''
-
-
 # ---------------------------------------------------------------------------
 # Chat / Gateway Types
 # ---------------------------------------------------------------------------
@@ -175,11 +156,14 @@ class SessionInfo(BaseModel):
     tags: list[str] = Field(default_factory=list)
     """会话标签列表。"""
 
-    loop_type: Loop = Loop.parent
-    """运行时主会话使用的 loop 类型。"""
+    fixed_builtin: bool = False
+    """固定内置会话（随意聊聊）：固定 ID、不可删除/归档/终结/旋转，超限固定原地压缩且设置不可编辑。"""
 
-    agents: list[str] | None = None
-    """multi loop 时指定的 agents 列表。"""
+    loaded_toolsets_locked: bool = False
+    """为 true 时拒绝修改本会话的 loaded_toolsets。"""
+
+    loaded_toolsets: list[str] = Field(default_factory=lambda: [DEFAULT_LOADED_TOOLSET_NAME])
+    """会话级已加载工具集名称；同一会话所有已加载 Agent 共享。"""
 
 
 class SessionView(SessionInfo):

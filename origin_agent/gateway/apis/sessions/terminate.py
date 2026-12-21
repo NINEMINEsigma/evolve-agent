@@ -19,7 +19,7 @@ class TerminateSessionAPI(APIComponent):
         router.add_api_route("/api/sessions/{session_id}/terminate", self.handler, methods=["POST"], name="terminate_session_endpoint")
 
     async def handler(self, session_id: str) -> SessionTerminationResult:
-        """Archive and summarize a session without rotation; colloquy is excluded."""
+        """Archive and summarize a session without rotation; fixed built-in sessions are excluded."""
         logger.info("Terminate session | session=%s", session_id)
         try:
             result = await self.gateway.task_owner.run_request(

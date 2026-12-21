@@ -70,8 +70,6 @@ from util.message_content import parse_content_blocks
 from entity.error import ApplicationStoppingError, ProfileNotFoundError, SessionAccessError
 
 if TYPE_CHECKING:
-    from entry.parent_agent_loop import ParentAgentLoop
-    from entry.multi_agent_loop import MultiAgentLoop
     from entry.base_agent_loop import IMainSessionLoop
 
 logger = logging.getLogger(__name__)
@@ -105,7 +103,7 @@ def _get_sm() -> ISessionManager | None:
 
 
 def _get_loop(session_id: str) -> IMainSessionLoop | None:
-    """返回指定 session 的 BaseAgentLoop（实际为 ParentAgentLoop 或 MultiAgentLoop）。"""
+    """返回指定 session 的 AgentLoop 公开主会话视图。"""
     sm = _get_sm()
     return sm.get_loop(session_id) if sm else None
 
@@ -288,18 +286,18 @@ class MessageRouter:
 
         main_sequence: int | None = None
         if "main" in target_sessions:
-            item = QueuedMessage(
-                content=content,
+            from entry.input_terminal import build_queued_input
+            event = build_queued_input(
+                content,
                 character_name=USER_CHARACTER_NAME,
                 source="ws",
-                timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
                 client_message_id=msg.client_message_id,
                 visible_characters=msg.visible_characters,
                 response_characters=msg.response_characters,
                 llm_profile_name=msg.llm_profile_name,
                 require_tool_call=msg.require_tool_call and not loop.is_active(),
             )
-            main_sequence = loop.loop.message_queue.accept(item, ready=False)
+            main_sequence = loop.loop.input_terminal.publish(event, ready=False)
 
         return _AcceptedUserMessage(
             sequence=main_sequence,
@@ -327,7 +325,7 @@ class MessageRouter:
                     raise ApplicationStoppingError(
                         f"Main session loop disappeared before input ready: {self.sid}"
                     )
-                loop.loop.message_queue.mark_ready(accepted.sequence)
+                loop.loop.input_terminal.mark_ready(accepted.sequence)
         except asyncio.CancelledError:
             raise
         except BaseException as error:
@@ -457,12 +455,13 @@ class MessageRouter:
             sink.resolve_ask(msg.request_id, answers=msg.answers)
 
     async def handle_interrupt(self) -> None:
-        """处理中断请求：与 HTTP 中断统一走 request_interrupt()。"""
+        """处理中断请求：通过输入终端派发权威中断事件。"""
         loop = _get_loop(self.sid)
         if loop is not None and loop.loop is not None:
+            from entity.puretype_after import InterruptInput
             from system.application import Application
             task = Application.current().get_system(IGatewaySystem).spawn_work(
-                loop.request_interrupt(reason="user"),
+                loop.loop.input_terminal.dispatch(InterruptInput(reason="user")),
                 name=f"ws-interrupt-{self.sid[:8]}",
             )
             task.add_done_callback(_observe_background_interrupt)
@@ -472,7 +471,8 @@ class MessageRouter:
         logger.info("WS disgust | session=%s", self.sid)
         loop = _get_loop(self.sid)
         if loop is not None and loop.loop is not None:
-            loop.loop.disgust()
+            from entity.puretype_after import DisgustInput
+            loop.loop.input_terminal.signal(DisgustInput())
 
     async def handle_file_upload(self, msg: Message) -> None:
         """处理文件上传：优先硬链接，fallback 到复制或 base64 解码。"""
@@ -621,8 +621,15 @@ class MessageRouter:
             mode = ApprovalMode.MANUAL
         actual = set_approval_mode(self.sid, mode)
         logger.info("Approval mode toggle | session=%s requested=%s actual=%s", self.sid, mode_str, actual.value)
-        from system.application import Application
-        await Application.current().get_system(IFrontendSink).emit_approval_mode(self.sid, actual)
+        loop = _get_loop(self.sid)
+        if loop is not None:
+            from entity.puretype import ApprovalModeOutput
+            await loop.loop.publish_output(ApprovalModeOutput(session_id=self.sid, mode=actual))
+        else:
+            await self.ws.send_text(Message(
+                type=MessageType.HANDSFREE_MODE, session_id=self.sid,
+                handsfree_mode=actual is ApprovalMode.HANDSFREE, approval_mode=actual.value,
+            ).model_dump_json(exclude_none=True))
 
     async def handle_ping(self) -> None:
         """处理心跳。"""
@@ -738,9 +745,8 @@ class MessageRouter:
     async def _on_round_done_cb(self, loop: IMainSessionLoop) -> None:
         """轮次后编排：WS 重映射 + token 推送 + 正典历史同步。
 
-        由 run_pending_round 锁外末尾调用；回复推送已由 run_pending_round 内部
-        emit_assistant_message 覆盖（parent 版），multi 版各 agent 独立流式推送。
-        进化关闭由 Loop 在工具结果严格保存后自行请求，不再经 Gateway 文本回调。
+        由输入消费轮次末尾经 notify_round_done 调用；回复已由 Loop 流式输出事件
+        覆盖。进化关闭由 Loop 在工具结果提交并立即刷盘该 History 成功后自行请求，不再经 Gateway 文本回调。
         """
         await self._handle_session_rotation(loop)
         await self._send_token_update(loop)
@@ -797,34 +803,13 @@ class MessageRouter:
                 _old, self.sid, exc_info=True,
             )
 
-    async def _emit_assistant_reply(
-        self,
-        loop: IMainSessionLoop,
-        reply: str
-        ) -> None:
-        """发送 assistant 回复到前端。MultiAgentLoop 空回复跳过。"""
-        if not reply:
-            return
-        from system.application import Application
-        sink = Application.current().get_system(IFrontendSink)
-        await sink.emit_assistant_message(
-            self.sid, reply, loop.current_character_agent,
-        )
-
     async def _send_history_sync(self, loop: IMainSessionLoop) -> None:
         """在一轮 History 写入完成后推送正典历史同步元数据。"""
-        # agents 是会话级模式状态，必须按会话当前注册 Loop 计算：轮次所属 Loop
-        # 可能已被 replace_loop 退役（如 ExitMultiAgent），沿用退役 MultiAgentLoop
-        # 的参与者列表会把 ExitMultiAgent 推送的清空通知重新覆盖为过期列表。
-        # 与websocket/chat握手一致：已加载普通模式明确空名单，缺失Loop不猜模式。
+        # agents 是只读运行时投影，必须按会话当前注册 Loop 计算。
         agents_info: list[str] | None = None
         current_loop = _get_loop(self.sid)
         if current_loop is not None:
-            from entry.multi_agent_loop import MultiAgentLoop
-            if isinstance(current_loop, MultiAgentLoop):
-                agents_info = list(current_loop.get_agents().keys())
-            else:
-                agents_info = []
+            agents_info = list(current_loop.loop.get_agents().keys())
         usage = loop.get_usage_snapshot()
         try:
             await self.ws.send_text(
@@ -848,14 +833,8 @@ class MessageRouter:
             )
 
     async def _send_token_update(self, loop: IMainSessionLoop) -> None:
-        """向前端发送实时 token 消耗更新。
-
-        复用 FrontendSink.emit_usage_update()，统一走 sink 的连接检查
-        （get_ws None 短路）与 warning 级别错误降级，避免 WebSocket 已关闭后
-        send_text 触发 RuntimeError 并产生 ERROR 级 traceback 噪声。
-        """
-        from system.application import Application
-        sink = Application.current().get_system(IFrontendSink)
-        await sink.emit_usage_update(
-            self.sid, loop.get_usage_snapshot(),
-        )
+        """通过主 Loop 输出订阅发布实时 token 消耗快照。"""
+        from entity.puretype import UsageUpdateOutput
+        await loop.loop.publish_output(UsageUpdateOutput(
+            session_id=self.sid, usage=loop.get_usage_snapshot(),
+        ))

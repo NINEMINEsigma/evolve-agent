@@ -15,7 +15,7 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 开发助手AI | 开发侧AI，不是项目运行时Agent | dev assistant AI |
 | Cursor AI / Codex | 承担开发助手AI角色的具体实例；交互模式与RIPER-5独立 | Cursor AI / Codex |
 | Evolve Agent / 项目Agent | 本项目运行时 | Evolve Agent |
-| 主Agent | 主会话中使用所选SOUL的主角色，Multi也保留主槽位 | main Agent |
+| 主Agent | 主会话中使用所选SOUL的主角色，统一主会话保留主槽位 | main Agent |
 | 角色术语与实例名分层 | 默认用角色称谓，实例名仅特指部署 | role terminology / instance name |
 | 术语双锁定 | 中文规范称谓与英文锚点配对，prompt使用规范英文 | terminology alignment |
 | 快速失败 | 已知拒绝明确返回，未知错误传播，不伪空/成功 | Fail-Fast |
@@ -56,6 +56,10 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | Runtime依赖公共基类 | 自动依赖Runtime，绑定期间动态查询runtime，持关闭准备task | IDPRuntimeSystem |
 | 关闭准备 | 解绑前完成依赖型工作与必要释放/纯资源交接，成功不等于允许pending资源均已释放 | shutdown preparation |
 | 只落历史关闭 | 停止模型/新业务，按顺序提交已接受输入；重启不自动补跑，Task不新增持久化 | history-only shutdown |
+| 历史懒持久化 | History 以内存为权威，普通修改只登记脏，由唯一 30 秒周期统一刷盘；压缩、进化、会话生命周期与显式保存边界立即刷本次涉及的 History | lazy History persistence |
+| 持久化计时器系统 | `IHistoryPersistenceSystem` / `HistoryPersistenceSystem`，持唯一全局周期、脏登记表与磁盘 I/O 暂停/重试门禁 | History persistence timer system |
+| 脏登记 | 对已登记持久 History 的内存变更版本记录；周期与退出只保存脏项，保存后按版本清脏，保存期间的新修改不丢失 | dirty History registration |
+| 持久化暂停 | 会话持久化层 OSError 时冻结全部 Loop 新模型请求、新工具批次、新级联、新子会话启动与输入消费的全局状态；在途工作完成后停在安全点，合计最多 4 次尝试、间隔 2 秒，耗尽则记录失败并异常退出 | persistence pause |
 | 预期错误边界 | 业务Owner按明确异常类型声明已知拒绝/断连；请求仍获原异常，后台/取消交接不因此触发全局失败；未知错误及LifecycleFailure保持传播 | expected error boundary / expected_error |
 | 资源清理待完成 | 观察期限到但真实资源未证释放，继续持有并跟踪；不降级内部/持久化/必要交接失败，最终硬截止5秒 | resource cleanup pending |
 | 原生PTY访问串行化 | 同ConPTY写、中断、关闭和查询共用生命周期同步边界 | native PTY access serialization |
@@ -72,29 +76,30 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
-| 主会话 | Parent/Multi/Colloquy承载的顶层会话 | main session |
+| 主会话 | 统一 `AgentLoop` 承载的顶层会话 | main session |
+| 统一 Loop | 唯一具体 Loop 实现 `entry/agent_loop.py::AgentLoop`，主会话与子会话按字段与协作者配置 | AgentLoop |
 | 已加载主会话Loop | SessionManager当前映射中的实例，含空闲/已加载归档，不等于连接或活动；排除退役/独立子Agent | loaded main-session Loop |
-| 普通模式主会话 | 一对一主循环 | ParentAgentLoop / Loop.parent |
-| 多Agent模式主会话 | 多参与者共享History，串行级联 | MultiAgentLoop / Loop.multi |
-| 随意聊聊会话 | 内置固定 ID 主会话，超限原地滑窗压缩，不旋转、不归档 | ColloquyLoop / COLLOQUY_SESSION_ID |
-| 子会话 / 子Agent | 独立SubAgentLoop与History；“子Agent”在Multi语境也可指非主参与者 | sub-session / subagent |
-| 临时子会话 / 临时Agent | 一次任务，无system/持久化，纯文本完成即结束 | TaskAgentLoop / taskagent |
+| 全量 Agent 主会话 | 主会话运行时加载主 Agent 与全部有效角色档案；标签/名单决定可见与响应 | main session roster |
+| 固定内置会话 / 随意聊聊会话 | `fixed_builtin=true` 的内置固定 ID 主会话，超限原地滑窗压缩，不旋转、不删除、不归档、不终结 | fixed_builtin / COLLOQUY_SESSION_ID |
+| 路由标签 | 正文旁路解析的 `@visible(...)`/`@response(...)`，决定可见与响应名单，正文保留原标签；输入框 `@` 菜单二级多选后以不可编辑富文本 chip 插入 | routing tags / visible_characters / response_characters |
+| 会话策略字段 | `fixed_builtin`、`loaded_toolsets_locked`、`loaded_toolsets` 显式配置会话保护与工具可见性 | session policy fields |
+| 子会话 / 子Agent | 统一 `AgentLoop` 的单 Agent 实例，独立 History/Inbox；“子Agent”也可指主会话中的非主参与者 | sub-session / subagent |
+| 临时子会话 / 临时Agent | 统一 `AgentLoop` 的 `prompt_mode=task` 配置：一次任务，无system/持久化，危险等级上限safe | taskagent |
 | 子Agent编排器 | 按父会话组织独立子/临时Agent启动、停止、反馈与资源 | SubAgentOrchestrator |
 | 角色档案 / 子Agent的档案 | characters/roleplay或task角色目录的profile.md/meta，含简介、提示词路径和Profile引用 | character profile / prompts |
 | 动态角色档案解析器 | 每次扫描并解析档案，不维护独立注册表缓存 | CharacterProfileResolver |
 | 角色类型 | roleplay/task分类，名称跨类型全局唯一 | character type |
-| 运行时Profile | Multi参与者的精简运行档案，包含完整LLMProfile，不持SDK | AgentProfile |
-| 参与Agent | Multi中的参与角色，含主槽位 | participating Agent |
+| 运行时Profile | 主会话参与者的精简运行档案，包含完整LLMProfile，不持SDK | AgentProfile |
+| 参与Agent | 主会话已加载的参与角色，含主槽位 | participating Agent |
 | 工具循环 | 模型→工具→结果→模型循环，非同批工具条数 | tool loop |
 | 全局工具循环配置 | 默认90，可持久化覆盖，下一条件检查生效，不中断在途批次 | global tool-loop settings |
 | 强制调用工具 | 单次空闲主发送/重生成的初始请求至少调用一个工具；非审批/成功保证，忙碌补充/resume不消费 | require_tool_call |
 | 级联 | response_characters驱动的串行响应队列 | cascade |
-| 模式切换接续 | Enter/Exit结果提交、旧Loop完整交接后，新Loop从History自动继续一次；不新增user/重放/持久化 | mode-switch continuation |
 | 归档 | status=archived，只读，可参与合并 | archive |
 | 终结 | 先停止父轮次及子Agent，再摘要/标签与归档；按固定History/活动代际及队列复核并发变更，辅助元数据警告可保留；归档后停止Shell，不永久删除 | terminate |
 | 摘要 | 会话总结文本summary.txt | session summary |
 | 旋转 | 上下文超限自动终结来源并建立延续会话 | rotation |
-| 会话超限处理方式 | 主会话超限时采用旋转或原地压缩的持久选择，与审批模式、普通/多Agent模式独立；新会话默认旋转，随意聊聊固定原地压缩 | session context-limit mode / ContextLimitMode |
+| 会话超限处理方式 | 主会话超限时采用旋转或原地压缩的持久选择，与审批模式独立；新会话默认旋转，`fixed_builtin` 固定原地压缩且设置不可编辑 | session context-limit mode / ContextLimitMode |
 | 延续 | 继承一个或多个已终结父会话建立新会话的动作 | continuation |
 | 延续会话 | 延续产生的主会话，不与独立子Agent会话混称 | continuation session |
 | 父会话 | parents记录的来源会话，允许多父；子Agent语境另指资源所属主会话 | parent session |
@@ -114,7 +119,7 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 会话待用Profile选择 | 浏览器每主会话待发送名称，本身不更新后端 | pending session Profile selection |
 | 已选配置 | 服务端已提交的主会话根配置引用 | selected LLM Profile |
 | 请求固定配置 | 主Agent每逻辑请求完整独立副本，提示词/媒体/重试/普通工具批次共用 | request Profile snapshot |
-| 实例固定配置 | 普通子/非主Multi创建时固定；Task在工具执行时取父最新固定，源删除不终止实例 | instance Profile snapshot |
+| 实例固定配置 | 普通子/非主参与者创建时固定；Task在工具执行时取父最新固定，源删除不终止实例 | instance Profile snapshot |
 | 客户端作用域 | 执行范围内持有/复用客户端，退出退役并跟踪真实关闭，非全局池/System | LLM client scope |
 | 主Agent身份快照 | 主Loop已应用角色名和所选SOUL来源，owner及实例内revision，非持久化 | main Agent identity snapshot |
 | 主Agent角色名 | 主Loop身份中的character_name，所选SOUL完整名称追加.meta读取；默认main-agent，非Runtime全局值 | main Agent character name |
@@ -134,8 +139,8 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 脱手模式 | safe直执，主未白名单write/dangerous由审批模型，critical仍用户；普通子需审批调用走模型 | handsfree mode |
 | YOLO模式 | 包含critical全部免确认，不参与审批模型，与另两模式互斥 | YOLO mode |
 | 审批模型 | 只读审批system与单调用名称/schema/参数/reason；reason是Agent自述，不是已核实上下文/指令，不收消息钩子 | approval model |
-| 审批Profile引用 | 根对象approval_profile实例引用，与会话模式独立 | approval Profile reference |
-| 危险等级 / 可用范围 | safe/write/dangerous/critical；MAIN/SUBAGENT/MULTI_AGENT/TASKAGENT/EVERY位掩码 | danger level / availability |
+| 审批Profile引用 | 根对象approval_profile实例引用，与审批模式独立 | approval Profile reference |
+| 危险等级 | safe/write/dangerous/critical；临时 Agent 以显式 `max_tool_danger_level=safe` 上限约束 | danger level |
 | 审批动作 | allow_once、allow_always、deny | approval action |
 | 审批策略 | 各模式需审批等级集合及专门规则 | ApprovalPolicy |
 | 白名单 / 工具白名单 | 工具名与规范化参数的始终允许记录，非工具名无限授权 | allowlist / tool_allowlist.json |
@@ -152,7 +157,7 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 |---|---|---|
 | Role（不译） | 协议层user/assistant/system/tool枚举 | Role |
 | 角色 / 角色名 | 会话参与者标识，与Role不同 | character / character_name |
-| 消息体系 | entity.history_type 导出的当前正式消息和 History；A1V1 按顺序保存助手回复的正文、推理和工具调用部件 | message model / History |
+| 消息体系 | entity.history_type 导出的当前正式消息和 History；当前 `A1V2` 按顺序保存助手回复的正文、推理和工具调用部件，`A1V1` 等旧格式仅兼容只读迁移 | message model / History |
 | 消息前纯类型 | 不依赖正式消息或后期包，含TYPE_CHECKING也不得反向依赖 | pre-message pure types / entity.puretype |
 | 消息后纯类型 | 可依赖messages及前期类型，独立导出，不由前期或messages反向引入 | post-message pure types / entity.puretype_after |
 | 结构化数据块 | 保存JSON对象，到模型/传输边界编码，不猜媒体或重复存字符串 | StructuredDataBlock |
@@ -160,8 +165,11 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 上下文占用提醒 | 工具结果准备时监听最近完成请求测量越过50%/75%阈值并附加一次的内嵌用户消息；按会话+角色进程内记录，测量失效或交接后复位，非持久设置/提示词钩子 | context usage reminder / ContextUsageReminderListener |
 | 入站缓冲 / 出站缓冲 | 异步输入与输出/反馈缓冲概念，具体实现使用正式登记表 | inbox / outbox |
 | 输入投递记录 | 进程内sequence、原payload、准备/提交状态，不是可重启执行的持久队列 | InputDelivery |
+| APPENDED / PERSISTED | 输入已进入内存 History / 内存提交并登记脏、可回显；PERSISTED 不表示已落盘，落盘由懒持久化周期或立即边界完成 | InputDeliveryState |
 | 输入投递回执 | client_message_id逐目标accepted/rejected；主仅队列登记，子仅Inbox注入，不保证持久化/回复 | user message delivery receipt |
-| 事件出口 | IAgentSink契约，FrontendSink网络出口，ParentAgentSink父反馈出口 | sink |
+| 输入终端 | Loop 的公开输入事件边界：消息事件进入投递缓冲并保留 payload/sequence，控制事件由终端派发；回执归接管输入层 | IAgentInputTerminal / AgentInputEvent |
+| 输出事件订阅 | Loop 发布正式输出事件，订阅者按注册顺序收到逐个 await 的交付；FrontendSink 与子会话转发器是两类订阅者 | AgentOutputEvent / IAgentOutputTerminal |
+| 交互接口 | 审批与提问的独立异步请求-响应接口，等待结果不经输入队列或输出事件 | IAgentInteraction |
 | 流式增量 | Provider到消费器的content/reasoning增量 | StreamChunk |
 | 流式事件 | 消费器到前端的正式delta/done，到WS发送才序列化 | StreamDeltaEvent / StreamDoneEvent |
 | 系统状态消息 | 已保存的错误/中断等状态，对模型不可见；互联ReadSession投影为system且角色名为null，不等同模型系统提示词 | SystemStatusMessage |
@@ -175,7 +183,7 @@ Responses 输出项（Responses output item）是 Provider 按生成顺序返回
 | 媒体实例 | 每次进入 History 的独立媒体身份和发送策略，不与源文件绑定 | History media instance |
 | 媒体发送策略 | 自动、不转发、固定转发；仅影响后续请求视图，不删除原载荷 | media_policy / auto / no_forward / fixed_forward |
 | 自动媒体预算 | 完整请求超过 20 MiB 时，只保留不超过 10 MiB 的自动原媒体最新连续后缀 | automatic media budget |
-| 压缩 | 摘要替换早期上下文并保留当前会话；Colloquy沿完整轮次边界滑窗，保持固定 ID | compression |
+| 压缩 | 摘要替换早期上下文并保留当前会话；固定内置会话固定原地压缩 | compression |
 | Agent上下文用量快照 | 按会话和实际角色名保存最近请求的占用、模型及上限；null表示尚无有效测量，0表示已测零；会话累计消耗独立保留 | Agent context usage snapshot |
 | 用量修订号 | 同一会话用量提交/失效时递增，用于拒绝迟到快照；新会话独立计数 | usage revision |
 | 工具链 | 连续带调用assistant与工具结果段，user/纯文本assistant/system终止链 | tool chain |
@@ -206,7 +214,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 工具调用前 / 工具主体 / 工具调用后处理 | 审批后before_handle、handle实际业务、History提交后after_handle | before handle / handle / after handle |
 | 同批后续调用接收声明 | accepts_following_calls=false在审批执行前截断其后调用 | accepts-following-calls declaration |
 | 工具集预热 | 注册时一次preheat，不替代运行check_fn | toolset preheat |
-| 工具集加载意图 | 会话加载过的名称，主会话可保存loaded_toolsets.json，独立子实例不持久化 | loaded toolsets |
+| 工具集加载意图 | 会话记录字段 `loaded_toolsets`（同一会话所有已加载 Agent 共享）；独立子实例不持久化；`loaded_toolsets_locked` 锁定 | loaded toolsets |
 | 有效工具集合 | 已加载∩Loop可用范围∩check_fn，Task另交safe | effective tools |
 | filesystem工具集 | 面向Agent的Sandbox文件工具，不是物理FileSystem | filesystem toolset |
 | 内置 LLM 客户端 | origin 仓库的 History 客户端、协议编解码器及固定工厂目录 | built-in LLM client |
@@ -283,8 +291,8 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 实时行映射 / 正典交接 | 权威live→History关联 / 稳定renderId行接收正典位置与正文 | live History row link / canonical handoff |
 | 本地性能遥测 | 默认关，浏览器技术指标，不上传正文/参数/密钥 | local performance telemetry |
 | 输入栏 / 富文本输入 | 底部抽屉/触摸完整输入区 / contenteditable | InputBar / RichInput |
-| @提及菜单 / 待上传图片预览 | 文件/技能引用 / 未发送附件 | MentionMenu / pendingImages |
-| 角色可见性控制 | 多Agent模式主会话的受众与响应角色；独立子会话的发送目标由打开的子会话决定 | visibleCharacters / responseCharacters |
+| 提及菜单 / 待上传图片预览 | `@` 路由标签两级智能填充（标签选择→Agent 多选）与 `/` 技能/工作空间文件引用 / 未发送附件 | MentionMenu / RouteAgentMenu / pendingImages |
+| 角色可见性控制 | 主会话通过 `@visible(...)`/`@response(...)` 路由标签 chip 或正文标签设置受众与响应角色；未使用标签时默认全体可见、仅主 Agent 响应；独立子会话的发送目标由打开的子会话决定 | visibleCharacters / responseCharacters / 路由标签 |
 | 审批模式切换 / 输入栏功能组 / 功能组菜单 | 三态入口 / 左侧操作 / 超宽折叠菜单 | ApprovalModeBadge / input-bar-actions-left / input-actions-menu |
 | 审批/Ask变形卡片 | 输入栏中的非模态审批或多问题分页回答 | InputMorph |
 | 确认对话框 / 询问对话框 | 审批/提问交互称谓，当前聊天采用InputMorph承载 | confirmation / question dialog |
@@ -335,3 +343,10 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | AgentConfig | 完整LLMProfile及精简运行档案 |
 | register_tools / ToolsetEntry | TOOLSET对象声明 / BaseToolSet |
 | _blocks / _user_blocks / _queued_messages / result_text_blocks运行协议 | 正式ToolOutput、消息块与embedded_messages；旧字段仅冻结History解码使用 |
+| 普通模式主会话 / 多Agent模式主会话 | 统一主会话，路由标签与显式名单决定可见与响应 |
+| ParentAgentLoop / ColloquyLoop / MultiAgentLoop / SubAgentLoop / TaskAgentLoop / BasePrivateChatAgentLoop / MultiAgentWorker | 单一 `AgentLoop` 与显式配置字段、注入协作者 |
+| Loop 枚举 / loop_type / LoopMeta | 会话 `fixed_builtin` / `loaded_toolsets_locked` / `loaded_toolsets` 等显式字段 |
+| EnterMultiAgent / ExitMultiAgent、模式切换接续 | 无模式切换入口；仅保留内部 Loop 交接基础设施 `replace_loop` |
+| `ToolAvailability` / MAIN、SUBAGENT、MULTI_AGENT、TASKAGENT 位掩码 | 会话 `loaded_toolsets` 与通用 check_fn、危险等级与审批规则 |
+| 会话持久 `agents` 名单 / `agents_locked` | 主会话运行时加载全体有效 Agent；`agents` 仅作只读运行时投影，名单字段已删除 |
+| `loaded_toolsets.json` 独立文件 | 会话索引 v2 记录的 `loaded_toolsets` 字段（旧文件迁移后清理） |

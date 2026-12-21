@@ -9,12 +9,11 @@ from abstract.tools.tool import (
     TypedToolExecution,
     tool_result,
 )
-from entity.puretype import ToolAvailability, ToolDangerLevel
-from entry.base_agent_loop import IMainSessionLoop
+from entity.puretype import ToolDangerLevel
+from util.tool_results import error_output, output_from_data
 from entry.context_budget import effective_context_limit
 from interface.frontend_sink import IFrontendSink
 from interface.session_manager import ISessionManager
-from util.tool_results import error_output, output_from_data
 
 
 _GET_SESSION_META_SCHEMA = {
@@ -45,7 +44,7 @@ _GET_SESSION_META_SCHEMA = {
 - `context_usage.prompt_tokens`: the latest completed model-request measurement for `character_name`, or null when no valid measurement exists (for example, before the first completed request or immediately after compression). It is not live: messages and tool results committed after that measured request are not included until the next request completes with usage.
 - `context_usage.max_context_tokens`: the effective context limit from the Profile fixed for the current request. A configured value of 0 falls back to the default Profile limit. Null means the current request has no Profile.
 - `context_usage.remaining_tokens`: `max_context_tokens - prompt_tokens`, or null when either value is unknown. It can be negative if the configured limit was lowered below the latest measurement.
-- `context_limit_mode`: automatic handling when context runs over its limit. `rotate` creates a continuation session with a new ID; `compress` compresses history in place. The Colloquy session is fixed to `compress`.
+- `context_limit_mode`: automatic handling when context runs over its limit. `rotate` creates a continuation session with a new ID; `compress` compresses history in place. Fixed built-in sessions (`fixed_builtin`) are locked to `compress`.
 
 ## When to Use
 - Before deciding whether to compress conversation history or tool chains: compare remaining capacity with the expected size of your next work instead of assuming a fixed used percentage. A small window is not urgent at a low fixed percentage, and a large window can still be exhausted by one large read or tool chain.
@@ -69,7 +68,6 @@ class GetSessionMetaTool(TypedTool[None]):
             schema=_GET_SESSION_META_SCHEMA,
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -77,10 +75,12 @@ class GetSessionMetaTool(TypedTool[None]):
 
         context = execution.context
         loop = context.loop
-        if not isinstance(loop, IMainSessionLoop):
-            raise TypeError("GetSessionMeta requires a main-session Loop")
 
         session_id = context.session_id
+        if loop.session_manager is None:
+            return ToolHandlerResult[None](output=error_output(
+                f"Session metadata requires a main session: {session_id}",
+            ))
         session_manager = context.app.get_system(ISessionManager)
         info = session_manager.get(session_id)
         if info is None:

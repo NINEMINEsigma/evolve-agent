@@ -8,7 +8,6 @@ CharacterProfiles
 多Agent
 多代理
 多人对话
-EnterMultiAgent
-ExitMultiAgent
+路由标签
 @visible(
 @response(

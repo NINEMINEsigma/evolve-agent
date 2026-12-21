@@ -6,7 +6,7 @@ models belong in the sibling entity.puretype_after package, which exports them
 independently. The message definition layer must not import that later package.
 
 The original puretype.py module is split by responsibility:
-    _base       : MessageContent, TypedMessageContent, ContentBlock, content block models, Role, ToolDangerLevel, ToolAvailability
+    _base       : MessageContent, TypedMessageContent, ContentBlock, content block models, Role, ToolDangerLevel
     tool        : ToolBatchDecision, ToolsetCatalogEntry
     approval    : ApprovalMode, SessionApprovalModeState, ApprovalPolicy, ApprovalOutcome,
                   ApprovalResult, ApprovalProfileUpdateRequest, ApprovalProfileState,
@@ -20,7 +20,7 @@ The original puretype.py module is split by responsibility:
                   LLMProfileDeleteResult, ModalityCapability
     skills      : SkillPayload, SkillInfo
     hooks       : MessageHookDefinition
-    session     : Loop, SessionStatus, LoopMeta, SessionInfo, SessionView, SessionListResponse, SessionRuntimeStatus,
+    session     : SessionStatus, SessionInfo, SessionView, SessionListResponse, SessionRuntimeStatus,
                   SessionTabCapabilities, SessionTerminationResult,
                   SessionTagsUpdateRequest, SessionTitleUpdateRequest, SessionMessageEditRequest,
                   SessionRegenerateRequest, SessionMergeRequest,
@@ -66,8 +66,7 @@ from .soul import (
     AgentRequestSnapshot,
 )
 from .tool_state import (
-    EnterMultiAgentState, ExitMultiAgentState, GoalMutationToolState,
-    HistoryCompressionState, RefreshIdentityState,
+    GoalMutationToolState, HistoryCompressionState, RefreshIdentityState,
 )
 from .multi_agent import AgentResponse
 from .mods import ModMetadata, ModCatalog, ModDocument, ModRenderContext, ModReadRequest
@@ -108,7 +107,7 @@ from ._base import (
     VideoContentBlock,
     Role,
     ToolDangerLevel,
-    ToolAvailability,
+    TOOL_DANGER_LEVEL_ORDER,
 )
 from .tool import ToolBatchDecision, ToolsetCatalogEntry
 from .approval import (
@@ -193,14 +192,12 @@ from .subagent import (
     SubAgentUpdate,
 )
 from .session import (
-    Loop,
     SessionStatus,
     MainSessionActivitySource,
     MainSessionActivityPhase,
     MainSessionActivitySnapshot,
     SessionRuntimeStatus,
     SessionTabCapabilities,
-    LoopMeta,
     SessionInfo,
     SessionView,
     SessionListResponse,
@@ -287,6 +284,27 @@ from .ws import (
     AskAnswerItem,
     AskResponseRequest,
 )
+from .output_events import (
+    AgentOutputKind,
+    AgentOutputEvent,
+    ToolCallOutput,
+    ToolResultOutput,
+    ToolCallsDiscardedOutput,
+    HistoryUpdatedOutput,
+    UserMessageOutput,
+    AssistantMessageOutput,
+    StreamDeltaOutput,
+    StreamDoneOutput,
+    UsageUpdateOutput,
+    ProgressOutput,
+    SubagentUpdateOutput,
+    SystemMessageOutput,
+    MainAgentIdentityOutput,
+    ApprovalModeOutput,
+    ApprovalPendingOutput,
+    ApprovalDecisionOutput,
+    SubAgentStateOutput,
+)
 from .lsp import (
     LSPState,
     LSPDiagnostic,
@@ -354,7 +372,7 @@ __all__ = [
     "SoulFileSelection", "MainAgentIdentity", "MainAgentRequestSnapshot",
     "AgentRequestSnapshot",
     "JSONObject", "JSONValue",
-    "EnterMultiAgentState", "ExitMultiAgentState", "GoalMutationToolState",
+    "GoalMutationToolState",
     "HistoryCompressionState", "RefreshIdentityState",
     "AgentResponse",
     "GoalExecutionTicket", "TodoStatus", "GoalStatus", "GoalJournalKind", "GoalTransferState",
@@ -416,7 +434,7 @@ __all__ = [
     "VideoContentBlock",
     "Role",
     "ToolDangerLevel",
-    "ToolAvailability",
+    "TOOL_DANGER_LEVEL_ORDER",
     "ToolBatchDecision",
     "ToolsetCatalogEntry",
     # approval
@@ -477,14 +495,12 @@ __all__ = [
     "SubAgentSnapshotResponse",
     "SubAgentUpdate",
     # session
-    "Loop",
     "SessionStatus",
     "MainSessionActivitySource",
     "MainSessionActivityPhase",
     "MainSessionActivitySnapshot",
     "SessionRuntimeStatus",
     "SessionTabCapabilities",
-    "LoopMeta",
     "SessionInfo",
     "SessionView",
     "SessionListResponse",
@@ -542,6 +558,26 @@ __all__ = [
     "ConfirmResponseRequest",
     "AskAnswerItem",
     "AskResponseRequest",
+    # output events
+    "AgentOutputKind",
+    "AgentOutputEvent",
+    "ToolCallOutput",
+    "ToolResultOutput",
+    "ToolCallsDiscardedOutput",
+    "HistoryUpdatedOutput",
+    "UserMessageOutput",
+    "AssistantMessageOutput",
+    "StreamDeltaOutput",
+    "StreamDoneOutput",
+    "UsageUpdateOutput",
+    "ProgressOutput",
+    "SubagentUpdateOutput",
+    "SystemMessageOutput",
+    "MainAgentIdentityOutput",
+    "ApprovalModeOutput",
+    "ApprovalPendingOutput",
+    "ApprovalDecisionOutput",
+    "SubAgentStateOutput",
     # lsp
     "LSPState",
     "LSPDiagnostic",

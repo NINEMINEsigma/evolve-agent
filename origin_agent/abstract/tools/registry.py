@@ -23,7 +23,7 @@ from framework import AsyncSystem
 
 from entity.constant import SYSTEM_QUIESCE_TIMEOUT_SECONDS
 from entity.puretype import (
-    ToolAvailability, ToolDangerLevel, ToolBatchDecision, ToolCallRequest,
+    ToolDangerLevel, ToolBatchDecision, ToolCallRequest,
     ToolsetCatalogEntry,
 )
 from entity.puretype.lifecycle import SyncToolCallRecord
@@ -43,9 +43,6 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_RESULT_SIZE_CHARS: int = 100000
-
-# 默认加载的工具集名称
-DEFAULT_LOADED_TOOLSET: str = "core"
 
 
 # ---------------------------------------------------------------------------
@@ -225,64 +222,6 @@ class ToolRegistry(IToolRegistry):
         entry: BaseTool | None = self.get_tool(name)
         return entry.toolset if entry else None
 
-    def get_availability(self, name: str) -> ToolAvailability:
-        """返回工具的 availability 位掩码（``ToolAvailability``）。
-
-        Raises:
-            KeyError: 工具未注册。
-        """
-        entry: BaseTool | None = self.get_tool(name)
-        if entry is None:
-            raise KeyError(f"Tool not registered: {name}")
-        return entry.availability
-
-    def get_definitions_for_availability(
-        self,
-        scope: ToolAvailability,
-        tool_names: set[str] | None = None,
-        quiet: bool = False
-        ) -> list[dict]:
-        """返回指定 availability 范围的工具的 OpenAI 格式 schema。"""
-        result: list[dict] = []
-        check_results: dict[Callable, bool] = {}
-        entries_by_name: dict[str, BaseTool] = {
-            entry.name: entry for entry in self._snapshot_entries()
-        }
-
-        names_to_check = tool_names or set(entries_by_name.keys())
-        for name in sorted(names_to_check):
-            entry: BaseTool | None = entries_by_name.get(name)
-            if not entry:
-                if tool_names is not None:
-                    raise KeyError(f"Tool not registered: {name}")
-                continue
-            if (entry.availability & scope) == 0:
-                if not quiet:
-                    logger.debug("Tool %s filtered out (availability=%s, scope=%s)", name, entry.availability, scope)
-                continue
-            if entry.check_fn:
-                if entry.check_fn not in check_results:
-                    check_results[entry.check_fn] = self._check_fn_cached(entry.check_fn)
-                if not check_results[entry.check_fn]:
-                    if not quiet:
-                        logger.debug("Tool %s unavailable (check failed)", name)
-                    continue
-            schema_with_name: dict = {**entry.schema, "name": entry.name}
-            if entry.dynamic_schema_overrides is not None:
-                try:
-                    overrides: dict = entry.dynamic_schema_overrides()
-                    if isinstance(overrides, dict):
-                        schema_with_name.update(overrides)
-                except Exception as exc:
-                    if requires_lifecycle_propagation(exc):
-                        raise
-                    logger.warning(
-                        "dynamic_schema_overrides for tool %s raised %s; using static schema",
-                        name, exc,
-                    )
-            result.append({"type": "function", "function": schema_with_name})
-        return result
-
     def get_danger_level(self, name: str) -> ToolDangerLevel:
         """返回工具的危险等级，未注册时返回 ``ToolDangerLevel.safe``。"""
         entry: BaseTool | None = self.get_tool(name)
@@ -459,11 +398,10 @@ class ToolRegistry(IToolRegistry):
 
     def get_definitions_for_loaded_toolsets(
         self,
-        scope: ToolAvailability,
         loaded_toolsets: set[str],
         quiet: bool = False
         ) -> list[dict]:
-        """返回已加载工具集中符合 scope 和 check_fn 的工具 schema。"""
+        """返回已加载工具集中通过 check_fn 的工具 schema。"""
         result: list[dict] = []
         check_results: dict[Callable, bool] = {}
         entries_by_name: dict[str, BaseTool] = {
@@ -471,13 +409,6 @@ class ToolRegistry(IToolRegistry):
         }
         for name, entry in sorted(entries_by_name.items()):
             if entry.toolset not in loaded_toolsets:
-                continue
-            if (entry.availability & scope) == 0:
-                if not quiet:
-                    logger.debug(
-                        "Tool %s filtered out (availability=%s, scope=%s)",
-                        name, entry.availability, scope,
-                    )
                 continue
             if entry.check_fn:
                 if entry.check_fn not in check_results:
@@ -507,18 +438,15 @@ class ToolRegistry(IToolRegistry):
 
     def get_toolset_catalog(
         self,
-        scope: ToolAvailability,
         loaded_toolsets: set[str]
         ) -> list[ToolsetCatalogEntry]:
-        """返回按当前 Loop scope 和 check_fn 过滤后的工具集目录。"""
+        """返回按 loaded_toolsets 与 check_fn 过滤后的工具集目录。"""
         entries: list[BaseTool] = self._snapshot_entries()
         check_results: dict[Callable, bool] = {}
         meta: dict[str, tuple[str, bool]] = {}
         tools_by_toolset: dict[str, list[str]] = {}
 
         for entry in entries:
-            if (entry.availability & scope) == 0:
-                continue
             if entry.check_fn:
                 if entry.check_fn not in check_results:
                     check_results[entry.check_fn] = self._check_fn_cached(entry.check_fn)

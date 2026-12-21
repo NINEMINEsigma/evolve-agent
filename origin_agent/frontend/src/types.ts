@@ -414,8 +414,8 @@ interface NonStreamWSMessageBase {
   questions?: AskQuestionItem[];      // ASK_REQUEST：多问题表单（分页向导）
   answers?: AskAnswerItem[] | null;   // ASK_RESPONSE：按题回答（null=整表跳过）
   target_sessions?: string[];
-  visible_characters?: string[];   // 多 Agent 模式：可见角色列表
-  response_characters?: string[];  // 多 Agent 模式：需响应角色列表
+  visible_characters?: string[];   // 路由字段：可见角色列表（all-agents / none / 角色名）
+  response_characters?: string[];  // 路由字段：需响应角色列表（none / 角色名）
   character_name?: string;
   index?: number;
   is_system_status?: boolean;
@@ -456,7 +456,7 @@ interface NonStreamWSMessageBase {
   history_count?: number;                    // HISTORY_SYNC：当前正典 History 消息数
   processing?: boolean;                      // HISTORY_SYNC：主会话是否正在处理
   usage?: TokenUsageRecord;                  // HISTORY_SYNC：按角色的最近请求快照
-  agents?: string[] | null;                  // HISTORY_SYNC：多Agent参与角色
+  agents?: string[] | null;                  // HISTORY_SYNC：当前 Loop 的只读运行 Agent 名单
   agentspace_event?: AgentspaceEvent;        // AGENTSPACE_EVENT：聊天页视觉资源变化
   client_diagnostic?: ClientDiagnostic;      // CLIENT_DIAGNOSTIC：脱敏传输诊断
 }
@@ -688,7 +688,12 @@ export interface SessionInfo {
   parent?: string | null;
   continuations: string[];
   tags?: string[];
-  loop_type?: string;
+  /** 固定内置会话（随意聊聊）：保护与只读状态按此显式字段判断。 */
+  fixed_builtin: boolean;
+  /** 为 true 时本会话的 loaded_toolsets 不可修改。 */
+  loaded_toolsets_locked: boolean;
+  /** 会话级已加载工具集名称；同一会话所有已加载 Agent 共享。 */
+  loaded_toolsets: string[];
 }
 
 export interface SessionCluster {

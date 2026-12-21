@@ -15,6 +15,7 @@ from entity.error import SessionGoalsPersistenceFailure, SessionGoalsStorageErro
 from entity.puretype.session_goals import GoalTransferRecord, SessionGoalsData
 from entity.typeref import make_config
 from interface.filesystem import IFileSystem
+from system.persistence_io import retry_persistence_read
 from .validation import (
     require_goal_id, validate_loaded_state, validate_loaded_transfer,
     validate_session_id, validate_state, validate_transfer,
@@ -71,19 +72,22 @@ class SessionGoalStore:
         return self._transfer_directory() / f"{transfer_id}{SESSION_GOAL_TRANSFER_SUFFIX}"
 
     def load(self, session_id: str) -> SessionGoalsData:
-        try:
-            path = self._session_path(session_id)
-            if not _checked_path(path, directory=False):
-                return SessionGoalsData(session_id=session_id)
-            config = make_config(path)
-            if not self._filesystem.contains(SESSION_GOALS_ES_KEY, config):
-                raise SessionGoalsStorageError(f"Unsupported goal storage version for session {session_id}")
-            data = self._filesystem.load(SESSION_GOALS_ES_KEY, config, ignore_missing_fields=False)
-            return validate_loaded_state(data, session_id)
-        except SessionGoalsStorageError:
-            raise
-        except Exception as error:
-            raise SessionGoalsStorageError(f"Cannot read goal storage for session {session_id}") from error
+        def read() -> SessionGoalsData:
+            try:
+                path = self._session_path(session_id)
+                if not _checked_path(path, directory=False):
+                    return SessionGoalsData(session_id=session_id)
+                config = make_config(path)
+                if not self._filesystem.contains(SESSION_GOALS_ES_KEY, config):
+                    raise SessionGoalsStorageError(f"Unsupported goal storage version for session {session_id}")
+                data = self._filesystem.load(SESSION_GOALS_ES_KEY, config, ignore_missing_fields=False)
+                return validate_loaded_state(data, session_id)
+            except SessionGoalsStorageError:
+                raise
+            except Exception as error:
+                raise SessionGoalsStorageError(f"Cannot read goal storage for session {session_id}") from error
+
+        return retry_persistence_read(read, description=f"goal state load for session {session_id}")
 
     def save(self, data: SessionGoalsData) -> None:
         # 候选不变量错误与磁盘提交失败区分；不把非法对象降为字典。
@@ -103,7 +107,7 @@ class SessionGoalStore:
         except Exception as error:
             raise SessionGoalsPersistenceFailure(f"Cannot remove goals for session {session_id}") from error
 
-    def load_transfer(self, transfer_id: str) -> GoalTransferRecord:
+    def _read_transfer(self, transfer_id: str) -> GoalTransferRecord:
         try:
             path = self._transfer_path(transfer_id)
             if not _checked_path(path, directory=False):
@@ -118,6 +122,12 @@ class SessionGoalStore:
         except Exception as error:
             raise SessionGoalsStorageError(f"Cannot read goal transfer {transfer_id}") from error
 
+    def load_transfer(self, transfer_id: str) -> GoalTransferRecord:
+        return retry_persistence_read(
+            lambda: self._read_transfer(transfer_id),
+            description=f"goal transfer load {transfer_id}",
+        )
+
     def save_transfer(self, record: GoalTransferRecord) -> None:
         validate_transfer(record)
         try:
@@ -128,19 +138,22 @@ class SessionGoalStore:
             raise SessionGoalsPersistenceFailure(f"Cannot persist goal transfer {record.id}") from error
 
     def list_transfers(self) -> list[GoalTransferRecord]:
-        try:
-            directory = self._transfer_directory()
-            if not _checked_path(directory, directory=True):
-                return []
-            records = []
-            for path in sorted(self._filesystem.iterdir(directory), key=lambda item: item.name):
-                if path.suffix != SESSION_GOAL_TRANSFER_SUFFIX:
-                    continue
-                _checked_path(path, directory=False)
-                require_goal_id(path.stem, "transfer filename")
-                records.append(self.load_transfer(path.stem))
-            return records
-        except SessionGoalsStorageError:
-            raise
-        except Exception as error:
-            raise SessionGoalsStorageError("Cannot enumerate goal transfer records") from error
+        def read() -> list[GoalTransferRecord]:
+            try:
+                directory = self._transfer_directory()
+                if not _checked_path(directory, directory=True):
+                    return []
+                records = []
+                for path in sorted(self._filesystem.iterdir(directory), key=lambda item: item.name):
+                    if path.suffix != SESSION_GOAL_TRANSFER_SUFFIX:
+                        continue
+                    _checked_path(path, directory=False)
+                    require_goal_id(path.stem, "transfer filename")
+                    records.append(self._read_transfer(path.stem))
+                return records
+            except SessionGoalsStorageError:
+                raise
+            except Exception as error:
+                raise SessionGoalsStorageError("Cannot enumerate goal transfer records") from error
+
+        return retry_persistence_read(read, description="goal transfer enumeration")

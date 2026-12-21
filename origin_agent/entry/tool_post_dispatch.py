@@ -11,6 +11,11 @@ from collections.abc import Awaitable, Sequence
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from entity.history_type import EmbeddedUserMessage, ToolCallMeta, ToolResultMessage, UserMessage
+from entity.puretype import (
+    HistoryUpdatedOutput,
+    SystemMessageOutput,
+    ToolResultOutput,
+)
 from entity.constant import SYSTEM_CHARACTER_NAME
 from entity.puretype_after import ReservedToolInputs, ToolOutput, ToolResultNotification
 from abstract.tools.tool import ToolExecution, ToolPostprocessEffect
@@ -21,8 +26,8 @@ from entry.agent_support.multimodal import (
 from util.tool_results import make_tool_result_message, check_error_result_effects, copy_result_block
 
 if TYPE_CHECKING:
-    from interface.agent_sink import IAgentSink
-    from entry.base_agent_loop import BaseAgentLoop
+    from entry.agent_loop import AgentLoop
+    from interface.agent_output import IAgentOutputTerminal
 
 
 class ToolInputInjector(Protocol):
@@ -81,23 +86,27 @@ class PreparedToolResult(BaseModel):
         if self.execution is not None:
             self.execution.result = output
 
-    async def emit(self, sink: IAgentSink) -> None:
+    async def emit(self, output_terminal: "IAgentOutputTerminal") -> None:
         notice = self.notification
         if notice is None:
             return
-        await sink.emit_tool_result(
-            notice.session_id, notice.tool_name, notice.tool_call_id, notice.display_content,
+        await output_terminal.publish(ToolResultOutput(
+            session_id=notice.session_id,
+            tool_name=notice.tool_name,
+            tool_call_id=notice.tool_call_id,
+            content=notice.display_content,
             is_error=notice.is_error,
-            character_name=notice.character_name, tool_call_meta=notice.tool_call_meta.model_dump(),
+            character_name=notice.character_name,
+            tool_call_meta=notice.tool_call_meta.model_dump(),
             embedded_messages=notice.embedded_messages,
             consumed_client_message_ids=notice.consumed_client_message_ids,
-        )
+        ))
 
 
 class ToolPostprocessor:
     """Invocation postprocessing shared by main, multi, sub and task Loops."""
 
-    def __init__(self, loop: BaseAgentLoop) -> None:
+    def __init__(self, loop: AgentLoop) -> None:
         self._loop = loop
         self._runtime = loop.app.get_system(IRuntimeSystem)
         self._cancel_cleanup_tasks: set[asyncio.Future] = set()
@@ -121,7 +130,7 @@ class ToolPostprocessor:
             await asyncio.gather(cancel_wait, return_exceptions=True)
 
     async def after_committed(
-        self, prepared: PreparedToolResult, sink: IAgentSink,
+        self, prepared: PreparedToolResult, output_terminal: "IAgentOutputTerminal",
     ) -> ToolPostprocessEffect:
         execution = prepared.execution
         effect = ToolPostprocessEffect()
@@ -146,13 +155,16 @@ class ToolPostprocessor:
                     if not any(message is prepared.message for message in self._loop.history.iter_messages()):
                         raise RuntimeError("Cannot replace a tool result removed from History")
                     prepared.update_result_payload(effect.replacement_result)
-                    if self._loop.session_store is not None:
-                        self._loop.save_history(execution.context.session_id)
+                    self._loop.mark_history_dirty()
+                    if execution.history_updated:
+                        await self._loop.flush_history_now()
             except BaseException as original:
                 # 已保存的结构变更不能因取消丢失after返回效果而漏发失效通知。
                 if execution.history_updated:
                     try:
-                        await sink.emit_history_updated(execution.context.session_id)
+                        await output_terminal.publish(HistoryUpdatedOutput(
+                            session_id=execution.context.session_id,
+                        ))
                     except BaseException as notification_error:
                         raise BaseExceptionGroup(
                             "Tool postprocessing and History notification failed",
@@ -160,13 +172,17 @@ class ToolPostprocessor:
                         )
                 raise
             if execution.history_updated:
-                await sink.emit_history_updated(execution.context.session_id)
+                await output_terminal.publish(HistoryUpdatedOutput(
+                    session_id=execution.context.session_id,
+                ))
             if effect.system_message is not None:
                 if execution.context.is_interrupted:
                     raise asyncio.CancelledError
-                await sink.emit_system_message(execution.context.session_id, effect.system_message)
+                await output_terminal.publish(SystemMessageOutput(
+                    session_id=execution.context.session_id, content=effect.system_message,
+                ))
         if not effect.suppress_tool_result_event:
-            await prepared.emit(sink)
+            await prepared.emit(output_terminal)
         return effect
 
 

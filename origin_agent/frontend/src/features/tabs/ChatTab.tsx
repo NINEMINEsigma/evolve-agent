@@ -13,7 +13,7 @@ import { SingleChatPrimaryContext } from "../chat/MessageRoleTags";
 export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
   const { ws } = ctx;
 
-  const primary = ws.isReady && !ws.isMultiAgent ? ws.primaryAgentName : null;
+  const primary = ws.isReady && !ws.hasMultipleAgents ? ws.primaryAgentName : null;
   const content = (
     <div className="chat-tab">
       <ChatArea
@@ -24,8 +24,6 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
         onDeleteSingleMessage={ws.deleteSingleMessage}
         onRegenerateResponse={ws.regenerateResponse}
         onDropFiles={ws.handleFileUpload}
-        agents={ws.agents}
-        onToggleMessageVisibility={ctx.onToggleMessageVisibility}
         stageState={ctx.stageState}
         chatStyleCssText={ctx.chatStyleCssText}
         chatStyleStatus={ctx.chatStyleStatus}
@@ -42,7 +40,7 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
           forceExpanded={ctx.inputTourPinned}
           uploading={ws.uploading}
           archived={ctx.currentSessionArchived}
-          hasActiveProfile={!!ws.llmProfiles?.activeProfile || !!ws.inputTargets.blockedReason}
+          hasActiveProfile={!!ws.llmProfiles?.activeProfile}
           sessionId={ws.sessionId}
           taskProgress={ws.taskProgress}
           onSend={ws.send}
@@ -64,8 +62,8 @@ export default function ChatTab({ ctx }: { ctx: TabRenderContext }) {
           onRemovePendingVideo={ws.removePendingVideo}
           onPasteVideo={ws.handlePasteVideos}
           inputRef={ws.inputRef}
-          inputTargets={ws.inputTargets}
           agents={ws.agents}
+          primaryAgentName={ws.primaryAgentName}
           pendingAsks={ws.pendingAsks}
           pendingConfirms={ws.pendingConfirms}
           onRespondAsk={ws.respondAsk}

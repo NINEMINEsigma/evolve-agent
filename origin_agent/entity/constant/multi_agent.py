@@ -7,7 +7,7 @@
 # 多 Agent 级联对话最大递归深度 — 防止循环引用
 MULTI_AGENT_MAX_CASCADE_DEPTH: int = 10
 
-# 多 Agent 模式下 JSON 格式回复解析失败最大重试次数
+# 多 Agent 级联回复路由解析失败最大重试次数
 MULTI_AGENT_JSON_RETRIES: int = 5
 
 # 多 Agent DSL 路由标签名

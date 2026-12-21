@@ -18,6 +18,7 @@ from interface.cron_router import ICronRouter
 from interface.filesystem import IFileSystem
 from interface.frontend_sink import IFrontendSink
 from interface.gateway_system import IGatewaySystem
+from interface.history_persistence import IHistoryPersistenceSystem
 from interface.mcp_system import IMCPSystem
 from interface.modality_capability_system import IModalityCapabilitySystem
 from interface.runtime_system import IDPRuntimeSystem, IRuntimeSystem
@@ -228,6 +229,7 @@ class Application(AsyncArchitecture):
         metadata = AsyncArchitecture.get_system(self, ISessionMetadataService)
         approval = AsyncArchitecture.get_system(self, IApprovalSystem)
         modality = AsyncArchitecture.get_system(self, IModalityCapabilitySystem)
+        history_persistence = AsyncArchitecture.get_system(self, IHistoryPersistenceSystem)
 
         # 步骤 2：同一接收状态下封闭新工作；长连接与输出保留。
         gateway.stop_accepting()
@@ -265,6 +267,9 @@ class Application(AsyncArchitecture):
             "Shutdown input flush | accepted=%d appended=%d persisted=%d ephemeral=%d",
             report.accepted, report.appended, report.persisted, report.ephemeral,
         )
+
+        # 步骤 6.5：停止业务后统一全量刷盘仍脏的 History，失败聚合报告。
+        await history_persistence.flush_all_for_shutdown()
 
         # 步骤 7：History 刷新完成后才结束连接与服务器。
         await sink.close_all_connections()

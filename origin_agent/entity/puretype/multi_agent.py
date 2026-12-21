@@ -7,4 +7,6 @@ class AgentResponse(BaseModel):
     visible_characters: list[str] = Field(default_factory=list)
     response_characters: list[str] = Field(default_factory=list)
     reasoning: str | None = None
+    visible_tagged: bool = False
+    response_tagged: bool = False
 

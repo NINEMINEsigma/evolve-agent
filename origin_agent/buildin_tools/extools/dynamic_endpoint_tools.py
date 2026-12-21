@@ -46,7 +46,7 @@ from abstract.tools.tool import (
 )
 from entry.base_agent_loop import ToolContext
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel, DynamicEndpointInfo
+from entity.puretype import ToolDangerLevel, DynamicEndpointInfo
 from entity.error import (
     DynamicEndpointConflictError,
     DynamicEndpointInputError,
@@ -223,7 +223,6 @@ class RegisterDynamicEndpointTool(TypedTool[None]):
             toolset="dynamic",
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
             schema={
             # 注册一个动态 HTTP POST 端点，返回 URL 供 agent 在消息中渲染可点击按钮。
             #
@@ -332,7 +331,6 @@ class UnregisterDynamicEndpointTool(TypedTool[None]):
             toolset="dynamic",
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
             schema={
             # 解除注册指定端点，后续 POST 请求将返回 404。
             #
@@ -406,7 +404,6 @@ class ListDynamicEndpointsTool(TypedTool[None]):
             toolset="dynamic",
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
             schema={
             # 列出当前 agent 自己注册的动态端点（按 agent 过滤，看不到其他 agent 的端点）。
             #

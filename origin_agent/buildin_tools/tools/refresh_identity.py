@@ -5,8 +5,7 @@ from __future__ import annotations
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, ToolPostprocessEffect, tool_result
 from util.tool_results import output_from_data
 from entity.constant import SOUL_META_CHARACTER_NAME_KEY
-from entity.puretype import RefreshIdentityState, ToolAvailability, ToolDangerLevel
-from entry.base_agent_loop import IMainSessionLoop
+from entity.puretype import RefreshIdentityState, ToolDangerLevel
 from interface.session_manager import ISessionManager
 from system.soul import read_main_agent_identity
 
@@ -31,7 +30,6 @@ class RefreshIdentityTool(TypedTool[RefreshIdentityState]):
             toolset="core",
             schema=_REFRESH_IDENTITY_SCHEMA,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
             main_agent_only=True,
             is_async=True,
         )
@@ -39,8 +37,10 @@ class RefreshIdentityTool(TypedTool[RefreshIdentityState]):
     async def handle(self, execution: TypedToolExecution[RefreshIdentityState]) -> ToolHandlerResult[RefreshIdentityState]:
         context = execution.context
         loop = context.loop
-        if not isinstance(loop, IMainSessionLoop):
-            raise TypeError("Identity refresh requires a main-session Loop")
+        if not loop.is_primary_agent(context.character_name):
+            return ToolHandlerResult[RefreshIdentityState](
+                output=error_output("Only the main Agent can refresh main session identity"),
+            )
         current = loop.main_agent_identity
         identity = read_main_agent_identity(
             context.runtime_context.agentspace, context.llm_profile,

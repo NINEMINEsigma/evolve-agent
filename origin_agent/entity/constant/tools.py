@@ -15,6 +15,9 @@ MCP_TOOL_MODULE: str = "component.mcp_tools"
 # 工具模块的唯一对象声明名称。
 TOOLSET_DECLARATION_NAME: str = "TOOLSET"
 
+# 新会话默认加载的工具集名称；会话记录持久化完整的 loaded_toolsets 字段。
+DEFAULT_LOADED_TOOLSET_NAME: str = "core"
+
 # 包入口与注册表实现不作为工具模块扫描。
 TOOL_DISCOVERY_EXCLUDED_FILENAMES: frozenset[str] = frozenset({"__init__.py", "registry.py"})
 

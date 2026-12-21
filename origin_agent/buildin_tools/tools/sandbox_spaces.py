@@ -4,8 +4,8 @@
 ``AddSandboxSpaceTool`` 与 ``RemoveSandboxSpaceTool`` 实例；``handle`` 复用无状态
 ``_handle_add_sandbox_space`` / ``_handle_remove_sandbox_space`` 函数，并显式传入
 ``TypedToolExecution[None].context``。
-两个工具仅在 fast 模式可见，均为 critical；普通模式主Agent与多Agent模式
-主Agent可调用。随意聊聊会话不加载 ``sandbox`` 工具集。
+两个工具仅在 fast 模式可见，均为 critical；仅主会话的主 Agent 角色可调用，
+非主参与角色不可用。固定内置会话锁定 ``loaded_toolsets``，不加载 ``sandbox`` 工具集。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any, TYPE_CHECKING
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.puretype import DynamicSandboxSpace, ToolAvailability, ToolDangerLevel
+from entity.puretype import DynamicSandboxSpace, ToolDangerLevel
 from system.application import Application
 
 if TYPE_CHECKING:
@@ -36,9 +36,7 @@ def _require_main_agent(context: ToolContext | None) -> str | None:
     if context.runtime_context.mode != "fast":
         return "Dynamic sandbox spaces can only be modified in fast mode"
     character_name = context.character_name or context.loop.current_character_agent
-    from entry.base_agent_loop import IMainSessionLoop
-
-    if not isinstance(context.loop, IMainSessionLoop) or not context.loop.is_primary_agent(character_name):
+    if not context.loop.is_primary_agent(character_name):
         return "Only the main Agent can modify global dynamic sandbox spaces"
     return None
 
@@ -214,7 +212,6 @@ class AddSandboxSpaceTool(TypedTool[None]):
             schema=_ADD_SANDBOX_SPACE_SCHEMA,
             check_fn=_fast_mode_available,
             danger_level=ToolDangerLevel.critical,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -234,7 +231,6 @@ class RemoveSandboxSpaceTool(TypedTool[None]):
             schema=_REMOVE_SANDBOX_SPACE_SCHEMA,
             check_fn=_fast_mode_available,
             danger_level=ToolDangerLevel.critical,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

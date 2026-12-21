@@ -49,12 +49,11 @@ class AgentHistoryContext:
             from system.mods import load_mod_catalog_block
 
             loop = actor.loop
-            scope = loop.get_tool_availability_scope()
             loaded = loop.get_loaded_toolsets()
             prompts = []
             if main_identity is not None:
                 prompts.extend(build_agent_system_prompt(
-                    actor.runtime_context, collect_skill_prompts(), scope, profile=actor.llm_profile,
+                    actor.runtime_context, collect_skill_prompts(), profile=actor.llm_profile,
                     session_id=actor.session_id, loaded_toolsets=loaded, main_identity=main_identity,
                 ))
             prompts.extend(role_prompts)
@@ -62,7 +61,7 @@ class AgentHistoryContext:
             if spaces:
                 prompts.append(spaces)
             if mode == "child":
-                catalog = build_toolset_catalog_block(loaded, scope)
+                catalog = build_toolset_catalog_block(loaded)
                 if catalog:
                     prompts.append(catalog)
             if mode == "multi":

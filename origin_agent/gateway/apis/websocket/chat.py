@@ -132,17 +132,17 @@ class ChatWebSocketAPI(APIComponent):
             await _send_approval_mode_state(ws, sid)
             loop = manager.get_loop(sid)
             if loop is not None:
-                agents_info: list[str] | None = []
-                from entry.multi_agent_loop import MultiAgentLoop
-                if isinstance(loop, MultiAgentLoop):
-                    agents_info = list(loop.get_agents().keys())
-                await sink.emit_main_agent_identity(sid, loop.main_agent_identity, agents=agents_info)
-                # 身份发送可能等待；重新确认当前Loop，不能用旧名单覆盖模式替换通知。
+                from entity.puretype import MainAgentIdentityOutput
+                agents_info: list[str] | None = list(loop.loop.get_agents().keys())
+                await loop.loop.publish_output(MainAgentIdentityOutput(
+                    session_id=sid, identity=loop.main_agent_identity, agents=agents_info,
+                ))
+                # 身份发送可能等待；重新确认当前Loop，不能用旧名单覆盖替换通知。
                 current_loop = manager.get_loop(sid)
                 history_loop = current_loop if current_loop is not None else loop
                 agents_info = None
                 if current_loop is not None:
-                    agents_info = list(current_loop.get_agents().keys()) if isinstance(current_loop, MultiAgentLoop) else []
+                    agents_info = list(current_loop.loop.get_agents().keys())
                 history_payload = json.dumps(Message(
                     type=MessageType.HISTORY_SYNC, session_id=sid,
                     history_count=history_loop.loop.history.count,

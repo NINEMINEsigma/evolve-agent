@@ -19,7 +19,7 @@ from typing import Any
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
 from buildin_tools.automation._win32 import WNDENUMPROC, get_client_rect, get_window_rect, user32
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +235,6 @@ class WindowFindTool(TypedTool[None]):
             schema=_WINDOW_FIND_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

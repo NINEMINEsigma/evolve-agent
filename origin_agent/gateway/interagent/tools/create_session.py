@@ -1,4 +1,4 @@
-"""Create an ordinary main session with fixed YOLO approval."""
+"""Create a main session with fixed YOLO approval."""
 
 from mcp.types import ToolAnnotations
 
@@ -12,7 +12,7 @@ from gateway.session_lifecycle import create_main_session
 class CreateSession(InteragentTool[CreateSessionRequest, CreateSessionResult]):
     name = INTERAGENT_CREATE_SESSION_TOOL
     description = (
-        "Create an ordinary main session with YOLO approval and return its ID and communication endpoint. "
+        "Create a main session with YOLO approval and return its ID and communication endpoint. "
         "Optionally select an exact llm_profile_name and archived source session IDs. Omitted or null "
         "llm_profile_name uses the globally most recently used Profile, even when inheriting sources. "
         "Missing or unavailable default configuration permits creation but subsequent replies can fail; "

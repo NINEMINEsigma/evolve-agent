@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, ToolPostprocessEffect
 from entity.constant import TOOL_INTERNAL_ARG_KEYS
 from entity.error import SessionGoalsRequestError
-from entity.puretype import GoalMutationToolState, ToolAvailability, ToolDangerLevel
+from entity.puretype import GoalMutationToolState, ToolDangerLevel
 from entity.puretype.session_goals import (
     GoalCloseRequest, GoalLogRequest, GoalStartRequest, GoalUpdateRequest,
     ReadGoalRequest, ReadTodosRequest, TodoMutationRequest,
@@ -28,7 +28,6 @@ class _SessionGoalTool(TypedTool[S]):
     def __init__(self, name: str, request_type: type[BaseModel], description: str,
                  danger: ToolDangerLevel, *, state_type: type[S], boundary: bool = False) -> None:
         super().__init__(state_type=state_type, name=name, toolset="core", is_async=True, danger_level=danger,
-                         availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
                          main_agent_only=True, accepts_following_calls=not boundary,
                          schema={"description": description, "parameters": request_type.model_json_schema()})
         self._request_type = request_type

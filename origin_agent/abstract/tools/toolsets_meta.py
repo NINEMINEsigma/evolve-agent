@@ -32,7 +32,7 @@ Context and compression conventions:
 - Load this toolset only when the user needs to grant or revoke a global logical namespace.
 - AddSandboxSpace never overwrites an existing name; remove the old space before adding changed configuration.
 - is_readonly must be supplied explicitly. Read-only is enforced by Sandbox file APIs, not by OS-level process isolation.
-- The Colloquy session intentionally cannot load this management toolset.""",
+- Sessions with locked loaded toolsets (including fixed built-in sessions) intentionally cannot load this management toolset.""",
     ),
     BaseToolSet(
         name="filesystem",
@@ -103,7 +103,7 @@ Explicit-profile media forwarding:
     ),
     BaseToolSet(
         name="multiagent",
-        description="Delegate independent work to ordinary sub-Agents or one-shot safe temporary Agents; discover and manage roles; enter and exit multi-Agent mode.",
+        description="Delegate independent work to ordinary sub-Agents or one-shot safe temporary Agents; discover and manage roles.",
         usage_guide="""Sub-agent conventions:
 - After launching a sub-agent with RunSubAgent, you MUST wait for the [subagent-result] message before interacting with it again.
 - Do NOT call ChatSubAgent to check whether the sub-agent is alive, to ask "are you there", or to urge it to respond faster. The system will reject such calls while the sub-agent is still generating its current response.
@@ -113,8 +113,8 @@ Explicit-profile media forwarding:
 
 Task-agent conventions:
 - Use RunTaskAgent to launch a one-shot task agent with a single prompt. It inherits a snapshot of the parent main session's active LLM Profile at call time; RunTaskAgent does not accept separate model or temperature parameters.
-- A task agent can only use tools from its loaded toolsets whose availability includes TASKAGENT and whose danger level is safe.
-- LoadToolset may load additional toolsets when it is available, but loading never authorizes tools outside the same TASKAGENT-and-safe intersection.
+- A task agent can only use tools from its loaded toolsets and its execution authorization is capped at the `safe` danger level.
+- LoadToolset may load additional toolsets when it is available, but loading never raises the `safe` danger-level cap.
 - The result will be delivered as a [subagent-result] message when the task completes. Do not poll or chat with task agents.
 - Use StopTaskAgent with the session_id if a task agent must be terminated early.
 - Task agents are fire-and-forget: no history is saved, no persistent session.

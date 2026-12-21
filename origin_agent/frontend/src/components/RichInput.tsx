@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import type { PendingImage, PendingAudio, PendingVideo } from "../hooks/useWebSocket";
 import MentionMenu, { type MentionItem } from "./MentionMenu";
+import RouteAgentMenu from "./RouteAgentMenu";
+import {
+  buildRouteAgentRows, buildRouteTag,
+  type RouteAgentRow, type RouteKind, type RouteSpecial,
+} from "./routeTagMenu";
 import { DIMENSIONS } from "../constants/dimensions";
 import { TIMING } from "../constants/timing";
 import { fetchJsonWithTimeout } from "../services/fetchJsonWithTimeout";
@@ -9,8 +14,11 @@ import { createPendingMediaChip, migratePendingMediaChips, pendingMediaSelector,
 import MediaPlayer from "./primitives/MediaPlayer";
 import ProjectDialog from "./primitives/ProjectDialog";
 import mediaLabels from "./primitives/mediaPlaybackLabels.json";
+import mentionLabels from "./mentionLabels.json";
 
 const inlineAttachmentSelector = `.input-inline-image, ${pendingMediaSelector}`;
+const ATOMIC_CHIP_SELECTOR = ".input-mention-chip, .input-route-chip";
+const EMPTY_ROUTE_AGENTS: readonly string[] = [];
 
 interface RichInputProps {
   value: string;
@@ -28,27 +36,98 @@ interface RichInputProps {
   preloadMentions?: boolean;
   disabled?: boolean;
   placeholder?: string;
+  /** 当前 Loop 的只读运行时 Agent 名单；为空时不提供 @ 路由标签菜单。 */
+  routeAgents?: readonly string[];
+  routePrimaryAgent?: string | null;
 }
 
 // ── mention 状态 ──────────────────────────────────────────────
 
 interface MentionState {
-  trigger: "" | "@" | "/";   // "" 表示未激活
-  query: string;          // @ 或 / 之后的搜索文本
-  range: Range | null;    // 触发字符前的选区快照
+  trigger: "" | "@" | "/";
+  stage: "none" | "route-kind" | "route-agents" | "reference";
+  query: string;
+  range: Range | null;
   items: MentionItem[];
+  routeKind: RouteKind | null;
+  routeSpecial: RouteSpecial | null;
+  routeAgents: string[];
   selectedIndex: number;
   position: { x: number; y: number; openUpward: boolean };
 }
 
 const MENTION_NONE: MentionState = {
   trigger: "",
+  stage: "none",
   query: "",
   range: null,
   items: [],
+  routeKind: null,
+  routeSpecial: null,
+  routeAgents: [],
   selectedIndex: 0,
   position: { x: 0, y: 0, openUpward: false },
 };
+
+const ROUTE_KIND_ITEMS: MentionItem[] = [
+  {
+    id: "route-kind:visible",
+    kind: "route-kind",
+    routeKind: "visible",
+    label: mentionLabels.routeVisibleKindLabel,
+    description: mentionLabels.routeVisibleKindDescription,
+    icon: "route-visible",
+    group: "route",
+  },
+  {
+    id: "route-kind:response",
+    kind: "route-kind",
+    routeKind: "response",
+    label: mentionLabels.routeResponseKindLabel,
+    description: mentionLabels.routeResponseKindDescription,
+    icon: "route-response",
+    group: "route",
+  },
+];
+
+function buildRouteKindItems(query: string): MentionItem[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [...ROUTE_KIND_ITEMS];
+  return ROUTE_KIND_ITEMS.filter((item) => item.label.toLowerCase().includes(normalized)
+    || (item.description ?? "").toLowerCase().includes(normalized)
+    || (item.routeKind ?? "").includes(normalized));
+}
+
+function emptyElementSibling(node: Node, direction: "previous" | "next"): HTMLElement | null {
+  let current: ChildNode | null = direction === "previous" ? node.previousSibling : node.nextSibling;
+  while (current && current.nodeType === Node.TEXT_NODE && !(current.textContent || "").length) {
+    current = direction === "previous" ? current.previousSibling : current.nextSibling;
+  }
+  return current instanceof HTMLElement ? current : null;
+}
+
+function adjacentAtomicChip(range: Range, direction: "backward" | "forward"): HTMLElement | null {
+  if (!range.collapsed) return null;
+  const container = range.startContainer;
+  if (container.nodeType === Node.TEXT_NODE) {
+    if (direction === "backward") {
+      if (range.startOffset > 0) return null;
+      const previous = emptyElementSibling(container, "previous");
+      return previous?.matches(ATOMIC_CHIP_SELECTOR) ? previous : null;
+    }
+    if (range.startOffset < (container.textContent || "").length) return null;
+    const next = emptyElementSibling(container, "next");
+    return next?.matches(ATOMIC_CHIP_SELECTOR) ? next : null;
+  }
+  if (container.nodeType === Node.ELEMENT_NODE) {
+    const element = container as HTMLElement;
+    const child = direction === "backward"
+      ? element.childNodes[range.startOffset - 1]
+      : element.childNodes[range.startOffset];
+    return child instanceof HTMLElement && child.matches(ATOMIC_CHIP_SELECTOR) ? child : null;
+  }
+  return null;
+}
 
 // ── 数据加载 (带 TTL 缓存) ────────────────────────────────────
 
@@ -66,7 +145,10 @@ async function loadSkillItems(): Promise<MentionItem[]> {
       return value.skills.map((entry: unknown): MentionItem => {
         if (!entry || typeof entry !== "object" || !("name" in entry) || typeof entry.name !== "string"
           || !("description" in entry) || typeof entry.description !== "string") throw new Error("Invalid skill entry");
-        return { id: entry.name, label: entry.name, description: entry.description, icon: "skill" };
+        return {
+          id: entry.name, label: entry.name, description: entry.description,
+          icon: "skill", group: "skill", kind: "skill",
+        };
       });
     });
   _skillsCache = { items, ts: Date.now() };
@@ -89,8 +171,14 @@ async function loadAgentspaceItems(query: string): Promise<MentionItem[]> {
         return value.entries.map((entry: unknown): MentionItem => {
           if (!entry || typeof entry !== "object" || !("name" in entry) || typeof entry.name !== "string"
             || !("type" in entry) || (entry.type !== "dir" && entry.type !== "file")) throw new Error("Invalid directory entry");
-          return { id: dir ? `${dir}/${entry.name}` : entry.name, label: entry.name,
-            description: entry.type === "dir" ? errorLabels.directoryLabel : "", icon: entry.type === "dir" ? "dir" : "file" };
+          return {
+            id: dir ? `${dir}/${entry.name}` : entry.name,
+            label: entry.name,
+            description: entry.type === "dir" ? errorLabels.directoryLabel : "",
+            icon: entry.type === "dir" ? "dir" : "file",
+            group: "file",
+            kind: entry.type === "dir" ? "dir" : "file",
+          };
         });
       });
     _agentspaceDirCache.set(dir, { items: entries, ts: Date.now() });
@@ -116,6 +204,8 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   preloadMentions = true,
   disabled,
   placeholder,
+  routeAgents = EMPTY_ROUTE_AGENTS,
+  routePrimaryAgent = null,
 }, ref) {
   const innerRef = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => innerRef.current!);
@@ -128,104 +218,8 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   const mentionRef = useRef<MentionState>(MENTION_NONE);
   mentionRef.current = mention;
   const loadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // 组件挂载时预加载 agentspace 根目录和 skills 列表，让首次 @ 或 / 能立刻显示菜单
-  useEffect(() => {
-    if (!preloadMentions) return;
-    void loadAgentspaceItems("").catch(() => {});
-    void loadSkillItems().catch(() => {});
-  }, [preloadMentions]);
-
-  useEffect(() => {
-    const el = divRef.current;
-    if (!el) return;
-    const currentText = el.innerText || "";
-    if (value !== el.innerHTML && value !== currentText) {
-      el.innerHTML = value;
-      migratePendingMediaChips(el);
-      setMediaPreview(null);
-      setIsEmpty(!el.innerText?.trim() && !el.querySelector(inlineAttachmentSelector));
-      autoResize();
-    }
-  }, [value]);
-
-  useEffect(() => {
-    const el = divRef.current;
-    if (!el) return;
-    const ids = new Set(pendingImages.map((img) => img.id));
-    el.querySelectorAll<HTMLSpanElement>(".input-inline-image").forEach((node) => {
-      if (!ids.has(node.dataset.imageId || "")) {
-        node.remove();
-      }
-    });
-    setIsEmpty(!el.innerText?.trim() && !el.querySelector(inlineAttachmentSelector));
-  }, [pendingImages]);
-
-  useEffect(() => {
-    const el = divRef.current;
-    if (!el) return;
-    const audioIds = new Set(pendingAudios.map((au) => au.id));
-    el.querySelectorAll<HTMLSpanElement>(".input-inline-audio").forEach((node) => {
-      if (!audioIds.has(node.dataset.audioId || "")) {
-        node.remove();
-      }
-    });
-    setIsEmpty(!el.innerText?.trim() && !el.querySelector(".input-inline-image") && !el.querySelector(".input-inline-audio"));
-  }, [pendingAudios]);
-
-  useEffect(() => {
-    const el = divRef.current;
-    if (!el) return;
-    const videoIds = new Set(pendingVideos.map((vd) => vd.id));
-    el.querySelectorAll<HTMLSpanElement>(".input-inline-video").forEach((node) => {
-      if (!videoIds.has(node.dataset.videoId || "")) {
-        node.remove();
-      }
-    });
-    setIsEmpty(!el.innerText?.trim() && !el.querySelector(".input-inline-image") && !el.querySelector(".input-inline-audio") && !el.querySelector(".input-inline-video"));
-  }, [pendingVideos]);
-
-  // 自动插入新的音频块到输入框
-  useEffect(() => {
-    const el = divRef.current;
-    if (!el) return;
-    
-    for (const audio of pendingAudios) {
-      // 检查是否已经存在
-      const existing = el.querySelector(`[data-audio-id="${audio.id}"]`);
-      if (existing) continue;
-      
-      el.appendChild(createPendingMediaChip("audio", audio.id, audio.dataUrl));
-    }
-    
-    notifyChange();
-    autoResize();
-  }, [pendingAudios, onRemoveAudio]);
-
-  // 自动插入新的视频块到输入框
-  useEffect(() => {
-    const el = divRef.current;
-    if (!el) return;
-
-    for (const video of pendingVideos) {
-      const existing = el.querySelector(`[data-video-id="${video.id}"]`);
-      if (existing) continue;
-
-      el.appendChild(createPendingMediaChip("video", video.id, video.dataUrl));
-    }
-
-    notifyChange();
-    autoResize();
-  }, [pendingVideos, onRemoveVideo]);
-
-  const notifyChange = () => {
-    const el = divRef.current;
-    if (!el) return;
-    const html = el.innerHTML;
-    const text = el.innerText || "";
-    setIsEmpty(!text.trim() && !el.querySelector(inlineAttachmentSelector));
-    onChange(html, text);
-  };
+  const routeAgentsRef = useRef(routeAgents);
+  routeAgentsRef.current = routeAgents;
 
   const autoResize = useCallback(() => {
     const el = divRef.current;
@@ -247,6 +241,104 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     }
   }, []);
 
+  const notifyChange = () => {
+    const el = divRef.current;
+    if (!el) return;
+    const html = el.innerHTML;
+    const text = el.innerText || "";
+    setIsEmpty(!text.trim() && !el.querySelector(`${inlineAttachmentSelector}, ${ATOMIC_CHIP_SELECTOR}`));
+    onChange(html, text);
+  };
+
+  // 组件挂载时预加载 / 菜单的根目录和技能列表，让首次 / 能立刻显示菜单
+  useEffect(() => {
+    if (!preloadMentions) return;
+    void loadAgentspaceItems("").catch(() => {});
+    void loadSkillItems().catch(() => {});
+  }, [preloadMentions]);
+
+  useEffect(() => {
+    const el = divRef.current;
+    if (!el) return;
+    const currentText = el.innerText || "";
+    if (value !== el.innerHTML && value !== currentText) {
+      el.innerHTML = value;
+      migratePendingMediaChips(el);
+      setMediaPreview(null);
+      setIsEmpty(!el.innerText?.trim() && !el.querySelector(`${inlineAttachmentSelector}, ${ATOMIC_CHIP_SELECTOR}`));
+      autoResize();
+    }
+  }, [value, autoResize]);
+
+  useEffect(() => {
+    const el = divRef.current;
+    if (!el) return;
+    const ids = new Set(pendingImages.map((img) => img.id));
+    el.querySelectorAll<HTMLSpanElement>(".input-inline-image").forEach((node) => {
+      if (!ids.has(node.dataset.imageId || "")) {
+        node.remove();
+      }
+    });
+    setIsEmpty(!el.innerText?.trim() && !el.querySelector(`${inlineAttachmentSelector}, ${ATOMIC_CHIP_SELECTOR}`));
+  }, [pendingImages]);
+
+  useEffect(() => {
+    const el = divRef.current;
+    if (!el) return;
+    const audioIds = new Set(pendingAudios.map((au) => au.id));
+    el.querySelectorAll<HTMLSpanElement>(".input-inline-audio").forEach((node) => {
+      if (!audioIds.has(node.dataset.audioId || "")) {
+        node.remove();
+      }
+    });
+    setIsEmpty(!el.innerText?.trim() && !el.querySelector(`.input-inline-image, .input-inline-audio, ${ATOMIC_CHIP_SELECTOR}`));
+  }, [pendingAudios]);
+
+  useEffect(() => {
+    const el = divRef.current;
+    if (!el) return;
+    const videoIds = new Set(pendingVideos.map((vd) => vd.id));
+    el.querySelectorAll<HTMLSpanElement>(".input-inline-video").forEach((node) => {
+      if (!videoIds.has(node.dataset.videoId || "")) {
+        node.remove();
+      }
+    });
+    setIsEmpty(!el.innerText?.trim() && !el.querySelector(`.input-inline-image, .input-inline-audio, .input-inline-video, ${ATOMIC_CHIP_SELECTOR}`));
+  }, [pendingVideos]);
+
+  // 自动插入新的音频块到输入框
+  useEffect(() => {
+    const el = divRef.current;
+    if (!el) return;
+
+    for (const audio of pendingAudios) {
+      // 检查是否已经存在
+      const existing = el.querySelector(`[data-audio-id="${audio.id}"]`);
+      if (existing) continue;
+
+      el.appendChild(createPendingMediaChip("audio", audio.id, audio.dataUrl));
+    }
+
+    notifyChange();
+    autoResize();
+  }, [pendingAudios, onRemoveAudio]);
+
+  // 自动插入新的视频块到输入框
+  useEffect(() => {
+    const el = divRef.current;
+    if (!el) return;
+
+    for (const video of pendingVideos) {
+      const existing = el.querySelector(`[data-video-id="${video.id}"]`);
+      if (existing) continue;
+
+      el.appendChild(createPendingMediaChip("video", video.id, video.dataUrl));
+    }
+
+    notifyChange();
+    autoResize();
+  }, [pendingVideos, onRemoveVideo]);
+
   useEffect(() => {
     if (disabled) {
       setMention(MENTION_NONE);
@@ -256,7 +348,8 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
 
   // ── mention 核心逻辑 ─────────────────────────────────────────
 
-  // 检测光标前是否有未完成的 @ 或 / 触发
+  // 检测光标前是否有未完成的 @ 或 / 触发。
+  // @ 只用于路由标签两级智能填充；/ 用于技能与工作空间文件引用。
   const detectMention = useCallback(() => {
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return;
@@ -271,8 +364,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     }
     const textBefore = (node.textContent || "").substring(0, range.startOffset);
 
-    // 查找最后一个 @，以及仅位于输入开头或空白之后的 /。
-    // @ 后的 / 是路径分隔符（例如 @project/src/），不能被当作 /skill 触发符。
+    // / 仅在输入开头或空白之后触发；路径中的 / 是分隔符，不重复触发菜单。
     const atIdx = textBefore.lastIndexOf("@");
     let slashIdx = -1;
     for (let index = textBefore.lastIndexOf("/"); index >= 0; index = textBefore.lastIndexOf("/", index - 1)) {
@@ -283,7 +375,7 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     }
     const triggerIdx = Math.max(atIdx, slashIdx);
     if (triggerIdx === -1) {
-      setMention(MENTION_NONE);
+      setMention((previous) => previous.stage === "none" ? previous : MENTION_NONE);
       return;
     }
 
@@ -292,8 +384,19 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
 
     // 触发字符和查询文本之间不能有空格或换行
     if (/[\s\n]/.test(query)) {
-      setMention(MENTION_NONE);
+      setMention((previous) => previous.stage === "none" ? previous : MENTION_NONE);
       return;
+    }
+    if (triggerChar === "@") {
+      if (!routeAgentsRef.current.length) {
+        setMention((previous) => previous.stage === "none" ? previous : MENTION_NONE);
+        return;
+      }
+      // 用户直接键入完整路由标签正文时不再弹菜单，避免拦截后续输入与发送。
+      if (/^[A-Za-z_-]+\s*\(/.test(query)) {
+        setMention((previous) => previous.stage === "none" ? previous : MENTION_NONE);
+        return;
+      }
     }
 
     // 计算菜单位置: 使用视口坐标 (position:fixed)，避免 absolute 超出视口时撑大页面
@@ -301,41 +404,67 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     probeRange.setStart(node, triggerIdx);
     probeRange.setEnd(node, triggerIdx + 1);
     const probeRect = probeRange.getBoundingClientRect();
-
-    // 判断下方空间是否足够，不够则向上展开
     const spaceBelow = window.innerHeight - probeRect.bottom;
     const openUpward = spaceBelow < DIMENSIONS.MENU_MAX_HEIGHT && probeRect.top > DIMENSIONS.MENU_MAX_HEIGHT;
     const menuX = probeRect.left;
     const menuY = openUpward ? probeRect.top : probeRect.bottom;
+    const position = { x: menuX, y: menuY, openUpward };
 
-    setMention({
-      trigger: triggerChar,
-      query,
-      range: range.cloneRange(),
-      items: [],
-      selectedIndex: 0,
-      position: { x: menuX, y: menuY, openUpward },
+    setMention((previous) => {
+      if (triggerChar === "@") {
+        if (previous.stage === "route-agents" && previous.trigger === "@" && previous.routeKind) {
+          return {
+            ...previous, query, range: range.cloneRange(), selectedIndex: 0, position,
+          };
+        }
+        return {
+          trigger: "@", stage: "route-kind", query, range: range.cloneRange(),
+          items: buildRouteKindItems(query), routeKind: null, routeSpecial: null,
+          routeAgents: [], selectedIndex: 0, position,
+        };
+      }
+      return {
+        trigger: "/", stage: "reference", query, range: range.cloneRange(),
+        items: [], routeKind: null, routeSpecial: null, routeAgents: [],
+        selectedIndex: 0, position,
+      };
     });
   }, []);
 
-  // debounce 加载菜单数据
+  // / 菜单加载技能与工作空间文件；@ 两级菜单同步过滤，不访问网络。
   useEffect(() => {
     if (loadTimer.current) clearTimeout(loadTimer.current);
     const generation = ++mentionLoadGeneration.current;
     setMentionError(null);
-    if (mention === MENTION_NONE) return;
-    const trigger = mention.trigger;
+    if (mention.stage !== "reference") return;
     const query = mention.query;
     const owns = () => generation === mentionLoadGeneration.current
-      && mentionRef.current.trigger === trigger && mentionRef.current.query === query;
+      && mentionRef.current.stage === "reference" && mentionRef.current.query === query;
     loadTimer.current = setTimeout(() => {
       void (async () => {
-        try {
-          const all = trigger === "/" ? await loadSkillItems() : await loadAgentspaceItems(query);
-          const items = trigger === "/" && query ? all.filter((item) => item.label.toLowerCase().includes(query.toLowerCase())) : all;
-          if (owns()) setMention((previous) => previous === MENTION_NONE ? previous : { ...previous, items, selectedIndex: 0 });
-        } catch (error) {
-          if (owns()) setMentionError({ trigger, query, message: `${errorLabels.mentionLoadFailed}: ${error instanceof Error ? error.message : errorLabels.requestFailed}` });
+        const [skillsResult, filesResult] = await Promise.allSettled([
+          loadSkillItems(),
+          loadAgentspaceItems(query),
+        ]);
+        const items: MentionItem[] = [];
+        if (skillsResult.status === "fulfilled") {
+          const normalized = query.toLowerCase();
+          const filtered = normalized
+            ? skillsResult.value.filter((item) => item.label.toLowerCase().includes(normalized))
+            : skillsResult.value;
+          items.push(...filtered);
+        }
+        if (filesResult.status === "fulfilled") items.push(...filesResult.value);
+        if (!owns()) return;
+        setMention((previous) => previous.stage !== "reference" || previous.query !== query
+          ? previous : { ...previous, items, selectedIndex: 0 });
+        const failures = [skillsResult, filesResult].filter((result): result is PromiseRejectedResult => result.status === "rejected");
+        if (failures.length) {
+          const first = failures[0].reason;
+          setMentionError({
+            trigger: "/", query,
+            message: `${errorLabels.mentionLoadFailed}: ${first instanceof Error ? first.message : errorLabels.requestFailed}`,
+          });
         }
       })();
     }, TIMING.INPUT_DEBOUNCE);
@@ -343,72 +472,176 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
       mentionLoadGeneration.current += 1;
       if (loadTimer.current) clearTimeout(loadTimer.current);
     };
-  }, [mention.trigger, mention.query]);
+  }, [mention.stage, mention.query]);
 
-  // ── 插入 mention 标签 ─────────────────────────────────────────
+  // ── 替换触发文本 ─────────────────────────────────────────────
 
-  const insertMention = useCallback((item: MentionItem) => {
+  const deleteMentionTrigger = useCallback((): Range | null => {
     const m = mentionRef.current;
-    if (m === MENTION_NONE || !m.range) return;
-    const el = divRef.current;
-    if (!el) return;
-
-    // 删除从触发字符到当前光标的内容
+    if (!m.range) return null;
+    const container = m.range.startContainer;
+    if (container.nodeType !== Node.TEXT_NODE) return null;
+    const start = m.range.startOffset - (m.trigger.length + m.query.length);
+    if (start < 0) return null;
     const sel = window.getSelection();
-    if (!sel) return;
+    if (!sel) return null;
+    const delRange = document.createRange();
+    delRange.setStart(container, start);
+    delRange.setEnd(container, m.range.startOffset);
     sel.removeAllRanges();
     sel.addRange(m.range);
-
-    // 扩展选区到触发字符前
-    const delRange = document.createRange();
-    delRange.setStart(m.range.startContainer, m.range.startOffset - (m.trigger.length + m.query.length));
-    delRange.setEnd(m.range.startContainer, m.range.startOffset);
     delRange.deleteContents();
+    const insertionRange = document.createRange();
+    insertionRange.setStart(delRange.startContainer, delRange.startOffset);
+    insertionRange.collapse(true);
+    return insertionRange;
+  }, []);
 
-    // 目录选择用于继续导航：保留 @ 路径文本并追加 /，让菜单立即查询子目录。
+  const transitionToRouteAgents = (routeKind: RouteKind) => {
+    const m = mentionRef.current;
+    if (m.trigger !== "@" || m.stage !== "route-kind") return;
+    const insertionRange = deleteMentionTrigger();
+    if (!insertionRange) return;
+    const atNode = document.createTextNode("@");
+    insertionRange.insertNode(atNode);
+    const caret = document.createRange();
+    caret.setStart(atNode, 1);
+    caret.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(caret);
+    const next: MentionState = {
+      ...m,
+      stage: "route-agents",
+      query: "",
+      range: caret.cloneRange(),
+      items: [],
+      routeKind,
+      routeSpecial: null,
+      routeAgents: [],
+      selectedIndex: 0,
+    };
+    mentionRef.current = next;
+    setMention(next);
+    notifyChange();
+    autoResize();
+  };
+
+  const toggleRouteRow = (row: RouteAgentRow) => {
+    setMention((previous) => {
+      if (previous.stage !== "route-agents" || !previous.routeKind) return previous;
+      if (row.kind === "special" && row.special) {
+        if (previous.routeSpecial === row.special) return { ...previous, routeSpecial: null };
+        return { ...previous, routeSpecial: row.special, routeAgents: [] };
+      }
+      if (row.kind === "agent" && row.name) {
+        if (previous.routeSpecial !== null) {
+          return { ...previous, routeSpecial: null, routeAgents: [row.name] };
+        }
+        const exists = previous.routeAgents.includes(row.name);
+        return {
+          ...previous,
+          routeAgents: exists
+            ? previous.routeAgents.filter((name) => name !== row.name)
+            : [...previous.routeAgents, row.name],
+        };
+      }
+      return previous;
+    });
+  };
+
+  const confirmRouteTag = () => {
+    const m = mentionRef.current;
+    if (m.stage !== "route-agents" || !m.routeKind) return;
+    let tagText = buildRouteTag(m.routeKind, m.routeSpecial, m.routeAgents, routeAgentsRef.current);
+    if (!tagText) {
+      // 未显式勾选时按当前高亮项智能填充单个 Agent / 全体 / 无人。
+      const rows = buildRouteAgentRows(
+        m.routeKind, m.query, routeAgentsRef.current, routePrimaryAgent,
+        m.routeSpecial, m.routeAgents,
+      );
+      const row = rows[m.selectedIndex];
+      if (row?.kind === "agent" && row.name) {
+        tagText = buildRouteTag(m.routeKind, null, [row.name], routeAgentsRef.current);
+      } else if (row?.kind === "special" && row.special) {
+        tagText = buildRouteTag(m.routeKind, row.special, [], routeAgentsRef.current);
+      }
+    }
+    if (!tagText) return;
+    const insertionRange = deleteMentionTrigger();
+    if (!insertionRange) return;
+    const chip = document.createElement("span");
+    chip.className = `input-route-chip input-route-chip-${m.routeKind}`;
+    chip.contentEditable = "false";
+    chip.dataset.routeKind = m.routeKind;
+    chip.dataset.routeTag = tagText;
+    chip.textContent = tagText;
+    chip.setAttribute("aria-label", tagText);
+    insertionRange.insertNode(chip);
+    const space = document.createTextNode("\u00A0");
+    insertionRange.setStartAfter(chip);
+    insertionRange.collapse(true);
+    insertionRange.insertNode(space);
+    insertionRange.setStartAfter(space);
+    insertionRange.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(insertionRange);
+    mentionRef.current = MENTION_NONE;
+    setMention(MENTION_NONE);
+    notifyChange();
+    autoResize();
+  };
+
+  const insertReferenceItem = (item: MentionItem) => {
+    const insertionRange = deleteMentionTrigger();
+    if (!insertionRange) return;
+    // 目录选择用于继续导航：保留 / 路径文本并追加 /，让菜单立即查询子目录。
     // 目录不生成不可编辑 chip，鼠标点击、Tab 和 Enter 都不会结束输入。
-    if (m.trigger === "@" && item.icon === "dir") {
-      const directoryText = document.createTextNode(`@${item.id}/`);
-      delRange.insertNode(directoryText);
-      delRange.setStartAfter(directoryText);
-      delRange.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(delRange);
+    if (item.kind === "dir") {
+      const directoryText = document.createTextNode(`/${item.id}/`);
+      insertionRange.insertNode(directoryText);
+      insertionRange.setStartAfter(directoryText);
+      insertionRange.collapse(true);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(insertionRange);
       notifyChange();
       autoResize();
       detectMention();
       return;
     }
 
-    // 构建标签文本
-    const tagText = m.trigger === "@"
-      ? `@ws:${item.id}`
-      : `/skill:${item.id}`;
-
     // 创建不可编辑的 chip 节点
     const chip = document.createElement("span");
     chip.className = "input-mention-chip";
     chip.contentEditable = "false";
-    chip.dataset.mentionType = m.trigger === "@" ? "file" : "skill";
+    chip.dataset.mentionType = item.kind;
     chip.dataset.mentionValue = item.id;
-    chip.textContent = tagText;
-    // 末尾加一个空格方便继续输入
+    chip.textContent = item.kind === "skill" ? `/skill:${item.id}` : `ws:${item.id}`;
     const space = document.createTextNode("\u00A0");
-
-    // 插入 chip + 空格
-    delRange.insertNode(chip);
-    delRange.setStartAfter(chip);
-    delRange.collapse(true);
-    delRange.insertNode(space);
-    delRange.setStartAfter(space);
-    delRange.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(delRange);
-
+    insertionRange.insertNode(chip);
+    insertionRange.setStartAfter(chip);
+    insertionRange.collapse(true);
+    insertionRange.insertNode(space);
+    insertionRange.setStartAfter(space);
+    insertionRange.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(insertionRange);
+    mentionRef.current = MENTION_NONE;
     setMention(MENTION_NONE);
     notifyChange();
     autoResize();
-  }, []);
+  };
+
+  const activateMentionItem = (item: MentionItem) => {
+    if (item.kind === "route-kind" && item.routeKind) {
+      transitionToRouteAgents(item.routeKind);
+      return;
+    }
+    insertReferenceItem(item);
+  };
 
   // ── 事件处理 ─────────────────────────────────────────────────
 
@@ -421,42 +654,89 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (disabled || e.nativeEvent.isComposing || (e.target instanceof Element && e.target.closest("button"))) return;
     const m = mentionRef.current;
-    const mentionActive = m !== MENTION_NONE;
-    const menuOpen = mentionActive && m.items.length > 0;
 
-    // 目录选择后重新加载子目录期间，候选项会暂时为空。
-    // 仍需拦截 Enter/Tab，避免落入普通 Enter 发送逻辑或切走输入焦点。
-    if (mentionActive && (e.key === "Enter" || e.key === "Tab")) {
-      e.preventDefault();
-      if (menuOpen && m.items[m.selectedIndex]) {
-        insertMention(m.items[m.selectedIndex]);
-      }
-      return;
-    }
-
-    if (menuOpen) {
+    if (m.stage === "route-agents" && m.routeKind) {
+      const rows = buildRouteAgentRows(
+        m.routeKind, m.query, routeAgents, routePrimaryAgent,
+        m.routeSpecial, m.routeAgents,
+      );
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setMention((prev) =>
-          prev === MENTION_NONE
-            ? prev
-            : { ...prev, selectedIndex: (prev.selectedIndex + 1) % prev.items.length },
-        );
+        if (rows.length) {
+          setMention((prev) => prev.stage !== "route-agents" || !rows.length
+            ? prev : { ...prev, selectedIndex: (prev.selectedIndex + 1) % rows.length });
+        }
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setMention((prev) =>
-          prev === MENTION_NONE
-            ? prev
-            : { ...prev, selectedIndex: (prev.selectedIndex - 1 + prev.items.length) % prev.items.length },
-        );
+        if (rows.length) {
+          setMention((prev) => prev.stage !== "route-agents" || !rows.length
+            ? prev : { ...prev, selectedIndex: (prev.selectedIndex - 1 + rows.length) % rows.length });
+        }
+        return;
+      }
+      if (e.key === " " || e.key === "Spacebar") {
+        e.preventDefault();
+        const row = rows[m.selectedIndex];
+        if (row) toggleRouteRow(row);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        confirmRouteTag();
         return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
         setMention(MENTION_NONE);
         return;
+      }
+    } else if (m.stage === "route-kind" || m.stage === "reference") {
+      const menuOpen = m.items.length > 0;
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        if (menuOpen && m.items[m.selectedIndex]) activateMentionItem(m.items[m.selectedIndex]);
+        return;
+      }
+      if (menuOpen) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setMention((prev) => prev.stage === "none" || !prev.items.length
+            ? prev : { ...prev, selectedIndex: (prev.selectedIndex + 1) % prev.items.length });
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setMention((prev) => prev.stage === "none" || !prev.items.length
+            ? prev : { ...prev, selectedIndex: (prev.selectedIndex - 1 + prev.items.length) % prev.items.length });
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setMention(MENTION_NONE);
+          return;
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        setMention(MENTION_NONE);
+        return;
+      }
+    }
+
+    // 退格/删除紧邻的不可编辑 chip 时整块移除，保持富文本原子编辑。
+    if ((e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) {
+        const chip = adjacentAtomicChip(sel.getRangeAt(0), e.key === "Backspace" ? "backward" : "forward");
+        if (chip) {
+          e.preventDefault();
+          chip.remove();
+          notifyChange();
+          autoResize();
+          detectMention();
+          return;
+        }
       }
     }
 
@@ -469,20 +749,18 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
   // 退格删除 chip — 通过 nativeEvent 取 inputType 判断退格操作
   const handleBeforeInput = (e: React.InputEvent<HTMLDivElement>) => {
     const native = e.nativeEvent as unknown as InputEvent;
-    if (native.inputType === "deleteContentBackward") {
-      const sel = window.getSelection();
-      if (!sel || !sel.rangeCount) return;
-      const range = sel.getRangeAt(0);
-      if (range.startOffset === 0) {
-        const prev = range.startContainer.previousSibling as HTMLElement | null;
-        if (prev?.classList?.contains("input-mention-chip")) {
-          e.preventDefault();
-          prev.remove();
-          notifyChange();
-          autoResize();
-        }
-      }
-    }
+    const direction = native.inputType === "deleteContentBackward"
+      ? "backward" : native.inputType === "deleteContentForward" ? "forward" : null;
+    if (!direction) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const chip = adjacentAtomicChip(sel.getRangeAt(0), direction);
+    if (!chip) return;
+    e.preventDefault();
+    chip.remove();
+    notifyChange();
+    autoResize();
+    detectMention();
   };
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -602,7 +880,9 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
     }
   };
 
-  const menuOpen = !disabled && mention !== MENTION_NONE && mention.items.length > 0;
+  const menuOpen = !disabled && (mention.stage === "route-kind" || mention.stage === "reference")
+    && mention.items.length > 0;
+  const routeMenuOpen = !disabled && mention.stage === "route-agents" && mention.routeKind !== null;
 
   return (
     <div className="rich-input-wrapper">
@@ -619,15 +899,29 @@ const RichInput = React.forwardRef<HTMLDivElement, RichInputProps>(function Rich
         data-placeholder={placeholder}
         suppressContentEditableWarning
       />
-      {mention !== MENTION_NONE && mentionError?.trigger === mention.trigger && mentionError.query === mention.query && (
+      {mention.stage === "reference" && mentionError?.trigger === mention.trigger && mentionError.query === mention.query && (
         <div role="status" className="tag-editor-error">{mentionError.message}</div>
       )}
       {menuOpen && (
         <MentionMenu
           items={mention.items}
           selectedIndex={mention.selectedIndex}
-          onSelect={insertMention}
+          onSelect={activateMentionItem}
           position={mention.position}
+        />
+      )}
+      {routeMenuOpen && mention.routeKind && (
+        <RouteAgentMenu
+          routeKind={mention.routeKind}
+          query={mention.query}
+          agents={routeAgents}
+          primaryAgent={routePrimaryAgent}
+          special={mention.routeSpecial}
+          selectedAgents={mention.routeAgents}
+          selectedIndex={mention.selectedIndex}
+          position={mention.position}
+          onToggleRow={toggleRouteRow}
+          onConfirm={confirmRouteTag}
         />
       )}
       {mediaPreview && !disabled && <ProjectDialog

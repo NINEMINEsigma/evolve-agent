@@ -677,12 +677,12 @@
 }
 
 /* 角色信息常显，只有操作和索引随悬停或焦点显示。 */
-.message-toolbar :is(.message-meta-index, .message-actions, .message-visibility-row) {
+.message-toolbar :is(.message-meta-index, .message-actions) {
   opacity: 0;
   transition: opacity var(--duration-fast);
 }
 
-.message:is(:hover, :focus-within) .message-toolbar :is(.message-meta-index, .message-actions, .message-visibility-row) {
+.message:is(:hover, :focus-within) .message-toolbar :is(.message-meta-index, .message-actions) {
   opacity: 1;
 }
 
@@ -732,11 +732,6 @@
   overflow-wrap: anywhere;
   background: rgba(251, 191, 36, 0.13);
   color: #fcd34d;
-}
-
-.message-meta-tag-response {
-  background: rgba(var(--accent-rgb, 99, 102, 241), 0.15);
-  color: var(--accent);
 }
 
 .message-actions {
@@ -1063,45 +1058,6 @@
 @media (max-width: 768px) {
   .message-avatar { width: 26px; height: 26px; font-size: 11px; }
   .message-assistant .message-bubble { padding: 8px 10px; }
-}
-
-/* ── Multi-agent message visibility row ── */
-.message-visibility-row {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 4px 0 0 0;
-  flex-wrap: wrap;
-  border-top: 1px solid var(--border);
-  margin-top: 4px;
-}
-
-.message-visibility-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-tertiary);
-  cursor: pointer;
-  transition: all var(--duration-fast);
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.message-visibility-dot.state-visible {
-  background: var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 0 4px var(--accent-glow);
-}
-
-.message-visibility-dot.state-response {
-  background: var(--multi-accent-base);
-  border-color: var(--multi-accent-base);
-  box-shadow: 0 0 6px rgba(var(--multi-accent-base-rgb), 0.5);
-}
-
-.message-visibility-dot.state-none {
-  opacity: 0.22;
 }
 
 /* ── Assistant HTML status-bar helpers ── */

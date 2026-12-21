@@ -19,7 +19,6 @@ from typing import Any, Dict
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
 from entity.constant import SUBPROCESS_TIMEOUT_DEFAULT
-from entity.puretype import ToolAvailability
 from system.pkgmgr import detect_package_manager
 from entity.error import SandboxError
 from system.sandbox import Access
@@ -250,7 +249,6 @@ class ValidateFrontendTool(TypedTool[None]):
             name="ValidateFrontend",
             toolset="frontend",
             schema=_VALIDATE_FRONTEND_SCHEMA,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

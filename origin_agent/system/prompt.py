@@ -32,7 +32,7 @@ from system.paths import find_repo_root
 from system.templates import read_template
 from system.context import RuntimeContext
 from entity.constant import STATIC_FILE_HTTP_PREFIX, DOWNLOADS_HTTP_PREFIX
-from entity.puretype import SystemInfo, ToolAvailability, LLMProfile
+from entity.puretype import SystemInfo, LLMProfile
 from entity.puretype.soul import MainAgentIdentity, SoulFileSelection
 from system.soul import resolve_soul_files
 
@@ -198,7 +198,6 @@ def build_system_prompt(
     fork_path: str = "",
     fix_fork_path: str = "",
     fix_log_path: str = "",
-    tool_availability_scope: ToolAvailability = ToolAvailability.MAIN,
     runtime_ctx: RuntimeContext | None = None, # 运行时配置：注入 base.txt 占位符
     profile: LLMProfile | None = None, # 活跃 LLM 配置（优先于 runtime_ctx 的已删除字段）
     session_id: str = "", # 当前会话 ID，注入 base.txt 的 {{session_id}} 占位符
@@ -218,9 +217,6 @@ def build_system_prompt(
     fork_path / fix_fork_path / fix_log_path:
         模板文件中 ``{fork_path}`` / ``{fix_fork_path}`` / ``{fix_log_path}``
         占位符的真实路径（通过 .format() 将 ``{{var}}`` 转换后再替换）。
-    tool_availability_scope:
-        当前 loop 的工具可用性 scope。仅当 scope 包含 ``MAIN`` 位时
-        才注入 sub-agent 工具使用说明段落。
 
     返回
     -------
@@ -307,14 +303,13 @@ def build_system_prompt(
 
     if loaded_toolsets is not None:
         from entry.agent_support.messages import build_toolset_catalog_block
-        catalog_block = build_toolset_catalog_block(loaded_toolsets, tool_availability_scope)
+        catalog_block = build_toolset_catalog_block(loaded_toolsets)
         if catalog_block:
             blocks.append(catalog_block)
 
-    if tool_availability_scope & ToolAvailability.MAIN:
-        subagent_catalog = build_subagent_catalog_block()
-        if subagent_catalog:
-            blocks.append(subagent_catalog)
+    subagent_catalog = build_subagent_catalog_block()
+    if subagent_catalog:
+        blocks.append(subagent_catalog)
 
     # 3b. 多模态能力与转发配置 — 有活跃 profile 时注入（只读探测缓存，不触发探测）
     if profile is not None:

@@ -4,7 +4,7 @@ factory 按已有 Profile 标识选择 origin 仓库中的 Chat Completions、Re
 
 每次 chat/chat_stream 的首个业务实参都是 History。Loop 提供本次身份、角色材料、工具权限和媒体处置能力。AgentHistoryContext 在首次准备时收集系统段落和钩子，选择该角色可见的消息，处理媒体和末用户后缀，清理视图中的孤立调用。已准备视图由单次逻辑请求复用。Responses 和 Anthropic 在预处理和正式请求时使用同一个客户端提供的回复来源，确保对原始正文与展示覆盖的选择一致；Chat Completions 与 LMStudio 继续按通用正文准备视图。临时 Agent 无 system 段。辅助请求构造自己的小型 History。message_view 与各协议编码器负责角色修饰、消息拼装、工具关联与 SDK 参数。
 
-固定和动态上下文扩展块都随 History 保存。`message_view` 在原有角色可见性和末用户消息条件下将这些块投影为文本，保留原标签及拼接顺序；动态后缀不因此进入多Agent模式的请求。辅助标题、标签和摘要的纯正文投影不附加后缀。
+固定和动态上下文扩展块都随 History 保存。`message_view` 在原有角色可见性和末用户消息条件下将这些块投影为文本，保留原标签及拼接顺序；`AgentHistoryContext` 中 mode=multi（统一主会话参与者）不附带动态后缀，子会话（child/task）按原规则处理。辅助标题、标签和摘要的纯正文投影不附加后缀。
 
 `MediaRequestPlan` 持有单次请求的隔离媒体视图、能力检查和并发描述任务。普通子会话与临时 Agent 使用实例固定配置，同样处理用户、工具与嵌入媒体。普通编码路径观察实际进入正文的媒体字典，不发送实例 ID；原生回复回放中的非法媒体在探测或置换前拒绝。已成功描述按身份提交，不改原始块或所选策略。
 

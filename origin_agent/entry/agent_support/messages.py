@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import * # type: ignore
 
 from system.prompt import build_system_prompt
-from entity.puretype import ToolAvailability, LLMProfile, MainAgentIdentity, MessageHookDefinition
+from entity.puretype import LLMProfile, MainAgentIdentity, MessageHookDefinition
 from entity.constant import LEGACY_CONTEXT_EXTENSION_TAG
 from entity.context_extension import ContextExtensionBlock as HookBlock, require_context_extension_block
 from entity.history_type import ContextExtensionBlock, ExtensionMode, UserMessage
@@ -183,7 +183,6 @@ def collect_hook_system_prompts(
 def build_agent_system_prompt(
     ctx: RuntimeContext,
     skill_blocks: list[str],
-    tool_availability_scope: ToolAvailability = ToolAvailability.MAIN,
     profile: LLMProfile | None = None,
     session_id: str = "",
     loaded_toolsets: set[str] | None = None,
@@ -198,7 +197,6 @@ def build_agent_system_prompt(
         fork_path=str(ctx.fork_path),
         fix_fork_path=str(ctx.fix_path) if ctx.fix_path else "",
         fix_log_path=str(ctx.fix_log_path or ""),
-        tool_availability_scope=tool_availability_scope,
         runtime_ctx=ctx,
         profile=profile,
         session_id=session_id,
@@ -240,16 +238,15 @@ def collect_skill_prompts(skills_dir: Path | None = None) -> list[str]:
 
 def build_toolset_catalog_block(
     loaded_toolsets: set[str],
-    scope: ToolAvailability,
 ) -> str:
     """构建工具集目录提示词块。
 
-    只包含当前 Loop 至少有一个可见且可用成员的工具集。
+    只包含当前运行时至少有一个可用成员的工具集。
     每个工具集一行：名称 [loaded/not loaded]、工具名列表、简短描述。
     """
     from system.application import Application
     tool_registry = Application.current().get_system(IToolRegistry)
-    catalog = tool_registry.get_toolset_catalog(scope, loaded_toolsets)
+    catalog = tool_registry.get_toolset_catalog(loaded_toolsets)
     if not catalog:
         return ""
     lines: list[str] = [

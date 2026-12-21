@@ -1,5 +1,7 @@
 from .api_component import APIComponent
-from .agent_sink import IAgentSink
+from .agent_input import IAgentInputTerminal
+from .agent_interaction import IAgentInteraction
+from .agent_output import IAgentOutputSubscriber, IAgentOutputSubscription, IAgentOutputTerminal
 from .agentspace_service import IAgentspaceService
 from .approval_system import IApprovalSystem
 from .browser_system import IBrowserSystem
@@ -8,6 +10,7 @@ from .dynamic_endpoint_system import IDynamicEndpointSystem
 from .filesystem import IFileSystem
 from .frontend_sink import IFrontendSink
 from .gateway_system import IGatewaySystem
+from .history_persistence import IHistoryPersistenceSystem
 from .llm_profile_store import ILLMProfileStore
 from .lsp_manager import ILSPManager
 from .mcp_system import IMCPSystem
@@ -24,7 +27,11 @@ from .tool_registry import IToolRegistry
 
 __all__ = [
     "APIComponent",
-    "IAgentSink",
+    "IAgentInputTerminal",
+    "IAgentInteraction",
+    "IAgentOutputSubscriber",
+    "IAgentOutputSubscription",
+    "IAgentOutputTerminal",
     "IAgentspaceService",
     "IApprovalSystem",
     "IBrowserSystem",
@@ -34,6 +41,7 @@ __all__ = [
     "IFileSystem",
     "IFrontendSink",
     "IGatewaySystem",
+    "IHistoryPersistenceSystem",
     "ILLMProfileStore",
     "ILSPManager",
     "IMCPSystem",

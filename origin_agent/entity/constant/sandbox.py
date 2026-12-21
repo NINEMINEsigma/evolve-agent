@@ -42,7 +42,7 @@ DYNAMIC_SANDBOX_SPACE_NAME_PATTERN: str = r"^[A-Za-z_][A-Za-z0-9_]*$"
 # 动态沙盒空间用途描述最大字符数
 DYNAMIC_SANDBOX_SPACE_DESCRIPTION_MAX_CHARS: int = 1000
 
-# 仅普通模式/多Agent模式主Agent可调用的动态空间管理工具名
+# 仅主 Agent 角色可调用的动态空间管理工具名（非主参与角色不可用）
 DYNAMIC_SANDBOX_MANAGEMENT_TOOL_NAMES: frozenset[str] = frozenset({
     "AddSandboxSpace",
     "RemoveSandboxSpace",

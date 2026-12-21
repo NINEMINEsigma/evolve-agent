@@ -10,7 +10,7 @@ from .sandbox import ISandbox
 from .subprocess_runner import ISubprocessRunner
 
 if TYPE_CHECKING:
-    from entry.base_agent_loop import BaseAgentLoop
+    from entry.agent_loop import AgentLoop
 
 
 class ICronRouter(IDPRuntimeSystem, ABC):
@@ -18,7 +18,7 @@ class ICronRouter(IDPRuntimeSystem, ABC):
 
     @abstractmethod
     def bind_main_session_loader(
-        self, loader: Callable[[str], BaseAgentLoop | None], *,
+        self, loader: Callable[[str], AgentLoop | None], *,
         is_main_session: Callable[[str], bool],
     ) -> None:
         """Bind main-session classification and restoration without a System dependency."""
@@ -55,7 +55,7 @@ class ICronRouter(IDPRuntimeSystem, ABC):
     def register(
         self,
         session_id: str,
-        loop: BaseAgentLoop
+        loop: AgentLoop
         ) -> None:
         """Register a session loop as a cron result destination."""
         ...

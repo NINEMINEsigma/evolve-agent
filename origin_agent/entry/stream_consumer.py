@@ -1,10 +1,10 @@
 """StreamConsumer — LLM 流 → 前端的唯一桥接层。
 
 封装 LLM 流式响应的增量消费、content/reasoning/tool_call/tool_call_delta
-分发、usage 绂计、取消检查和迭代器安全关闭。
+分发、usage 统计、取消检查和迭代器安全关闭。
 
-主 loop 与 multi-agent worker 均经由此处转发流式增量到前端，
-确保"流式 → 前端"路径统一为一条。
+主会话与子会话参与者均经由此处发布输出事件，
+确保"流式 → 输出订阅"路径统一为一条。
 """
 
 from __future__ import annotations
@@ -12,12 +12,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from http import HTTPStatus
 from typing import Any, Awaitable, Callable, TYPE_CHECKING
 
 from system.llm_clients import ManagedLLMClient
 from entity.error import LLMAPIStatusError
-from entity.puretype import MessageMetrics, ToolCallDelta, ToolCallRequest, Usage
+from entity.puretype import (
+    MessageMetrics,
+    StreamDeltaOutput,
+    ToolCallDelta,
+    ToolCallRequest,
+    ToolCallsDiscardedOutput,
+    Usage,
+)
 from entity.puretype_after import LLMResponse
 from abstract.llm.history_context import HistoryContext
 from entity.history_type import History, ReplyPart, ReplyToolCallPart, index_tool_pairs
@@ -28,7 +34,7 @@ from entity.constant import (
 )
 
 if TYPE_CHECKING:
-    from interface.agent_sink import IAgentSink
+    from interface.agent_output import IAgentOutputTerminal
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +49,6 @@ def _bounded_provider_log_text(value: str | None) -> str | None:
 
 def report_stream_failure(
     error: Exception, *, session_id: str, character_name: str, stream_id: str,
-    for_system_status: bool = False,
 ) -> str:
     if isinstance(error, LLMAPIStatusError):
         # 运行日志保留选定的诊断字段，%r 转义换行，不展开 SDK 异常链。
@@ -54,26 +59,9 @@ def report_stream_failure(
             error.provider_type, error.provider_code, _bounded_provider_log_text(error.param),
             error.request_id, _bounded_provider_log_text(error.provider_message),
         )
-        status = f"HTTP {error.status_code}"
-        if not for_system_status:
-            return status
-
-        # 自由文本只进入模型不可见的系统状态；认证相关说明可能回显凭据。
-        if error.provider_message and error.status_code not in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
-            message = " ".join(error.provider_message.split())
-            limit = 1024  # 气泡中最多保留的错误说明字符数。
-            if len(message) > limit:
-                message = message[:limit] + " [truncated]"
-            if message:
-                status = f"{status}: {message}"
-        details = [
-            f"{label}: {value}" for label, value in (
-                ("type", error.provider_type),
-                ("code", error.provider_code),
-                ("request ID", error.request_id),
-            ) if value
-        ]
-        return f"{status} ({'; '.join(details)})" if details else status
+        # 失败占位文本会作为 assistant 消息进入 History 并可能被后续请求送入模型，
+        # 只返回 HTTP 状态；详细 Provider 诊断只保留在运行日志。
+        return f"HTTP {error.status_code}"
     logger.error(
         "LLM stream failed | session=%s character=%s stream=%s",
         session_id, character_name, stream_id, exc_info=error,
@@ -149,15 +137,15 @@ class StreamConsumer:
     """消费一条 LLM 流式响应，边收边推送增量到前端。
 
     每个 LLM 调用创建一次 ``consume()``。
-    接收独立依赖（llm / sink / character_name / cancel_event），本身不绑定任何 loop 类型。
+    接收独立依赖（llm / output_terminal / character_name / cancel_event），本身不绑定任何 loop 类型。
     """
 
     def __init__(
         self,
-        sink: IAgentSink,
+        output_terminal: "IAgentOutputTerminal",
         cancel_event: asyncio.Event,
     ) -> None:
-        self._sink = sink
+        self._output_terminal = output_terminal
         self._cancel_event = cancel_event
         # 最近一次当前流部分结果；强制取消时由 consume() 在传播前写入。
         self._last_partial: LLMResponse | None = None
@@ -298,14 +286,17 @@ class StreamConsumer:
                 if chunk.completed_response is None and (
                     content_delta or reasoning_delta or chunk.reply_part is not None
                 ):
-                    await self._sink.emit_stream_delta(
-                        session_id, stream_id, delta=content_delta or "", reasoning_delta=reasoning_delta or "",
+                    await self._output_terminal.publish(StreamDeltaOutput(
+                        session_id=session_id, stream_id=stream_id,
+                        delta=content_delta or "", reasoning_delta=reasoning_delta or "",
                         character_name=character_name, reply_part=chunk.reply_part,
-                    )
+                    ))
 
                 discarded = stream_calls.discard_attempt(chunk.discarded_tool_call_indices)
                 if discarded:
-                    await self._sink.emit_tool_calls_discarded(session_id, stream_id, discarded)
+                    await self._output_terminal.publish(ToolCallsDiscardedOutput(
+                        session_id=session_id, stream_id=stream_id, tool_call_ids=discarded,
+                    ))
 
                 # 按调用位置计时，不依赖展示绑定；重复的工具名和结束通知不延长区间。
                 tool_output = False
@@ -322,9 +313,10 @@ class StreamConsumer:
                     delta = stream_calls.accept_delta(chunk.tool_call_delta)
                     if delta is not None:
                         stream_calls.published[delta.id] = None
-                        await self._sink.emit_stream_delta(
-                            session_id, stream_id, tool_call_delta=delta, character_name=character_name,
-                        )
+                        await self._output_terminal.publish(StreamDeltaOutput(
+                            session_id=session_id, stream_id=stream_id,
+                            tool_call_delta=delta, character_name=character_name,
+                        ))
 
                 calls = list(chunk.completed_response.tool_calls) if chunk.completed_response else []
                 if chunk.tool_call is not None:
@@ -340,9 +332,10 @@ class StreamConsumer:
                     ):
                         tool_output = True
                     stream_calls.published[call.id] = None
-                    await self._sink.emit_stream_delta(
-                        session_id, stream_id, tool_call=call, character_name=character_name,
-                    )
+                    await self._output_terminal.publish(StreamDeltaOutput(
+                        session_id=session_id, stream_id=stream_id,
+                        tool_call=call, character_name=character_name,
+                    ))
 
                 if content_delta or reasoning_delta or tool_output:
                     if output_start_ts is None:
@@ -395,7 +388,10 @@ class StreamConsumer:
                         failures.append(error)
             if (primary_error is not None or failures or ev.is_set()) and stream_calls.published:
                 try:
-                    await self._sink.emit_tool_calls_discarded(session_id, stream_id, list(stream_calls.published))
+                    await self._output_terminal.publish(ToolCallsDiscardedOutput(
+                        session_id=session_id, stream_id=stream_id,
+                        tool_call_ids=list(stream_calls.published),
+                    ))
                 except BaseException as error:
                     failures.append(error)
             if failures:
@@ -455,9 +451,10 @@ class StreamConsumer:
         self._last_partial = response.model_copy(update={"tool_calls": [], "reply_parts": None, "source": None})
         reply_parts = reply_display_parts(response.reply_parts)
         if reply_parts is not None:
-            await self._sink.emit_stream_delta(
-                session_id, stream_id, character_name=character_name, reply_parts=reply_parts,
-            )
+            await self._output_terminal.publish(StreamDeltaOutput(
+                session_id=session_id, stream_id=stream_id,
+                character_name=character_name, reply_parts=reply_parts,
+            ))
         return response, stream_finished and usage is not None
 
     def partial_result(self, *, finish_reason: str = "cancelled") -> LLMResponse | None:

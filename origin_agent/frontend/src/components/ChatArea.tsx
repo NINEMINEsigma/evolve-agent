@@ -18,8 +18,6 @@ interface ChatAreaProps {
   onDeleteSingleMessage?: (index: number) => void;
   onRegenerateResponse: (messageIndex: number) => void;
   onDropFiles: (files: FileList) => void;
-  agents?: string[];
-  onToggleMessageVisibility?: (messageId: string, agentName: string) => void;
   children?: React.ReactNode;
   stageState: SessionStageState;
   chatStyleCssText?: string | null;
@@ -35,8 +33,6 @@ export default function ChatArea({
   onDeleteSingleMessage,
   onRegenerateResponse,
   onDropFiles,
-  agents,
-  onToggleMessageVisibility,
   children,
   stageState,
   chatStyleCssText,
@@ -98,8 +94,6 @@ export default function ChatArea({
           onDeleteSingleMessage={onDeleteSingleMessage}
           onRegenerateResponse={onRegenerateResponse}
           onDropFiles={onDropFiles}
-          agents={agents}
-          onToggleMessageVisibility={onToggleMessageVisibility}
           topSafeSpacePx={topSafeSpacePx}
         />
         <button

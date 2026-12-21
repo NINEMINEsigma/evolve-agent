@@ -4,6 +4,7 @@ import { createPreviewFetch } from "./http";
 import { PreviewWebSocket } from "./websocket";
 import { PreviewEventSource } from "./eventSource";
 import { reportPreviewFault } from "../runtime/faults";
+import { showPreviewNotice } from "../presentation/notice";
 import labels from "../content/zh-CN.json";
 
 let installed = false;
@@ -51,7 +52,7 @@ export function installPreviewTransport(runtime: PreviewRuntime): () => void {
     if (url.pathname === "/" || url.pathname.startsWith("/agentspace/")) {
       const session = url.searchParams.get("session");
       if (session && !runtime.store.seedIds.has(session)) {
-        window.alert(labels.ui.temporarySession);
+        showPreviewNotice(labels.ui.temporarySession);
         return null;
       }
       url.searchParams.set("scene", runtime.options.scene);

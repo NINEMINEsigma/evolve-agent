@@ -31,7 +31,7 @@ from util.tool_results import output_from_data
 from entity.history_type import AssistantReplyMessage, History, UserMessage
 from llm_clients.message_view import message_suffixes
 from util.message_content import message_to_plain_text
-from entity.puretype import ToolAvailability, ToolDangerLevel, SessionStatus
+from entity.puretype import ToolDangerLevel, SessionStatus
 from entity.constant import (
     SESSION_SEARCH_MAX_MESSAGE_RESULTS_DEFAULT,
     SESSION_SEARCH_MAX_MESSAGE_RESULTS_LIMIT,
@@ -595,7 +595,6 @@ class ReadSessionTool(TypedTool[None]):
             schema=_READ_SESSION_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -613,7 +612,6 @@ class RecallSessionTool(TypedTool[None]):
             schema=_RECALL_SESSION_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

@@ -62,20 +62,25 @@ class RegenerateResponseAPI(APIComponent):
                 ))
             require_business_http(self.gateway.admission)
             require_session_loop(manager, session_id)
-            reply = await loop.loop.process_message(
-                result.last_user_content, skip_append=True,
+            from entity.puretype_after import RegenerateInput
+            reply = await loop.loop.input_terminal.dispatch(RegenerateInput(
+                content=result.last_user_content,
+                activity_id=activity_id,
                 visible_characters=result.visible_characters,
                 response_characters=result.response_characters,
-                activity_source=MainSessionActivitySource.regenerate, activity_id=activity_id,
                 require_tool_call=payload.require_tool_call,
-            )
+            ))
         except (RegenerationFailedError, RegenerationInterruptedError) as exc:
             failure = exc
         finally:
             loop.loop.finish_main_session_activity(activity_id)
-        sink = self.get_system(IFrontendSink)
         if reply:
-            await sink.emit_assistant_message(session_id, reply, loop.current_character_agent)
+            from entity.puretype import AssistantMessageOutput
+            await loop.loop.publish_output(AssistantMessageOutput(
+                session_id=session_id,
+                content=reply,
+                character_name=loop.current_character_agent,
+            ))
         if ws:
             await send_optional_ws_message(ws, Message(
                 type=MessageType.HISTORY_SYNC, session_id=session_id,

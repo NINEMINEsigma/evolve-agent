@@ -46,8 +46,20 @@ export function getContextUsagePercent(promptTokens: number | null, maxContextTo
 }
 
 export function getAgentUsageTooltipItems(items: readonly AgentUsageItem[]): AgentUsageTooltipItem[] {
-  return items.map(({ characterName, usage }) => ({ characterName,
-    promptTokens: usage?.prompt_tokens ?? null, maxContextTokens: usage?.max_context_tokens ?? null }));
+  return items
+    .filter((item): item is AgentUsageItem & { usage: AgentContextUsage } => item.usage !== null)
+    .map(({ characterName, usage }) => ({
+      characterName,
+      promptTokens: usage.prompt_tokens,
+      maxContextTokens: usage.max_context_tokens,
+    }))
+    .sort((left, right) => {
+      const leftPercent = getContextUsagePercent(left.promptTokens, left.maxContextTokens);
+      const rightPercent = getContextUsagePercent(right.promptTokens, right.maxContextTokens);
+      if (leftPercent === null) return rightPercent === null ? 0 : 1;
+      if (rightPercent === null) return -1;
+      return rightPercent - leftPercent;
+    });
 }
 
 export function decodeAgentUsageTooltip(raw: string | null): AgentUsageTooltipItem[] | null {

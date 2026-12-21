@@ -20,7 +20,8 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 | features/chat/chatRuntimeController.ts | REST页/骨架、请求去重/取消/代际、重载与正典交接 |
 | hooks/useSessionStore.ts | 会话列表、低频元数据、交互队列、审批权威状态、资源Scope |
 | hooks/useSubagentManager.ts | 子快照/反馈、当前epoch逐ID运行确认 |
-| features/inputTargets/ | 主会话角色可见性/响应选择、子会话直投资格与共享投递状态 |
+| features/inputTargets/ | 子会话直投资格与共享投递状态（投递通知、投递材料、子会话快照与直投阻断） |
+| utils/sessionInfo.ts | 会话记录严格解码（fixed_builtin/loaded_toolsets_locked/loaded_toolsets）与固定内置会话 ID 定位 |
 | hooks/useLlmProfiles.ts、useSessionLlmSelection.ts、useLlmProfileEditor.ts | 全局目录/引用、每会话待用名称、内存编辑草稿 |
 | features/tabs/useTabSystem.ts | Tab状态、唯一site/能力/文件修改/目标数据Hook |
 | features/tabs/TabDataContext.tsx | characters/sandbox/media/variables各一份Hook，供Tab和预览共享 |
@@ -34,7 +35,7 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 
 ## 布局、导航与引导
 
-app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。桌面导航栏使用边缘抽屉，在右键菜单、搜索框聚焦或会话重命名期间钉住，不随鼠标离开热区自动收回。普通与多Agent模式顶部都保留原长进度条和右侧百分比，不显示角色名或增加第二行；主条按当前会话已应用主身份查找，不猜名单第一项/最近响应者。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。审批入口在输入栏，命令菜单在Tab栏底部。
+app-layout纵向为常驻28px Header与app-body，后者横向为Sidebar和main-content。桌面导航栏使用边缘抽屉，在右键菜单、搜索框聚焦或会话重命名期间钉住，不随鼠标离开热区自动收回。所有主会话顶部都保留原长进度条和右侧百分比，不显示角色名或增加第二行；主条按当前会话已应用主身份查找，不猜名单第一项/最近响应者；已加载角色多于一个时仅扩展tooltip内的多角色列表。主界面TabStage与右侧TabRail同层，锁定时整体替换SessionLockOverlay。审批入口在输入栏，命令菜单在Tab栏底部。侧栏普通会话列表与关系簇排除 fixed_builtin 会话，固定内置会话通过专用按钮进入，标题与保护状态读取会话 fixed_builtin 字段。
 
 Tab注册表包含chat/goals/resources/changes/media/variables/subagents/characters/site/llm/mcp/sandbox。新增Tab同时更新注册、能力派生、唯一数据Owner、预览和引导分组，不复制计数常量。默认聊天，切会话render即屏蔽旧激活状态；禁用不切换，当前项变禁用则回聊天。TabStage以visibility保留外层挂载，Site iframe首次明确点击才创建，不因悬停或reloadKey预加载。
 
@@ -46,9 +47,11 @@ TabRail桌面44px、移动40px，上部图标可滚动、footer固定。悬停/�
 
 ## 输入、目标与投递状态
 
-聊天Tab的输入栏固定投递主会话；子会话Tab的底部输入栏只投递当前打开的子会话。旧会话目标选择不再读取或保存，不支持在输入栏混投。普通主会话的输入栏布局不受子会话存在或子投递等待影响，原有审批/Ask及多Agent模式的角色可见性控制不变。
+聊天Tab的输入栏固定投递主会话；子会话Tab的底部输入栏只投递当前打开的子会话。旧会话目标选择不再读取或保存，不支持在输入栏混投。主会话的输入栏布局不受子会话存在或子投递等待影响。非空普通主会话统一沿用输入栏抽屉布局，输入框上不显示常驻 Agent 按钮或角色芯片行；消息工具栏只保留可见角色文字标签与操作按钮，不显示逐角色可见性圆点行。
 
-useInputTargetSelection在useWebSocket组合层仅持有主会话的受众与响应角色。SessionStore持权威角色名单；普通/随意聊聊只有明确agents=[]才确认普通模式，缺字段不更新；实际主名来自main_agent_identity。发送前同步重算，若角色选择变化，保留草稿/附件并停止该次发送，提示后由用户再次发送。普通模式不发旧角色字段。仅退役角色从选择删除，显式空受众保留空名称标记防止退化全体。
+SessionStore持 WS 握手/状态投影的只读运行时 Agent 名单，名单只用于可见性与路由菜单展示，不作为会话持久字段；主会话加载全体可用 Agent（含主 Agent），子会话只加载单个 Agent。输入框不提供常驻角色按钮，也不在浏览器存储保存受众/响应选择：未使用路由标签时消息默认全体已加载 Agent 可见、仅当前主 Agent 响应，发送时省略 visible_characters/response_characters 字段，由后端默认规则与标签旁路解析决定路由。
+
+输入框 @ 提及菜单只提供路由标签两级智能填充：第一级选择 @visible(...) 或 @response(...)，第二级展开只读运行名单 Agent 列表（含全体/无人与各 Agent）供多选或单选；方向键移动、空格/点击勾选、Enter/Tab 或“插入标签”确认、Escape 关闭。选择第一级后输入框保留 @ 并可在第二级继续输入过滤 Agent。确认生成 @visible(...) 或 @response(...) 文本并以不可编辑的富文本 chip 插入正文，消息与历史保留标签原文，紧邻退格/删除整块移除 chip。@ 不再用于引用文件；/ 菜单同时提供技能与工作空间文件引用，保持原不可编辑 chip 与目录下钻语义。`MessageRoleTags` 在气泡底部只显示可见角色标签，无人可见与全部角色分开显示。
 
 SubagentManager持逐ID可交互确认。新epoch清运行确认，旧running缓存仅供展示；实时事件确认自身ID，完整快照受epoch/requestSequence/wsRevision保护，过期最多补取一次，失败可手动重试。子会话发送只依赖所属主会话连接与该子会话当前可投递状态，不等主角色名单或模型配置，不创建主活动，也不改投。已结束、不可交互或已归档时只读。子会话复用富文本输入、媒体粘贴和正式投递回执；已打开的输入栏各自保留内存草稿和媒体，切换主会话清除。
 
@@ -58,13 +61,13 @@ SubagentManager持逐ID可交互确认。新epoch清运行确认，旧running缓
 
 输入栏与历史消息编辑器将待发送音视频保留为有序附件标记；预览按钮打开使用公共 `MediaPlayer` 的项目窗口。播放器不进入草稿 HTML 或发送正文，旧草稿在还原时转换原生播放栏；附件顺序、资源类型和提交格式不变。
 
-输入栏非空普通桌面会话使用hidden/peek/open抽屉，底部/悬停/聚焦和活动交互钉住；空会话/触摸保持完整。任务进度不阻止收起，审批/Ask有热区提示。Ask按题保存选项+文本草稿，切页复用RichInput，末页整表提交或跳过；Confirm先原因后参数。@目录选择继续下钻，文件才插引用；查询中Enter/Tab不误发，路径内/不触发skill菜单。
+输入栏非空普通桌面会话使用hidden/peek/open抽屉，底部/悬停/聚焦和活动交互钉住；空会话/触摸保持完整。任务进度不阻止收起，审批/Ask有热区提示。Ask按题保存选项+文本草稿，切页复用RichInput，末页整表提交或跳过；Confirm先原因后参数。`/` 目录选择继续下钻，文件才插引用；查询中Enter/Tab不误发，路径内 `/` 不重复触发引用菜单；路由标签 chip 与引用 chip 均可整块退格/删除移除。
 
 一次强制工具由chatRuntimeStore.requireToolCall持有，不持久化。空闲主发送成功即消费，send=false/同步异常保留；重生成发出Promise后消费，后续失败不恢复。忙碌补充、仅子、resume/ask/confirm不消费。真切会话重置，同sid重载/重连保留；服务端可能因状态延迟按普通补充处理，前端不据此恢复开关。
 
 `stream_done.discard` 在提交缓冲增量后立即移除对应临时 Agent 行，失败原因沿正式系统消息显示。
 
-普通主会话（含随意聊聊）的流式 HTTP 请求失败由系统状态气泡显示。实时回显、历史页和离线阅读器将后端提交的状态作为纯文本展示；可用时包含上游说明及请求 ID，长文本在气泡内换行，不使用 HTML 或 Markdown 渲染。旧状态只显示当时保存的内容，不补读运行日志。
+所有主会话（含固定内置会话）的流式 HTTP 请求失败由系统状态气泡显示。实时回显、历史页和离线阅读器将后端提交的状态作为纯文本展示；可用时包含上游说明及请求 ID，长文本在气泡内换行，不使用 HTML 或 Markdown 渲染。旧状态只显示当时保存的内容，不补读运行日志。
 
 重新生成失败且 `history_status_written` 为 true 时，前端主动同步已提交的 History，从系统状态显示错误。其他失败继续使用操作提示。
 
@@ -72,9 +75,9 @@ SubagentManager持逐ID可交互确认。新epoch清运行确认，旧running缓
 
 useSessionStore唯一持有带sid的usage快照，ref与state同步发布；useWebSocket是HISTORY_SYNC、SYSTEM、重生成截断和历史修改HTTP的唯一用量接收入口，统一严格守卫后按sid/revision准入。相同修订幂等，迟到快照拒绝；真切会话/旋转同步清空，同sid重连保留。坏统计不阻断合法History同步，不落聊天气泡；修改HTTP坏成功响应保留已知值并报告，不自动重放写请求。
 
-ContextProgressBadge按已确认名单与已应用主身份显示，旧改名/退出角色不展示；null或上限未知为破折号，测得0显示0%，比例只用最近真实请求记录的max_context_tokens。tooltip在两种模式均保留标题、主Agent百分比、已用/上限、剩余与会话累计，未知不退化为普通文字；多Agent只扩展进度区域为每行名称与条的列表，默认五行限高并在内部纵向滚动。标题/统计区不收缩，列表在视口剩余预算内收缩；坏列表不丢弃已有统计。角色行不额外插模型名或明细，不意味着移除原卡片统计。features/usage将当前名单投影为仅含角色与两个计数的DOM载荷，正式模型中的model仍保留用于其他查询。
+ContextProgressBadge按只读运行名单与已应用主身份显示，旧改名/退出角色不展示；null或上限未知为破折号，测得0显示0%，比例只用最近真实请求记录的max_context_tokens。tooltip始终保留标题、主Agent百分比、已用/上限、剩余与会话累计，未知不退化为普通文字；已加载角色多于一个时只扩展进度区域为每行名称与条的列表，仅显示有最近请求记录的角色并按占用比例从大到小排序，默认五行限高并在内部纵向滚动。标题/统计区不收缩，列表在视口剩余预算内收缩；坏列表不丢弃已有统计。角色行不额外插模型名或明细，不意味着移除原卡片统计。features/usage将当前名单投影为仅含角色与两个计数的DOM载荷，正式模型中的model仍保留用于其他查询。
 
-useGlobalTooltip仍拥有唯一DOM浮层：仅可见context变体接受鼠标，250ms关闭窗口支持跨越宿主间隙，进入浮层不重置滚动；焦点、ArrowDown进列表、Escape关闭/还焦抑制和触摸点外关闭沿同一effect处理。关闭立即删除可聚焦内容、活动宿主和timer并断开Observer；同sid改名/模式/名单变化也通过完整宿主key退役旧卡片。MutationObserver仅在context或消息角色提示打开期间监听宿主断开，消息角色提示另监听当前宿主的 `data-tooltip` 属性，不建立轮询。消息角色提示支持聚焦、Escape与触摸，保留普通提示的80ms关闭窗口和鼠标穿透。其他tooltip保留原80ms/鼠标行为，全部新增监听器在卸载成对清理。
+useGlobalTooltip仍拥有唯一DOM浮层：仅可见context变体接受鼠标，250ms关闭窗口支持跨越宿主间隙，进入浮层不重置滚动；焦点、ArrowDown进列表、Escape关闭/还焦抑制和触摸点外关闭沿同一effect处理。关闭立即删除可聚焦内容、活动宿主和timer并断开Observer；同sid改名/名单变化也通过完整宿主key退役旧卡片。MutationObserver仅在context或消息角色提示打开期间监听宿主断开，消息角色提示另监听当前宿主的 `data-tooltip` 属性，不建立轮询。消息角色提示支持聚焦、Escape与触摸，保留普通提示的80ms关闭窗口和鼠标穿透。其他tooltip保留原80ms/鼠标行为，全部新增监听器在卸载成对清理。
 
 连接实例+代际先拒绝旧消息，再解码。stream_delta/done、history_updated、tool_calls_discarded、投递回执等正式协议严格守卫，非法载荷只输出固定脱敏诊断；其他非流事件沿其具体校验边界，不声称全部强校验。工具增量为顶层对象，不JSON.parse(content)；非空stream/session、有限数值及实际字段约束按后端模型，不能额外收紧允许空id/负index。
 
@@ -100,7 +103,7 @@ regenerate_trim是局部已确认截断：严格校验会话、safe integer、ke
 
 useChatScrollController统一initializing/following/detached/returning，按帧合并读取scroller物理底部，包括live和留白；用户滚动/高度操作取消旧追底，布局变化不解除离底。nestedScroll以当前scroller为边界逐层查询工具详情、收起内容、思考、扩展及嵌入小气泡/整组的方向消费能力，内层到边界后继续查外层，由浏览器原生滚动链交接，不人工改新气泡的scrollTop。有内部消费者的滚轮/滚动键不改变主聊天追底；原生表单、链接、音视频及组合键保持自身操作。嵌入组内touchstart无论是否溢出都只登记单指触点，非零实际位移后才判断消费者，轻触短气泡不解除追底；其他区域保留原起点准入。单指跟踪只归当前effect，结束/取消/多指/切代际清理。已满足主聊天底部阈值时继续向下滚动，直接保持或恢复following并清除旧用户意图窗口，不依赖位置变化产生scroll事件，输入栏保持底部展开状态；向上滚动仍解除追底。回底按钮常驻，近距平滑、远距先载尾页后定位，带会话/动作代际。快速滚动占位保持Virtuoso给定原height，不能替换为估计骨架高度。
 
-`MessageRoleTags` 在气泡底部常显可见角色与显式指定的响应角色，长名单省略，悬停、聚焦或触摸查看完整名单。全体引用显示为全部角色，不用当前名单替换历史角色。无指定响应角色时不从受众猜测响应者；History 的 `requires_response` 只标记用户消息，不作为实时「待响应」状态。聊天Tab通过 `SingleChatPrimaryContext` 传递已连接且名单、身份已确认的一对一主角色名。用户消息有明确受众且当前主角色既非发送者、也不在受众中时显示不可见提示。比较的是当前已应用身份，不是历史回复者或待用模型。多Agent模式、独立子会话及身份未确认时不作此提示，不改变投递或重新生成。
+`MessageRoleTags` 在气泡底部常显可见角色标签，长名单省略，悬停、聚焦或触摸查看完整名单；不显示指定响应标签。全体引用显示为全部角色，不用当前名单替换历史角色；无人可见单独显示。无指定响应角色时不从受众猜测响应者；History 的 `requires_response` 只标记用户消息，不作为实时「待响应」状态。聊天Tab通过 `SingleChatPrimaryContext` 传递已连接且名单/身份已确认、仅加载单一角色的主会话主角色名。用户消息有明确受众且当前主角色既非发送者、也不在受众中时显示不可见提示。比较的是当前已应用身份，不是历史回复者或待用模型。多角色主会话、独立子会话及身份未确认时不作此提示，不改变投递或重新生成。
 
 普通长回复结束时仅视口有正面积交集者保留展开，用户收起优先，滚出不自动折叠；工具卡默认折叠，与普通长消息入口互斥。RoundNavRail使用过滤后user行、骨架摘要、同一视口参考线判当前轮与跳转，远距先载页；条杠坐标固定，文字以覆盖层展开。历史/live水平内边距保持同起点。
 
@@ -168,13 +171,13 @@ MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式�
 
 `stream_delta.reply_part` 按位置追加文字，`reply_parts` 交付完整终态。History、子会话和离线阅读器用同一展示组件按顺序排列正文与思考。
 
-命令菜单提供“超限处理：旋转/原地压缩”，随意聊聊显示固定原地压缩且禁用，归档只读；活动回复期间可切换。useSessionContextLimit只在Layout持有一份，首次ready、重连ready上升沿和菜单打开读取GET /api/sessions/{id}/context-limit；不轮询、不落浏览器存储、不依赖聊天高频store。切sid当次render隐藏旧状态，异步成功/失败/finally按sid/generation/token复核；StrictMode清理成对，菜单关闭不取消在途保存，写入中重开在结算后补一次读取。
+命令菜单提供“超限处理：旋转/原地压缩”，fixed_builtin 会话显示固定原地压缩且禁用，归档只读；显示与禁用状态以 GET 返回的 mode/editable 为权威，前端不按会话 ID 推断保护。活动回复期间可切换。useSessionContextLimit只在Layout持有一份，首次ready、重连ready上升沿和菜单打开读取GET /api/sessions/{id}/context-limit；不轮询、不落浏览器存储、不依赖聊天高频store。切sid当次render隐藏旧状态，异步成功/失败/finally按sid/generation/token复核；StrictMode清理成对，菜单关闭不取消在途保存，写入中重开在结算后补一次读取。
 
-PUT携显式目标mode及expected_revision，成功回执校验sid/mode/基线revision+1后才更新显示，快速连点只发一个请求，读取不跨写覆盖。专属403/404/409或明确校验拒绝保留旧值并允许重读；超时、断连、坏成功或未知5xx标记uncertain、禁写、通过NoticeBanner通知，用户可显式重读。GET只证明当前事实，不证明旧PUT结束；下一次写入使用新读revision，服务端比较保证迟到旧写和新写不能同时覆盖同一版本。取消/切会话不宣称撤销已提交写入，不自动重发；新会话默认旋转，同sid普通/多Agent模式切换保留。读取失败和未读状态不伪装默认选择。
+PUT携显式目标mode及expected_revision，成功回执校验sid/mode/基线revision+1后才更新显示，快速连点只发一个请求，读取不跨写覆盖。专属403/404/409或明确校验拒绝保留旧值并允许重读；超时、断连、坏成功或未知5xx标记uncertain、禁写、通过NoticeBanner通知，用户可显式重读。GET只证明当前事实，不证明旧PUT结束；下一次写入使用新读revision，服务端比较保证迟到旧写和新写不能同时覆盖同一版本。取消/切会话不宣称撤销已提交写入，不自动重发；新会话默认旋转，同会话其他更新保留既有值。读取失败和未读状态不伪装默认选择。
 
-SessionInfo必含continuations:string[]，严格拒绝缺失/非法，保留旧列表。会话簇仅按parents建边，getRelatedSessions按响应顺序解析/去重/过滤缺失，展示全部延续；不额外存反向权威图。置顶/活跃排序与关系顺序独立。
+SessionInfo严格解码必含continuations:string[]、fixed_builtin、loaded_toolsets_locked、loaded_toolsets及既有字段，拒绝缺失/非法或已退役 loop_type/agents 字段，不填假默认。loaded_toolsets_locked 当前没有工具集管理界面，仅作为会话字段保留供后续受限入口使用。会话簇仅按parents建边，getRelatedSessions按响应顺序解析/去重/过滤缺失，展示全部延续；不额外存反向权威图。固定内置会话不进入普通会话列表和关系簇。置顶/活跃排序与关系顺序独立。
 
-手动终结独享timeoutMs=null，保留Abort/HTTP/解码错误；同步按sid登记唯一请求和terminating状态。有效成功先失效旧列表并本地归档已有条目，再独立刷新列表/标签，读取失败不撤销成功。切会话不取消已提交终结或跳回，通知有页面代际；失败只补一次列表、不重发/轮询。没有有效成功回执不等于后端已停。永久删除仅HTTP明确成功才移除，删当前转随意聊聊。
+手动终结独享timeoutMs=null，保留Abort/HTTP/解码错误；同步按sid登记唯一请求和terminating状态。有效成功先失效旧列表并本地归档已有条目，再独立刷新列表/标签，读取失败不撤销成功。切会话不取消已提交终结或跳回，通知有页面代际；失败只补一次列表、不重发/轮询。固定内置会话不提供终结、归档、继续此会话或删除入口，菜单仅保留非破坏操作。没有有效成功回执不等于后端已停。永久删除先经项目确认窗口；仅HTTP明确成功才移除，删当前转固定内置会话。
 
 模型配置三页为模型配置、全局配置引用、全局运行配置，保持挂载与草稿；选择字段复用 `ChoiceField`，选项按需要分组，方向键移动焦点，Enter/Space 确认，Escape 关闭并归还焦点。选择前不修改草稿或发起保存。模型按客户端/端点/Profile分组，单详情展开，连接/生成/多模态/人格常显分区。推理深度值原样提交，Provider拒绝沿错误链；不由前端按客户端猜过滤。密钥不进只读详情或浏览器存储。
 

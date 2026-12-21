@@ -26,7 +26,7 @@
 
 ## 错误分类边界
 
-`LLMAPIStatusError` 保留 HTTP 状态及可选的请求 ID、Provider 错误码/类型、错误说明和参数诊断；参数诊断可为名称或自由文本。客户端用 `raise ... from` 保留原始 SDK 异常。诊断字段与对用户显示的状态文本分开。聊天流只按明确边界选取诊断字段写入运行日志或系统状态，不展开整个 SDK 响应或异常链，显示规则见[流与 Sink](../../entry/DEV-README.md#流与-sink)。
+`LLMAPIStatusError` 保留 HTTP 状态及可选的请求 ID、Provider 错误码/类型、错误说明和参数诊断；参数诊断可为名称或自由文本。客户端用 `raise ... from` 保留原始 SDK 异常。诊断字段与对用户显示的状态文本分开。聊天流只按明确边界选取诊断字段写入运行日志或系统状态，不展开整个 SDK 响应或异常链，显示规则见[流与输出订阅](../../entry/DEV-README.md#流与输出订阅)。
 
 TokenUsageStorageError定义于system.py，继承LifecycleFailure并保留session_id、operation（read/write）、cause与异常链。未知用量JSON版本、字段/数值损坏、读取与必要保存失败均传播，不回退为空或转换成普通模型错误；明确缺文件由Store返回空初始记录。该异常不进入easysave/typeref。
 

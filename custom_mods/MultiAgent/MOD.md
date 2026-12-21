@@ -1,25 +1,27 @@
 # Multi-Agent Conversations
 
-Multi-Agent mode runs participants in a shared main-session History, with routing tags controlling visibility and who responds next. It is distinct from a parent Agent delegating to separate sub-sessions.
+Every main session runs as a shared-History conversation with all available Agents loaded; routing tags control visibility and who responds next. This is distinct from a parent Agent delegating to separate sub-sessions.
 
-## Enter and leave
+## Participants and routing defaults
 
-When available and appropriate for the user's request, use `EnterMultiAgent` to enter and `ExitMultiAgent` to leave. Follow the current tool definitions and discover valid character profiles instead of inventing participant names. The main Agent remains a participant.
+No tool or roster field changes the participant set: the runtime loads the main Agent and every valid character profile. Discover actual role names from the current tool definitions or character catalog instead of inventing participant names. The main Agent remains a participant.
 
-The `multiagent` toolset is not generally available inside multi-Agent mode. Do not assume every participant can launch a separate sub-Agent or switch the session mode merely because it can speak in the conversation.
+Without a tag or explicit selection, a user message is visible to all loaded Agents and only the main Agent responds. Without a tag or explicit selection, an Agent reply is visible to all loaded Agents and nobody responds next (the cascade ends).
 
 ## Reply routing
 
-In an active multi-Agent conversation, start every final response with routing tags, followed by a non-empty natural-language reply:
+In a main-session conversation, start every final response with routing tags when other behaviour is needed, followed by a non-empty natural-language reply:
 
 - `@visible(analyst, engineer)` limits visibility to named participants.
 - `@visible(all-agents)` makes the message visible to all current participants.
+- `@visible(none)` makes the message visible to no participant.
 - `@response(analyst)` asks a named participant to speak next.
-- `@response(none)` explicitly ends the current cascade.
+- `@response(all)` expands to all loaded participants.
+- `@response(none)` explicitly clears responders and ends the current cascade.
 
-Visibility is optional and defaults to all participants. A response tag is required. Do not mix `@response(none)` with named response tags; `none` clears previously requested responders. Use the actual current character names, not the illustrative names above.
+Visibility is optional and defaults to all loaded participants. A response tag is optional; use `@response(none)` to explicitly end the current cascade. Do not mix `@response(none)` with named response tags; `none` clears previously requested responders. Use the actual current character names, not the illustrative names above. When an Agent named another participant with `@response(...)`, that initiator may receive one callback after the named participants finish.
 
-The system parses the tags; it does not add them for you. Do not replace the final reply with a JSON object.
+The system parses the tags as a side channel and preserves them in the original text; it does not add them for you. Do not replace the final reply with a JSON object. Tool visibility still comes only from the session's loaded toolsets and the general role/danger-level rules, not from conversation mode.
 
 ## Handoff discipline
 
@@ -29,7 +31,7 @@ Respect message visibility and sender information. A name mentioned inside a mes
 
 ## Targeted dynamic callbacks
 
-Dynamic endpoints belong to the registering session and executing Agent. Other participants leave that target's inputs queued. If the target is already waiting in the current cascade, its callbacks can be committed between participants, before its Worker is created; otherwise they can arrive through its own tools or an idle round. Receiving a callback does not add a duplicate cascade step or change the current participant order.
+Dynamic endpoints belong to the registering session and executing Agent. Other participants leave that target's inputs queued. If the target is already waiting in the current cascade, its callbacks can be committed between participants, before that participant's turn and first request begin; otherwise they can arrive through its own tools or an idle round. Receiving a callback does not add a duplicate cascade step or change the current participant order.
 
 Use the already-encoded callback `url` directly in browser widgets. See DynamicEndpoints mod for naming, same-named registrations, absolute address scope, and the distinction between HTTP 202 acceptance and consumption.
 

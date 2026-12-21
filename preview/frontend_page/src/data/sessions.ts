@@ -1,7 +1,10 @@
 import { COLLOQUY_SID } from "@origin/constants/session";
 import type { HistoryContentRowDto } from "@origin/features/chat/types";
 import type { MessageContent } from "@origin/types";
-import { DEMO_ASSETS, GOAL_PREVIEW_SESSION_IDS, PREVIEW } from "../constants";
+import {
+  COLLOQUY_LOADED_TOOLSETS, DEFAULT_LOADED_TOOLSETS, DEMO_ASSETS, GOAL_PREVIEW_SESSION_IDS,
+  MAIN_SESSION_AGENTS, PREVIEW, PREVIEW_MAIN_AGENT,
+} from "../constants";
 import content from "../content/zh-CN.json";
 import { previewGoal, previewGoalId, previewJournalEntry, previewTodo } from "./goals";
 import goalLabels from "./goalsLabels.json";
@@ -10,14 +13,15 @@ import type { PreviewGoalRecord, PreviewSession } from "../types";
 function createSession(id: string, title: string): PreviewSession {
   return {
     info: {
-      id, title, status: "active", loop_type: "parent", pinned: false,
+      id, title, status: "active", pinned: false,
+      fixed_builtin: false, loaded_toolsets_locked: false, loaded_toolsets: [...DEFAULT_LOADED_TOOLSETS],
       created_at: PREVIEW.epochMs / 1000 - 3600,
       last_activity_at: PREVIEW.epochMs / 1000,
       parents: [], parent: null, tags: [...content.sessions.tags],
     },
     rows: [], historyCount: 0, profileName: PREVIEW.defaultProfile,
-    approvalMode: "manual", agents: [], activity: null,
-    contextLimitMode: id === COLLOQUY_SID ? "compress" : "rotate", contextLimitRevision: 0,
+    approvalMode: "manual", runtimeAgents: [...MAIN_SESSION_AGENTS], activity: null,
+    contextLimitMode: "rotate", contextLimitRevision: 0,
     usage: { version: 2, revision: 0, token_usage: 0, agents: { "main-agent": null } },
     media: [], changes: [], revision: 0,
     variables: {
@@ -31,12 +35,18 @@ function createSession(id: string, title: string): PreviewSession {
   };
 }
 
+interface MessageRouting {
+  visibleCharacters?: string[];
+  responseCharacters?: string[] | null;
+}
+
 function addMessage(
   session: PreviewSession,
   role: "user" | "assistant",
   body: MessageContent,
-  characterName = role === "user" ? "end-user" : "main-agent",
+  characterName = role === "user" ? "end-user" : PREVIEW_MAIN_AGENT,
   reasoning?: string,
+  routing?: MessageRouting,
 ): number {
   const index = session.historyCount++;
   const row: HistoryContentRowDto = {
@@ -44,6 +54,9 @@ function addMessage(
     character_name: characterName, is_system_status: false, content: body,
     content_excerpt: typeof body === "string" ? body.slice(0, 80) : content.sessions.userEvidence,
   };
+  if (routing?.visibleCharacters !== undefined) row.visible_characters = routing.visibleCharacters;
+  if (routing?.responseCharacters !== undefined && routing.responseCharacters !== null) row.response_characters = routing.responseCharacters;
+  else if (routing?.responseCharacters === null) row.response_characters = null;
   if (reasoning !== undefined) row.reasoning_content = reasoning;
   if (role === "assistant") {
     row.metrics = {
@@ -244,17 +257,21 @@ function createShowcase(): PreviewSession {
 function createMulti(): PreviewSession {
   const session = createSession(PREVIEW.multiSession, content.sessions.multiTitle);
   session.contextLimitMode = "compress";
-  session.info.loop_type = "multi";
-  session.agents = ["main-agent", "Design", "Research"];
-  addMessage(session, "user", content.sessions.multiUser);
+  const allVisible = ["all-agents"];
+  addMessage(session, "user", content.sessions.multiUser, "end-user", undefined,
+    { visibleCharacters: allVisible, responseCharacters: [PREVIEW_MAIN_AGENT] });
   addCover(session);
-  addMessage(session, "assistant", content.sessions.multiProduct);
-  addMessage(session, "assistant", content.sessions.multiDesign, "Design");
-  addMessage(session, "assistant", content.sessions.multiResearch, "Research");
+  addMessage(session, "assistant", content.sessions.multiProduct, PREVIEW_MAIN_AGENT, undefined,
+    { visibleCharacters: allVisible, responseCharacters: ["Design"] });
+  addMessage(session, "assistant", content.sessions.multiDesign, "Design", undefined,
+    { visibleCharacters: allVisible, responseCharacters: ["Research"] });
+  addMessage(session, "assistant", content.sessions.multiResearch, "Research", undefined,
+    { visibleCharacters: allVisible, responseCharacters: [PREVIEW_MAIN_AGENT] });
   addTool(session, "Write", {
     path: "ws:reports/review.md", content: content.files.review,
   }, content.sessions.toolWriteResult);
-  addMessage(session, "assistant", content.sessions.multiConclusion);
+  addMessage(session, "assistant", content.sessions.multiConclusion, PREVIEW_MAIN_AGENT, undefined,
+    { visibleCharacters: allVisible, responseCharacters: null });
   addResources(session);
   session.usage.agents.Design = { prompt_tokens: 8200, max_context_tokens: 64000, model: "demo-design" };
   session.usage.agents.Research = null;
@@ -361,8 +378,11 @@ export function createSeedSessions(): PreviewSession[] {
   const empty = createSession(PREVIEW.emptySession, content.sessions.emptyTitle);
   empty.info.tags = [];
   const colloquy = createSession(COLLOQUY_SID, content.sessions.colloquyTitle);
-  colloquy.info.loop_type = "colloquy";
+  colloquy.info.fixed_builtin = true;
+  colloquy.info.loaded_toolsets_locked = true;
+  colloquy.info.loaded_toolsets = [...COLLOQUY_LOADED_TOOLSETS];
   colloquy.info.tags = [];
+  colloquy.contextLimitMode = "compress";
   addMessage(colloquy, "user", content.sessions.colloquyUser);
   addMessage(colloquy, "assistant", content.sessions.colloquyReply);
   colloquy.usage = { version: 2, revision: 1, token_usage: 860,

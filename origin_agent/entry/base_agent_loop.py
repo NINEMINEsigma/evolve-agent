@@ -1,171 +1,128 @@
-"""Agent Loop 抽象基类 + Inbox/InboxMessage 消息队列。
+"""Shared Agent Loop contracts: Inbox, ToolContext and the main-session interface.
 
-所有 Agent 循环（ParentAgentLoop、SubAgentLoop、GroupChatLoop）继承 ``BaseAgentLoop``。
-``BaseAgentLoop`` 只提供所有循环共用的生命周期、收件箱机制和 sink 抽象；
-``BasePrivateChatAgentLoop`` 继承它，补充 1-on-1 私聊循环所需的标准历史、
-LLM 调用、工具执行和 hooks 能力。
+The single concrete execution unit is :class:`entry.agent_loop.AgentLoop`.  This
+module only keeps non-persistent invocation materials and the public
+``IMainSessionLoop`` contract used by gateway/system collaborators.
 """
 
 from __future__ import annotations
 
-from interface.agentspace_service import IAgentspaceService
-from interface.filesystem import IFileSystem
-from interface.frontend_sink import IFrontendSink
-from interface.llm_profile_store import ILLMProfileStore
-from interface.runtime_system import IRuntimeSystem
-from interface.sandbox import ISandbox
-from interface.session_manager import ISessionManager
-from interface.tool_registry import IToolRegistry
-
 import asyncio
 import json
 import logging
-import uuid
-from contextlib import asynccontextmanager
-from collections.abc import AsyncIterator, Iterator
 from abc import ABC, abstractmethod
-from pathlib import Path
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from typing import Any, Awaitable, Callable, ContextManager, TYPE_CHECKING
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field
 
-from entity.puretype import (
-    Role,
-    Loop,
-    LoopContinuationState,
-    GoalMutationGuard, GoalStatus,
-    ToolAvailability,
-    ToolCallRequest,
-    SessionMessageEntry,
-    SessionHistorySkeletonResponse,
-    SessionHistoryPageResponse,
-    SessionHistoryResourcesResponse,
-    SessionMediaListResponse,
-    MediaPolicy,
-    SessionMediaUpdateResponse,
-    TokenUsageRecord,
-    AgentContextLimit,
-    AgentContextUsage,
-    Usage,
-    MessageContent,
-    MessageHookDefinition,
-    LLMProfile,
-    MainAgentIdentity,
-    MainAgentRequestSnapshot,
-    MessageMetrics,
-    InputDelivery,
-    ShutdownInputReport,
-    QueuedMessage,
-    MainSessionInterruptResult,
-    MainSessionActivitySource,
-    MainSessionActivityPhase,
-    MainSessionActivitySnapshot,
-    SessionTerminationResult,
-    SessionMessageEditResult,
-    SessionMessageDeletionResult,
-    SessionRegenerateResult,
-    SessionToolResources,
+from abstract.tools.tool import ToolHandlerResult, ToolPostprocessEffect
+from entity.constant import (
+    ALL_AGENTS_CHARACTER_REF_NAME,
+    DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS,
+    MAIN_SESSION_INTERRUPT_FORCE_CANCEL_TIMEOUT,
+    MAIN_SESSION_INTERRUPT_TIMEOUT,
+    SYSTEM_CHARACTER_NAME,
+    SYSTEM_QUIESCE_TIMEOUT_SECONDS,
+    USER_CHARACTER_NAME,
 )
-from llm_clients.message_view import message_suffixes
-from util.assistant_content import build_reply_parts, reply_reasoning_text
 from entity.history_type import (
-    AssistantReplyMessage, CharacterConversationMessage, ContextExtensionBlock, EmbeddedUserMessage,
-    ExtensionMode, History, HistoryMessage, FormalBlock, IMediaBlock as MediaBlock, ReplyBodyPart, TextBlock,
+    AssistantReplyMessage, CharacterConversationMessage, FormalBlock,
     ToolResultMessage, UserMessage as HistoryUserMessage,
 )
-from entity.constant import (
-    ApplicationState, InputDeliveryState, ShutdownReason,
-    ALL_AGENTS_CHARACTER_REF_NAME, USER_CHARACTER_NAME, SYSTEM_CHARACTER_NAME,
-    SYSTEM_QUIESCE_TIMEOUT_SECONDS,
-    MAIN_SESSION_INTERRUPT_TIMEOUT,
-    MAIN_SESSION_INTERRUPT_FORCE_CANCEL_TIMEOUT,
-    DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS,
+from entity.error import LifecycleFailure
+from entity.puretype import (
+    AgentContextLimit,
+    GoalStatus,
+    InputDelivery,
+    LLMProfile,
+    LoopContinuationState,
+    MainAgentIdentity,
+    MainAgentIdentityOutput,
+    MainAgentRequestSnapshot,
+    MainSessionActivityPhase,
+    MainSessionActivitySnapshot,
+    MainSessionActivitySource,
+    MainSessionInterruptResult,
+    MessageHookDefinition,
+    MessageMetrics,
+    Role,
+    SessionMessageEntry,
+    SystemMessageOutput,
 )
-from entry.agent_support.messages import (
-    collect_all_hooks_context,
-    collect_hook_system_prompts,
-    load_message_hooks,
-    extend_summary_message_context,
+from entity.puretype_after import (
+    InboxMessageInput,
+    InterruptInput,
 )
 from entry.agent_support.multimodal import (
-    content_to_text,
-    blocks_from_dicts,
-    project_message_display_content,
     extract_tool_call_meta,
     extract_tool_embedded_messages,
+    project_message_display_content,
 )
-from entity.error import (
-    HistoryMediaConflictError,
-    HistoryMediaNotFoundError,
-)
-from entry.context_usage_reminder import ContextUsageReminderListener
-from entry.history_media import (
-    build_media_history_candidate,
-    count_history_media,
-    ensure_history_media_identity,
-    find_history_media,
-    project_history_media,
-    project_media_item,
-    reuse_unchanged_media_blocks,
-)
-from system.session_store import SessionStore
-from util.message_content import message_body, text_content_blocks
-from entity.error import ApplicationStoppingError, HistoryPersistenceError, LifecycleFailure, TokenUsageStorageError
+from llm_clients.message_view import message_suffixes
 
 if TYPE_CHECKING:
-    from entity.puretype_after import SessionExportHistorySource
-    from system.context import RuntimeContext
-    from system.application import Application
-    from interface.agent_sink import IAgentSink
-    from entry.tool_post_dispatch import PreparedToolResult, ToolInputInjector
+    from entry.agent_loop import AgentLoop
+    from entry.tool_post_dispatch import ToolInputInjector
     from entry.session_message_queue import SessionMessageQueue
+    from interface.agent_input import IAgentInputTerminal
+    from interface.agent_interaction import IAgentInteraction
+    from interface.agent_output import IAgentOutputTerminal
+    from interface.runtime_system import IRuntimeSystem
+    from system.application import Application
+    from system.context import RuntimeContext
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Inbox / InboxMessage — 带类型的消息队列
+# Inbox — 由 InputDeliveryBuffer 驱动的子会话输入事件终端
 # ---------------------------------------------------------------------------
 
-class InboxMessage(BaseModel):
-    """An input awaiting transfer of formal content into History."""
-    content: list[FormalBlock] = Field(default_factory=list)
-    character_name: str = SYSTEM_CHARACTER_NAME
-
-
-class UserMessage(InboxMessage):
-    """A message from the end user or parent Agent."""
-    character_name: str = USER_CHARACTER_NAME
-
-
 class Inbox:
-    """由 InputDeliveryBuffer 驱动的子会话收件箱。
+    """由 InputDeliveryBuffer 驱动的子会话输入事件队列。"""
 
-    主会话使用 SessionMessageQueue；子会话保留 InboxMessage 业务类型，
-    但每条输入先登记全局 sequence，再由消费方确认 History 状态。
-    """
-
-    def __init__(self, runtime: IRuntimeSystem) -> None:
+    def __init__(self, runtime: "IRuntimeSystem") -> None:
         from entry.input_delivery import InputDeliveryBuffer
 
-        self._buffer = InputDeliveryBuffer[InboxMessage](runtime)
+        self._buffer = InputDeliveryBuffer[InboxMessageInput](runtime)
         self._wake_event: asyncio.Event = asyncio.Event()
-        self._wake_event.set()  # 初始允许首轮 LLM 调用
+        self._wake_pending: bool = False
 
-    def put(self, msg: InboxMessage) -> int:
-        """登记消息并唤醒等待中的循环。"""
-        sequence = self._buffer.accept(msg)
+    def _wake(self) -> None:
+        self._wake_pending = True
         self._wake_event.set()
+
+    def publish(self, event: InboxMessageInput, *, ready: bool = True) -> int:
+        """登记一条子会话输入事件并唤醒等待中的循环。"""
+        sequence = self._buffer.accept(event, ready=ready)
+        if ready:
+            self._wake()
         return sequence
 
-    def pending_deliveries(self) -> list[InputDelivery[InboxMessage]]:
+    def publish_if_idle(self, event: InboxMessageInput) -> int | None:
+        """仅在 Inbox 无待处理输入时原子登记一条消息事件。"""
+        if self._buffer.uncommitted():
+            return None
+        sequence = self._buffer.accept_if_empty(event)
+        if sequence is None:
+            return None
+        self._wake()
+        return sequence
+
+    def mark_ready(self, sequence: int) -> None:
+        self._buffer.mark_ready(sequence)
+        self._wake()
+
+    def pending_deliveries(self) -> list[InputDelivery[InboxMessageInput]]:
         """返回尚未完成 History 交接的输入记录。"""
         return self._buffer.uncommitted()
 
-    def reserve_pending(self, *, reservation_id: str) -> list[InputDelivery[InboxMessage]]:
+    def reserve_pending(self, *, reservation_id: str) -> list[InputDelivery[InboxMessageInput]]:
         return self._buffer.reserve_pending(reservation_id=reservation_id)
 
-    def reserve_shutdown(self, *, reservation_id: str) -> list[InputDelivery[InboxMessage]]:
+    def reserve_shutdown(self, *, reservation_id: str) -> list[InputDelivery[InboxMessageInput]]:
         return self._buffer.reserve_shutdown(reservation_id=reservation_id)
 
     def mark_appended(
@@ -186,16 +143,20 @@ class Inbox:
 
     def freeze(self) -> None:
         self._buffer.freeze()
-        self._wake_event.set()
+        self._wake()
 
     async def wait(self) -> None:
-        """阻塞直到有新消息或收件箱被冻结。"""
-        self._wake_event.clear()
-        await self._wake_event.wait()
+        """阻塞直到有新消息、显式唤醒或收件箱被冻结。"""
+        while True:
+            if self._wake_pending or self._buffer.uncommitted() or self._buffer.frozen:
+                self._wake_pending = False
+                self._wake_event.clear()
+                return
+            await self._wake_event.wait()
 
     def wake(self) -> None:
         """立即唤醒等待中的循环。"""
-        self._wake_event.set()
+        self._wake()
 
     @property
     def frozen(self) -> bool:
@@ -207,7 +168,7 @@ class Inbox:
 
     @property
     def buffer(self):
-        """返回内部记录表，仅供所属 SubAgentLoop 完成交接。"""
+        """返回内部记录表，仅供所属循环完成交接。"""
         return self._buffer
 
 
@@ -216,35 +177,30 @@ class Inbox:
 # ---------------------------------------------------------------------------
 
 class ToolContext(BaseModel):
-    """工具执行时注入的运行时上下文。
-
-    替代旧的全局导入模式（如 get_runtime_context()），
-    工具 handler 通过此对象访问当前 loop 和会话上下文。
-    """
+    """工具执行时注入的运行时上下文。"""
     model_config = {"arbitrary_types_allowed": True}
 
-    loop: BaseAgentLoop
+    loop: "AgentLoop"
     session_id: str = ""
     # 当前回复轮次的唯一 ID；所有明确 ws: 文件接触共用该 ID。
     round_id: str
     # 非持久化 LLM 流标识，用于撤销当前流中未接受或被压缩的工具卡片。
     stream_id: str = ""
-    # 当前执行 agent 的角色名 — 多 agent 模式下由 ToolExecutor/Worker 注入，
-    # 空 = 未指定（handler 回退到 loop.current_character_agent）
+    # 当前执行 agent 的角色名
     character_name: str = ""
     # 当前请求或固定实例的完整配置；None明确表示无配置，不隐式读取全局。
     llm_profile: LLMProfile | None = None
-    goal_guard: GoalMutationGuard | None = None
+    goal_guard: Any | None = None
 
-    _evolution_requested: bool = PrivateAttr(default=False)
+    _evolution_requested: bool = False
 
     def request_evolution(self) -> None:
-        """登记本次工具调用的进化意图（非持久化）。
-
-        仅作调用级标记；所属 Loop 在真实工具结果严格保存后才消费
-        并请求关闭（D6），保存失败或中断占位不会触发进化成功。
-        """
+        """登记本次工具调用的进化意图（非持久化）。"""
         self._evolution_requested = True
+
+    @property
+    def evolution_requested(self) -> bool:
+        return self._evolution_requested
 
     def consume_evolution_request(self) -> bool:
         """读取并清除意图标记；仅由工具执行收尾路径调用。"""
@@ -253,12 +209,13 @@ class ToolContext(BaseModel):
         return requested
 
     @property
-    def app(self) -> Application:
+    def app(self) -> "Application":
         from system.application import Application
         return Application.current()
 
     @property
-    def runtime_context(self) -> RuntimeContext:
+    def runtime_context(self) -> "RuntimeContext":
+        from interface.runtime_system import IRuntimeSystem
         return self.app.get_system(IRuntimeSystem).context
 
     @property
@@ -267,8 +224,12 @@ class ToolContext(BaseModel):
         return self.loop.get_resource_session_id()
 
     @property
-    def sink(self) -> IAgentSink:
-        return self.loop.get_sink()
+    def interaction(self) -> "IAgentInteraction":
+        return self.loop.interaction
+
+    @property
+    def output_terminal(self) -> "IAgentOutputTerminal":
+        return self.loop.output_terminal
 
     @property
     def is_interrupted(self) -> bool:
@@ -280,6 +241,7 @@ class ToolContext(BaseModel):
     ) -> ContextManager[None]:
         """登记本轮明确接触的 ws: 路径；失败时由工具 fail-closed。"""
         from entity.puretype import AgentspaceLockOwner
+        from interface.agentspace_service import IAgentspaceService
 
         owner = AgentspaceLockOwner(
             owner_id=self.round_id,
@@ -295,16 +257,12 @@ class ToolContext(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _serialize_message_entry(
-    msg: HistoryMessage,
+    msg: Any,
     index: int,
     fallback_character: str = "assistant",
     metrics: MessageMetrics | None = None
     ) -> SessionMessageEntry:
-    """将单条 History 消息序列化为前端展示用的 SessionMessageEntry。
-
-    统一 BaseAgentLoop / MultiAgentLoop 两处 get_session_messages 的序列化逻辑，
-    修复 MultiAgentLoop 中 str(raw_content) 的 bug（应使用 content_to_text）。
-    """
+    """将单条 History 消息序列化为前端展示用的 SessionMessageEntry。"""
     content = project_message_display_content(msg)
 
     character_name = msg.character_name or fallback_character
@@ -316,11 +274,12 @@ def _serialize_message_entry(
     tool_calls: list[dict[str, Any]] | None = None
 
     if isinstance(msg, CharacterConversationMessage):
-        visible_characters = msg.visible_characters or None
-        response_characters = msg.response_characters or None
+        visible_characters = msg.visible_characters
+        response_characters = msg.response_characters
     if isinstance(msg, HistoryUserMessage):
         message_suffix, dynamic_message_suffix = message_suffixes(msg)
     if isinstance(msg, AssistantReplyMessage):
+        from util.assistant_content import reply_reasoning_text
         reasoning_content = reply_reasoning_text(msg.parts)
         tool_calls = [
             {"id": call.id, "type": "function", "function": {
@@ -333,11 +292,9 @@ def _serialize_message_entry(
 
     requires_response = True if msg.role == Role.USER else None
 
-    # SystemStatusMessage 标记（对 LLM 不可见，仅前端展示用）
     from entity.messages import SystemStatusMessage
     is_system_status = isinstance(msg, SystemStatusMessage)
 
-    # 工具元信息与业务正文分离。
     tool_call_meta: dict[str, Any] | None = None
     if isinstance(msg, ToolResultMessage):
         tool_call_meta = extract_tool_call_meta(msg)
@@ -364,1503 +321,16 @@ def _serialize_message_entry(
 
 
 # ---------------------------------------------------------------------------
-# BaseAgentLoop — 最基础 Agent 循环抽象基类
-# ---------------------------------------------------------------------------
-
-class BaseAgentLoop(ABC):
-    """所有 Agent 循环的最基础抽象基类。
-
-    子类必须实现：
-    - _get_sink() → IAgentSink
-
-    可选覆盖：
-    - schedule_inbox_processing() → None
-    """
-
-    def __init__(
-        self,
-        app: Application,
-        session_id: str
-        ) -> None:
-        self.session_id: str = session_id
-        self.app: Application = app
-        self._inbox: Inbox = Inbox(app.get_system(IRuntimeSystem))
-        self._cancel_event: asyncio.Event = asyncio.Event()
-        self._disgust_event: asyncio.Event = asyncio.Event()
-        self._message_hooks_cache: list[MessageHookDefinition] | None = None
-        self._history: History = History()
-        # 导出身份与变更代际只存在于内存，不改变 History 存储格式。
-        self._session_export_instance_id = uuid.uuid4().hex
-        self._session_export_epoch = 0
-        self._session_store: SessionStore | None = None
-        self._history_failure: HistoryPersistenceError | None = None
-        self._token_record: TokenUsageRecord = TokenUsageRecord()
-        self._token_record_loaded = False
-        self._context_usage_reminder = ContextUsageReminderListener()
-        # gateway SessionManager 引用（由 server 层注入，用于旋转/归档）；
-        # 仅主会话 loop 使用，子 Agent loop 保持 None
-        self._session_manager: ISessionManager | None = None
-        # 活跃 LLM 配置覆盖（前端切换后设置，None 表示使用启动配置）
-        self._active_llm_profile: LLMProfile | None = None
-        # 处理中标志：子类在 process_message 主体内置位/复位；
-        # 供 /regenerate 端点做并发防护（is_processing）查询
-        self._processing: bool = False
-        # 主会话活动快照只描述当前进程内运行状态，不进入 History 或持久化。
-        self._main_session_activity: MainSessionActivitySnapshot | None = None
-        self._main_session_activity_revision: int = 0
-        # SP-4: 轮次互斥锁统一上移（原 ParentAgentLoop 私有）；会话消息队列设施（子类构造赋值）
-        self._process_lock: asyncio.Lock = asyncio.Lock()
-        self._message_queue: SessionMessageQueue | None = None
-        # SP-5 D2：轮次后编排放 loop——由 MessageRouter 在 handle_user_message 注册，
-        # run_pending_round 锁外末尾调用，完成 WS 重映射/token 推送/进化触发。
-        self._on_round_done: Callable[[Any], Awaitable[None]] | None = None
-        # 角色名 → 当前回复轮次 ID；只在 loop 的事件循环中变更。
-        self._agentspace_round_ids: dict[str, str] = {}
-        # 会话级已加载工具集名称集合
-        self._loaded_toolsets: set[str] = set()
-
-    def begin_agentspace_round(self, character_name: str) -> str:
-        """开始一个 Agent 回复轮次并返回唯一 round_id。"""
-        if character_name in self._agentspace_round_ids:
-            raise RuntimeError(
-                f"Agentspace round already active for {character_name!r}"
-            )
-        round_id = uuid.uuid4().hex
-        self._agentspace_round_ids[character_name] = round_id
-        return round_id
-
-    def current_agentspace_round(self, character_name: str) -> str:
-        """返回角色当前回复轮次；无活动轮次时拒绝无锁工具访问。"""
-        try:
-            return self._agentspace_round_ids[character_name]
-        except KeyError as exc:
-            raise RuntimeError(
-                f"No active Agentspace round for {character_name!r}"
-            ) from exc
-
-    def end_agentspace_round(
-        self,
-        character_name: str,
-        round_id: str
-        ) -> None:
-        """仅释放匹配轮次持有的路径锁；重复调用幂等。"""
-        current = self._agentspace_round_ids.get(character_name)
-        if current is None:
-            return
-        if current != round_id:
-            logger.warning(
-                "Ignored mismatched Agentspace round release | character=%s current=%s requested=%s",
-                character_name,
-                current,
-                round_id,
-            )
-            return
-        try:
-            self.app.get_system(IAgentspaceService).release_agent_access(round_id)
-        finally:
-            if self._agentspace_round_ids.get(character_name) == round_id:
-                self._agentspace_round_ids.pop(character_name, None)
-
-    def set_on_round_done(self, cb: Callable[[Any], Awaitable[None]] | None) -> None:
-        """注册轮次后回调（幂等覆盖；None 清除）。
-
-        由 MessageRouter.handle_user_message 在每次 WS 消息入队前调用。
-        """
-        self._on_round_done = cb
-
-    def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
-        return self._on_round_done
-
-    @property
-    def history_store_dir(self) -> Path | None:
-        """统一返回当前 loop 的 session 持久化根目录。"""
-        return self._session_store.base_dir if self._session_store else None
-
-    @property
-    def session_store(self) -> "SessionStore | None":
-        """返回当前 loop 的 session 持久化存储（未配置时为 None）。"""
-        return self._session_store
-
-    @property
-    def max_tool_turns(self) -> int:
-        """读取服务端全局工具循环上限，不在Loop中缓存配置。"""
-        return self.app.get_system(IRuntimeSystem).max_tool_turns
-
-    def set_profile(self, profile: LLMProfile | None) -> None:
-        """Commit a root selection without changing any in-flight request."""
-        store = self.app.get_system(ILLMProfileStore)
-        with store.locked():
-            if profile is not None and store.get_profile(profile.name) is not profile:
-                raise ValueError("Selected Profile does not belong to the current root")
-            if self._session_store is not None:
-                self._session_store.write_active_profile_name(
-                    self.session_id, profile.name if profile is not None else "",
-                )
-            self._active_llm_profile = profile
-
-    def capture_active_llm_profile(self) -> LLMProfile | None:
-        """Capture the latest committed selection and its complete reference graph."""
-        store = self.app.get_system(ILLMProfileStore)
-        with store.locked():
-            profile = self._active_llm_profile
-            return None if profile is None else store.snapshot_profile(profile)
-
-    @property
-    def active_llm_profile(self) -> LLMProfile | None:
-        """返回当前活跃的 LLM 配置（前端切换后），未切换时返回 None。"""
-        return self._active_llm_profile
-
-    def set_session_manager(self, manager: ISessionManager) -> None:
-        """注入 gateway SessionManager，用于旋转/归档等操作。"""
-        self._session_manager = manager
-
-    @property
-    def session_manager(self) -> ISessionManager | None:
-        """返回当前 loop 关联的 gateway SessionManager（未注入时为 None）。"""
-        return self._session_manager
-
-    @property
-    def inbox(self) -> Inbox:
-        """公开的收件箱访问器，供 CronRouter 等外部组件投递消息。"""
-        return self._inbox
-
-    # -- 抽象方法 ---------------------------------------------------------
-
-    @abstractmethod
-    def get_sink(self) -> IAgentSink:
-        """返回当前 loop 的 IAgentSink 实例。"""
-        ...
-
-    @property
-    @abstractmethod
-    def current_character_agent(self) -> str:
-        """返回当前 loop 对应的 agent 角色名，用于 History 视图过滤。"""
-        ...
-
-    @property
-    @abstractmethod
-    def user_character_name(self) -> str:
-        """返回当前 loop 的"用户"角色名：向本 loop 发消息的发出者角色名。
-
-        主会话里是真正的 end-user；子会话里是其"父 Agent"当前角色名。
-        """
-        ...
-
-    @abstractmethod
-    async def append_user_message(
-        self,
-        content: Any,
-        *,
-        display_content: Any | None = None,
-        **kwargs: Any
-        ) -> int:
-        """把用户消息加入本 loop 的历史/状态，返回其在持久化历史中的 index。
-
-        Args:
-            content: 实际存入历史供 LLM 消费的内容。
-            display_content: 回显给前端显示的内容；默认与 content 相同。
-
-        各具体 loop 自行决定存储方式；gateway 在收到 user_message 后调用此方法
-        获取 index，再通过 sink 把带 character_name 的消息回显给前端。
-        """
-        ...
-
-    @abstractmethod
-    async def process_message(
-        self,
-        user_message: MessageContent,
-        *,
-        skip_append: bool = False,
-        character_name: str = USER_CHARACTER_NAME,
-        **kwargs
-        ) -> str:
-        """处理一条用户消息，返回助手的回复文本。
-
-        由 gateway 在收到来自前端的 user_message 后调用。
-        各具体 loop 自行实现消息处理逻辑（ParentAgentLoop 的 tool loop、
-        MultiAgentLoop 的级联对话等）。
-        """
-        ...
-
-    # -- 收件箱处理 -------------------------------------------------------
-
-    def schedule_inbox_processing(self) -> None:
-        """提示 loop 尽快处理 inbox 中的待处理消息。
-
-        默认空实现；需要即时消费 inbox 的 loop（如 ParentAgentLoop）可覆盖。
-        """
-        pass
-
-    def _flush_inbox(self) -> list[InboxMessage]:
-        """取出并返回所有待处理的收件箱消息。
-
-        子类可重写以处理特定类型的消息。
-        """
-        return [delivery.payload for delivery in self._inbox.pending_deliveries()]
-
-    # -- 取消控制 ---------------------------------------------------------
-
-    def interrupt(self) -> None:
-        """请求停止当前循环。"""
-        logger.info("Interrupt requested | session=%s", self.session_id)
-        if self._message_queue is not None:
-            self._message_queue.cancel_loop_continuations()
-        self._cancel_event.set()
-
-    @property
-    def cancel_event(self) -> asyncio.Event:
-        """只读返回取消事件，供外部流式消费者检查中断状态。"""
-        return self._cancel_event
-
-    def is_interrupted(self) -> bool:
-        """返回 True 表示存在活跃的中断请求。"""
-        return self._cancel_event.is_set()
-
-    # -- 厌恶控制 ---------------------------------------------------------
-
-    def disgust(self) -> None:
-        """请求厌恶模式：不中断 LLM 生成，但后续所有工具调用返回厌恶错误。"""
-        logger.info("Disgust requested | session=%s", self.session_id)
-        self._disgust_event.set()
-
-    def is_disgusted(self) -> bool:
-        """返回 True 表示存在活跃的厌恶请求。"""
-        return self._disgust_event.is_set()
-
-    async def _check_cancel(self) -> bool:
-        """检查取消事件，已中断则返回 True。"""
-        return self._cancel_event.is_set()
-
-    # -- 工具集加载状态（所有 loop 共享）-----------------------------------
-
-    def get_tool_availability_scope(self) -> ToolAvailability:
-        """返回当前 loop 的工具可用性 scope。
-
-        子类覆写此方法返回具体的 ToolAvailability（MAIN / SUBAGENT /
-        MULTI_AGENT / TASKAGENT）。默认返回 EVERY。
-        """
-        return ToolAvailability.EVERY
-
-    def get_loaded_toolsets(self) -> set[str]:
-        """返回当前会话已加载的工具集名称集合。"""
-        return set(self._loaded_toolsets)
-
-    def is_toolset_loaded(self, toolset_name: str) -> bool:
-        """检查工具集是否已加载。"""
-        return toolset_name in self._loaded_toolsets
-
-    def load_toolsets(self, toolset_names: list[str]) -> list[str]:
-        """加载工具集，持久化并返回新加载的工具集名称列表。
-
-        幂等：已加载的工具集不重复加载。core 始终在集合中。
-        """
-        newly_loaded: list[str] = []
-        for name in toolset_names:
-            if name not in self._loaded_toolsets:
-                self._loaded_toolsets.add(name)
-                newly_loaded.append(name)
-        if newly_loaded:
-            self._persist_loaded_toolsets()
-        return newly_loaded
-
-    def _persist_loaded_toolsets(self) -> None:
-        """持久化当前已加载工具集到 SessionStore。"""
-        if self._session_store is not None:
-            self._session_store.write_loaded_toolsets(
-                self.session_id, sorted(self._loaded_toolsets),
-            )
-
-    def _restore_loaded_toolsets(self) -> None:
-        """从 SessionStore 恢复已加载工具集；无 SessionStore 时仅加载 core。"""
-        from abstract.tools.registry import DEFAULT_LOADED_TOOLSET
-        if self._session_store is not None:
-            names = self._session_store.read_loaded_toolsets(self.session_id)
-            self._loaded_toolsets = set(names)
-        else:
-            self._loaded_toolsets = {DEFAULT_LOADED_TOOLSET}
-
-    def is_primary_agent(self, character_name: str) -> bool:
-        """Private sub-sessions never inherit main-session management authority."""
-        return False
-
-    def filter_tools_for_actor(self, definitions: list[dict], character_name: str) -> list[dict]:
-        registry = self.app.get_system(IToolRegistry)
-        result = []
-        for definition in definitions:
-            tool = registry.get_tool((definition.get("function") or {}).get("name", ""))
-            if tool is None or not tool.main_agent_only or self.is_primary_agent(character_name):
-                result.append(definition)
-        return result
-
-    def is_tool_turn_limit_reached(self, turn_count: int) -> bool:
-        if isinstance(self, IMainSessionLoop):
-            if self.app.get_system(ISessionManager).goals.is_running(self.session_id):
-                return False
-        return turn_count >= self.max_tool_turns
-
-    def prepare_goal_inputs(self, items: list[InputDelivery[QueuedMessage]]) -> bool:
-        from entity.constant.session_goals import GOAL_STALE_INPUT_MESSAGE
-        valid = True
-        for delivery in items:
-            ticket = delivery.payload.goal_ticket
-            if ticket is not None:
-                if len(items) != 1:
-                    raise LifecycleFailure("Goal inputs require an isolated batch")
-                if not self.app.get_system(ISessionManager).goals.accepts_ticket(self.session_id, ticket):
-                    delivery.payload.content = GOAL_STALE_INPUT_MESSAGE
-                    valid = False
-        return valid
-
-    def fail_active_goal(self, reason: str) -> None:
-        if isinstance(self, IMainSessionLoop):
-            from entity.constant.session_goals import GOAL_NOTE_MAX_CHARS
-            self.app.get_system(ISessionManager).goals.end_for_loop_failure(
-                self.session_id, self.get_session_export_guard()[0], reason=reason[:GOAL_NOTE_MAX_CHARS],
-            )
-
-    def _get_effective_tool_definitions(self) -> list[dict]:
-        """根据当前 Loop 的 scope 和会话已加载工具集，计算有效工具 schema 列表。
-
-        子类通过 get_tool_availability_scope() 返回当前 Loop 的 ToolAvailability。
-        """
-        from system.application import Application
-        tool_registry = Application.current().get_system(IToolRegistry)
-        scope = self.get_tool_availability_scope()
-        return tool_registry.get_definitions_for_loaded_toolsets(
-            scope=scope,
-            loaded_toolsets=self._loaded_toolsets,
-        )
-
-    # -- token 追踪（所有 loop 共享，可被子类覆盖）-------------------------
-
-    def _ensure_token_record_loaded(self) -> None:
-        """首次访问时从磁盘恢复 token 使用记录（幂等）。"""
-        if self._token_record_loaded:
-            return
-        if self._session_store is not None:
-            self._token_record = self._session_store.read_token_usage(self.session_id)
-        self._token_record_loaded = True
-
-    def _get_usage_character_names(self) -> tuple[str, ...]:
-        return (self.current_character_agent,)
-
-    def get_usage_snapshot(self) -> TokenUsageRecord:
-        """Return an isolated snapshot without persisting roster-only projections."""
-        self._ensure_token_record_loaded()
-        snapshot = self._token_record.model_copy(deep=True)
-        for name in self._get_usage_character_names():
-            snapshot.agents.setdefault(name, None)
-        return snapshot
-
-    def get_token_usage(self) -> int:
-        self._ensure_token_record_loaded()
-        return self._token_record.token_usage
-
-    def get_context_tokens(self, character_name: str | None = None) -> int:
-        self._ensure_token_record_loaded()
-        name = character_name if character_name is not None else (
-            self.primary_agent_name if isinstance(self, IMainSessionLoop) else self.current_character_agent
-        )
-        context = self._token_record.agents.get(name)
-        return context.prompt_tokens if context is not None else 0
-
-    def collect_tool_result_reminders(
-        self,
-        *,
-        session_id: str,
-        character_name: str,
-        llm_profile: LLMProfile | None,
-        tool_name: str,
-        tool_call_id: str,
-    ) -> tuple[EmbeddedUserMessage, ...]:
-        """Observe a prepared tool result and return runtime embedded reminders."""
-        if self.is_interrupted():
-            return ()
-        return tuple(self._context_usage_reminder.observe_tool_result(
-            session_id=session_id,
-            character_name=character_name,
-            prompt_tokens=self.get_context_tokens(character_name),
-            llm_profile=llm_profile,
-            tool_name=tool_name,
-            tool_call_id=tool_call_id,
-        ))
-
-    def record_request_usage(
-        self, *, session_id: str, character_name: str, usage: Usage, profile: LLMProfile,
-    ) -> None:
-        """Commit exactly one complete response using its fixed request identity."""
-        self._ensure_token_record_loaded()
-        if session_id != self.session_id:
-            raise LifecycleFailure("Request usage belongs to a different session")
-        try:
-            agents = self.get_usage_snapshot().agents
-            agents[character_name] = AgentContextUsage(
-                prompt_tokens=usage.prompt_tokens,
-                max_context_tokens=profile.max_context_tokens,
-                model=profile.model,
-            )
-            candidate = TokenUsageRecord(
-                revision=self._token_record.revision + 1,
-                token_usage=self._token_record.token_usage + usage.total_tokens,
-                agents=agents,
-            )
-        except Exception as exc:
-            raise TokenUsageStorageError(session_id, "write", exc) from exc
-        if self._session_store is not None:
-            self._session_store.write_token_usage(session_id, candidate)
-        self._token_record = candidate
-
-    def reset_context_tokens(self) -> None:
-        """Invalidate measurements while keeping consumption and revision monotonic."""
-        self._ensure_token_record_loaded()
-        try:
-            candidate = TokenUsageRecord(
-                revision=self._token_record.revision + 1,
-                token_usage=self._token_record.token_usage,
-                agents=dict.fromkeys(self.get_usage_snapshot().agents),
-            )
-        except Exception as exc:
-            raise TokenUsageStorageError(self.session_id, "write", exc) from exc
-        if self._session_store is not None:
-            self._session_store.write_token_usage(self.session_id, candidate)
-        self._token_record = candidate
-        self._context_usage_reminder.clear()
-
-    def adopt_token_usage(self, record: TokenUsageRecord) -> None:
-        """Adopt settled same-session usage without sharing mutable state or saving early."""
-        self._token_record = TokenUsageRecord.model_validate(record).model_copy(deep=True)
-        self._token_record_loaded = True
-        self._context_usage_reminder.clear()
-
-    def handoff_token_usage(self, old_sid: str, new_sid: str) -> None:
-        """把当前用量原样封存到来源会话，再为延续会话换上独立的空记录。
-
-        不得就地清零来源记录。清零后的同一次写盘会把来源会话的上下文用量写成 0。
-        """
-        if old_sid == new_sid:
-            raise ValueError("Token usage handoff requires two distinct sessions")
-        self._persist_token_usage(old_sid)
-        candidate = TokenUsageRecord()
-        if self._session_store is not None:
-            self._session_store.write_token_usage(new_sid, candidate)
-        self._token_record = candidate
-        self._token_record_loaded = True
-        self._context_usage_reminder.clear()
-
-    async def _push_usage_update(self, session_id: str) -> None:
-        """推送 token 消耗到前端。"""
-        snapshot = self.get_usage_snapshot()
-        await self.get_sink().emit_usage_update(session_id, snapshot)
-
-    def _persist_token_usage(self, session_id: str) -> None:
-        self._ensure_token_record_loaded()
-        if self._session_store is None:
-            return
-        self._session_store.write_token_usage(session_id, self._token_record)
-
-    # -- 持久化（所有 loop 共享）-------------------------------------------
-
-    @property
-    def history(self) -> History:
-        """返回当前 loop 的 History 实例（只读访问）。"""
-        return self._history
-
-    def get_resource_session_id(self) -> str:
-        return self.session_id
-
-    def get_mod_context_characters(self) -> tuple[str, ...]:
-        return (self.current_character_agent,)
-
-    async def prepare_mod_context(self) -> tuple[int, ...]:
-        from abstract.mods.loader import discover_mods
-        from entry.mod_context import prepare_mod_replacements
-        from system.mods import get_mods_root, build_mod_render_context
-
-        snapshot = tuple(self._history.iter_messages())
-        if not any(isinstance(message, HistoryUserMessage) and not message.mod_keywords_processed for message in snapshot):
-            return ()
-        runtime = self.app.get_system(IRuntimeSystem)
-        runtime.require_running()
-        if self.is_interrupted():
-            raise asyncio.CancelledError
-        original_history = self._history
-        root = get_mods_root()
-        replacements, mod_load = prepare_mod_replacements(
-            snapshot, root=root, catalog=discover_mods(root),
-            render_context=build_mod_render_context(runtime.context, self.get_resource_session_id()),
-            characters=self.get_mod_context_characters(), mod_load=self._history.mod_load,
-        )
-        current_messages = tuple(self._history.iter_messages())
-        if (self._history is not original_history or len(current_messages) != len(snapshot)
-                or any(current is not previous for current, previous in zip(current_messages, snapshot))):
-            raise RuntimeError("History changed during mod preparation")
-        candidate_messages = list(snapshot)
-        for item in replacements:
-            if self._history.get_message(item.index) is not item.original:
-                raise RuntimeError("Mod preparation message identity changed")
-            candidate_messages[item.index] = item.replacement
-        candidate = self._history.model_copy(update={"messages": candidate_messages, "mod_load": mod_load})
-        if self._session_store is not None:
-            self._persist_history_value(self.session_id, candidate)
-        for item in replacements:
-            self._history.set_message(item.index, item.replacement)
-        self._history.mod_load = mod_load
-        if any(len(item.replacement.context_extensions) > len(item.original.context_extensions) for item in replacements):
-            await self.get_sink().emit_history_updated(self.session_id)
-        return tuple(item.index for item in replacements)
-
-    def set_session_id(self, session_id: str) -> None:
-        """设置当前 loop 的 session ID（供 gateway 层旋转/替换 loop 时使用）。"""
-        if self.session_id != session_id:
-            self._session_export_epoch += 1
-            self._context_usage_reminder.clear()
-        self.session_id = session_id
-
-    def _persist_history_value(
-        self,
-        session_id: str,
-        history: History
-        ) -> None:
-        """严格保存指定候选；失败遵守当前 History 生命周期责任。"""
-        if self._history_failure is not None:
-            raise self._history_failure
-        if self._session_store is None:
-            raise LifecycleFailure("History submission requires a session store")
-        try:
-            self._session_store.write_history(session_id, history)
-            self._session_export_epoch += 1
-        except HistoryPersistenceError as error:
-            self._history_failure = error
-            self.app.get_system(IRuntimeSystem).record_failure(error)
-            raise
-
-    def commit_prefix_compression(self, session_id: str, candidate: History, *, cutoff: int) -> None:
-        """Strictly publish a prefix replacement, its metrics, and invalidated usage."""
-        from entry.agent_support.history_compression import remap_prefix_message_metrics
-
-        if session_id != self.session_id or self._session_store is None:
-            raise LifecycleFailure("Prefix compression requires the current session and its store")
-        message_count = self._history.count
-        if type(cutoff) is not int or not 2 <= cutoff < message_count:
-            raise ValueError("Prefix compression requires a safe, reducing cutoff")
-        if candidate.count != message_count - cutoff + 1:
-            raise ValueError("Prefix compression candidate does not match the selected cutoff")
-        remapped_metrics = remap_prefix_message_metrics(
-            self._session_store.read_message_metrics(session_id),
-            cutoff=cutoff, message_count=message_count,
-        )
-        self._persist_history_value(session_id, candidate)
-        self._history.replace_range(0, message_count, list(candidate.iter_messages()))
-        try:
-            self._session_store.write_message_metrics(session_id, remapped_metrics)
-        except Exception as error:
-            raise LifecycleFailure("Failed to remap compressed History message metrics") from error
-        self.reset_context_tokens()
-
-    def get_session_export_guard(self) -> tuple[str, int]:
-        """导出请求只通过公开接口取得进程内身份与提交代际。"""
-        return self._session_export_instance_id, self._session_export_epoch
-
-    async def capture_session_export_source(self) -> "SessionExportHistorySource":
-        """协作复制完整 History；不写盘、不补媒体身份、不等待回复锁。"""
-        from entity.constant import SESSION_EXPORT_MAX_MESSAGES
-        from entity.puretype_after import SessionExportHistorySource
-        from entity.error import (
-            SessionExportBusyError,
-            SessionExportChangedError,
-            SessionExportLimitError,
-        )
-        from entry.session_export import capture_export_messages
-
-        guard = self.get_session_export_guard()
-        session_id = self.session_id
-        history = self._history
-
-        def assert_unchanged() -> None:
-            if self._history_failure is not None:
-                raise self._history_failure
-            self.app.get_system(IRuntimeSystem).require_running()
-            if (self.get_session_export_guard() != guard or self.session_id != session_id
-                    or self._history is not history):
-                actual_guard = self.get_session_export_guard()
-                logger.warning(
-                    "session export source changed session=%s reason=guard_or_history expected_instance=%s expected_epoch=%s actual_instance=%s actual_epoch=%s session_matches=%s history_same=%s",
-                    session_id, guard[0], guard[1], actual_guard[0], actual_guard[1],
-                    self.session_id == session_id, self._history is history,
-                )
-                raise SessionExportChangedError()
-            if self.is_active() or (
-                self._message_queue is not None and self._message_queue.pending_deliveries()
-            ):
-                raise SessionExportBusyError()
-
-        assert_unchanged()
-        if history.count > SESSION_EXPORT_MAX_MESSAGES:
-            raise SessionExportLimitError("History message limit exceeded")
-        messages = await capture_export_messages(tuple(history.iter_messages()), assert_unchanged)
-        return SessionExportHistorySource(
-            loop_instance_id=guard[0], export_epoch=guard[1],
-            history_count=len(messages), fallback_character=self.current_character_agent,
-            messages=messages,
-        )
-
-    def save_history(self, session_id: str) -> None:
-        """保存正式 History；子会话无存储时仍不增加持久化。"""
-        if self._history_failure is not None:
-            raise self._history_failure
-        if self._session_store is None:
-            return
-        ensure_history_media_identity(self._history)
-        self._persist_history_value(session_id, self._history)
-
-    def ensure_media_identity(self) -> None:
-        """旧身份补齐必须保存成功后才能参与控制或模型请求。"""
-        if self._history_failure is not None:
-            raise self._history_failure
-        if ensure_history_media_identity(self._history):
-            self._persist_history_value(self.session_id, self._history)
-
-    def get_session_media_count(self) -> int:
-        """Return the number of media instances without mutating History."""
-        return count_history_media(self._history)
-
-    def get_session_media(
-        self,
-        *,
-        offset: int,
-        limit: int,
-        editable: bool
-        ) -> SessionMediaListResponse:
-        self.ensure_media_identity()
-        return project_history_media(
-            self._history, self.session_id, offset=offset, limit=limit, editable=editable,
-        )
-
-    def get_session_media_block(self, media_id: str) -> MediaBlock:
-        self.ensure_media_identity()
-        return find_history_media(self._history, media_id).block.model_copy()
-
-    def set_session_media_policy(
-        self,
-        media_id: str,
-        media_policy: MediaPolicy,
-        expected_media_policy: MediaPolicy,
-    ) -> SessionMediaUpdateResponse:
-        """候选先写盘，再修改原实例；不等待完整回复的处理锁。"""
-        self.ensure_media_identity()
-        occurrence = find_history_media(self._history, media_id)
-        block = occurrence.block
-        if block.media_policy != expected_media_policy:
-            raise HistoryMediaConflictError("Media policy changed; refresh before retrying")
-        if block.media_policy != media_policy:
-            replacement = block.model_copy(update={"media_policy": media_policy})
-            candidate = build_media_history_candidate(self._history, occurrence, replacement)
-            self._persist_history_value(self.session_id, candidate)
-            block.media_policy = media_policy
-        return SessionMediaUpdateResponse(
-            session_id=self.session_id, item=project_media_item(occurrence),
-        )
-
-    def commit_media_description(
-        self,
-        expected_session_id: str,
-        expected_history: History,
-        media_id: str,
-        description: str
-        ) -> bool:
-        """迟到结果只改现存实例缓存，绝不覆盖请求期间修改的发送开关。"""
-        if not description.strip():
-            raise ValueError("A verified media description must not be empty")
-        if self.session_id != expected_session_id or self._history is not expected_history:
-            return False
-        self.ensure_media_identity()
-        try:
-            occurrence = find_history_media(self._history, media_id)
-        except HistoryMediaNotFoundError:
-            return False
-        block = occurrence.block
-        if block.forward_result_verified and block.forward_result_content and block.forward_result_content.strip():
-            return False
-        replacement = block.model_copy(update={
-            "forward_result_content": description,
-            "forward_result_verified": True,
-        })
-        candidate = build_media_history_candidate(self._history, occurrence, replacement)
-        self._persist_history_value(self.session_id, candidate)
-        block.forward_result_content = description
-        block.forward_result_verified = True
-        return True
-
-
-    def store_tool_result(self, prepared: PreparedToolResult) -> int:
-        """同步提交真实消息及输入预订；保存成功后才允许工具专属后处理。"""
-        if self._history_failure is not None:
-            prepared.abort()
-            raise self._history_failure
-        if self._session_store is None:
-            prepared.abort()
-            raise LifecycleFailure("Main session tool result requires a History store")
-        try:
-            index = self._history.add_message(prepared.message)
-            if index < 0:
-                raise ValueError("Tool result has no matching call in the current History batch")
-            prepared.mark_appended(index)
-            if prepared.loaded_mod_names:
-                ensure_history_media_identity(self._history)
-                candidate = self._history.model_copy(update={
-                    "mod_load": {name: list(mods) for name, mods in self._history.mod_load.items()},
-                })
-                for name in prepared.loaded_mod_names:
-                    candidate.record_mod_load(prepared.message.character_name, name)
-                self._persist_history_value(self.session_id, candidate)
-                self._history.mod_load = candidate.mod_load
-            else:
-                self.save_history(self.session_id)
-            prepared.mark_persisted()
-        except BaseException:
-            prepared.abort()
-            raise
-        if prepared.execution is not None:
-            prepared.execution.history_index = index
-            prepared.execution.result_message = prepared.message
-        return index
-
-    def complete_unexecuted_tool_calls(
-        self,
-        accepted_tool_calls: list[ToolCallRequest],
-        executed_tool_call_ids: set[str],
-        character_name: str,
-        phase: str
-        ) -> list[ToolResultMessage]:
-        """Commit missing results for the open batch and return the saved messages."""
-        from entry.tool_pairing import collect_unexecuted_tool_results
-        from entry.tool_post_dispatch import PreparedToolResult
-
-        messages = collect_unexecuted_tool_results(
-            self.history, accepted_tool_calls, executed_tool_call_ids, character_name, phase,
-        )
-        for message in messages:
-            self.store_tool_result(PreparedToolResult(message=message))
-        return messages
-
-    def _remove_last_user_message(self, session_id: str) -> None:
-        """移除 History 中最后一条 user 消息并持久化。"""
-        if self._history.count > 0:
-            last_msg = self._history.get_message(self._history.count - 1)
-            if last_msg.role == Role.USER:
-                self._history.remove_last_message()
-        self.save_history(session_id)
-
-    def append_assistant_text(
-        self,
-        text: str,
-        *,
-        session_id: str | None = None
-        ) -> int:
-        """将一段 assistant 文本作为 CharacterConversationMessage 追加到历史并持久化。
-
-        供 gateway 层与 loop 内错误/取消/超限等路径统一使用，确保「凡以 assistant
-        气泡显示的内容必进历史」（D6 不变量）。返回新消息的索引。
-        """
-        sid = session_id or self.session_id
-        message = AssistantReplyMessage(
-            character_name=self.current_character_agent,
-            parts=build_reply_parts(text, None),
-        )
-        index = self._history.add_message(message)
-        self.save_history(sid)
-        return index
-
-    def append_system_status(
-        self,
-        text: str,
-        *,
-        session_id: str | None = None
-        ) -> int:
-        """将系统状态消息作为 SystemStatusMessage 追加到历史并持久化。
-
-        SystemStatusMessage 对 LLM 不可见（is_visible_to 返回 False），
-        但存储在 History 中，前端可通过 get_session_messages 看到。
-        用于替代中断/错误场景下的 append_assistant_text，避免污染 LLM 上下文。
-
-        返回新消息的索引。
-        """
-        from entity.messages import SystemStatusMessage
-        sid = session_id or self.session_id
-        message = SystemStatusMessage(content=text_content_blocks(text))
-        index = self._history.add_message(message)
-        self.save_history(sid)
-        return index
-
-    async def report_context_limit_rotation_blocked(
-        self,
-        session_id: str,
-        error: Exception
-        ) -> None:
-        """持久化并推送上下文超限旋转失败状态。"""
-        self.fail_active_goal(f"Context continuation failed: {error}")
-        from entity.constant import CONTEXT_LIMIT_METADATA_FAILURE_STATUS
-
-        logger.error(
-            "Context-limit rotation blocked by metadata failure | session=%s error=%s",
-            session_id,
-            error,
-            exc_info=(type(error), error, error.__traceback__),
-        )
-        status_text = CONTEXT_LIMIT_METADATA_FAILURE_STATUS
-        from entity.error import MetadataGenerationError
-        from entity.error import SessionVariableError
-        if isinstance(error, MetadataGenerationError) and isinstance(error.__cause__, SessionVariableError):
-            # 变量继承拒绝必须把脱敏逻辑路径与修复指引交给用户，不能仅写日志。
-            status_text = f"{status_text}\n{error}"
-        self.append_system_status(
-            status_text,
-            session_id=session_id,
-        )
-        await self.get_sink().emit_system_message(
-            session_id,
-            status_text,
-        )
-
-    def clear_session(self) -> None:
-        """清理当前 session 的持久化数据。"""
-        logger.info("Clearing session | session=%s", self.session_id)
-        self._context_usage_reminder.clear()
-        if self._session_store is None:
-            return
-        session_path = self._session_store.session_dir(self.session_id)
-        filesystem = self.app.get_system(IFileSystem)
-        if filesystem.exists(session_path):
-            filesystem.rmtree(str(session_path), ignore_errors=True)
-            logger.info("Cleared persisted data for session %s", self.session_id)
-
-    def freeze_inputs(self) -> None:
-        """封闭主会话新输入；已经接受的队列记录仍可由关闭刷新处理。"""
-        if self._message_queue is not None:
-            self._message_queue.freeze_inputs()
-
-    def build_queued_message(self, item: QueuedMessage) -> HistoryUserMessage:
-        """主会话子类构造消息；不执行模型或在构造时追加History。"""
-        raise NotImplementedError("Only main session loops construct queued input messages")
-
-    def _persist_input_deliveries(
-        self,
-        items: list[InputDelivery[QueuedMessage]],
-    ) -> list[tuple[InputDelivery[QueuedMessage], HistoryUserMessage, int]]:
-        """Persist the entire reserved batch before any cancellable notification."""
-        queue = self._message_queue
-        if queue is None or self._session_store is None:
-            raise LifecycleFailure("Main session input requires a queue and History store")
-        if self._history_failure is not None:
-            raise self._history_failure
-        persisted: list[tuple[InputDelivery[QueuedMessage], HistoryUserMessage, int]] = []
-        for delivery in sorted(items, key=lambda item: item.sequence):
-            if delivery.state is InputDeliveryState.PERSISTED:
-                continue
-            if delivery.state is InputDeliveryState.APPENDED:
-                # APPENDED的前次保存失败不能重新保存或重复追加。
-                raise LifecycleFailure("Unconfirmed History append cannot be replayed")
-            message = self.build_queued_message(delivery.payload)
-            index = self._history.add_message(message)
-            queue.mark_appended(delivery, index)
-            self.save_history(self.session_id)
-            queue.mark_persisted([delivery])
-            persisted.append((delivery, message, index))
-        return persisted
-
-    async def _emit_persisted_input_deliveries(
-        self,
-        persisted: list[tuple[InputDelivery[QueuedMessage], HistoryUserMessage, int]],
-    ) -> None:
-        """Echo already persisted inputs without repeating their History commits."""
-        for delivery, message, index in persisted:
-            fixed, dynamic = message_suffixes(message)
-            await self.get_sink().emit_user_message(
-                self.session_id, delivery.payload.content, message.character_name or USER_CHARACTER_NAME, index,
-                visible_characters=message.visible_characters,
-                response_characters=message.response_characters,
-                client_message_id=delivery.payload.client_message_id,
-                message_suffix=fixed or None,
-                dynamic_message_suffix=dynamic or None,
-            )
-
-    async def _commit_input_deliveries(self, items: list[InputDelivery[QueuedMessage]]) -> None:
-        persisted = self._persist_input_deliveries(items)
-        await self._emit_persisted_input_deliveries(persisted)
-
-    async def flush_shutdown_inputs(
-        self, items: list[InputDelivery[QueuedMessage]],
-    ) -> ShutdownInputReport:
-        """所有写任务退出后，在处理锁内复用消息构造与提交，不准备模型。"""
-        async with self._process_lock:
-            await self._commit_input_deliveries(items)
-        queue = self._message_queue
-        if queue is None:
-            raise LifecycleFailure("Main session input queue is missing")
-        return queue.shutdown_report()
-
-    async def flush_pending_inputs(self) -> ShutdownInputReport:
-        queue = self._message_queue
-        if queue is None:
-            return ShutdownInputReport()
-        self.freeze_inputs()
-        items = queue.reserve_shutdown()
-        try:
-            return await self.flush_shutdown_inputs(items)
-        finally:
-            queue.release_shutdown(items)
-
-    @property
-    def message_queue(self) -> "SessionMessageQueue | None":
-        """返回主会话消息队列的只读引用。"""
-        return self._message_queue
-
-    def stop_message_queue(self) -> None:
-        """停止本会话的消息队列消费者。"""
-        if self._message_queue is not None:
-            self._message_queue.stop()
-
-    def mark_queue_stopped(self) -> None:
-        """标记队列停止但不取消 consumer task（用于 replace_loop 延迟拆卸）。
-
-        与 stop_message_queue() 的区别：不调用 consumer_task.cancel()，
-        让当前 run_pending_round 自然完成后再退出 _consume_loop。
-        """
-        if self._message_queue is not None:
-            self._message_queue.mark_stopped()
-
-    def get_session_messages(self) -> list[SessionMessageEntry]:
-        """返回前端展示所需的消息列表，包含多 agent 元数据。"""
-        fallback = self.current_character_agent
-        # 从 SessionStore 读取持久化的 metrics
-        metrics_map: dict[str, dict[str, Any]] = {}
-        if self._session_store is not None:
-            try:
-                metrics_map = self._session_store.read_message_metrics(self.session_id)
-            except Exception:
-                logger.warning(
-                    "Failed to read message metrics for session=%s",
-                    self.session_id, exc_info=True,
-                )
-        result: list[SessionMessageEntry] = []
-        for index, msg in enumerate(self._history.iter_messages()):
-            m_data = metrics_map.get(str(index))
-            m = MessageMetrics.model_validate(m_data) if m_data else None
-            result.append(
-                _serialize_message_entry(msg, index, fallback_character=fallback, metrics=m)
-            )
-        return result
-
-    def get_session_history_skeleton(
-        self, start_index: int = 0,
-    ) -> SessionHistorySkeletonResponse:
-        """返回从 History 索引开始的全历史骨架后缀。"""
-        from entry.history_projection import project_history_skeleton, project_skeleton_links
-
-        messages = list(self._history.iter_messages())
-        history_count = len(messages)
-        if start_index < 0 or start_index > history_count:
-            raise ValueError("start_index out of range")
-        rows = project_history_skeleton(
-            messages,
-            self.current_character_agent,
-            start_index=start_index,
-        )
-        return SessionHistorySkeletonResponse(
-            session_id=self.session_id,
-            start_index=start_index,
-            history_count=history_count,
-            row_count=len(rows),
-            rows=rows,
-            live_history_links=project_skeleton_links(messages, rows),
-        )
-
-    def get_session_history_page(
-        self,
-        start_index: int,
-        limit: int
-        ) -> SessionHistoryPageResponse:
-        """按 History 索引范围返回完整前端内容行。"""
-        from entry.history_projection import project_history_content_rows
-
-        messages = list(self._history.iter_messages())
-        history_count = len(messages)
-        if start_index < 0:
-            raise ValueError("start_index must be >= 0")
-        if limit < 1:
-            raise ValueError("limit must be >= 1")
-        if start_index >= history_count:
-            return SessionHistoryPageResponse(
-                session_id=self.session_id,
-                start_index=start_index,
-                end_index=start_index,
-                history_count=history_count,
-                rows=[],
-            )
-
-        end_index = min(history_count, start_index + limit)
-        metrics_map: dict[int, MessageMetrics] = {}
-        if self._session_store is not None:
-            try:
-                raw_metrics_map = self._session_store.read_message_metrics(self.session_id)
-                for raw_index, raw_metrics in raw_metrics_map.items():
-                    try:
-                        metrics_map[int(raw_index)] = MessageMetrics.model_validate(raw_metrics)
-                    except (TypeError, ValueError):
-                        logger.warning(
-                            "Invalid message metrics index=%s for session=%s",
-                            raw_index, self.session_id,
-                        )
-            except Exception:
-                logger.warning(
-                    "Failed to read message metrics for session=%s",
-                    self.session_id,
-                    exc_info=True,
-                )
-        rows = project_history_content_rows(
-            messages,
-            start_index,
-            end_index,
-            self.current_character_agent,
-            metrics_map,
-        )
-        return SessionHistoryPageResponse(
-            session_id=self.session_id,
-            start_index=start_index,
-            end_index=end_index,
-            history_count=history_count,
-            rows=rows,
-        )
-
-    def get_session_history_resources(self) -> SessionHistoryResourcesResponse:
-        """返回完整 History 的图片与下载资源索引。"""
-        from entry.history_projection import project_history_resources
-
-        return project_history_resources(
-            list(self._history.iter_messages()), self.session_id,
-        )
-
-    def edit_session_message(
-        self,
-        index: int,
-        content: str | list[dict[str, Any]] | None = None,
-        visible_characters: list[str] | None = None
-        ) -> SessionMessageEditResult:
-        logger.info("Edit message | session=%s index=%d", self.session_id, index)
-        if index < 0:
-            logger.warning("Edit message fail | session=%s error=invalid index", self.session_id)
-            return SessionMessageEditResult(
-                updated=False,
-                session_id=self.session_id,
-                error="invalid message index",
-            )
-        if index >= self._history.count:
-            logger.warning("Edit message fail | session=%s index=%d error=out of range", self.session_id, index)
-            return SessionMessageEditResult(
-                updated=False,
-                session_id=self.session_id,
-                error="message index out of range",
-            )
-        msg = self._history.get_message(index)
-        if not isinstance(msg, CharacterConversationMessage):
-            logger.warning("Edit message fail | session=%s index=%d error=type not editable", self.session_id, index)
-            return SessionMessageEditResult(
-                updated=False,
-                session_id=self.session_id,
-                error="message type not editable",
-            )
-        updates: dict[str, Any] = {}
-        if content is not None:
-            old_body = message_body(msg)
-            replacement_blocks = blocks_from_dicts(content) if isinstance(content, list) else text_content_blocks(content)
-            if isinstance(old_body, list):
-                replacement_blocks = reuse_unchanged_media_blocks(old_body, replacement_blocks)
-            if isinstance(msg, AssistantReplyMessage):
-                parts = build_reply_parts("", reply_reasoning_text(msg.parts))
-                if replacement_blocks:
-                    parts.append(ReplyBodyPart(blocks=replacement_blocks))
-                parts.extend(msg.get_tool_calls())
-                updates.update(parts=parts, source=None, presentation=None)
-            else:
-                updates["content"] = replacement_blocks
-        if visible_characters is not None:
-            updates["visible_characters"] = visible_characters
-        if isinstance(msg, HistoryUserMessage):
-            updates["mod_keywords_processed"] = False
-            if visible_characters is not None:
-                before = msg.visible_characters
-                was_global = (before is None and msg.character_name is None) or ALL_AGENTS_CHARACTER_REF_NAME in (before or ())
-                expanded = not was_global and (
-                    ALL_AGENTS_CHARACTER_REF_NAME in visible_characters
-                    or any(not msg.is_visible_to(name) for name in visible_characters)
-                )
-                if expanded:
-                    updates["context_extensions"] = [
-                        extension for extension in msg.context_extensions if extension.mode is not ExtensionMode.Mod
-                    ]
-        updated_msg = msg.model_copy(update=updates)
-        candidate_messages = list(self._history.iter_messages())
-        candidate_messages[index] = updated_msg
-        candidate = self._history.model_copy(update={"messages": candidate_messages})
-        ensure_history_media_identity(candidate)
-        self._persist_history_value(self.session_id, candidate)
-        self._history.replace_range(0, self._history.count, list(candidate.iter_messages()))
-        self.reset_context_tokens()
-        result = SessionMessageEditResult(
-            updated=True,
-            session_id=self.session_id,
-            index=index,
-            role=msg.role.value,
-            content=project_message_display_content(candidate.get_message(index)),
-            visible_characters=visible_characters,
-        )
-        logger.info("Edit message ok | session=%s index=%d role=%s", self.session_id, index, msg.role.value)
-        return result
-
-    def delete_session_messages(self, count: int = 1) -> SessionMessageDeletionResult:
-        """删除最后 count 个逻辑轮次的消息（从倒数第 count 条 user 起，覆盖其后所有 tool/assistant）。"""
-        logger.info("Delete messages | session=%s count=%d", self.session_id, count)
-        if count < 1:
-            logger.warning("Delete messages fail | session=%s error=count must be >= 1", self.session_id)
-            return SessionMessageDeletionResult(
-                deleted=False,
-                session_id=self.session_id,
-                error="count must be >= 1",
-            )
-        remove_from = self._history.find_last_user_message_index(count=count)
-        if remove_from is None:
-            logger.warning("Delete messages fail | session=%s error=no user messages to delete", self.session_id)
-            return SessionMessageDeletionResult(
-                deleted=False,
-                session_id=self.session_id,
-                error="no user messages to delete",
-            )
-        self._history.truncate_to(remove_from)
-        self.save_history(self.session_id)
-        self.reset_context_tokens()
-        logger.info("Delete messages ok | session=%s removed_from=%d remaining=%d", self.session_id, remove_from, self._history.count)
-        return SessionMessageDeletionResult(
-            deleted=True,
-            session_id=self.session_id,
-            remaining_count=self._history.count,
-        )
-
-    def delete_single_message(self, index: int) -> SessionMessageDeletionResult:
-        """删除最后一轮范围内的单条消息（含配对联动清理）。
-
-        校验 index 在最后一条 user 消息之后。
-        调用 History.remove_message_with_pairing。
-        持久化 save_history。
-        """
-        logger.info("Delete single message | session=%s index=%d", self.session_id, index)
-
-        # 校验 index 在最后一条 user 消息之后
-        last_user_idx = self._history.find_last_user_message_index(count=1)
-        if last_user_idx is None:
-            logger.warning("Delete single message fail | session=%s error=no user message found", self.session_id)
-            return SessionMessageDeletionResult(
-                deleted=False,
-                session_id=self.session_id,
-                error="no user message found",
-            )
-        if index <= last_user_idx:
-            logger.warning("Delete single message fail | session=%s index=%d must be after last user (idx=%d)", self.session_id, index, last_user_idx)
-            return SessionMessageDeletionResult(
-                deleted=False,
-                session_id=self.session_id,
-                error="can only delete messages after the last user message",
-            )
-
-        # 调用 History 的配对删除
-        result = self._history.remove_message_with_pairing(index).model_copy(
-            update={"session_id": self.session_id}
-        )
-        if not result.deleted:
-            return result
-
-        # 持久化
-        self.save_history(self.session_id)
-        self.reset_context_tokens()
-
-        logger.info("Delete single message ok | session=%s removed=%s remaining=%d",
-                    self.session_id, result.removed_indices, result.remaining_count)
-        return result
-
-    def regenerate_response(self, message_index: int | None = None) -> SessionRegenerateResult:
-        """截断到目标 user 消息，刷新其上下文扩展块，返回内容供重新生成。
-
-        NOTE: 双路径解析目标消息——
-          - 显式路径（message_index 非 None）：由前端按钮携带所点消息的索引，
-            按索引取正式用户消息。命中精确、不会误取 cron/动态端点等其他
-            用户消息。索引或目标类型不符时返回 400 类错误。
-          - 兜底路径（message_index 为 None）：旧式无参调用，取
-            find_last_user_message_index(count=1)，可能命中非人类 user 消息，
-            仅为兼容保留。后续前端全面携带 message_index 后可移除。
-        """
-        logger.info("Regenerate response | session=%s message_index=%s", self.session_id, message_index)
-
-        # ── 解析目标 user 消息索引 ──
-        if message_index is not None:
-            # 显式路径
-            if message_index < 0 or message_index >= self._history.count:
-                logger.warning("Regenerate fail | session=%s index=%s out of range", self.session_id, message_index)
-                return SessionRegenerateResult(
-                    regenerate=False,
-                    session_id=self.session_id,
-                    error="message index out of range",
-                )
-            last_user_idx = message_index
-        else:
-            # 兜底路径
-            last_user_idx = self._history.find_last_user_message_index(count=1)
-            if last_user_idx is None:
-                logger.warning("Regenerate fail | session=%s error=no user message found", self.session_id)
-                return SessionRegenerateResult(
-                    regenerate=False,
-                    session_id=self.session_id,
-                    error="no user message found",
-                )
-
-        last_user_msg = self._history.get_message(last_user_idx)
-        if not isinstance(last_user_msg, HistoryUserMessage):
-            logger.warning("Regenerate fail | session=%s index=%s not a user message", self.session_id, last_user_idx)
-            return SessionRegenerateResult(
-                regenerate=False,
-                session_id=self.session_id,
-                error="target message is not a user message",
-            )
-        last_user_content = content_to_text(last_user_msg.content)
-        updated = last_user_msg.model_copy(update={
-            "mod_keywords_processed": False,
-            "context_extensions": self._collect_hooks_context(),
-        })
-        candidate = self._history.model_copy(update={"messages": [*tuple(self._history.iter_messages())[:last_user_idx], updated]})
-        self._persist_history_value(self.session_id, candidate)
-        self._history.truncate_to(last_user_idx + 1)
-        self._history.set_message(last_user_idx, updated)
-        self.reset_context_tokens()
-        fixed, dynamic = message_suffixes(updated)
-
-        result = SessionRegenerateResult(
-            regenerate=True,
-            session_id=self.session_id,
-            last_user_content=last_user_content,
-            remaining_count=self._history.count,
-            message_index=last_user_idx,
-            message_suffix=fixed or None,
-            dynamic_message_suffix=dynamic or None,
-            visible_characters=updated.visible_characters,
-            response_characters=updated.response_characters,
-        )
-        logger.info("Regeneration input prepared | session=%s index=%d remaining=%d", self.session_id, last_user_idx, self._history.count)
-        return result
-
-    def get_tool_resources(self) -> SessionToolResources:
-        """返回 session 的可恢复工具副作用资源快照。"""
-        if self._session_store is None:
-            return SessionToolResources(session_id=self.session_id)
-        resources = self._session_store.read_tool_resources(self.session_id)
-        return SessionToolResources(
-            session_id=self.session_id,
-            task_progress=resources.get("task_progress", {}),
-        )
-
-    # -- 主会话活动快照 --------------------------------------------------
-
-    def ensure_main_session_activity(
-        self,
-        source: MainSessionActivitySource,
-        *,
-        character_name: str | None = None
-        ) -> str:
-        """创建或复用当前主会话活动；只有 queued 阶段允许合并来源。"""
-        current = self._main_session_activity
-        if current is not None:
-            updates: dict[str, Any] = {}
-            if (
-                current.phase == MainSessionActivityPhase.queued
-                and current.source != source
-                and current.source != MainSessionActivitySource.mixed
-            ):
-                updates["source"] = MainSessionActivitySource.mixed
-            if character_name and current.character_name != character_name:
-                updates["character_name"] = character_name
-            if updates:
-                self._main_session_activity_revision += 1
-                updates["revision"] = self._main_session_activity_revision
-                self._main_session_activity = current.model_copy(update=updates)
-            return current.activity_id
-
-        self._session_export_epoch += 1
-        self._main_session_activity_revision = 1
-        activity_id = uuid.uuid4().hex
-        self._main_session_activity = MainSessionActivitySnapshot(
-            activity_id=activity_id,
-            revision=self._main_session_activity_revision,
-            source=source,
-            phase=MainSessionActivityPhase.queued,
-            character_name=character_name,
-        )
-        return activity_id
-
-    def set_main_session_activity_phase(
-        self,
-        activity_id: str,
-        phase: MainSessionActivityPhase,
-        *,
-        stream_id: str | None = None,
-        character_name: str | None = None
-        ) -> None:
-        """更新匹配活动的阶段；None stream_id 明确解除当前流绑定。"""
-        current = self._main_session_activity
-        if current is None or current.activity_id != activity_id:
-            logger.debug(
-                "Ignored stale main-session activity update | session=%s requested=%s current=%s",
-                self.session_id,
-                activity_id,
-                current.activity_id if current else None,
-            )
-            return
-        next_character = character_name if character_name is not None else current.character_name
-        if (
-            current.phase == phase
-            and current.stream_id == stream_id
-            and current.character_name == next_character
-        ):
-            return
-        self._main_session_activity_revision += 1
-        self._main_session_activity = current.model_copy(update={
-            "revision": self._main_session_activity_revision,
-            "phase": phase,
-            "stream_id": stream_id,
-            "character_name": next_character,
-        })
-
-    def get_main_session_activity(self) -> MainSessionActivitySnapshot | None:
-        """返回当前活动的隔离副本，避免外部修改内部状态。"""
-        current = self._main_session_activity
-        return current.model_copy(deep=True) if current is not None else None
-
-    def finish_main_session_activity(self, activity_id: str) -> None:
-        """仅结束匹配活动；旧轮次收尾不能清除后续活动。"""
-        current = self._main_session_activity
-        if current is None:
-            return
-        if current.activity_id != activity_id:
-            logger.debug(
-                "Ignored stale main-session activity finish | session=%s requested=%s current=%s",
-                self.session_id,
-                activity_id,
-                current.activity_id,
-            )
-            return
-        self._main_session_activity = None
-
-    def is_active(self) -> bool:
-        """返回用户可见的主会话活跃状态，包含尚未取得处理锁的排队窗口。"""
-        return (
-            self._main_session_activity is not None or self._processing
-            or (self._message_queue is not None and self._message_queue.has_loop_continuation())
-        )
-
-    # -- IMainSessionLoop 默认实现 ----------------------------------------
-
-    def pop_session_rotated(self) -> str | None:
-        """取出并移除 session 旋转通知。默认返回 None。"""
-        return None
-
-    def is_processing(self) -> bool:
-        """返回当前是否正在处理消息。
-
-        基类维护 ``self._processing`` 标志，子类应在 ``process_message``
-        主体内置位（True）与复位（False）。基类默认实现返回该标志。
-        """
-        return self._processing
-
-    async def terminate_session(self) -> SessionTerminationResult:
-        """终结当前会话。默认返回简单确认。子类可覆盖。"""
-        logger.info("Terminating session (base): %s", self.session_id)
-        return SessionTerminationResult(terminated=True, session_id=self.session_id)
-
-    # -- Hook 支持（所有 loop 共享）----------------------------------------
-
-    def _load_message_hooks(self) -> list[MessageHookDefinition]:
-        """加载 custom_hooks 目录中的消息扩展 hook，结果按 loop 实例缓存。"""
-        if self._message_hooks_cache is not None:
-            return self._message_hooks_cache
-        from entity.constant import Namespace
-        hooks_dir: Path = self.app.get_system(ISandbox).get_base(Namespace.CUSTOM_HOOKS)
-        hooks = load_message_hooks(hooks_dir, logger)
-        self._message_hooks_cache = hooks
-        return hooks
-
-    def _get_workspace(self) -> str:
-        """返回当前 loop 使用的 workspace 路径。"""
-        return str(self.app.get_system(IRuntimeSystem).context.workspace)
-
-    def collect_system_prompt_extensions(self) -> list[str]:
-        """Collect hook instructions for this Loop without collecting message suffixes."""
-        return collect_hook_system_prompts(
-            hooks=self._load_message_hooks(),
-            session_id=self.session_id,
-            workspace=self._get_workspace(),
-            runtime_ctx=self.app.get_system(IRuntimeSystem).context,
-        )
-
-    def _collect_hooks_context(
-        self,
-        session_id: str | None = None,
-    ) -> list[ContextExtensionBlock]:
-        """Collect the context extensions for one user message."""
-        sid = session_id or self.session_id
-        hooks = self._load_message_hooks()
-        workspace = self._get_workspace()
-        return collect_all_hooks_context(
-            hooks=hooks,
-            session_id=sid,
-            workspace=workspace,
-            runtime_ctx=self.app.get_system(IRuntimeSystem).context,
-        )
-
-    def extend_summary_message_context(
-        self,
-        message: HistoryUserMessage,
-        session_id: str,
-    ) -> HistoryUserMessage:
-        """为新摘要收集一次扩展，保留原消息身份且不修改原对象。"""
-        return extend_summary_message_context(
-            message, hooks=self._load_message_hooks(), session_id=session_id,
-            workspace=self._get_workspace(), runtime_ctx=self.app.get_system(IRuntimeSystem).context,
-        )
-
-    def build_compression_summary_message(
-        self,
-        summary: str,
-        *,
-        session_id: str,
-    ) -> HistoryUserMessage:
-        """构造压缩摘要时收集一次钩子，不修改或保存 History。
-
-        动态后缀仍仅在摘要是最后用户消息时发送，不强制重置钩子自身状态。
-        """
-        message = HistoryUserMessage(
-            character_name=SYSTEM_CHARACTER_NAME,
-            content=text_content_blocks(summary),
-            visible_characters=[self.current_character_agent],
-        )
-        return self.extend_summary_message_context(message, session_id)
-
-
-# ---------------------------------------------------------------------------
-# IMainSessionLoop — 主会话 loop 接口
+# IMainSessionLoop — 主会话公开契约与共享轮次/中断实现
 # ---------------------------------------------------------------------------
 
 class IMainSessionLoop(ABC):
-    """Shared main-session capabilities without inheriting the Agent Loop."""
+    """Shared main-session contract without a second Loop implementation."""
 
     def _init_main_agent_identity(
         self, profile: LLMProfile | None, *, identity: MainAgentIdentity | None = None,
     ) -> None:
+        from interface.runtime_system import IRuntimeSystem
         from system.soul import read_main_agent_identity
 
         owner_id = self.loop.get_session_export_guard()[0]
@@ -1883,6 +353,7 @@ class IMainSessionLoop(ABC):
         return self._identity_reload_requested
 
     def prepare_main_agent_request(self) -> MainAgentRequestSnapshot:
+        from interface.runtime_system import IRuntimeSystem
         from system.soul import read_main_agent_identity, resolve_soul_files
 
         profile = self.capture_active_llm_profile()
@@ -1917,30 +388,24 @@ class IMainSessionLoop(ABC):
         token = (self.loop.session_id, identity.revision)
         if token == self._identity_notified:
             return
-        sink = self.loop.app.get_system(IFrontendSink)
-        if sink.get_ws(self.loop.session_id) is None:
-            return
-        await sink.emit_main_agent_identity(
-            self.loop.session_id, identity, agents=self._get_main_identity_agents(),
-        )
+        await self.loop.publish_output(MainAgentIdentityOutput(
+            session_id=self.loop.session_id,
+            identity=identity,
+            agents=self._get_main_identity_agents(),
+        ))
         self._identity_notified = token
-
-    @property
-    @abstractmethod
-    def loop_type(self) -> Loop:
-        """Return the actual runtime type independently of indexed metadata."""
-        ...
 
     # -- 主会话活动任务管理（强制中断基础）---------------------------------
 
     def _init_round_registry(self) -> None:
-        """初始化主会话活动任务注册表。由主会话实现类在 ``super().__init__`` 后调用。"""
         self._interrupt_lock: asyncio.Lock = asyncio.Lock()
         self._active_round_task: asyncio.Task | None = None
         self._reply_tasks: set[asyncio.Task[Any]] = set()
 
     @asynccontextmanager
     async def reply_scope(self) -> AsyncIterator[None]:
+        from interface.runtime_system import IRuntimeSystem
+
         runtime = self.loop.app.get_system(IRuntimeSystem)
         task = asyncio.current_task()
         if task is None:
@@ -1980,6 +445,8 @@ class IMainSessionLoop(ABC):
                 queue.request_idle_check()
 
     async def wait_reply_tasks(self) -> None:
+        from entity.error import ApplicationStoppingError
+
         tasks = tuple(self._reply_tasks)
         if asyncio.current_task() in tasks:
             raise LifecycleFailure("Reply task cannot wait for itself")
@@ -1992,6 +459,8 @@ class IMainSessionLoop(ABC):
                         raise error
 
     async def stop_reply_tasks(self) -> None:
+        from entity.error import ApplicationStoppingError
+
         tasks = tuple(self._reply_tasks)
         if asyncio.current_task() in tasks:
             raise LifecycleFailure("Reply task cannot synchronously wait for itself")
@@ -2054,9 +523,9 @@ class IMainSessionLoop(ABC):
         task = self.active_round_task()
         if task is asyncio.current_task():
             return
-        result = await self.request_interrupt(
+        result = await self.input_terminal.dispatch(InterruptInput(
             reason="goal_cancel", expected_round_task=task, match_expected_round=True,
-        )
+        ))
         if result.status not in ("idle", "cancelled") or self.has_active_round():
             raise LifecycleFailure("Cannot terminate a session while its reply is still active")
 
@@ -2068,11 +537,24 @@ class IMainSessionLoop(ABC):
         expected_round_task: asyncio.Task | None = None,
         match_expected_round: bool = False,
         ) -> MainSessionInterruptResult:
-        """强制中断当前主会话轮次并等待收尾确认（权威结果）。
+        """Dispatch an authoritative interrupt input event through the input terminal."""
+        return await self.input_terminal.dispatch(InterruptInput(
+            reason=reason,
+            timeout=timeout,
+            expected_round_task=expected_round_task,
+            match_expected_round=match_expected_round,
+        ))
 
-        流程：互斥 → 无活动任务直接 idle → 设置轮次取消信号 →
-        终止活动子进程 → 协作式等待 → 超时后强制取消轮次 task。
-        """
+    async def _execute_interrupt(self, event: InterruptInput) -> MainSessionInterruptResult:
+        """强制中断当前主会话轮次并等待收尾确认（权威结果）。"""
+        from interface.runtime_system import IRuntimeSystem
+        from interface.sandbox import ISandbox
+        from interface.session_manager import ISessionManager
+
+        reason = event.reason
+        timeout = event.timeout
+        expected_round_task = event.expected_round_task
+        match_expected_round = event.match_expected_round
         sid = self.loop.session_id
         if reason == "user":
             from entity.constant.session_goals import GOAL_USER_CANCEL_REASON
@@ -2094,7 +576,6 @@ class IMainSessionLoop(ABC):
 
             self.loop._cancel_event.set()
 
-            # 终止本会话登记的活动子进程树。
             try:
                 self.loop.app.get_system(ISandbox).kill_active(sid)
             except Exception:
@@ -2102,7 +583,6 @@ class IMainSessionLoop(ABC):
                     "kill_active failed during interrupt | session=%s", sid, exc_info=True,
                 )
 
-            # 先给协作式退出完整窗口；超时后才强制取消轮次 task。
             try:
                 await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
             except asyncio.TimeoutError:
@@ -2177,11 +657,9 @@ class IMainSessionLoop(ABC):
             )
 
     @property
-    def loop(self) -> BaseAgentLoop:
-        """返回当前 loop 的实例。"""
-        if isinstance(self, BaseAgentLoop):
-            return self
-        raise ValueError("current instance is not a BaseAgentLoop")
+    def loop(self) -> "AgentLoop":
+        """The unified AgentLoop is its own implementation object."""
+        return self  # type: ignore[return-value]
 
     def ensure_main_session_activity(
         self,
@@ -2235,7 +713,7 @@ class IMainSessionLoop(ABC):
     def get_context_tokens(self, character_name: str | None = None) -> int:
         """返回当前上下文 token 数。"""
 
-    def get_usage_snapshot(self) -> TokenUsageRecord:
+    def get_usage_snapshot(self):
         return self.loop.get_usage_snapshot()
 
     def iter_context_profiles(self) -> Iterator[tuple[str, LLMProfile | None]]:
@@ -2259,13 +737,6 @@ class IMainSessionLoop(ABC):
     def capture_active_llm_profile(self) -> LLMProfile | None:
         """Capture the latest committed main-session Profile."""
 
-    @abstractmethod
-    def get_tool_availability_scope(self) -> ToolAvailability:
-        """返回当前 loop 的工具可用性 scope。
-
-        dispatch 层用 (entry.availability & scope) == 0 拦截不在当前 scope 内的工具。
-        """
-
     def get_tool_input_injector(self, *, character_name: str) -> "ToolInputInjector | None":
         """Return per-call input reservation material independently of the tool body."""
         return None
@@ -2279,18 +750,15 @@ class IMainSessionLoop(ABC):
         """Persist and display an accepted input's unavailable response target."""
         text = DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS.format(character_name=character_name)
         self.loop.append_system_status(text, session_id=self.loop.session_id)
-        await self.loop.get_sink().emit_system_message(self.loop.session_id, text)
+        await self.loop.publish_output(SystemMessageOutput(
+            session_id=self.loop.session_id, content=text,
+        ))
 
     def set_on_round_done(self, cb: Callable[[Any], Awaitable[None]] | None) -> None:
-        """注册轮次后回调（SP-5 D2）。默认空实现；BaseAgentLoop 提供真实存储。
-
-        MessageRouter.handle_user_message 在 WS 消息入队前调用，run_pending_round
-        锁外末尾调用该回调以完成 WS 重映射/token 推送/进化触发。
-        """
-        pass
+        self.loop._on_round_done = cb
 
     def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
-        return self.loop.get_on_round_done()
+        return self.loop._on_round_done
 
     async def notify_round_done(self) -> None:
         callback = self.get_on_round_done()
@@ -2298,77 +766,29 @@ class IMainSessionLoop(ABC):
             await callback(self)
 
     def is_current_session_loop(self) -> bool:
+        from interface.session_manager import ISessionManager
+
         return self.loop.app.get_system(ISessionManager).get_loop(self.loop.session_id) is self
 
+    @property
     @abstractmethod
-    async def run_loop_continuation(self, state: LoopContinuationState) -> None:
-        """Continue committed History once, under the replacement queue's ownership."""
-        ...
+    def input_terminal(self) -> "IAgentInputTerminal":
+        """Return this Loop's public input terminal."""
 
+    @property
     @abstractmethod
-    async def run_pending_round(self, *, reservation_id: str) -> bool:
-        """Reserve inputs after taking the reply lock; return whether any were taken.
+    def output_terminal(self) -> "IAgentOutputTerminal":
+        """Return this Loop's public output subscription terminal."""
 
-        An empty batch must not create activity or start a model request. A taken
-        batch returns True even when its response is skipped after saving inputs.
-        """
-
+    @property
     @abstractmethod
-    async def resume(self) -> str:
-        """从当前历史状态恢复工具链执行。
+    def interaction(self) -> "IAgentInteraction":
+        """Return the injected approval/question interaction backend."""
 
-        清除中断/厌恶标志，重置工具调用计数器，
-        从当前历史构建 messages 并重新进入工具循环。
-        不追加任何 user 消息。
-        返回助手回复文本（空串表示无回复）。
-        """
-
-
-# ---------------------------------------------------------------------------
-# BasePrivateChatAgentLoop — 1-on-1 私聊 Agent 循环基类
-# ---------------------------------------------------------------------------
-
-class BasePrivateChatAgentLoop(BaseAgentLoop):
-    """1-on-1 私聊 Agent 循环的抽象基类。
-
-    继承 ``BaseAgentLoop``，补充标准 OpenAI 格式历史、LLM 调用、工具执行、
-    memory 和 custom_hooks 能力。
-
-    子类必须实现以下工厂方法：
-    - _get_context() → Any
-    - _get_tool_definitions() → list[dict]
-    - _on_context_over_limit() → None
-    """
-
-    def __init__(
-        self,
-        app: Application,
-        session_id: str
-        ) -> None:
-        super().__init__(app, session_id)
-
-    # -- 抽象方法 ---------------------------------------------------------
+    async def publish_output(self, event: Any) -> None:
+        """Publish one formal output event to this Loop's subscribers."""
+        await self.output_terminal.publish(event)
 
     @abstractmethod
-    def _get_context(self) -> Any:
-        """返回当前 loop 的 RuntimeContext 或 SubRuntimeContext。"""
-        ...
-
-    @abstractmethod
-    def _get_tool_definitions(self) -> list[dict]:
-        """返回当前 loop 可用的工具 schema 列表。"""
-        ...
-
-    @abstractmethod
-    async def _on_context_over_limit(self) -> None:
-        """上下文超限时的处理策略。"""
-        ...
-
-    # -- 历史管理 ---------------------------------------------------------
-
-    def _get_history(self) -> History:
-        return self._history
-
-    def _append_history(self, message: HistoryMessage) -> None:
-        self._history.add_message(message)
-
+    async def consume_pending_round(self, *, reservation_id: str) -> bool:
+        """Reserve inputs after taking the reply lock; return whether any were taken."""

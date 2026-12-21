@@ -26,7 +26,7 @@ from buildin_tools.tools._history_compression import (
     prepare_tool_chain_replacements,
 )
 from entity.constant import COMPRESSED_TOOL_CHAIN_CALL_NAME, TOOL_CHAIN_COMPRESS_MIN_CHARS
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from util.tool_results import output_from_data
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,6 @@ class CompressToolChainsTool(TypedTool[None]):
             schema=_COMPRESS_TOOL_CHAINS_SCHEMA,
             is_async=True,
             danger_level=ToolDangerLevel.critical,
-            availability=ToolAvailability.MAIN,
             no_timeout=True,
             accepts_following_calls=False,
         )
@@ -147,8 +146,9 @@ class CompressToolChainsTool(TypedTool[None]):
         for replacement in reversed(replacements):
             history.replace_range(replacement.start, replacement.end, replacement.messages)
 
-        # 保存成功后重置 token 计数并通知完成；任一步失败直接传播。
-        loop.save_history(session_id)
+        # 压缩提交属于立即持久化边界，落盘成功后才标记历史更新并重置用量。
+        loop.mark_history_dirty()
+        await loop.flush_history_now()
         execution.mark_history_updated()
         loop.reset_context_tokens()
         logger.info(

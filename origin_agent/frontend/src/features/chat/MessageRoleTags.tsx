@@ -1,30 +1,28 @@
 import { createContext, useContext } from "react";
-import { ALL_INPUT_CHARACTERS } from "../../constants/inputTargets";
-import { NO_CHARACTER_SELECTION } from "../../constants/session";
+import { ALL_INPUT_CHARACTERS, NONE_INPUT_CHARACTERS } from "../../constants/inputTargets";
 import type { ChatMessage } from "../../types";
 import labels from "./messageRoleLabels.json";
 
-// 仅普通主会话提供已确认的主角色；多 Agent 的定向可见性不属于异常。
+// 仅单一已加载角色的主会话提供已确认主角色；多角色路由的定向可见性不属于异常。
 export const SingleChatPrimaryContext = createContext<string | null>(null);
 
-function formatNames(names: string[]): string {
+function formatNames(names: readonly string[]): string | null {
   if (names.includes(ALL_INPUT_CHARACTERS)) return labels.all;
-  return names.filter((name) => name !== NO_CHARACTER_SELECTION).join(labels.separator);
+  const filtered = names.filter((name) => name !== "" && name !== NONE_INPUT_CHARACTERS);
+  return filtered.length ? filtered.join(labels.separator) : null;
 }
 
 export default function MessageRoleTags({ message }: { message: ChatMessage }) {
   const primary = useContext(SingleChatPrimaryContext);
   const audience = message.visibleCharacters;
-  const visible = audience?.length ? formatNames(audience) || labels.none : null;
-  const response = formatNames(message.responseCharacters ?? []);
-  if (!visible && !response) return null;
+  const visible = audience === undefined ? null : formatNames(audience) ?? labels.noneAudience;
+  if (!visible) return null;
 
   const isUser = message.role === "user";
   const hidden = isUser && primary !== null && audience != null && audience.length > 0 && message.characterName !== primary
     && !audience.includes(ALL_INPUT_CHARACTERS) && !audience.includes(primary);
   const details = [
-    visible && labels.visible + visible,
-    response ? labels.response + response : isUser && labels.response + labels.defaultResponse,
+    labels.visible + visible,
     isUser && primary && labels.current + primary,
     hidden && labels.hiddenHint,
   ].filter(Boolean).join("\n");
@@ -38,8 +36,7 @@ export default function MessageRoleTags({ message }: { message: ChatMessage }) {
       aria-label={details}
       tabIndex={0}
     >
-      {visible && <span className="message-meta-tag">{labels.visible}{visible}</span>}
-      {response && <span className="message-meta-tag message-meta-tag-response">{labels.response}{response}</span>}
+      <span className="message-meta-tag">{labels.visible}{visible}</span>
       {hidden && <span className="message-meta-tag message-meta-tag-hidden">{primary}{labels.hidden}</span>}
     </span>
   );

@@ -7,7 +7,7 @@
 3. 父子会话簇（主父祖先及全部后代分支，完整标注多父关系、标题与 ID）
 4. 跨会话导航追踪（吸收原 session_track_hook 逻辑）
 
-关系通过公开 get_session_views(include_colloquy=True) 取得调用局部投影；
+关系通过公开 get_session_views(include_fixed_builtin=True) 取得调用局部投影；
 标题等元数据通过 get(sid) 获取内部 SessionInfo，不维护反向关系。
 Application 只注册接口槽位（ISessionManager / IAgentspaceService），
 用具体实现类查询会抛 RuntimeError，因此这里一律按接口取系统。
@@ -29,13 +29,12 @@ logger = logging.getLogger(__name__)
 
 
 def _get_session_title(sid: str, sm: ISessionManager) -> str:
-    """获取会话标题，colloquy 会话强制返回 '随意聊聊'。"""
-    from entity.constant import COLLOQUY_SESSION_ID
-    if sid == COLLOQUY_SESSION_ID:
-        return "随意聊聊"
+    """获取会话标题；固定内置会话缺标题时回退为 '随意聊聊'。"""
     info = sm.get(sid)
     if info is None:
         return "(unknown)"
+    if info.fixed_builtin:
+        return info.title or "随意聊聊"
     return info.title or "(untitled)"
 
 
@@ -81,7 +80,7 @@ def _build_cluster_tree(
         visited = set()
     if session_id in visited:
         return []
-    views = {view.id: view for view in sm.get_session_views(include_colloquy=True)}
+    views = {view.id: view for view in sm.get_session_views(include_fixed_builtin=True)}
     if session_id not in views:
         return []
 

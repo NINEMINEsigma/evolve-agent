@@ -256,7 +256,8 @@ export function extractContentBlocks(el: HTMLDivElement | null, images: PendingI
   const imageNodes = el.querySelectorAll<HTMLSpanElement>(".input-inline-image");
   const audioNodes = el.querySelectorAll<HTMLSpanElement>(".input-inline-audio");
   const videoNodes = el.querySelectorAll<HTMLSpanElement>(".input-inline-video");
-  if (imageNodes.length === 0 && audioNodes.length === 0 && videoNodes.length === 0) {
+  if (imageNodes.length === 0 && audioNodes.length === 0 && videoNodes.length === 0
+    && !el.querySelector(".input-mention-chip, .input-route-chip")) {
     const text = (el.innerText || "").replace(/\u200B/g, "").replace(/\n{3,}/g, "\n\n").trim();
     if (text) blocks.push({ type: "text", text });
     return blocks;
@@ -320,7 +321,7 @@ export function extractContentBlocks(el: HTMLDivElement | null, images: PendingI
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as HTMLElement;
-      if (el.classList?.contains("input-mention-chip")) {
+      if (el.classList?.contains("input-mention-chip") || el.classList?.contains("input-route-chip")) {
         currentText += el.textContent || "";
         return;
       }

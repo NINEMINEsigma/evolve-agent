@@ -1,9 +1,4 @@
 {
-  "remainingCharacters": "已移除失效角色，保留其余可用角色。",
-  "normalMode": "已退出多Agent模式，后续主会话消息将发送给主Agent。",
-  "restoredCharacter": "原响应角色已失效，已恢复当前主Agent响应并使其可见。",
-  "syncRoster": "正在同步主会话角色名单，请稍后发送。",
-  "syncIdentity": "正在同步当前主Agent身份，请稍后发送。",
   "subagentInputBlock": {
     "syncing": "正在确认当前子会话状态。",
     "error": "无法确认当前子会话状态，请重试同步。",
@@ -18,6 +13,7 @@
   "snapshotChanging": "子会话状态持续变化，请稍后重试同步。",
   "retry": "重试同步",
   "failed": "部分或全部目标拒绝了此消息",
+  "fixedBuiltinLocked": "固定内置会话不可删除或终结。",
   "unknown": "投递结果未确认，消息可能已被接收，请勿自动重发。",
   "consumptionUnknown": "主会话已登记，消费结果未确认。请查看聊天记录，勿自动重发。",
   "details": "查看发送内容",

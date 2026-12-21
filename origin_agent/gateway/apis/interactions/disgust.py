@@ -18,7 +18,8 @@ class DisgustSessionAPI(APIComponent):
         """Apply disgust even while WebSocket processing is busy."""
         logger.info("HTTP disgust | session=%s", session_id)
         loop = require_session_loop(self.get_system(ISessionManager), session_id)
-        loop.loop.disgust()
+        from entity.puretype_after import DisgustInput
+        loop.loop.input_terminal.signal(DisgustInput())
         return {"disgusted": True, "session_id": session_id}
 
 

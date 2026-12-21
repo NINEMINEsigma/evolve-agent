@@ -22,7 +22,6 @@ import type { SessionToolResourcesDto, SessionResourceScope } from "../types/ses
 import { HttpResponseError } from "../services/httpErrors";
 import errorLabels from "../services/httpErrorLabels.json";
 import { collectClientInfo } from "../constants/clientInfo";
-import { COLLOQUY_SID } from "../constants/session";
 import { STORAGE_KEYS } from "../constants/storage";
 import { TIMING } from "../constants/timing";
 import { WS_CONNECTION_WELCOME_TEXT, WS_IN, WS_OUT } from "../constants/ws";
@@ -52,11 +51,11 @@ import { useWebSocketConnection } from "./useWebSocketConnection";
 import { useCharacterAvatarStore } from "../features/characterAvatars/characterAvatarStore";
 import { isMainAgentIdentity } from "../features/characterAvatars/mainAgentIdentity";
 import { getVisibleAgentUsage, isTokenUsageRecord } from "../features/usage/usageSnapshot";
-import type { InputTargetEnvironment, InputTargetScope } from "../features/inputTargets/types";
+import type { InputTargetScope } from "../features/inputTargets/types";
 import { sameTargetScope, subagentInputBlock } from "../features/inputTargets/inputTargetSelection";
 import inputTargetLabels from "../features/inputTargets/inputTargetMessages.json";
-import { useInputTargetSelection } from "../features/inputTargets/useInputTargetSelection";
 import { INPUT_DELIVERY_TIMEOUT_MS, INPUT_DELIVERY_PREVIEW_LIMIT, MAIN_INPUT_TARGET } from "../constants/inputTargets";
+import { fixedBuiltinSessionId } from "../utils/sessionInfo";
 
 export type { PendingImage, PendingAudio, PendingVideo } from "./useUploadManager";
 export type WebSocketState = ReturnType<typeof useWebSocket>;
@@ -307,40 +306,19 @@ export function useWebSocket() {
   const llmProfilesRef = useRef(llmProfiles);
   const identitySessionId = useCharacterAvatarStore((state) => state.sessionId);
   const mainIdentity = useCharacterAvatarStore((state) => state.identity);
-  const isMultiAgent = session.agentRoster.scope.sessionId === session.sessionId
-    && session.agentRoster.status === "ready" && session.agentRoster.names.length > 0;
-  const primaryAgentName = session.agentRoster.scope.sessionId === session.sessionId
-    && session.agentRoster.status === "ready" && identitySessionId === session.sessionId && mainIdentity
+  const rosterReady = session.agentRoster.scope.sessionId === session.sessionId
+    && session.agentRoster.status === "ready";
+  const hasMultipleAgents = rosterReady && session.agentRoster.names.length > 1;
+  const primaryAgentName = rosterReady && identitySessionId === session.sessionId && mainIdentity
     && (!session.agentRoster.names.length || session.agentRoster.names.includes(mainIdentity.character_name))
     ? mainIdentity.character_name : null;
   const agentUsage = useMemo(() => {
-    const roster = session.agentRoster;
-    if (roster.scope.sessionId !== session.sessionId || roster.status !== "ready") return [];
-    const names = roster.names.length > 0 ? roster.names
+    if (!rosterReady) return [];
+    const names = session.agentRoster.names.length > 0 ? session.agentRoster.names
       : identitySessionId === session.sessionId && mainIdentity ? [mainIdentity.character_name] : [];
     return getVisibleAgentUsage(session.usage, names);
-  }, [session.agentRoster, session.sessionId, session.usage, identitySessionId, mainIdentity]);
-  const readInputEnvironment = useCallback((): InputTargetEnvironment => {
-    const scope = targetScopeRef.current;
-    const identity = useCharacterAvatarStore.getState();
-    const owner = sessionRef.current;
-    return {
-      scope,
-      roster: owner?.readAgentRoster() ?? { scope, status: "loading", names: [], error: null },
-      mainIdentity: identity.identity,
-      identitySessionId: identity.sessionId,
-    };
-  }, []);
-  const inputTargets = useInputTargetSelection({
-    sessionId: session.sessionId,
-    environment: { scope: targetScopeRef.current, roster: session.agentRoster, mainIdentity, identitySessionId },
-    readEnvironment: readInputEnvironment,
-    onNotice: session.showOperationNotice,
-  });
-  const inputTargetsRef = useRef(inputTargets);
-  useLayoutEffect(() => { inputTargetsRef.current = inputTargets; }, [inputTargets]);
+  }, [rosterReady, session.agentRoster, session.sessionId, session.usage, identitySessionId, mainIdentity]);
   useMainSessionActivityPolling(session.sessionId, conn.connected);
-
   const frameBufferRef = useRef<StreamFrameBuffer | null>(null);
   if (frameBufferRef.current === null) {
     frameBufferRef.current = createStreamFrameBuffer((batch) => {
@@ -774,7 +752,9 @@ export function useWebSocket() {
     conn.connect(sid);
   }, [conn.connect, conn.disconnect]);
 
-  const enterColloquy = useCallback(() => switchSession(COLLOQUY_SID), [switchSession]);
+  const enterColloquy = useCallback(() => {
+    switchSession(fixedBuiltinSessionId(sessionRef.current?.sessions ?? []));
+  }, [switchSession]);
 
   const onOpen = useCallback((resumeSid: string | null) => {
     frameBufferRef.current?.cancel();
@@ -806,8 +786,9 @@ export function useWebSocket() {
   const onSessionDeleted = useCallback(() => {
     const deletedSid = sessionRef.current?.sessionId;
     if (deletedSid) llmProfilesRef.current.forgetSessionSelection(deletedSid);
-    if (deletedSid === COLLOQUY_SID) return;
-    switchSession(COLLOQUY_SID);
+    const deleted = sessionRef.current?.sessions.find((item) => item.id === deletedSid);
+    if (deleted?.fixed_builtin) return;
+    switchSession(fixedBuiltinSessionId(sessionRef.current?.sessions ?? []));
   }, [switchSession]);
 
   useEffect(() => {
@@ -871,14 +852,12 @@ export function useWebSocket() {
     if (currentSession.sessions.some((item) => item.id === sid && item.status === "archived")) return false;
 
     const sendsToMain = targetId === MAIN_INPUT_TARGET;
+    const content: MessageContent = blocks.length === 1 && blocks[0].type === "text" ? blocks[0].text : blocks;
     let profileName = "";
-    let characterFields: { visible_characters?: string[]; response_characters?: string[] } = {};
     if (sendsToMain) {
-      const selection = inputTargetsRef.current.prepareSend();
-      if (!selection) return false;
       const manager = llmProfilesRef.current;
       if (manager.sessionId !== sid) {
-        currentSession.showOperationNotice({ kind: "warning", message: inputTargetLabels.syncRoster });
+        currentSession.showOperationNotice({ kind: "warning", message: inputTargetLabels.switchingSession });
         return false;
       }
       const selectedName = manager.toProfileName(sid);
@@ -888,9 +867,6 @@ export function useWebSocket() {
         return false;
       }
       profileName = selectedName;
-      if (readInputEnvironment().roster.names.length > 0) {
-        characterFields = { visible_characters: selection.visibleCharacters, response_characters: selection.responseCharacters };
-      }
     } else {
       const blocked = subagentInputBlock(scope, subagentRef.current.readTargetSnapshot(scope), targetId);
       if (blocked) {
@@ -899,7 +875,6 @@ export function useWebSocket() {
       }
     }
     const targetSessions = [targetId];
-    const content: MessageContent = blocks.length === 1 && blocks[0].type === "text" ? blocks[0].text : blocks;
     const requireToolCall = sendsToMain && shouldRequireToolCall(runtime);
     const clientMessageId = generateUUID();
     runtime.addPendingMessage(clientMessageId, content, targetSessions);
@@ -924,7 +899,6 @@ export function useWebSocket() {
         client_info: collectClientInfo(),
         llm_profile_name: profileName,
         require_tool_call: requireToolCall,
-        ...characterFields,
       });
     } catch (cause) {
       releaseUnsentMessage();
@@ -938,7 +912,7 @@ export function useWebSocket() {
     if (requireToolCall) runtime.clearRequireToolCall(sid);
     if (sendsToMain) runtime.setProcessing(true);
     return true;
-  }, [readInputEnvironment]);
+  }, []);
 
   const send = useCallback(() => {
     const sid = sessionRef.current?.sessionId;
@@ -967,7 +941,11 @@ export function useWebSocket() {
   }, [switchSession]);
 
   const deleteSession = useCallback(async (sid: string) => {
-    if (!confirm("确定要删除这个会话吗？此操作不可撤销。")) return;
+    const listed = sessionRef.current?.sessions.find((item) => item.id === sid);
+    if (listed?.fixed_builtin) {
+      sessionRef.current?.showOperationNotice({ kind: "warning", message: inputTargetLabels.fixedBuiltinLocked });
+      return;
+    }
     const activeSessionAtStart = sessionRef.current?.sessionId;
     try {
       const data = await requestOperation(`/api/sessions/${sid}`, { method: "DELETE" });
@@ -975,7 +953,7 @@ export function useWebSocket() {
       llmProfilesRef.current.forgetSessionSelection(sid);
       sessionRef.current?.setSessions((previous) => previous.filter((item) => item.id !== sid));
       if (activeSessionAtStart === sid && sessionRef.current?.sessionId === sid) {
-        switchSession(COLLOQUY_SID);
+        switchSession(fixedBuiltinSessionId(sessionRef.current?.sessions ?? []));
       }
     } catch (error) {
       appendLocalMessage(
@@ -1270,7 +1248,6 @@ export function useWebSocket() {
   }, [session.sessionId]);
 
   return {
-    inputTargets,
     refreshInputTargets,
     isResourceScopeCurrent,
     showOperationNoticeForScope,
@@ -1281,7 +1258,7 @@ export function useWebSocket() {
     sessionId: session.sessionId,
     usage: session.usage,
     agentUsage,
-    isMultiAgent,
+    hasMultipleAgents,
     primaryAgentName,
     sessions: session.sessions,
     setSessions: session.setSessions,

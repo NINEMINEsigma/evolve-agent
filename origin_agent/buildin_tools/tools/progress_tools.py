@@ -3,8 +3,8 @@
 工具对象协议：模块导出顶层 ``TOOLSET``（``BaseToolSet``），其中持有
 ``SetTaskProgressTool`` 与 ``ClearTaskProgressTool`` 实例。``handle`` 只更新
 会话工具资源分区并返回结果 payload；结果写入所属 History 并保存后的
-``after_handle`` 再通过 ``ToolContext.sink.emit_progress`` 把现有 JSON payload
-推送到前端。主体正常返回的业务 error 结果同样进入 ``after_handle``，但不发送
+``after_handle`` 再通过 ``ToolContext.output_terminal`` 发布进度输出事件。
+主体正常返回的业务 error 结果同样进入 ``after_handle``，但不发送
 成功 UI 更新。
 
 进度条状态由前端维护，后端工具仅负责生成携带进度元数据的结果。
@@ -24,7 +24,7 @@ from abstract.tools.tool import (
     ToolPostprocessEffect,
     tool_result,
 )
-from entity.puretype import JSONObject, ToolAvailability, ToolDangerLevel
+from entity.puretype import JSONObject, ProgressOutput, ToolDangerLevel
 from util.tool_results import error_output, output_from_data, require_single_data
 
 logger = logging.getLogger(__name__)
@@ -183,11 +183,11 @@ class _TaskProgressTool(TypedTool[None]):
         payload = require_single_data(result)
         if "error" in payload:
             return ToolPostprocessEffect()
-        await execution.context.sink.emit_progress(
-            execution.context.session_id,
-            self.name,
-            json.dumps(payload, ensure_ascii=False),
-        )
+        await execution.context.output_terminal.publish(ProgressOutput(
+            session_id=execution.context.session_id,
+            tool_name=self.name,
+            payload=json.dumps(payload, ensure_ascii=False),
+        ))
         return ToolPostprocessEffect()
 
 
@@ -202,7 +202,6 @@ class SetTaskProgressTool(_TaskProgressTool):
             schema=_SET_TASK_PROGRESS_SCHEMA,
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -269,7 +268,6 @@ class ClearTaskProgressTool(_TaskProgressTool):
             schema=_CLEAR_TASK_PROGRESS_SCHEMA,
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

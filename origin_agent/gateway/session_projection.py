@@ -29,8 +29,9 @@ def project_session_views(sessions: Sequence[SessionInfo]) -> list[SessionView]:
             pinned=info.pinned,
             last_activity_at=info.last_activity_at,
             tags=list(info.tags),
-            loop_type=info.loop_type,
-            agents=list(info.agents) if info.agents is not None else None,
+            fixed_builtin=info.fixed_builtin,
+            loaded_toolsets_locked=info.loaded_toolsets_locked,
+            loaded_toolsets=list(info.loaded_toolsets),
             continuations=continuations,
         ))
     return result

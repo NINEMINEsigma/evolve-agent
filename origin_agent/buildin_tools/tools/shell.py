@@ -16,7 +16,7 @@ from entity.constant import (
     SHELL_SUPPORTED_TYPES,
     SHELL_WAIT_TIMEOUT_SECONDS,
 )
-from entity.puretype import ShellInfo, ToolAvailability, ToolDangerLevel
+from entity.puretype import ShellInfo, ToolDangerLevel
 from entity.error import ShellAccessError, ShellError
 from util.time_format import format_unix_timestamp
 
@@ -320,7 +320,7 @@ class StartShellTool(TypedTool[None]):
         super().__init__(
             state_type=type(None), name="StartShell", toolset="shell", schema=_START_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
-            danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
+            danger_level=ToolDangerLevel.dangerous,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -332,7 +332,7 @@ class ReadShellTool(TypedTool[None]):
         super().__init__(
             state_type=type(None), name="ReadShell", toolset="shell", schema=_READ_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
-            danger_level=ToolDangerLevel.safe, availability=ToolAvailability.EVERY,
+            danger_level=ToolDangerLevel.safe,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -344,7 +344,7 @@ class WriteShellTool(TypedTool[None]):
         super().__init__(
             state_type=type(None), name="WriteShell", toolset="shell", schema=_WRITE_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
-            danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
+            danger_level=ToolDangerLevel.dangerous,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -356,7 +356,7 @@ class InterruptShellTool(TypedTool[None]):
         super().__init__(
             state_type=type(None), name="InterruptShell", toolset="shell", schema=_INTERRUPT_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
-            danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
+            danger_level=ToolDangerLevel.dangerous,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -368,7 +368,7 @@ class StopShellTool(TypedTool[None]):
         super().__init__(
             state_type=type(None), name="StopShell", toolset="shell", schema=_STOP_SHELL_SCHEMA,
             is_async=True, check_fn=_shell_available,
-            danger_level=ToolDangerLevel.dangerous, availability=ToolAvailability.EVERY,
+            danger_level=ToolDangerLevel.dangerous,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

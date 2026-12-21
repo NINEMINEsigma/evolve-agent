@@ -11,30 +11,31 @@
 
 from __future__ import annotations
 
-from interface.frontend_sink import IFrontendSink
-
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from abstract.tools.tool import (
     TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result,
 )
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
+
+if TYPE_CHECKING:
+    from interface.agent_interaction import IAgentInteraction
 
 logger = logging.getLogger(__name__)
 
 
 # ── 工具 handler ─────────────────────────────────────────────
 
-async def _handle_ask_question(args: dict[str, Any]) -> dict:
+async def _handle_ask_question(
+    args: dict[str, Any], interaction: "IAgentInteraction",
+) -> dict:
     """向用户提问（多问题表单），等待回答后返回结果。
 
     预期参数：
         questions:  list[dict] — 问题列表，每项 {question, detail?, options?, multi_select?}
     """
-    from system.application import Application
-
     raw_questions: Any = args.get("questions")
     session_id: str = str(args.get("_session_id", ""))
 
@@ -72,13 +73,7 @@ async def _handle_ask_question(args: dict[str, Any]) -> dict:
     if not session_id:
         return tool_error("Missing session_id, cannot send question")
 
-    # QUESTION: 按时序必须是注册完成的
-    try:
-        sink = Application.current().get_system(IFrontendSink)
-    except RuntimeError:
-        return tool_error("FrontendSink not available")
-
-    result = await sink.ask_question(
+    result = await interaction.ask_question(
         questions=questions,
         session_id=session_id,
     )
@@ -208,12 +203,13 @@ class AskTool(TypedTool[None]):
         super().__init__(
             state_type=type(None), name="Ask", toolset="core", schema=_ASK_SCHEMA,
             is_async=True, danger_level=ToolDangerLevel.safe, no_timeout=True,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
             resets_turn_counter=True,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
-        return ToolHandlerResult[None](output=output_from_data(await _handle_ask_question(execution.arguments)))
+        return ToolHandlerResult[None](output=output_from_data(await _handle_ask_question(
+            execution.arguments, execution.context.interaction,
+        )))
 
 
 TOOLSET = BaseToolSet(name="core", tools=(AskTool(),))

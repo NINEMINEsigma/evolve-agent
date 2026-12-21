@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
-from entity.constant import COLLOQUY_TOOLSET_WHITELIST
+from entity.puretype import ToolDangerLevel
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -33,55 +32,14 @@ def _get_registry():
     return Application.current().get_system(IToolRegistry)
 
 
-def _names_for_availability(scope: ToolAvailability) -> set[str]:
-    """按 availability scope 求可见工具名集合。
-
-    复用 ``get_definitions_for_availability``，其内部已叠加 ``check_fn``
-    可用性过滤（30 秒 TTL 缓存）。
-    """
-    tool_registry = _get_registry()
-    defs = tool_registry.get_definitions_for_availability(scope, quiet=True)
-    return {(d.get("function") or {}).get("name", "") for d in defs} - {""}
-
-
 def _visible_tool_names(context: ToolContext | None) -> set[str]:
-    """按当前 loop 类型分派，返回该 loop 上下文下可见的工具名集合。
+    """返回当前 Loop 上下文中调用角色实际可见的工具名集合。
 
-    使用 ``isinstance`` 类型分派（非反射），判定顺序先子后父：
-    ``TaskAgentLoop`` → ``SubAgentLoop`` → ``ColloquyLoop`` →
-    ``MultiAgentLoop`` → 兜底（``ParentAgentLoop`` 等）。
-    子Agent 两个分支均按动态口径（loaded ∩ scope ∩ check_fn）返回，
-    与各自 LLM 调用点的工具表一致。
+    可见性统一由 Loop 计算：会话 loaded_toolsets ∩ check_fn ∩ 角色/危险等级约束。
     """
-    loop = context.loop if context is not None else None
-    if loop is None:
-        return _names_for_availability(ToolAvailability.MAIN)
-
-    # 延迟导入避免 buildin_tools → entry/subagent 模块级循环依赖
-    from subagent.taskloop import TaskAgentLoop
-    from subagent.loop import SubAgentLoop
-    from entry.colloquy_loop import ColloquyLoop
-    from entry.multi_agent_loop import MultiAgentLoop
-
-    tool_registry = _get_registry()
-    if isinstance(loop, TaskAgentLoop):
-        # TaskAgent：动态口径（loaded ∩ TASKAGENT ∩ safe ∩ check_fn），
-        # 虚分派自动走其 _get_effective_tool_definitions 覆写，与其 LLM 调用点一致
-        return loop.get_effective_visible_tool_names()
-    if isinstance(loop, SubAgentLoop):
-        # SubAgent：动态口径（loaded ∩ SUBAGENT ∩ check_fn），与其 LLM 调用点一致
-        return loop.get_effective_visible_tool_names()
-    if isinstance(loop, ColloquyLoop):
-        # 白名单 toolset 内的工具名 ∩ MAIN 可见集合
-        whitelist: set[str] = {
-            n for n, ts in tool_registry.get_tool_to_toolset_map().items()
-            if ts in COLLOQUY_TOOLSET_WHITELIST
-        }
-        return _names_for_availability(ToolAvailability.MAIN) & whitelist
-    if isinstance(loop, MultiAgentLoop):
-        return _names_for_availability(ToolAvailability.MULTI_AGENT)
-    # 兜底：ParentAgentLoop 及其他
-    return _names_for_availability(ToolAvailability.MAIN)
+    if context is None:
+        return set()
+    return context.loop.get_effective_visible_tool_names(context.character_name)
 
 
 # ---------------------------------------------------------------------------
@@ -101,9 +59,6 @@ def _handle_show_tool(args: dict[str, Any], context: ToolContext | None = None) 
 
     visible: set[str] = _visible_tool_names(context)
     tool_registry = _get_registry()
-    if context is not None and not context.loop.is_primary_agent(context.character_name):
-        visible = {name for name in visible
-                   if (tool := tool_registry.get_tool(name)) is not None and not tool.main_agent_only}
     results: dict[str, Any] = {}
 
     for raw in names:
@@ -151,7 +106,7 @@ _SHOW_TOOL_SCHEMA = {
     # 调用效果：无副作用，纯查询。
     # 返回格式：{ results: { <name>: <metadata dict | error dict>, ... } }
     # 典型场景：了解工具能力边界；排查工具可见性；查看工具集成员。
-    # 注意：子 Agent / Colloquy / 多 Agent 等不同 loop 上下文下可见集不同。
+    # 注意：不同会话的已加载工具集、调用角色、危险等级上限与运行时可用性共同决定可见集。
     "description": """Show metadata for tools or toolsets visible in the current session.
 
 Given a list of names, each name is resolved first as a tool (returning `{no_timeout, is_async, danger_level, toolset}`), then as a toolset (returning the list of visible tool names it contains). Only tools actually callable in the current loop context are reported; invisible or unknown names return a per-item error without blocking the rest.
@@ -179,7 +134,7 @@ No side effects, read-only query.
 - Diagnosing why a tool is or is not available in the current context.
 
 ## Note
-The visible set depends on the current loop type (parent / sub-agent / colloquy / multi-agent). A name that is registered but not visible in the current context is treated as unknown — its existence is not leaked.""",
+The visible set depends on the current session's loaded toolsets together with the calling role, danger-level limits, and runtime availability checks. A name that is registered but not visible in the current context is treated as unknown — its existence is not leaked.""",
     "parameters": {
         "type": "object",
         "properties": {

@@ -6,10 +6,10 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
-from entity.puretype import HistoryRowLink
+from entity.puretype import HistoryRowLink, SystemMessageOutput
 
 if TYPE_CHECKING:
-    from interface.agent_sink import IAgentSink
+    from interface.agent_output import IAgentOutputTerminal
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ def _validate_links(links: list[HistoryRowLink]) -> None:
 
 
 async def emit_history_links(
-    sink: IAgentSink,
+    output_terminal: "IAgentOutputTerminal",
     session_id: str,
     *,
     stream_id: str = "",
@@ -65,9 +65,10 @@ async def emit_history_links(
         meta["response_characters"] = response_characters
 
     try:
-        await sink.emit_system_message(
-            session_id, json.dumps({"stream_meta": meta}, ensure_ascii=False),
-        )
+        await output_terminal.publish(SystemMessageOutput(
+            session_id=session_id,
+            content=json.dumps({"stream_meta": meta}, ensure_ascii=False),
+        ))
     except Exception:
         logger.warning(
             "Failed to send History links | session=%s stream=%s links=%d",
@@ -76,7 +77,7 @@ async def emit_history_links(
 
 
 async def emit_stream_history_link(
-    sink: IAgentSink,
+    output_terminal: "IAgentOutputTerminal",
     session_id: str,
     stream_id: str,
     history_index: int,
@@ -89,7 +90,7 @@ async def emit_stream_history_link(
     if not stream_id or history_index < 0:
         return
     await emit_history_links(
-        sink,
+        output_terminal,
         session_id,
         stream_id=stream_id,
         history_index=history_index,

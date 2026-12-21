@@ -53,16 +53,16 @@ sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配
 
 ## 关键端点契约
 
-重新生成在截断前检查 Profile，截断提交后运行模型。主 Agent 或 Multi 生成失败返回 `regeneration_failed`（502），会话主动中断返回 `regeneration_interrupted`（409）。失败详情的 `history_status_written` 表示同一错误原因已提交为系统状态。活动结束后同步已提交的 History 和用量。截断可能已成功提交，调用方使用返回的错误语义和同步事件收尾。
+重新生成在截断前检查 Profile，截断提交后运行模型。主 Agent 或其他参与者生成失败返回 `regeneration_failed`（502），会话主动中断返回 `regeneration_interrupted`（409）。失败详情的 `history_status_written` 表示同一错误原因已提交为系统状态。活动结束后同步已提交的 History 和用量。截断可能已成功提交，调用方使用返回的错误语义和同步事件收尾。
 
-sessions/context_limit_get与context_limit_update分别提供GET/PUT `/api/sessions/{session_id}/context-limit`，由自动发现绑定，不设手动路由清单。真实async handler只调用ISessionManager同步设置接口，不创建Loop、模型或后台任务。响应四字段session_id/mode/revision/editable，no-store；PUT必需mode和expected_revision并拒绝额外字段。回复期间可写，归档/固定Colloquy写入403、缺失404、版本冲突409、字段422，存储失败不伪默认或成功。错误映射复用api_support.sessions的明确机器码表。
+sessions/context_limit_get与context_limit_update分别提供GET/PUT `/api/sessions/{session_id}/context-limit`，由自动发现绑定，不设手动路由清单。真实async handler只调用ISessionManager同步设置接口，不创建Loop、模型或后台任务。响应四字段session_id/mode/revision/editable，no-store；PUT必需mode和expected_revision并拒绝额外字段。回复期间可写，归档/固定内置会话写入403、缺失404、版本冲突409、字段422，存储失败不伪默认或成功。错误映射复用api_support.sessions的明确机器码表。
 
 用量载荷统一为usage: TokenUsageRecord，不保留旧双标量。握手仍在身份通知await后重查当前Loop并捕获；轮次/恢复/重新生成/旋转同步发送完整快照，角色null保持。历史编辑、整轮删除、单条删除成功返回usage；重新生成截断通知携带失效后的快照，最终同步携最新revision。历史变更与必要用量保存不是跨文件事务，存储失败不能伪装空统计或成功。该协议未增加公开查询端点，部署须同步正式前端与预览。
 
-- websocket/chat 在 receive 前 bind_round_done_callback，重连可直接收到模式接续结束同步。握手先发当前主身份，await 后重新查询注册 Loop，再同步捕获并序列化名单、活动、History数与用量。普通/随意聊聊 agents=[]，Multi为实际名单；当前 Loop 缺失不捏造名单，历史材料可沿首次捕获值。身份通知省略 agents 不清除已确认名单。
+- websocket/chat 在 receive 前 bind_round_done_callback，重连可直接收到 Loop 接续结束同步。握手先发当前主身份，await 后重新查询注册 Loop，再同步捕获并序列化名单、活动、History数与用量。`agents` 为当前主会话只读运行时已加载 Agent 投影（主 Agent + 全部有效角色档案），不是会话持久字段；当前 Loop 缺失不捏造名单，历史材料可沿首次捕获值。身份通知省略 agents 不清除已确认名单。
 - websocket/chat 在初始Agentspace事件发送结束后复核连接准入，经Gateway一次创建并登记转发任务；启动拒绝先撤销订阅，应用停止时以1001收尾，其他启动异常传播。确认断连只结束转发。慢消费者超时或未知转发故障的后台关闭尝试按连接最多安排一次，走共享可选关闭边界，未知关闭故障仍上报。端点 finally 回收订阅，只有当前登记仍指向本次连接时才解除该会话的连接登记和交互。
 - characters/avatars 必需 session_id；只读已加载 Loop，归档可读，不隐式恢复。同步捕获已应用身份，再将 Sandbox、身份和真实 ID 传线程，响应 no-store，包含会话归属。
-- sessions 列表使用 SessionListResponse/SessionView，每项必含 continuations；关系来自 parents，普通列表隐藏随意聊聊，延续按创建时间/ID排序。不输出旧单值 continuation。
+- sessions 列表使用 SessionListResponse/SessionView，每项必含 continuations 与 `fixed_builtin`/`loaded_toolsets_locked`/`loaded_toolsets`；关系来自 parents，包含固定内置会话（侧栏普通列表由前端过滤），延续按创建时间/ID排序。不输出旧单值 continuation、loop_type 或持久 agents。
 - sessions/subagents 直接返回编排器同步捕获的 `SubAgentSnapshotResponse`，保留同次 History 投影的 `publication_sequence`；空集合也附水位，不重新构造或补猜序号。
 - sessions/status 的可选布尔查询参数 include_visual_resources 默认为true。false跳过视觉资源线程读取，visual_resources返回null。存在、占用、活动和删除中的判断沿原服务。
 - history/skeleton 返回完整骨架或按start_index截取的后缀，并携带同次投影的live_history_links。无明确关联时返回空数组，关联不写盘。一旦WS接受且sid已知，前端即可发起读取。history/page按请求索引区间返回正文及相关跨页工具卡。

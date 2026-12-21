@@ -23,7 +23,8 @@ class ResumeSessionAPI(APIComponent):
         No user message is appended and History is not trimmed.
         """
         loop = require_idle_session_loop(self.get_system(ISessionManager), session_id)
-        reply = await loop.resume()
+        from entity.puretype_after import ResumeInput
+        reply = await loop.loop.input_terminal.dispatch(ResumeInput())
         logger.info("Resume ok | session=%s reply_len=%d", session_id, len(reply))
         ws = self.get_system(IFrontendSink).get_ws(session_id)
         if ws:

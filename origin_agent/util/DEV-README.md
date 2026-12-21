@@ -37,7 +37,7 @@
 
 ## 装配与生命周期辅助
 
-`build_system_manifest(context)` 返回 21 个有序「接口类型、实现实例」配对。顶层只导入接口契约，framework/RuntimeContext 类型仅供类型检查；调用时延迟导入具体实现并创建新实例。不注册、不唤醒、不查询 Application、不缓存 System。依赖图校验、注册、唤醒与关闭由 Application 和 framework 负责，清单不是第二个服务注册表。
+`build_system_manifest(context)` 返回 22 个有序「接口类型、实现实例」配对。顶层只导入接口契约，framework/RuntimeContext 类型仅供类型检查；调用时延迟导入具体实现并创建新实例。不注册、不唤醒、不查询 Application、不缓存 System。依赖图校验、注册、唤醒与关闭由 Application 和 framework 负责，清单不是第二个服务注册表。
 
 `collect_failed_awake_systems(architecture, systems)` 按清单顺序返回 tuple：实例属于 `IDPRuntimeSystem`、同一槽位仍登记同一实例、`system_slot` 非空且尚未唤醒。函数只读取传入架构的公开 `has_system` 和接口属性，不执行清理、注销或状态变更，不依赖具体实现。Application 在失败启动分支调用它后自行协调准备阶段。
 

@@ -3,7 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from entity.constant.session_search import SESSION_QUERY_DEFAULT_LIMIT, SESSION_QUERY_MAX_LIMIT
-from .session import Loop, MainSessionActivityPhase, SessionStatus
+from .session import MainSessionActivityPhase, SessionStatus
 
 
 class SessionQueryRequest(BaseModel):
@@ -24,7 +24,6 @@ class SessionQueryItem(BaseModel):
     continuations: list[str] = Field(default_factory=list)
     last_activity_at: float
     status: SessionStatus
-    loop_type: Loop
     loaded: bool
     processing: bool
     phase: MainSessionActivityPhase | None

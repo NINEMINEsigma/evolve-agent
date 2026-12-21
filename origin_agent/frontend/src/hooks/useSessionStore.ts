@@ -32,6 +32,7 @@ import { HttpResponseError, isPreExecutionRejection } from "../services/httpErro
 import errorLabels from "../services/httpErrorLabels.json";
 import type { AgentRosterSnapshot, InputTargetScope } from "../features/inputTargets/types";
 import { sameTargetScope } from "../features/inputTargets/inputTargetSelection";
+import { decodeSessionInfoList } from "../utils/sessionInfo";
 
 type InteractionKind = "confirm" | "ask";
 type InteractionSubmissionPhase = "submitting" | "uncertain";
@@ -364,11 +365,8 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
     const failureMessage = options.failureMessage;
     void requestSessionJson("/api/sessions").then((data) => {
       if (sessionsRequestGenerationRef.current !== generation) return;
-      if (!Array.isArray(data.sessions) || !data.sessions.every((item) =>
-        item && typeof item === "object" && typeof item.id === "string" && stringList(item.continuations))) {
-        throw new Error(errorLabels.invalidResponse);
-      }
-      setSessions(data.sessions as SessionInfo[]);
+      const sessions = decodeSessionInfoList(data.sessions);
+      setSessions(sessions);
     }).catch((error: unknown) => {
       if (sessionsRequestGenerationRef.current !== generation || !isResourceScopeCurrent(noticeScope)) return;
       const detail = error instanceof Error ? error.message : errorLabels.requestFailed;
@@ -691,13 +689,16 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
     const query = searchQuery.toLowerCase().trim();
     if (query || mergeMode) {
       return sessions
+        .filter((item) => !item.fixed_builtin)
         .filter((item) => !query || (item.title || item.id).toLowerCase().includes(query) || (item.tags || []).some((tag) => tag.toLowerCase().includes(query)))
         .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.last_activity_at || b.created_at) - (a.last_activity_at || a.created_at))
         .map((session) => ({ kind: "session", session }) as SidebarItem);
     }
-    const byId = new Map(sessions.map((item) => [item.id, item]));
+    // 固定内置会话只通过侧栏专用按钮进入，不混入普通会话列表与关系簇。
+    const listedSessions = sessions.filter((item) => !item.fixed_builtin);
+    const byId = new Map(listedSessions.map((item) => [item.id, item]));
     const adjacency = new Map<string, Set<string>>();
-    for (const item of sessions) {
+    for (const item of listedSessions) {
       if (!adjacency.has(item.id)) adjacency.set(item.id, new Set());
       for (const parent of item.parents || []) {
         if (!byId.has(parent)) continue;
@@ -708,7 +709,7 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
     }
     const visited = new Set<string>();
     const result: SidebarItem[] = [];
-    for (const item of sessions) {
+    for (const item of listedSessions) {
       if (visited.has(item.id)) continue;
       const component: SessionInfo[] = [];
       const stack = [item.id];

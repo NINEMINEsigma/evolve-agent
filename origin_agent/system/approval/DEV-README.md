@@ -34,7 +34,7 @@ Store 在实际文件操作通过私有只读属性查询 FileSystem，不传递
 
 ## 主会话审批策略
 
-普通、随意聊聊及多Agent参与者共用 ToolExecutor → execute_with_approval。
+所有主会话参与者（含固定内置会话）共用 ToolExecutor → execute_with_approval。
 
 前端未连接时，向用户请求确认直接返回系统拒绝，不创建持久挂起等待；已连接后断开也会拒绝该会话的挂起确认。GetSessionMeta 向 Agent 暴露当前审批模式与当前会话前端 WebSocket 连接状态，供非 YOLO 模式主动发起 critical 工具前判断；连接状态不证明用户正在观看。
 
@@ -46,7 +46,7 @@ Store 在实际文件操作通过私有只读属性查询 FileSystem，不传递
 
 免审批不绕过 scope、工具加载、参数、沙盒或业务准入。允许后设置 `_pre_approved/_approval_action`；仅非脱手、非 critical 的 allow_always 写白名单。白名单按工具名和规范化参数精确匹配，排除内部参数 `_session_id/_pre_approved/_approval_action` 及 reason，不代表该工具全部参数组合获准。
 
-普通子Agent用 SUB_SESSION_POLICY：手动/脱手时 write、dangerous、critical 都需审批，手动交父Agent，脱手交审批模型，YOLO免审批；子会话保留自身白名单策略。临时Agent仅 TASKAGENT∩safe，不进审批。
+普通子Agent用 SUB_SESSION_POLICY：手动/脱手时 write、dangerous、critical 都需审批，手动交父Agent，脱手交审批模型，YOLO免审批；子会话保留自身白名单策略。临时Agent以显式 `max_tool_danger_level=safe` 限制授权且不进审批。
 
 ## 模式保存与恢复
 

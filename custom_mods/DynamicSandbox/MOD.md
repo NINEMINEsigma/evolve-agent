@@ -18,7 +18,7 @@ The description is user-provided purpose metadata. It does not grant permissions
 
 ## Management
 
-Only the ordinary main Agent and the main Agent in multi-Agent mode can manage spaces through the critical `AddSandboxSpace` and `RemoveSandboxSpace` tools after loading the `sandbox` toolset, subject to current availability. Other Agents and the Colloquy session can use authorized existing spaces but do not gain those management tools.
+Only the main Agent can manage spaces through the critical `AddSandboxSpace` and `RemoveSandboxSpace` tools after loading the `sandbox` toolset, subject to current permission rules. Other Agents can use authorized existing spaces but do not gain those management tools. The fixed built-in session's initial loaded toolsets exclude `sandbox`.
 
 The user can also manage spaces directly in the dynamic sandbox spaces Tab through the frontend. That interface supports listing, creating, updating, and removing mappings. Space names are not editable in place.
 
