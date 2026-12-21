@@ -37,7 +37,7 @@ DEV文档是当前设计说明，不是更新日志。行为变更直接改写�
 | dev_helpers/ | 开发者/开发助手AI离线辅助工具，先读[README](dev_helpers/README.md) |
 | .cursor/、.codex/、.agents/skills/ | 开发助手命令/子Agent定义与共享skills，不是项目运行工具 |
 
-表中workspace、fast/slow、agentspace、logs均为默认配置名；.fallback为run.py固定名。配置、运行副本、生成技能和任务材料等忽略规则以.gitignore为准。SOUL.md首次补入工作空间，具体主身份来源由所选LLMProfile.soul_file决定。
+表中workspace、fast/slow、agentspace、logs均为默认配置名；.fallback为run.py固定名。配置、运行副本、生成技能和任务材料等忽略规则以.gitignore为准。SOUL.md首次补入工作空间并保留为默认项；模型配置Tab从工作空间根目录的 SOUL.md 和 `SOUL_<名称>.md` 实际文件中选择。具体主身份来源由所选LLMProfile.soul_file决定。
 
 ## 启动、复制与进化
 

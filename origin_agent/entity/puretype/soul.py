@@ -7,6 +7,10 @@ from pydantic import BaseModel, ConfigDict
 from .llm import LLMProfile
 
 
+class SoulFilesResponse(BaseModel):
+    files: list[str]
+
+
 class SoulFileSelection(BaseModel):
     model_config = ConfigDict(frozen=True)
 

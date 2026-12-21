@@ -18,6 +18,8 @@ CHARACTER_SYSTEM_PROMPT_PATHS_META_KEY: str = "profile"
 
 # 模型配置未指定SOUL文件时使用的默认文件名。
 DEFAULT_SOUL_FILE: str = "SOUL.md"
+# 其他可选 SOUL 的完整文件名格式（非空名称，不含路径分隔符或控制字符）。
+SOUL_FILE_NAME_PATTERN: str = r"SOUL_[^/\\:\x00-\x1f\x7f]+\.md"
 # 所选SOUL同级元数据中用于声明主Agent角色名的键。
 SOUL_META_CHARACTER_NAME_KEY: str = "character_name"
 # 所选SOUL同级元数据中用于声明主Agent头像逻辑路径的键。

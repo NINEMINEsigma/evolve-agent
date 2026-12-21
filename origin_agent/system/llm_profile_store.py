@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
+import stat
 import threading
 from copy import deepcopy
 from collections.abc import Iterator
@@ -16,6 +19,8 @@ from entity.typeref import make_config
 
 from entity.constant import (
     AGENTSPACE_ATOMIC_TMP_SUFFIX,
+    DEFAULT_SOUL_FILE,
+    SOUL_FILE_NAME_PATTERN,
     LLM_PROFILES_ES_FILENAME,
     LLM_PROFILES_ES_KEY,
     LEGACY_LLM_PROFILES_ES_KEY,
@@ -236,6 +241,33 @@ class LLMProfileStore(ILLMProfileStore):
         with self._lock:
             return list(self.data.profiles)
 
+    def list_soul_files(self) -> list[str]:
+        """Scan only regular, non-linked SOUL files in the agentspace root."""
+        filesystem = self.get_system(IFileSystem)
+        files: list[str] = []
+        with filesystem.scandir(self.agentspace_dir) as entries:
+            for entry in entries:
+                name = entry.name
+                if name != DEFAULT_SOUL_FILE and re.fullmatch(SOUL_FILE_NAME_PATTERN, name) is None:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                if os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    continue
+                files.append(name)
+        return sorted(files, key=lambda name: (name != DEFAULT_SOUL_FILE, name))
+
+    def _validate_soul_selection(self, soul_file: str) -> None:
+        # 仅限制新建与编辑提交；旧配置仍可读取，不在加载或其他根图保存中改写人格。
+        if soul_file not in self.list_soul_files():
+            raise ProfileConflictError(
+                "Select an existing SOUL.md or SOUL_<name>.md file in the agentspace root"
+            )
+
     def snapshot_profile(self, profile: LLMProfile) -> LLMProfile:
         """返回根对象中指定 Profile 的调用时深快照。"""
         with self._lock:
@@ -299,6 +331,7 @@ class LLMProfileStore(ILLMProfileStore):
                 raise ProfileConflictError(
                     f"Duplicate LLM profile name: {payload.name!r}"
                 )
+            self._validate_soul_selection(payload.soul_file)
             create_payload = payload.model_copy(deep=True)
             profile = LLMProfile(
                 name=payload.name,
@@ -348,6 +381,7 @@ class LLMProfileStore(ILLMProfileStore):
                 raise ProfileConflictError(
                     f"Duplicate LLM profile name: {payload.name!r}"
                 )
+            self._validate_soul_selection(payload.soul_file)
             # 两阶段复制并重连引用，候选图内自引用/循环引用保持对象身份。
             candidate = self._copy_root_graph()
             candidate_profile = next(

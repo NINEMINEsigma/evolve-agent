@@ -51,6 +51,8 @@ sessions/merge、branch、terminate是 `gateway.session_lifecycle` 的HTTP适配
 
 模型配置POST/PUT在display中通过route_class_override选择api_support/profile_routes.py的ProfileConfigurationRoute（继承GatewayAPIRoute），不改全局路由类或handler真实签名。它在Pydantic调用handler之前的验证边界投影RequestValidationError，仅保留loc/type及固定无值msg，不附带input/ctx/url/body。handler内再经api_support/profiles.validate_profile_client_options检查必需default_headers/client_kwargs的结构与有限JSON值，失败标准422且不写Store。该边界不验证SDK参数名称、重名或连通性，不吞SDK异常，不扩展到其他端点。
 
+`GET /api/llm/soul-files` 返回 `SoulFilesResponse`（`files: list[str]`）和 `Cache-Control: no-store`。由 Profile Store 读取当前工作空间根目录的默认 SOUL.md 和符合 `SOUL_<名称>.md` 的普通文件名，不返回正文、元数据或物理路径。Profile 创建/更新沿同一目录检查，所选文件不在当前列表中时在提交前返回409/profile_conflict；已存旧引用不因此改写。未知文件访问错误传播。
+
 ## 关键端点契约
 
 重新生成在截断前检查 Profile，截断提交后运行模型。主 Agent 或 Multi 生成失败返回 `regeneration_failed`（502），会话主动中断返回 `regeneration_interrupted`（409）。失败详情的 `history_status_written` 表示同一错误原因已提交为系统状态。活动结束后同步已提交的 History 和用量。截断可能已成功提交，调用方使用返回的错误语义和同步事件收尾。

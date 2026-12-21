@@ -12,7 +12,7 @@ Ordinary sub-Agents obtain their custom system prompts from their character prof
 
 ## Main Agent character name
 
-Each main session reads its character name from the metadata sibling of its selected SOUL. Append `.meta` to the complete selected filename: `ws:souls/A.md` uses `ws:souls/A.md.meta`. Use this request's system identity facts to locate it. This is a structured metadata file with each key on a separate `[key]` line and its value below it.
+Each main session reads its character name from the metadata sibling of its selected SOUL. Append `.meta` to the complete selected filename: `ws:SOUL_A.md` uses `ws:SOUL_A.md.meta`. Use this request's system identity facts to locate it. This is a structured metadata file with each key on a separate `[key]` line and its value below it.
 
 To rename the main Agent:
 

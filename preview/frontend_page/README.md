@@ -18,7 +18,7 @@
 
 ## 模型配置JSON选项
 
-模拟客户端目录提供 responses_client。预览中的 POST/PUT 将模型配置保存在内存中。
+模拟客户端目录提供 responses_client。预览中的 POST/PUT 将模型配置保存在内存中。人格字段复用正式选择列表，虚拟工作空间提供 SOUL.md（默认）和 SOUL_Review.md；`GET /api/llm/soul-files` 每次从虚拟文件树筛选，刷新可反映虚拟新建、改名和删除，保存时复核实际选择。
 
 模型种子和模拟POST/PUT必含default_headers字符串字典及client_kwargs JSON对象。模型配置Tab复用正式两个JSON文本框、空白视为空对象的解析和内容比较；非法结构按PreviewValidationError标准422定位到字段，不回显输入。保存、复制、刷新仅在页面内存中往返，不初始化SDK、不校验SDK关键字或重名、不请求端点。只读详情仅显示设置状态，编辑JSON可见原值；不要在预览填写真实密钥。新字段协议与正式前端必须配套，具体待验收场景见COVERAGE。
 

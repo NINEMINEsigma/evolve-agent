@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLlmProfileEditor } from "../../hooks/useLlmProfileEditor";
 import type { LlmDrawerTab } from "../../types/llmProfileUi";
 import LlmProfileList from "../../components/llm/LlmProfileList";
@@ -27,6 +27,10 @@ export default function LlmTab({ ctx }: { ctx: TabRenderContext }) {
   const editorDialogOpen = editor.pendingLeave || !!editor.deleteTarget || editor.conflictOpen;
   const dialogOpen = editorDialogOpen || referenceDialogOpen;
   const editing = editor.state.kind !== "view";
+  const refreshSoulFiles = manager.refreshSoulFiles;
+  useEffect(() => {
+    if (ctx.activeTab === "llm" && tab === "profiles" && editing) void refreshSoulFiles();
+  }, [ctx.activeTab, tab, editing, refreshSoulFiles]);
 
   return (
     <div className="llm-tab" data-tour="llm-tab">

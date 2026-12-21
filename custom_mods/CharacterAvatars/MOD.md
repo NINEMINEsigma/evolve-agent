@@ -4,7 +4,7 @@ Use a metadata declaration to set a custom frontend avatar for the main Agent or
 
 ## Declaration locations
 
-- Main Agent: the `[avatar]` section in its selected SOUL's sibling metadata. For example, `ws:souls/A.md` uses `ws:souls/A.md.meta`; use the actual request identity facts, not a fixed default filename.
+- Main Agent: the `[avatar]` section in its selected SOUL's sibling metadata. For example, `ws:SOUL_A.md` uses `ws:SOUL_A.md.meta`; use the actual request identity facts, not a fixed default filename.
 - Ordinary character: the `[avatar]` section in its `profile.md.meta` under `ws:characters/roleplay/<name>` or `ws:characters/task/<name>`.
 
 The value is a single logical path to the avatar file, such as `ws:avatars/main.png`. Preserve other metadata sections when editing.
