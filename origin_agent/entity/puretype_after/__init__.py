@@ -13,6 +13,7 @@ from .tool import MessageBlockLocation, ReservedToolInputs, ToolOutput, ToolResu
 from .input_events import (
     AgentInputKind,
     AgentInputEvent,
+    ControlInputEvent,
     QueuedMessageInput,
     InboxMessageInput,
     ResumeInput,
@@ -29,5 +30,5 @@ __all__ = [
     "LLMResponse", "PreparedMultimodalRequest", "StreamChunk", "WorkerResult",
     "AgentInputKind", "AgentInputEvent", "QueuedMessageInput", "InboxMessageInput",
     "ResumeInput", "RegenerateInput", "ContinuationInput", "InterruptInput",
-    "CancelInput", "DisgustInput",
+    "CancelInput", "DisgustInput", "ControlInputEvent",
 ]

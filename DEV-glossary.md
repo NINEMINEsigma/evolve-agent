@@ -223,6 +223,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 内置 LLM 客户端 | origin 仓库的 History 客户端、协议编解码器及固定工厂目录 | built-in LLM client |
 | 自定义模型 | custom_models保留gguf目录，无自动运行接入 | custom model |
 | MCP桥接 | 正式MCP客户端、工具适配与component/mcp_tools管理入口 | MCP bridge |
+| 同实例通信 | `interagent` 内置工具集直接向另一主会话的主 Agent 定向入队，并复用会话生命周期和读取投影；不需要 MCP 客户端或动态端点，来源取自真实工具上下文 | local interagent communication / SendSessionMessage |
 | 互联MCP | 同一可信内网的对外MCP服务，动态发现查询、沟通端点取得、固定YOLO主会话创建/归档继承及终结工具；查询可读已保存系统状态 | interagent MCP |
 | 发送方角色名 | 动态端点调用者自述的角色名，由接收端追加观察到的IP及声明服务端口；不改变协议Role | sender_character_name |
 | 发送方会话ID | 调用者自述的来源会话ID，与投递URL中的接收方会话ID分开 | sender_session_id |

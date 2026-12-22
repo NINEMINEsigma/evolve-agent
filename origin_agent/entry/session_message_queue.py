@@ -19,7 +19,7 @@ from entity.puretype import (
 )
 from entity.puretype_after import ContinuationInput, QueuedMessageInput
 from entry.input_delivery import InputDeliveryBuffer, ToolInputReservation
-from entry.input_routing import blocks_tool_input, dynamic_endpoint_target
+from entry.input_routing import blocks_tool_input, directed_input_target
 from entry.input_terminal import build_queued_input
 from entity.constant.session_goals import GOAL_MESSAGE_SOURCE
 from interface.history_persistence import IHistoryPersistenceSystem
@@ -439,7 +439,7 @@ class SessionMessageQueue:
         return self._input_buffer.reserve_pending(
             reservation_id=reservation_id,
             isolate=lambda event: (
-                blocks_tool_input(event.message) or dynamic_endpoint_target(event.message) is not None
+                blocks_tool_input(event.message) or directed_input_target(event.message) is not None
             ),
         )
 
@@ -449,7 +449,7 @@ class SessionMessageQueue:
         return self._input_buffer.reserve_pending(
             reservation_id=reservation_id,
             stop_before=lambda event: blocks_tool_input(event.message),
-            include=lambda event: dynamic_endpoint_target(event.message) == character_name,
+            include=lambda event: directed_input_target(event.message) == character_name,
         )
 
     def release_input_reservation(self, reservation_id: str) -> None:

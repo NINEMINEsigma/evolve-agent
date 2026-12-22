@@ -60,7 +60,7 @@ Store 在实际文件操作通过私有只读属性查询 FileSystem，不传递
 - 普通 set_mode 先更新内存、后尽力保存，失败 warning 不回滚、不自动恢复备份；contains/load 是独立读取，不是快照。
 - `set_mode_strict` 先以 BaseModel 原子保存，成功才发布内存，供目标启动和 strict 会话创建/延续使用。
 
-普通新建、人工分支/合并与随意聊聊默认初始化手动；互联MCP CreateSession直接初始化YOLO，不先保存手动再切换。SessionManager.create/create_with_context接受keyword-only approval_mode（必须为ApprovalMode，默认MANUAL），创建前核验类型；strict路径直接set_mode_strict指定模式，保存失败沿原创建清理/异常组规则处理，不伪报YOLO成功。自动延续继承来源模式；永久删除后忘记缓存。`set_handsfree_mode/is_handsfree_mode/disable_all_handsfree_modes`为公共业务兼容函数，显式disable_all_non_manual_modes不由Profile生命周期自动调用。模式模型及v1 key不变。
+普通新建、人工分支/合并与随意聊聊默认初始化手动；互联MCP 与同实例通信内置 CreateSession 直接初始化YOLO，不先保存手动再切换。内置 CreateSession/TerminateSession 为 critical，SendSessionMessage 为 dangerous，均仅主 Agent 可用；发起会话按自身审批模式执行，目标会话保持自身模式。SessionManager.create/create_with_context接受keyword-only approval_mode（必须为ApprovalMode，默认MANUAL），创建前核验类型；strict路径直接set_mode_strict指定模式，保存失败沿原创建清理/异常组规则处理，不伪报YOLO成功。自动延续继承来源模式；永久删除后忘记缓存。`set_handsfree_mode/is_handsfree_mode/disable_all_handsfree_modes`为公共业务兼容函数，显式disable_all_non_manual_modes不由Profile生命周期自动调用。模式模型及v1 key不变。
 
 ## 目标与调用元信息
 

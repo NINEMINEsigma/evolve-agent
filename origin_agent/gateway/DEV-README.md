@@ -15,7 +15,8 @@
 | api_support/、notifications.py、frontend_assets.py | 共享前置条件/投影、通知、静态产物路径/hash；MIME 统一使用 `util.media_files.guess_file_media_type` |
 | message_router.py | 聊天WS分发、同步输入登记与后台准备 |
 | session_manager.py | 已加载/退役主Loop、队列交接、删除标记、目标服务 |
-| session_lifecycle.py | HTTP/MCP共用的无状态主会话创建、归档继承和终结编排，请求归Gateway TaskOwner |
+| session_lifecycle.py | HTTP/MCP/内置工具共用的无状态主会话创建、归档继承和终结编排，真实请求归各自入口 Owner |
+| session_queries.py | 互联 MCP 与同实例通信共享主会话用量及 Profile 名称查询 |
 | chat.py、session_projection.py | 主索引、严格提交/恢复、parents关系视图 |
 
 API实例无运行时构造副作用，启动按确定性顺序发现、绑定、展示，再校验路由。SPA最后，重复装配失败，不热加载。具体约束与扩展步骤见 [端点文档](apis/DEV-README.md)。

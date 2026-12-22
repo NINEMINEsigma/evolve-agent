@@ -27,6 +27,7 @@ accepts_following_calls 在审批/执行前决定批次前缀；after 不能回�
 | `tools/compress_history.py` / `compress_tool_chains.py` | 会话摘要压缩与独立工具链压缩 |
 | `tools/session_meta.py` | GetSessionMeta：当前会话ID/标题/角色、审批模式、前端连接、上下文测量与上限、自动超限方式 |
 | `tools/session_search.py` / `session_query.py` | ReadSession（指定会话区间读取）、ListSessions（会话列表） |
+| `tools/interagent.py` | 同实例通信：SendSessionMessage、CreateSession、TerminateSession、GetSessionUsage、ListLLMProfiles、ReadSessionConversation |
 | `tools/session_goals.py` | 七项主Agent专用 TODO/目标工具 |
 | `tools/sandbox_spaces.py` / `refresh_identity.py` / `lsp.py` | 动态空间、会话身份刷新、LSP |
 | `extools/` | Cron、动态端点、归档和 diff |
@@ -115,6 +116,14 @@ GetSessionMeta 为 core/safe、无参数只读查询（async handle 在运行时
 内置 ReadSession 为 core/safe，按会话 `loaded_toolsets` 与通用角色、危险等级及运行期规则提供给参与 Agent（含符合资格的普通和临时子会话）。它读取索引中的单个主会话完整用户/助手对话投影（用户后缀保留），不按调用者角色过滤；与自动记忆审查的共享素材边界独立。在 Runtime 所属循环无 await 选择来源并完成投影：已加载 Loop 的当前内存 History 为权威，空历史也不退回磁盘；未加载的索引会话经 SessionStore 读取磁盘版本，未配对工具调用清理仅作用于本次独立对象。不创建 Loop、不强制刷盘。索引缺失、删除中、已加载 Loop 的 ID 不匹配及冷读历史缺失均明确拒绝，损坏不伪空，生命周期失败传播。冷读取同步加载完整 History，分页不限制磁盘读取量。
 
 ReadSession 要求显式提供 0 起的 `start_index`（包含）和 `end_index`（不包含）。请求跨度超过 100 时自动缩短至 100 个消息位置，并在成功结果中附 `_note`；会话末尾之后的位置不返回条目。先按用户/助手消息序号选区间，再省略最终投影 `content` 为空字符串的条目，不返回工具调用或工具结果。响应的消息 `index` 与 `total_conversation_messages` 仍按省略前的序列计算。响应的 `end_index` 是应用跨度上限后的右边界，不随会话实际长度变动；若小于 `total_conversation_messages`，可将其用作下一次的 `start_index`。互联MCP的同名工具使用独立参数和序号口径。
+
+## 同实例通信
+
+`tools/interagent.py` 声明独立 `interagent` 工具集，默认不加载；同实例通信不依赖 self MCP、HTTP 或动态端点。core 的 ListSessions 和原 ReadSession 保持原接口。`ReadSessionConversation(session_id, index=0, length=10)` 复用互联MCP ReadSession 的正式展开投影及分页（最多100条，next_index），含嵌入用户消息和已保存系统状态；仅返回正文，不附加上下文扩展（含 mod）。空字符串或纯空白正文（含纯工具调用的 assistant）在计数、编排 index 与分页之前排除，媒体占位和非空正文保留，history_index/embedded_message_index 仍指原始位置。升级后从 index=0 重新分页，原 ReadSession 序号不能混用。`GetSessionUsage(session_id)` 和 `ListLLMProfiles()` 复用 `gateway.session_queries`，用量含最近测量与当前配置两个口径，仅返回 Profile 名称。完整对话与用量可按需加载已有归档或活动主会话，三种查询为 safe。
+
+`SendSessionMessage(session_id, message)` 为 dangerous、仅主 Agent 可用；非空白文本、另一未归档主会话，按需恢复目标，取当前主身份并定向入队，正文前缀 `[interagent]` 加 Source JSON（sender_character_name、sender_session_id、transport=local），发送角色名修饰为 `角色名@local:会话ID`。来源由实际 ToolContext 注入，不允许调用者指定；响应 session_id/agent_name/queued=true 仅表示入队，不等待对方回复、不自动重发。内部与动态端点共用 `publish_directed_input` 与定向消费判定，目标接收方 Agent 可能在工具期间、级联前或空闲时接收；目标角色失效不改投。仅接收方 Agent 可见并响应，实际执行依目标审批模式；固定内置会话可以接收，但其工具集锁定仍限制主动回复工具。
+
+`CreateSession(llm_profile_name?, sources=[])`、`TerminateSession(session_id)` 为 critical、仅主 Agent 可用、no_timeout，经工具 Registry 管理真实任务，复用 `gateway.session_lifecycle`，不再走 MCP TaskOwner 或网络。创建直接初始化 YOLO，默认全局最近配置，归档继承及失败边界同 MCP，返回 session_id/llm_profile_name/approval_mode/parents，不建立动态端点或发送首条消息。终结拒绝当前调用会话（防止停止自身工具执行任务）及固定内置会话，其他终结/并发拒绝、部分提交与查询确认策略同 MCP。三个变更入口执行前复核当前主 Agent、Loop 归属及取消事实。已入队/已创建或归档副作用不因调用取消或结果传输失败回滚。非 YOLO 下 critical 仍须用户确认。查询和变更使用正式参数模型，过滤框架内部字段与 reason 后验证；明确业务错误返回结构化错误，未知及生命周期错误传播。
 
 七项目标工具的权限、guard、after 提交和审批模式转换见 [session_goals](../system/session_goals/DEV-README.md)。ReadSessionVariables 属于 filesystem 工具集、safe，用 resource_session_id 读完整池及 meta/issues，逐明确文件登记接触，不锁整树，不提供原子增减或聊天回滚。
 

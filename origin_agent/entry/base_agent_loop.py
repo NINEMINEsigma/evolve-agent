@@ -28,12 +28,14 @@ from entity.constant import (
     USER_CHARACTER_NAME,
 )
 from entity.history_type import (
-    AssistantReplyMessage, CharacterConversationMessage, FormalBlock,
+    AssistantReplyMessage, CharacterConversationMessage, HistoryMessage,
     ToolResultMessage, UserMessage as HistoryUserMessage,
 )
 from entity.error import LifecycleFailure
 from entity.puretype import (
     AgentContextLimit,
+    AgentOutputEvent,
+    GoalMutationGuard,
     GoalStatus,
     InputDelivery,
     LLMProfile,
@@ -47,9 +49,9 @@ from entity.puretype import (
     MainSessionInterruptResult,
     MessageHookDefinition,
     MessageMetrics,
-    Role,
     SessionMessageEntry,
     SystemMessageOutput,
+    TokenUsageRecord,
 )
 from entity.puretype_after import (
     InboxMessageInput,
@@ -190,7 +192,7 @@ class ToolContext(BaseModel):
     character_name: str = ""
     # 当前请求或固定实例的完整配置；None明确表示无配置，不隐式读取全局。
     llm_profile: LLMProfile | None = None
-    goal_guard: Any | None = None
+    goal_guard: GoalMutationGuard | None = None
 
     _evolution_requested: bool = False
 
@@ -260,7 +262,7 @@ class ToolContext(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _serialize_message_entry(
-    msg: Any,
+    msg: HistoryMessage,
     index: int,
     fallback_character: str = "assistant",
     metrics: MessageMetrics | None = None
@@ -293,7 +295,7 @@ def _serialize_message_entry(
             }} for call in msg.get_tool_calls()
         ] or None
 
-    requires_response = True if msg.role == Role.USER else None
+    requires_response = True if isinstance(msg, HistoryUserMessage) else None
 
     from entity.messages import SystemStatusMessage
     is_system_status = isinstance(msg, SystemStatusMessage)
@@ -716,7 +718,7 @@ class IMainSessionLoop(ABC):
     def get_context_tokens(self, character_name: str | None = None) -> int:
         """返回当前上下文 token 数。"""
 
-    def get_usage_snapshot(self):
+    def get_usage_snapshot(self) -> TokenUsageRecord:
         return self.loop.get_usage_snapshot()
 
     def iter_context_profiles(self) -> Iterator[tuple[str, LLMProfile | None]]:
@@ -749,7 +751,7 @@ class IMainSessionLoop(ABC):
         """Return whether this main-session Loop can respond as the named Agent."""
         ...
 
-    async def report_unavailable_dynamic_target(self, character_name: str) -> None:
+    async def report_unavailable_directed_target(self, character_name: str) -> None:
         """Persist and display an accepted input's unavailable response target."""
         text = DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS.format(character_name=character_name)
         self.loop.append_system_status(text, session_id=self.loop.session_id)
@@ -757,10 +759,10 @@ class IMainSessionLoop(ABC):
             session_id=self.loop.session_id, content=text,
         ))
 
-    def set_on_round_done(self, cb: Callable[[Any], Awaitable[None]] | None) -> None:
+    def set_on_round_done(self, cb: Callable[[IMainSessionLoop], Awaitable[None]] | None) -> None:
         self.loop._on_round_done = cb
 
-    def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
+    def get_on_round_done(self) -> Callable[[IMainSessionLoop], Awaitable[None]] | None:
         return self.loop._on_round_done
 
     async def notify_round_done(self) -> None:
@@ -788,7 +790,7 @@ class IMainSessionLoop(ABC):
     def interaction(self) -> "IAgentInteraction":
         """Return the injected approval/question interaction backend."""
 
-    async def publish_output(self, event: Any) -> None:
+    async def publish_output(self, event: AgentOutputEvent) -> None:
         """Publish one formal output event to this Loop's subscribers."""
         await self.output_terminal.publish(event)
 

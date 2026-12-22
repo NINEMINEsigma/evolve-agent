@@ -3,22 +3,30 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, overload
 
+from entity.constant import DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE
 from entity.error import LifecycleFailure
 from entity.history_type import FormalBlock
-from entity.puretype import GoalExecutionTicket, MessageContent, QueuedMessage
+from entity.puretype import GoalExecutionTicket, MainSessionInterruptResult, MessageContent, QueuedMessage
 from entity.puretype_after import (
     AgentInputEvent,
+    CancelInput,
+    ControlInputEvent,
+    ContinuationInput,
+    DisgustInput,
     InboxMessageInput,
+    InterruptInput,
     QueuedMessageInput,
+    RegenerateInput,
+    ResumeInput,
 )
 from util.message_content import text_content_blocks
 from interface.agent_input import IAgentInputTerminal
 
 if TYPE_CHECKING:
     from entry.agent_loop import AgentLoop
-    from entry.base_agent_loop import Inbox
+    from entry.base_agent_loop import Inbox, IMainSessionLoop
     from entry.session_message_queue import SessionMessageQueue
 
 
@@ -54,8 +62,29 @@ def build_queued_input(
     ))
 
 
+def publish_directed_input(
+    loop: IMainSessionLoop,
+    content: MessageContent,
+    *,
+    character_name: str,
+    source: str,
+    target: str,
+) -> int | None:
+    """Publish one targeted input, or return None if its target is unavailable."""
+    if source not in (DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE):
+        raise LifecycleFailure("Directed input requires a directed message source")
+    if not loop.can_respond_as(target):
+        return None
+    if loop.loop.message_queue is None:
+        raise LifecycleFailure("Directed input requires a main-session input queue")
+    return loop.input_terminal.publish(build_queued_input(
+        content, character_name=character_name, source=source,
+        visible_characters=[target], response_characters=[target],
+    ))
+
+
 def build_inbox_input(
-    content: MessageContent | list[FormalBlock],
+    content: str | list[FormalBlock],
     *,
     character_name: str,
     from_parent: bool | None = None,
@@ -89,16 +118,14 @@ class AgentInputTerminal(IAgentInputTerminal):
         self._queue = queue
         self._inbox = inbox
 
-    def publish(self, event: "QueuedMessageInput | InboxMessageInput", *, ready: bool = True) -> int:
+    def publish(self, event: QueuedMessageInput | InboxMessageInput, *, ready: bool = True) -> int:
         if isinstance(event, QueuedMessageInput):
             if self._queue is None:
                 raise LifecycleFailure("This Loop accepts child-session Inbox inputs only")
             return self._queue.publish(event, ready=ready)
-        if isinstance(event, InboxMessageInput):
-            if self._inbox is None:
-                raise LifecycleFailure("This Loop accepts main-session queued inputs only")
-            return self._inbox.publish(event, ready=ready)
-        raise LifecycleFailure("Message terminal publish requires a message-class input event")
+        if self._inbox is None:
+            raise LifecycleFailure("This Loop accepts main-session queued inputs only")
+        return self._inbox.publish(event, ready=ready)
 
     def try_publish_if_idle(self, event: AgentInputEvent) -> int | None:
         if isinstance(event, QueuedMessageInput):
@@ -120,10 +147,16 @@ class AgentInputTerminal(IAgentInputTerminal):
             return
         raise LifecycleFailure("Input terminal has no message queue")
 
-    async def dispatch(self, event: "ResumeInput | RegenerateInput | ContinuationInput | InterruptInput | CancelInput | DisgustInput") -> Any:
+    @overload
+    async def dispatch(self, event: InterruptInput) -> MainSessionInterruptResult: ...
+    @overload
+    async def dispatch(self, event: ResumeInput | RegenerateInput) -> str: ...
+    @overload
+    async def dispatch(self, event: ContinuationInput | CancelInput | DisgustInput) -> None: ...
+    async def dispatch(self, event: ControlInputEvent) -> str | MainSessionInterruptResult | None:
         if isinstance(event, (QueuedMessageInput, InboxMessageInput)):
             raise LifecycleFailure("Message input events require publish, not dispatch")
         return await self._loop.consume_control_input(event)
 
-    def signal(self, event: "CancelInput | DisgustInput") -> None:
+    def signal(self, event: CancelInput | DisgustInput) -> None:
         self._loop.consume_signal_input(event)

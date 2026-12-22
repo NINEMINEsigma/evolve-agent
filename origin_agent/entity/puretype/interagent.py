@@ -17,6 +17,27 @@ class SessionReferenceRequest(BaseModel):
     session_id: str = Field(min_length=1)
 
 
+class SendSessionMessageRequest(SessionReferenceRequest):
+    message: str = Field(min_length=1, pattern=r"\S", description="Non-blank text to send to the target session's main Agent.")
+
+
+class SendSessionMessageResult(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    session_id: str
+    agent_name: str
+    queued: Literal[True]
+
+
+class LocalCreateSessionResult(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    session_id: str = Field(min_length=1)
+    llm_profile_name: str | None
+    approval_mode: Literal["yolo"]
+    parents: list[str]
+
+
 class SessionEndpointsRequest(SessionReferenceRequest):
     agent_name: str | None = Field(default=None, min_length=1)
 
@@ -39,7 +60,7 @@ class ListLLMProfilesResult(BaseModel):
 
 
 class SessionConversationRequest(SessionReferenceRequest):
-    index: int = Field(default=0, ge=0)
+    index: int = Field(default=0, ge=0, description="Zero-based position among non-blank conversation bodies.")
     length: int = Field(
         default=INTERAGENT_HISTORY_DEFAULT_LENGTH,
         ge=1,
@@ -93,13 +114,7 @@ class SessionEndpointsResult(BaseModel):
     endpoints: list[InteragentEndpoint]
 
 
-class CreateSessionResult(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-    session_id: str = Field(min_length=1)
-    llm_profile_name: str | None
-    approval_mode: Literal["yolo"]
-    parents: list[str]
+class CreateSessionResult(LocalCreateSessionResult):
     endpoint: InteragentEndpoint
 
 
@@ -114,14 +129,14 @@ class EnsureEndpointResult(BaseModel):
 class SessionConversationItem(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    index: int = Field(ge=0)
-    history_index: int = Field(ge=0)
-    embedded_message_index: int | None = Field(ge=0)
+    index: int = Field(ge=0, description="Zero-based position in the filtered conversation.")
+    history_index: int = Field(ge=0, description="Original History message position, unaffected by filtering.")
+    embedded_message_index: int | None = Field(ge=0, description="Original position in the containing tool result, or null.")
     role: Literal["user", "assistant", "system"] = Field(
         description="Dialogue role, or system for a saved status/error; model system prompts are excluded.",
     )
     character_name: str | None = Field(description="Actual dialogue character, or null for a saved system status.")
-    content: str
+    content: str = Field(description="Non-blank body text, without context extensions; media uses placeholders.")
 
 
 class SessionConversationPage(BaseModel):
@@ -131,7 +146,7 @@ class SessionConversationPage(BaseModel):
     index: int = Field(ge=0)
     length: int = Field(ge=1, le=INTERAGENT_HISTORY_MAX_LENGTH)
     total_conversation_messages: int = Field(
-        ge=0, description="Total expanded dialogue, embedded inputs and saved system status messages.",
+        ge=0, description="Total non-blank dialogue bodies, embedded inputs and saved system status messages after filtering.",
     )
-    next_index: int | None = Field(ge=0)
+    next_index: int | None = Field(ge=0, description="Next position in the filtered conversation, or null at the end.")
     messages: list[SessionConversationItem]

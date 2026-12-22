@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import re
-from typing import Any
 
 from entity.constant import (
     ALL_AGENTS_CHARACTER_REF_NAME,
     DYNAMIC_ENDPOINT_SOURCE,
+    INTERAGENT_MESSAGE_SOURCE,
     MULTI_AGENT_ROUTING_RESPONSE_NONE,
     MULTI_AGENT_ROUTING_RESPONSE_NULL,
     MULTI_AGENT_ROUTING_TAG_RESPONSE,
     MULTI_AGENT_ROUTING_TAG_VISIBLE,
 )
 from entity.error import LifecycleFailure
-from entity.puretype import AgentResponse, QueuedMessage
+from entity.puretype import AgentResponse, MessageContent, QueuedMessage
 
 
 _ROUTING_TAG_PATTERN = re.compile(r"@(\w+)\((.*?)\)")
@@ -82,7 +82,7 @@ def parse_routing_tags(text: str) -> AgentResponse:
     )
 
 
-def routing_text_from_content(content: Any) -> str:
+def routing_text_from_content(content: MessageContent) -> str:
     """Extract only text blocks from a message payload for tag parsing."""
     if isinstance(content, str):
         return content
@@ -97,8 +97,8 @@ def routing_text_from_content(content: Any) -> str:
     return ""
 
 
-def dynamic_endpoint_target(item: QueuedMessage) -> str | None:
-    if item.source != DYNAMIC_ENDPOINT_SOURCE:
+def directed_input_target(item: QueuedMessage) -> str | None:
+    if item.source not in (DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE):
         return None
     visible = item.visible_characters
     response = item.response_characters
@@ -106,7 +106,7 @@ def dynamic_endpoint_target(item: QueuedMessage) -> str | None:
         visible is None or len(visible) != 1 or not visible[0]
         or response != visible
     ):
-        raise LifecycleFailure("Dynamic endpoint inputs must declare one matching visible and response target")
+        raise LifecycleFailure("Directed inputs must declare one matching visible and response target")
     return visible[0]
 
 

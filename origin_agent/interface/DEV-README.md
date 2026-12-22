@@ -78,7 +78,7 @@ create/create_with_context新增keyword-only `approval_mode: ApprovalMode=Approv
 
 `list_session_endpoint_records(session_id, agent_name=None)` 返回记录副本，由调用者选择 URL origin。`ensure_main_endpoint(session_id)` 幂等取得当前主Agent端点，返回记录与 created。归档不能新增，查询为空。Cron 通过 `bind_main_session_loader(loader, *, is_main_session)` 绑定判定与恢复，`unbind_main_session_loader()` 配对解除；该回调在 Runtime 所属循环执行。
 
-`IMainSessionLoop.get_tool_input_injector` 必需 character_name，`consume_pending_round` 必需 reservation_id 并返回 bool；`can_respond_as` 与 `report_unavailable_dynamic_target` 明确目标失效。不扩大独立子Agent权限。
+`IMainSessionLoop.get_tool_input_injector` 必需 character_name，`consume_pending_round` 必需 reservation_id 并返回 bool；`can_respond_as` 与 `report_unavailable_directed_target` 明确动态端点及同实例定向输入的目标失效。不扩大独立子Agent权限。
 
 `ISessionManager.goals` 暴露唯一 SessionGoalService 叶对象，Application 通过 `close_active_goals_for_shutdown` 关闭目标。Cron 的无待通知检查与同步队列 action 在既定锁序内完成，不跨锁读取模板或执行 I/O。`ApprovalModeOutput` 复用 HANDSFREE_MODE 消息。
 

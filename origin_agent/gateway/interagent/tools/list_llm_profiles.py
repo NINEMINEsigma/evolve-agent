@@ -7,6 +7,7 @@ from entity.puretype import ListLLMProfilesRequest, ListLLMProfilesResult
 from gateway.interagent.context import InteragentToolContext
 from gateway.interagent.tool import InteragentTool
 from interface.llm_profile_store import ILLMProfileStore
+from gateway.session_queries import list_llm_profiles
 
 
 class ListLLMProfiles(InteragentTool[ListLLMProfilesRequest, ListLLMProfilesResult]):
@@ -22,9 +23,7 @@ class ListLLMProfiles(InteragentTool[ListLLMProfilesRequest, ListLLMProfilesResu
     )
 
     async def handle(self, context: InteragentToolContext, request: ListLLMProfilesRequest) -> ListLLMProfilesResult:
-        profiles = context.gateway.get_system(ILLMProfileStore)
-        with profiles.locked():
-            return ListLLMProfilesResult(profile_names=sorted(profile.name for profile in profiles.list_profiles()))
+        return list_llm_profiles(context.gateway.get_system(ILLMProfileStore))
 
 
 tool = ListLLMProfiles()

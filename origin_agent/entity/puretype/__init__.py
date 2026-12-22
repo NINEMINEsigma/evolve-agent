@@ -236,6 +236,7 @@ from .token_usage import AgentContextUsage, TokenUsageRecord, LegacyTokenUsageRe
 from .interagent import (
     SessionReferenceRequest, SessionEndpointsRequest, SessionConversationRequest,
     CreateSessionRequest, CreateSessionResult, ListLLMProfilesRequest, ListLLMProfilesResult,
+    SendSessionMessageRequest, SendSessionMessageResult, LocalCreateSessionResult,
     AgentContextLimit, CurrentAgentContext, SessionUsageResult,
     InteragentEndpoint, SessionEndpointsResult, EnsureEndpointResult,
     SessionConversationItem, SessionConversationPage,
@@ -364,6 +365,7 @@ __all__ = [
     "SessionContextLimitState", "SessionContextLimitUpdateRequest",
     "SessionReferenceRequest", "SessionEndpointsRequest", "SessionConversationRequest",
     "CreateSessionRequest", "CreateSessionResult", "ListLLMProfilesRequest", "ListLLMProfilesResult",
+    "SendSessionMessageRequest", "SendSessionMessageResult", "LocalCreateSessionResult",
     "AgentContextLimit", "CurrentAgentContext", "SessionUsageResult",
     "InteragentEndpoint", "SessionEndpointsResult", "EnsureEndpointResult",
     "SessionConversationItem", "SessionConversationPage",

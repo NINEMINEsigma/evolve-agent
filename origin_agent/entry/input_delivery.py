@@ -15,7 +15,7 @@ from entity.puretype_after import QueuedMessageInput, ReservedToolInputs
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from interface.runtime_system import IRuntimeSystem
 from util.message_content import parse_content_blocks
-from entry.input_routing import blocks_tool_input, dynamic_endpoint_target
+from entry.input_routing import blocks_tool_input, directed_input_target
 
 PayloadT = TypeVar("PayloadT", bound=BaseModel)
 
@@ -242,7 +242,7 @@ class ToolInputReservation:
         self._items = self._buffer.reserve_pending(
             reservation_id=self.reservation_id,
             stop_before=lambda event: blocks_tool_input(event.message),
-            include=lambda event: dynamic_endpoint_target(event.message) in (None, self._character_name),
+            include=lambda event: directed_input_target(event.message) in (None, self._character_name),
         )
         messages: list[EmbeddedUserMessage] = []
         for delivery in self._items:

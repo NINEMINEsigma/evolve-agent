@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterator, Literal, TYPE_CHECKING
 
-from abstract.tools.tool import ToolExecution
+from abstract.tools.tool import BaseTool, ToolExecution
 from entity.constant import (
     ALL_AGENTS_CHARACTER_REF_NAME,
     ApplicationState,
@@ -60,8 +60,10 @@ from entity.history_type import (
     HISTORY_KEY,
     AssistantReplyMessage,
     ContextExtensionBlock,
+    EmbeddedUserMessage,
     FormalBlock,
     History,
+    HistoryMessage,
     ReplyBodyPart,
     ReplyPart,
     StructuredDataBlock,
@@ -107,6 +109,7 @@ from entity.puretype import (
     SessionMediaUpdateResponse,
     SessionMessageDeletionResult,
     SessionMessageEditResult,
+    SessionMessageEntry,
     SessionRegenerateResult,
     SessionStatus,
     SessionTerminationResult,
@@ -134,6 +137,7 @@ from entity.puretype import (
 from entity.puretype_after import (
     CancelInput,
     ContinuationInput,
+    ControlInputEvent,
     DisgustInput,
     InboxMessageInput,
     InterruptInput,
@@ -200,7 +204,7 @@ from entry.history_projection import (
     has_visible_history_message_row,
     history_row_id,
 )
-from entry.input_routing import dynamic_endpoint_target, parse_routing_tags, routing_text_from_content
+from entry.input_routing import directed_input_target, parse_routing_tags, routing_text_from_content
 from entry.stream_consumer import StreamConsumer, report_stream_failure
 from entry.stream_history_link import emit_history_links, emit_stream_history_link, tool_card_live_id
 from entry.tool_executor import ToolExecutor, cancel_tool_wait
@@ -353,7 +357,7 @@ class AgentLoop(IMainSessionLoop):
         self._main_session_activity_revision: int = 0
         self._process_lock: asyncio.Lock = asyncio.Lock()
         self._message_queue: SessionMessageQueue | None = None
-        self._on_round_done: Callable[[Any], Awaitable[None]] | None = None
+        self._on_round_done: Callable[[IMainSessionLoop], Awaitable[None]] | None = None
         self._agentspace_round_ids: dict[str, str] = {}
         self._loaded_toolsets: set[str] = set(loaded_toolsets or [DEFAULT_LOADED_TOOLSET_NAME])
         self._loaded_toolsets_locked: bool = bool(loaded_toolsets_locked)
@@ -661,10 +665,10 @@ class AgentLoop(IMainSessionLoop):
             if self._agentspace_round_ids.get(character_name) == round_id:
                 self._agentspace_round_ids.pop(character_name, None)
 
-    def set_on_round_done(self, cb: Callable[[Any], Awaitable[None]] | None) -> None:
+    def set_on_round_done(self, cb: Callable[[IMainSessionLoop], Awaitable[None]] | None) -> None:
         self._on_round_done = cb
 
-    def get_on_round_done(self) -> Callable[[Any], Awaitable[None]] | None:
+    def get_on_round_done(self) -> Callable[[IMainSessionLoop], Awaitable[None]] | None:
         return self._on_round_done
 
     @property
@@ -738,7 +742,7 @@ class AgentLoop(IMainSessionLoop):
             return
         raise LifecycleFailure("Signal input requires CancelInput or DisgustInput")
 
-    async def consume_control_input(self, event: Any) -> Any:
+    async def consume_control_input(self, event: ControlInputEvent) -> str | MainSessionInterruptResult | None:
         if isinstance(event, ResumeInput):
             if self._main_agent_name is None:
                 raise LifecycleFailure("Sub-session Loops do not accept ResumeInput")
@@ -816,7 +820,7 @@ class AgentLoop(IMainSessionLoop):
         allowed = _TOOL_DANGER_LEVEL_ORDER.index(self._max_tool_danger_level)
         return _TOOL_DANGER_LEVEL_ORDER.index(danger) <= allowed
 
-    def _tool_allowed_for_actor(self, entry: Any, character_name: str) -> bool:
+    def _tool_allowed_for_actor(self, entry: BaseTool, character_name: str) -> bool:
         if not self._danger_allowed(entry.danger_level):
             return False
         if entry.main_agent_only and not self.is_primary_agent(character_name):
@@ -953,8 +957,7 @@ class AgentLoop(IMainSessionLoop):
         llm_profile: LLMProfile | None,
         tool_name: str,
         tool_call_id: str,
-    ) -> tuple[Any, ...]:
-        from entity.history_type import EmbeddedUserMessage
+    ) -> tuple[EmbeddedUserMessage, ...]:
         if self.is_interrupted():
             return ()
         return tuple(self._context_usage_reminder.observe_tool_result(
@@ -1402,7 +1405,7 @@ class AgentLoop(IMainSessionLoop):
             blocks_from_dicts(item.content) if isinstance(item.content, list)
             else text_content_blocks(item.content)
         )
-        target = dynamic_endpoint_target(item)
+        target = directed_input_target(item)
         if target is not None:
             visible, response = [target], [target]
         else:
@@ -1497,7 +1500,7 @@ class AgentLoop(IMainSessionLoop):
         if self._message_queue is not None:
             self._message_queue.mark_stopped()
 
-    def get_session_messages(self) -> list[Any]:
+    def get_session_messages(self) -> list[SessionMessageEntry]:
         fallback = self.current_character_agent
         metrics_map: dict[str, dict[str, Any]] = {}
         if self._session_store is not None:
@@ -1836,10 +1839,10 @@ class AgentLoop(IMainSessionLoop):
     def last_prompt_tokens(self) -> int:
         return self.get_context_tokens(self.primary_agent_name)
 
-    def append_history(self, session_id: str, role: Role, content: Any, **kwargs: Any) -> int:
+    def append_history(self, session_id: str, role: Role, content: MessageContent, **kwargs: Any) -> int:
         blocks = text_content_blocks(content) if isinstance(content, str) else blocks_from_dicts(content)
         if role == Role.USER:
-            message: Any = HistoryUserMessage(
+            message: HistoryMessage = HistoryUserMessage(
                 character_name=kwargs.get("character_name") or USER_CHARACTER_NAME,
                 content=blocks,
                 visible_characters=kwargs.get("visible_characters") or [self.current_character_agent],
@@ -1922,9 +1925,9 @@ class AgentLoop(IMainSessionLoop):
 
     async def _append_user_message(
         self,
-        content: Any,
+        content: MessageContent,
         *,
-        display_content: Any | None = None,
+        display_content: MessageContent | None = None,
         character_name: str = USER_CHARACTER_NAME,
         visible_characters: list[str] | None = None,
         response_characters: list[str] | None = None,
@@ -2115,7 +2118,7 @@ class AgentLoop(IMainSessionLoop):
                 require_tool_call = any(item.payload.message.require_tool_call for item in items)
                 if require_tool_call and len(items) != 1:
                     raise LifecycleFailure("An input with an explicit tool mode must occupy a single-message batch")
-                target = dynamic_endpoint_target(items[0].payload.message)
+                target = directed_input_target(items[0].payload.message)
                 input_source = activity_source_for_items([item.payload for item in items])
                 activity_id = self.ensure_main_session_activity(input_source)
                 self.register_round_task(current_task)
@@ -2171,7 +2174,7 @@ class AgentLoop(IMainSessionLoop):
                         self.fail_active_goal(selection_error)
                         await self._emit_persisted_system_status(sid, selection_error)
                     if target is not None and not self.can_respond_as(target):
-                        await self.report_unavailable_dynamic_target(target)
+                        await self.report_unavailable_directed_target(target)
                         should_run = False
                     if should_run:
                         await self.publish_main_agent_identity()
@@ -2365,7 +2368,7 @@ class AgentLoop(IMainSessionLoop):
                     session_id=self.session_id, content=text,
                 ))
         if required_initial_character is not None and required_initial_character not in valid_chars:
-            await self.report_unavailable_dynamic_target(required_initial_character)
+            await self.report_unavailable_directed_target(required_initial_character)
             return ContextLimitAction.STOP
         if not valid_chars:
             return ContextLimitAction.CONTINUE
@@ -2421,7 +2424,7 @@ class AgentLoop(IMainSessionLoop):
                 ):
                     return ContextLimitAction.STOP
                 if (received_inputs or char == required_initial_character) and not self.can_respond_as(char):
-                    await self.report_unavailable_dynamic_target(char)
+                    await self.report_unavailable_directed_target(char)
                     return ContextLimitAction.STOP
                 agent_requires_tool = char in pending_required_characters
                 pending_required_characters.discard(char)
@@ -2471,7 +2474,7 @@ class AgentLoop(IMainSessionLoop):
                     del pending_map[initiator]
                     callback_count.pop(initiator, None)
                     for retired_name in retired:
-                        await self.report_unavailable_dynamic_target(retired_name)
+                        await self.report_unavailable_directed_target(retired_name)
             char = result.character_name
             if self.is_interrupted() or not self.is_current_session_loop():
                 return ContextLimitAction.STOP
@@ -2703,7 +2706,7 @@ class AgentLoop(IMainSessionLoop):
                 await self.publish_main_agent_identity()
                 if (required_character_name is not None
                         and request_snapshot.character_name != required_character_name):
-                    await self.report_unavailable_dynamic_target(required_character_name)
+                    await self.report_unavailable_directed_target(required_character_name)
                     return WorkerResult(
                         character_name=current_character_name, parsed_json=AgentResponse(),
                         stop_cascade=True,

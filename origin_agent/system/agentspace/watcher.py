@@ -65,7 +65,7 @@ class AgentspaceWatcher:
             timers_stopped = not any(timer.is_alive() for timer in self._live_timers)
         return self._stopping and observer_stopped and timers_stopped
 
-    def start(self, loop: Any) -> None:
+    def start(self, loop: asyncio.AbstractEventLoop) -> None:
         del loop  # EventHub 已绑定；参数保留为明确生命周期合同。
         if self._observer is not None:
             return

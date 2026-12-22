@@ -20,6 +20,6 @@ DYNAMIC_ENDPOINT_CONFIGURED_URL_NOTE: str = (
 )
 # 已接收输入的目标失效时，保存事实并明确没有启动替代响应者。
 DYNAMIC_ENDPOINT_TARGET_UNAVAILABLE_STATUS: str = (
-    "Dynamic endpoint input for Agent '{character_name}' was saved, but no "
+    "Directed input for Agent '{character_name}' was saved, but no "
     "response was started because that Agent is unavailable in this session."
 )

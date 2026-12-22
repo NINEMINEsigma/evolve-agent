@@ -9,6 +9,12 @@ INTERAGENT_MCP_PATH: str = "/mcp"
 INTERAGENT_MCP_SERVER_NAME: str = "evolve-agent-interagent"
 # 主Agent沟通端点在其会话和角色内使用的固定名称。
 INTERAGENT_ENDPOINT_NAME: str = "interagent"
+# 同实例通信工具集与定向输入来源，不依赖动态端点注册。
+INTERAGENT_TOOLSET_NAME: str = "interagent"
+INTERAGENT_MESSAGE_SOURCE: str = "interagent"
+# 本地投递工具与完整对话读取工具的名称。
+INTERAGENT_SEND_MESSAGE_TOOL: str = "SendSessionMessage"
+INTERAGENT_READ_CONVERSATION_TOOL: str = "ReadSessionConversation"
 
 # 对外工具的稳定协议名称集中定义，工具实例由启动发现。
 INTERAGENT_LIST_SESSIONS_TOOL: str = "ListSessions"

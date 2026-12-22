@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from interface.tool_registry import IToolRegistry
 from abstract.tools.tool import BaseToolSet
+from entity.constant import INTERAGENT_TOOLSET_NAME
 
 
 BUILTIN_TOOLSETS = (
@@ -138,6 +139,17 @@ Delegation choices:
 - Scheduled tasks are background one-shot tasks, not a batch queue or an automatic loop mechanism.
 - Periodic work, polling, or long-running observation must be expressed as recursive scheduling: wait for the task result, then schedule the next one-shot task.
 - Raw scheduled-task output is internal Agent input and log content, not a user message; if the user needs the result, actively summarize it.""",
+    ),
+    BaseToolSet(
+        name=INTERAGENT_TOOLSET_NAME,
+        description="Communicate with, create, inspect, and terminate other main sessions in this instance without MCP or HTTP.",
+        usage_guide="""Use the core ListSessions tool to discover local main-session IDs. For same-instance communication, prefer SendSessionMessage over a self MCP connection or dynamic HTTP endpoints.
+- SendSessionMessage queues text for another session's main Agent, using your actual sender identity. Acceptance does not mean consumption or a completed reply. The recipient can use the same tool to reply to your sender_session_id. Avoid repeated sends after uncertain results and unsolicited reply loops.
+- ReadSessionConversation includes saved system statuses and embedded user inputs, excludes context extensions (including mods), and skips blank bodies before counting. Its index/length/next_index pagination is the same as interagent MCP ReadSession, not core ReadSession's start_index/end_index ranges. Restart at index=0 after upgrading from the previous counting rule.
+- GetSessionUsage and ListLLMProfiles are read-only queries; a registered Profile name does not guarantee a working model.
+- CreateSession creates a YOLO main session with an optional Profile and archived sources; it does not start a reply. SendSessionMessage separately when needed. TerminateSession stops and archives another main session, not the calling session or a fixed built-in session.
+- Only the main Agent can send, create or terminate. Sending is dangerous; creation and termination are critical and require user confirmation outside YOLO. The receiving session runs under its own approval mode. Loading this toolset never bypasses approval.
+- Use interagent MCP for other instances, not for same-instance communication.""",
     ),
     BaseToolSet(
         name="dynamic",

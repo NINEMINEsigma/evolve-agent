@@ -12,7 +12,6 @@ from entity.history_type import (
 )
 from entity.puretype import Role, SessionConversationItem, SessionConversationPage, SessionConversationRequest
 from interface.runtime_system import IRuntimeSystem
-from llm_clients.message_view import message_suffixes
 from util.message_content import content_blocks_to_plain_text, message_to_plain_text
 
 if TYPE_CHECKING:
@@ -39,23 +38,24 @@ def read_session_conversation(
     items: list[SessionConversationItem] = []
     total = 0
     end = request.index + request.length
-    for index, (history_index, embedded_index, message) in enumerate(_conversation_rows(loop.loop.history)):
+    for history_index, embedded_index, message in _conversation_rows(loop.loop.history):
+        content = (
+            content_blocks_to_plain_text(message.content)
+            if isinstance(message, EmbeddedUserMessage) else message_to_plain_text(message)
+        )
+        # 正文为空的条目不占用对话序号；上下文扩展不参与正文投影。
+        if not content.strip():
+            continue
+        index = total
         total += 1
         if not request.index <= index < end:
             continue
         if isinstance(message, SystemStatusMessage):
             items.append(SessionConversationItem(
                 index=index, history_index=history_index, embedded_message_index=None,
-                role="system", character_name=None, content=message_to_plain_text(message),
+                role="system", character_name=None, content=content,
             ))
             continue
-        if isinstance(message, EmbeddedUserMessage):
-            content = content_blocks_to_plain_text(message.content)
-        else:
-            content = message_to_plain_text(message)
-            if isinstance(message, UserMessage):
-                fixed, dynamic = message_suffixes(message)
-                content += fixed + dynamic
         items.append(SessionConversationItem(
             index=index, history_index=history_index, embedded_message_index=embedded_index,
             role="assistant" if message.role == Role.ASSISTANT else "user",

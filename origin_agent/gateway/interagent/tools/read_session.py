@@ -10,12 +10,13 @@ from gateway.interagent.tool import InteragentTool
 class ReadSession(InteragentTool[SessionConversationRequest, SessionConversationPage]):
     name = INTERAGENT_READ_SESSION_TOOL
     description = (
-        "Read a page of an active or archived main session's dialogue. The zero-based index counts "
-        "top-level user and assistant messages, saved system status/error messages and each "
-        "embedded user input in History order. System status has role=system and character_name=null. "
-        "These all count toward pagination, "
-        "so it can differ from the built-in ReadSession index. Tool bodies, call arguments and "
-        "reasoning and model system prompts are excluded; media is represented as text placeholders. "
+        "Read a page of an active or archived main session's dialogue bodies, saved system status/error "
+        "messages and embedded user inputs in History order. System status has role=system and "
+        "character_name=null. Context extensions, including mods, tool bodies, call arguments, reasoning "
+        "and model system prompts are excluded; media is represented as text placeholders. Empty or "
+        "whitespace-only bodies, including tool-only assistant replies, are skipped before zero-based "
+        "index assignment, counting and pagination. Restart at index=0 after upgrading from the previous "
+        "counting rule. Do not reuse indices from the built-in core ReadSession. "
         "Use next_index to continue; each call reads the current History."
     )
     input_model = SessionConversationRequest

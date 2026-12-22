@@ -100,3 +100,8 @@ class DisgustInput(AgentInputEvent):
     """Record the user's strong dissatisfaction signal."""
 
     kind: Literal[AgentInputKind.DISGUST] = AgentInputKind.DISGUST
+
+
+ControlInputEvent = (
+    ResumeInput | RegenerateInput | ContinuationInput | InterruptInput | CancelInput | DisgustInput
+)

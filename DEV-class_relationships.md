@@ -168,7 +168,9 @@ classDiagram
 | History/媒体/导出API | ensure_session_loop、Loop公开投影、媒体候选提交、export guard/capture | 骨架/页/资源索引可恢复已有主Loop；媒体与导出继续使用现有Loop契约 |
 | 浏览器 MCP 配置Tab | MCP 配置位置API、Agentspace版本化文件接口 | MCPSystem不增加配置缓存或管理端点；保存文件不刷新连接 |
 | MCPCore刷新 | MCPServerTask.connection_finished、shutdown | 先确认旧连接任务真实结束并完成资源关闭，才替换失败服务 |
-| HTTP/MCP会话变更 | gateway.session_lifecycle.create_main_session/merge_main_sessions/terminate_main_session | 无状态函数共用继承和终结，单次请求归Gateway TaskOwner；不新增System/叶对象或反向依赖 |
+| HTTP/MCP/同实例通信会话变更 | gateway.session_lifecycle.create_main_session/merge_main_sessions/terminate_main_session | 无状态函数共用继承和终结，网络请求归Gateway TaskOwner，内置调用归ToolRegistry；不新增System/叶对象或反向依赖 |
+| 同实例通信与互联 MCP | gateway.session_queries.get_session_usage/list_llm_profiles、entry.session_conversation.read_session_conversation | 共用正式查询结果，无运行时缓存；原 core ReadSession 参数与投影保持不变 |
+| 同实例通信与动态端点 | entry.input_terminal.publish_directed_input、entry.input_routing.directed_input_target | 定向入队共用可用性检查、队列和消费屏障；本地身份取实际 ToolContext，不注册动态端点 |
 | 互联MCP | SessionManager查询/直接模式创建/加载、Loop用量/对话/system状态投影、Profile名称列表、动态端点接口 | Gateway持MCP叶服务，单次上下文提供服务与origin，创建固定YOLO并返回端点 |
 | 主会话终结 | assert_termination_target、get_session_export_guard、message_queue.is_idle_for_background_input | 固定对象/History/活动代际和队列复核，无protected访问，跨等待变化拒绝归档 |
 | 配置恢复/摘要后缀 | resolve_saved_session_profile、agent_support.messages.extend_summary_message_context | 恢复只容忍失效名称，不吞坏文件；Loop与Gateway共用一次后缀采集，目标身份决定继承受众 |

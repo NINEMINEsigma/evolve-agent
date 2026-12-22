@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, overload
 
 if TYPE_CHECKING:
+    from entity.puretype import MainSessionInterruptResult
     from entity.puretype_after import (
         AgentInputEvent,
         CancelInput,
+        ControlInputEvent,
         ContinuationInput,
         DisgustInput,
         InboxMessageInput,
@@ -41,12 +43,17 @@ class IAgentInputTerminal(ABC):
         """Mark one registered message event ready for consumption."""
         ...
 
+    @overload
+    async def dispatch(self, event: "InterruptInput") -> "MainSessionInterruptResult": ...
+    @overload
+    async def dispatch(self, event: "ResumeInput | RegenerateInput") -> str: ...
+    @overload
+    async def dispatch(self, event: "ContinuationInput | CancelInput | DisgustInput") -> None: ...
     @abstractmethod
     async def dispatch(
-        self,
-        event: "ResumeInput | RegenerateInput | ContinuationInput | InterruptInput | CancelInput | DisgustInput",
-    ) -> Any:
-        """Dispatch one control input event and return its result."""
+        self, event: "ControlInputEvent",
+    ) -> "str | MainSessionInterruptResult | None":
+        """Dispatch one control input event and return its typed result."""
         ...
 
     @abstractmethod

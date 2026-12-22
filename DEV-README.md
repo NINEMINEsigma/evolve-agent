@@ -142,7 +142,9 @@ Profile根存完整对象图与实例引用；浏览器待用名称、服务端�
 
 主索引只保存parents，延续数组由投影生成。HTTP/MCP共用无状态会话业务，终结先停父轮次再停子Agent、摘要/标签/归档，辅助元数据失败可warnings；元数据等待后按固定History/活动guard及队列空闲复核，已完成的新回复或未ready输入也拒绝归档。拒绝前摘要可能已写，需最新摘要时显式重生成再重试。人工分支/合并与MCP继承共用摘要、最近10轮文本、变量和关系，摘要受众按目标主身份。自动旋转先保证摘要和变量继承，严格创建新会话后归档来源。输入/文件/索引非跨文件事务，提交后资源迁移失败不反向回滚。
 
-## 可信内网互联
+## 同实例通信与可信内网互联
+
+同实例的主会话优先使用按需加载的 `interagent` 内置工具集，不必配置自身 MCP。`ListSessions` 与原 `ReadSession` 保留在 core；新增 `SendSessionMessage`、`CreateSession`、`TerminateSession`、`GetSessionUsage`、`ListLLMProfiles` 和 `ReadSessionConversation`。后者复用互联 MCP 的展开对话分页，只返回正文（不附加上下文扩展及 mod），空白正文在计数和分页前排除；旧分页须从 index=0 重新开始，core ReadSession 的参数与序号保持不变。创建/终结和查询复用底层业务，创建直接初始化 YOLO 但不注册端点或发送首条消息。发送方身份由真实 ToolContext 提供，目标为另一主会话的当前主 Agent，直接使用定向队列；入队不是回复完成。发送 dangerous、创建/终结 critical，三者仅主 Agent 可用；查询 safe。目标审批模式保持自身设置，自我终结拒绝。详见[内置工具](origin_agent/buildin_tools/DEV-README.md#同实例通信)。
 
 互联MCP以Streamable HTTP复用网关 `/mcp`，启动时发现八个工具：`ListSessions`查询主会话及关系，`GetSessionUsage`查询用量与当前角色配置，`ListDynamicEndpoints`查询端点，`EnsureCommunicationEndpoint`取得主Agent沟通端点，`ReadSession`读取对话、嵌入输入及已保存系统状态，`CreateSession`新建固定YOLO主会话并可选配置/归档来源，`TerminateSession`停止并归档主会话，`ListLLMProfiles`查询配置名。连接使用网关实际可达的内网地址及监听端口；默认回环只供本机，`0.0.0.0`是监听配置。可信内网开放，不要求令牌。
 

@@ -1,6 +1,6 @@
 # 互联MCP
 
-互联MCP供同一可信内网的 Agent 直接访问。客户端连接 `http://<接收方内网地址>:<网关端口>/mcp`，使用 Streamable HTTP。默认监听回环地址；需要远程访问时按部署环境设置 `gateway_host`，例如通配监听 `0.0.0.0`。客户端连接时填写实际可达地址。连接本实例 `/mcp` 可用与网关监听匹配的本机可达地址，不要求配置项取特定名称。应用进入 RUNNING 后才在后台发起配置中的首次 MCP 连接；对应工具在发现完成后可用。没有新增监听端口或令牌认证。
+互联MCP供同一可信内网的 Agent 直接访问。对于同一实例的其他主会话，优先使用[内置 interagent 工具集](../../buildin_tools/DEV-README.md#同实例通信)，直接定向入队；两种入口共享会话创建/终结、用量、Profile 名称及展开对话读取逻辑。本地创建不注册沟通端点；同实例与对外 MCP 的对话分页采用相同过滤规则。客户端连接 `http://<接收方内网地址>:<网关端口>/mcp`，使用 Streamable HTTP。默认监听回环地址；需要远程访问时按部署环境设置 `gateway_host`，例如通配监听 `0.0.0.0`。客户端连接时填写实际可达地址。连接本实例 `/mcp` 可用与网关监听匹配的本机可达地址，不要求配置项取特定名称。应用进入 RUNNING 后才在后台发起配置中的首次 MCP 连接；对应工具在发现完成后可用。没有新增监听端口或令牌认证。
 
 | 工具 | 参数 | 返回及作用 |
 |---|---|---|
@@ -13,9 +13,9 @@
 | `EnsureCommunicationEndpoint` | `session_id` | 取得当前主Agent的固定名 `interagent` 端点，缺失则注册；created 区分新建与复用。归档拒绝，按需恢复已有主Loop。 |
 | `ReadSession` | `session_id`，`index=0`，`length=10`（1—100） | 顶层用户/助手、已保存系统状态及工具结果中的嵌入用户消息按History顺序展开；返回index、history_index、embedded_message_index、role、character_name、content及total_conversation_messages/next_index。系统状态role=system、character_name=null，不包含模型系统提示词。支持归档、冷加载。 |
 
-每次查询读取当时状态，分页没有跨调用的固定快照。对话保留已保存的适用后缀，媒体用文本占位，不返回原始媒体载荷、工具正文、调用参数或思考。成功响应同时提供 JSON 文本和同内容 structuredContent，项目MCP客户端在转为正式工具结果时去除重复JSON文本，只保存一份结构化正文。预期工具失败使用 isError 和结构化错误文本；意外失败上报 Runtime 并返回通用错误，取消继续传播。
+每次查询读取当时状态，分页没有跨调用的固定快照。对话只投影正文，不附加任何上下文扩展（含固着器、非固着器与 mod），媒体用文本占位，不返回原始媒体载荷、工具正文、调用参数或思考。成功响应同时提供 JSON 文本和同内容 structuredContent，项目MCP客户端在转为正式工具结果时去除重复JSON文本，只保存一份结构化正文。预期工具失败使用 isError 和结构化错误文本；意外失败上报 Runtime 并返回通用错误，取消继续传播。
 
-ReadSession的总数、index和next_index包含系统状态，升级后应重新取得分页起点；history_index仍指实际History位置，内置ReadSession序号不作等价保证。它只展示已保存状态，不主动验证模型或制造未发生的报错。
+ReadSession与内置ReadSessionConversation在正文投影后先排除空字符串和纯空白条目（含纯工具调用的 assistant），再按保留序列计算总数、index 和 next_index；非空系统状态、嵌入输入及媒体占位仍计数。升级后应从 index=0 重新分页；history_index 及 embedded_message_index 仍指实际原始位置，core ReadSession 的序号不作等价保证。对话投影不修改 History，只展示已保存状态，不主动验证模型或制造未发生的报错。
 
 CreateSession缺省在首次业务等待前捕获全局最近配置名，包括从归档继承的情况；显式配置不存在返回profile_not_found，存在但字段不完整允许创建。缺省名称为空或已失效也允许创建，失效名保留；实际回复无配置时输入仍保存，并写可由ReadSession读取的system报错。JSON损坏/读取失败不被当作无配置。已加载Loop不会因后来出现同名配置自动热切换；冷加载/重启重新解析保留名称，同名配置届时存在则正常采用，不自动补跑回复。显式选择成功提交后同步全局最近名称。
 
