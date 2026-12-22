@@ -49,7 +49,7 @@ OpenAI 转换器逐消息按类型/角色可见性转换，批量接口复用单
 
 客户端通过工具消息的 get_content 取得有序正文、独立 call_meta 和 embedded_messages。模型副本把绝对毫秒换为带毫秒/UTC偏移的可读时间，耗时/偏移数值保留，权威 call_meta 不变。to_summary_dict 使用纯文本投影。
 
-模板 reader 只沿角色对话转换链传递，不进入普通消息 JSON/格式化 kwargs。主会话媒体能力与实例开关由 entry 在请求副本上准备，客户端不识别 media_id、开关或内部来源，不额外抓取 URL。
+模板读取器仅沿请求编码与续传路径传递，不进入 JSON。HistoryContext 负责媒体策略和请求级视图；内置客户端按实际 Provider 结构登记媒体节点并在发送前计量，不把实例 ID 写入 Provider 正文，也不额外抓取 URL。完整正文计量与自动后缀选择位于 `abstract/llm/payload_budget.py`。
 
 ## 类型化工具与四阶段
 
@@ -61,7 +61,7 @@ OpenAI 转换器逐消息按类型/角色可见性转换，批量接口复用单
 
 `plan_tool_batch` 在审批/执行前按 accepts_following_calls 选接受前缀；after 效果不能回头决定批次边界。调用级结果、状态、History 引用、取消事实与进化意图不放共享工具、Application 或持久化。
 
-`history_updated` 在必要结构保存成功后标记，由 ToolPostprocessor 唯一发送独立通知，和 after 返回效果分开以保留取消前已提交事实。system_message 与 completion_message 各有用途，不保证网络可靠确认。工具进化意图由专属 after 消费，不给通用提交增加进化特判。
+`history_updated` 在立即刷盘成功后标记（压缩工具在提交边界完成刷盘后标记），由 ToolPostprocessor 唯一发送独立通知，和 after 返回效果分开以保留取消前已提交事实。system_message 与 completion_message 各有用途，不保证网络可靠确认。工具进化意图由专属 after 在结果提交并立即刷盘成功后消费，不给通用提交增加进化特判。
 
 ## Registry 与执行所有权
 
@@ -69,7 +69,7 @@ ToolRegistry 经 IToolRegistry 唯一持有工具对象、工具集元数据、�
 
 主要入口为 register_tool/register_toolset、get_tool/get_toolset、dispatch/async_dispatch、async_postprocess、get_definitions_for_loaded_toolsets、get_toolset_catalog。分布式 TOOLSET 用 merge=True；MCP 同名替换显式 replace=True。每个声明对象只 preheat 一次，预热错误失败，不启动可选浏览器/LSP，也不替代 check_fn。
 
-可见性由已加载工具集、availability（MAIN/SUBAGENT/MULTI_AGENT/TASKAGENT/EVERY）、check_fn 及 Loop 策略共同决定。main_agent_only 在定义、审批前、执行和业务提交处按真实角色校验；Task 额外限制 safe。可用性检查缓存 TTL 为 30 秒；加载工具集不扩大权限，默认 core。
+可见性由会话级已加载工具集 `loaded_toolsets`、工具 `check_fn`、危险等级与审批规则共同决定；`main_agent_only` 在定义、审批前、执行和业务提交处按真实角色校验，动态沙盒管理工具只对主 Agent 开放。普通子会话的越权调用沿用父主会话审批策略，临时子会话以显式危险等级上限（safe）限制授权且不进入审批，临时子会话不含系统提示词。可用性检查缓存 TTL 为 30 秒；加载工具集不扩大权限，默认仅加载 core。
 
 同步 handler 由唯一 ThreadPoolExecutor 执行，copy_context 保留上下文，原生 Future 在开始前登记。同步 dispatch 不在事件循环线程调用。异步完整请求由 TaskOwner.run_request 持有，Runtime 同步准入及开始前复查；取消包装等待不代表线程退出。真实完成与结果交接后才移除记录，迟到执行失败/生命周期失败仍报告。
 

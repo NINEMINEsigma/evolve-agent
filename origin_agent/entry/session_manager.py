@@ -1,10 +1,10 @@
-"""LoopSessionManager — 主 Agent 的 session 生命周期管理。
+"""LoopSessionManager — 统一主会话 Loop 的 session 生命周期协作者。
 
 封装 session 初始化、旋转/归档、摘要/标签生成
 和 cron 任务迁移，与 gateway.SessionManager 协作。
 
 注意：为避免与 ``gateway.session_manager.SessionManager`` 混淆，
-类名使用 ``LoopSessionManager``，在 ``ParentAgentLoop`` 中以
+类名使用 ``LoopSessionManager``，在 ``AgentLoop`` 中以
 ``self._lifecycle`` 持有。
 """
 
@@ -14,6 +14,7 @@ from interface.agentspace_service import IAgentspaceService
 from interface.approval_system import IApprovalSystem
 from interface.cron_router import ICronRouter
 from interface.frontend_sink import IFrontendSink
+from interface.history_persistence import IHistoryPersistenceSystem
 from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
 from interface.runtime_system import IRuntimeSystem
@@ -30,19 +31,18 @@ from entity.puretype import (
     SessionTerminationResult,
     TokenUsageRecord,
     SessionStatus,
-    Loop,
 )
-from entity.constant import COLLOQUY_SESSION_ID, GatewayErrorCode
+from entity.constant import ALL_AGENTS_CHARACTER_REF_NAME, GatewayErrorCode
 from entity.error import LifecycleFailure, SessionAccessError, SessionMetadataError
 from system.lifecycle import requires_lifecycle_propagation
+from system.persistence_io import contains_persistence_os_error, retry_persistence_read
 from system.templates import read_template
 from system.session_store import SessionStore
 from util.message_content import text_content_blocks
 
 if TYPE_CHECKING:
-    from entry.parent_agent_loop import ParentAgentLoop
+    from entry.agent_loop import AgentLoop
     from interface.session_manager import ISessionManager
-    from entity.puretype import LoopMeta
     from entry.base_agent_loop import IMainSessionLoop
 
 logger = logging.getLogger(__name__)
@@ -76,19 +76,19 @@ def assert_termination_target(
 
 
 class LoopSessionManager:
-    """管理单个 ParentAgentLoop 实例的 session 生命周期。
+    """管理单个主会话 ``AgentLoop`` 实例的 session 生命周期。
 
-    当前实例只由 ParentAgentLoop 持有；MultiAgentLoop 不持有本类，但复用模块级
-    ``terminate_and_rotate_session`` 完成相同的摘要保障与旋转提交顺序。
+    Loop 本身是统一执行单元；本类只负责 session 旋转/归档/摘要/标签等
+    高层级生命周期逻辑，旋转提交流程共用模块级
+    ``terminate_and_rotate_session``。
 
-    session 持久化的通用方法（save_history 等）
-    已下沉到 BaseAgentLoop，本类只负责 session 旋转/归档/摘要/标签等
-    高层级生命周期逻辑。
+    session 持久化的入口（立即刷盘、候选保存与注销）位于 ``AgentLoop`` 与
+    持久化计时器系统，本类通过公开接口协作，不直接访问 Loop 的受保护字段。
     """
 
     def __init__(
         self,
-        loop: ParentAgentLoop,
+        loop: AgentLoop,
         history_store_dir: Path | None = None
         ) -> None:
         self._loop = loop
@@ -103,9 +103,13 @@ class LoopSessionManager:
 
     def initialize(self) -> None:
         """从磁盘加载已有历史并设置到 loop history"""
-        if self._loop.session_store is not None:
+        store = self._loop.session_store
+        if store is not None:
             try:
-                disk_history = self._loop.session_store.read_history(self._loop.session_id)
+                disk_history = retry_persistence_read(
+                    lambda: store.read_history(self._loop.session_id),
+                    description=f"history read for session {self._loop.session_id}",
+                )
                 if disk_history:
                     self._loop.load_history(disk_history)
             except Exception as exc:
@@ -113,6 +117,8 @@ class LoopSessionManager:
                     "Session %s history incompatible or corrupt: %s",
                     self._loop.session_id, exc,
                 )
+                if contains_persistence_os_error(exc):
+                    raise
                 from entity.error import IncompatibleHistoryError
                 raise IncompatibleHistoryError(self._loop.session_id) from exc
 
@@ -141,15 +147,7 @@ class LoopSessionManager:
                     "Failed to transfer tool resources from %s to %s: %s",
                     old_sid, new_sid, exc,
                 )
-        # 迁移加载工具集状态
-        if self._loop.session_store is not None:
-            try:
-                self._loop.session_store.copy_loaded_toolsets(old_sid, new_sid)
-            except Exception as exc:
-                logger.warning(
-                    "Failed to transfer loaded_toolsets from %s to %s: %s",
-                    old_sid, new_sid, exc,
-                )
+        # 加载工具集状态随会话记录迁移，由 session_manager.copy_loaded_toolsets 处理。
         return SessionRuntimeResourceTransferResult(
             old_sid=old_sid,
             new_sid=new_sid,
@@ -186,6 +184,8 @@ class LoopSessionManager:
                 error="session manager not available",
             )
 
+        assert_termination_target(self._loop, session_id)
+        await self._loop.flush_history_now()
         assert_termination_target(self._loop, session_id)
         guard = self._loop.get_session_export_guard()
         warnings: list[str] = []
@@ -252,55 +252,55 @@ class LoopSessionManager:
         if sm is None:
             raise RuntimeError("session manager not available")
         info = sm.get(session_id)
-        if (session_id == COLLOQUY_SESSION_ID or self._loop.loop_type == Loop.colloquy
-                or (info is not None and info.loop_type == Loop.colloquy)):
+        if self._loop.fixed_builtin or (info is not None and info.fixed_builtin):
             raise SessionAccessError(
                 GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
-                "Colloquy sessions cannot rotate",
+                "Fixed built-in sessions cannot rotate",
             )
 
         moved_message: UserMessage | None = None
-        if move_last_user_message and self._loop.history.count > 0:
-            history = self._loop.history
-            last_message = history.get_message(history.count - 1)
-            if isinstance(last_message, UserMessage):
-                removed = history.remove_last_message()
-                if removed is not last_message:
-                    raise LifecycleFailure("History changed while moving the last user message")
-                moved_message = last_message
-                self._loop.save_history(session_id)
-
-        loop_meta = None
-        if info is not None:
-            from entity.puretype import LoopMeta as _LoopMeta
-
-            loop_meta = _LoopMeta(
-                loopType=info.loop_type,
-                agents=info.agents,
-            )
-
         try:
+            if move_last_user_message and self._loop.history.count > 0:
+                history = self._loop.history
+                last_message = history.get_message(history.count - 1)
+                if isinstance(last_message, UserMessage):
+                    removed = history.remove_last_message()
+                    if removed is not last_message:
+                        raise LifecycleFailure("History changed while moving the last user message")
+                    moved_message = last_message
+                    self._loop.mark_history_dirty()
+            await self._loop.flush_history_now()
             new_sid = await terminate_and_rotate_session(
                 session_id=session_id,
                 session_store=self._loop.session_store,
                 session_manager=sm,
                 metadata_service=self._loop.app.get_system(ISessionMetadataService),
                 summary_context_extender=self._loop.extend_summary_message_context,
-                loop_meta=loop_meta,
-                current_character_agent=self._loop.current_character_agent,
             )
-        except Exception:
+        except BaseException as failure:
             if moved_message is not None:
-                self._loop.history.add_message(moved_message)
-                self._loop.save_history(session_id)
+                present = any(
+                    message is moved_message
+                    for message in self._loop.history.iter_messages()
+                )
+                if not present:
+                    self._loop.history.add_message(moved_message)
+                    self._loop.mark_history_dirty()
+                    try:
+                        await self._loop.flush_history_now()
+                    except BaseException as rollback_error:
+                        raise BaseExceptionGroup(
+                            "Rotation rollback persistence failed", [failure, rollback_error],
+                        ) from failure
             raise
 
         self._loop.append_system_status(
             context_limit_rotation_finished_status(new_sid),
             session_id=session_id,
         )
-        # 先封存来源用量，再换入延续会话的 History。此时 session_id 仍是来源，
-        # 写盘必须显式带会话 ID，避免把延续内容写回来源会话。
+        await self._loop.flush_history_now()
+        # 先封存来源用量，再换入延续会话的 History。新 History 以目标会话 ID 登记，
+        # 避免把延续内容写回来源会话。
         self._loop.handoff_token_usage(session_id, new_sid)
         new_history = (
             self._loop.session_store.read_history(new_sid)
@@ -316,8 +316,10 @@ class LoopSessionManager:
                     if extension.mode is not ExtensionMode.Mod
                 ],
             }))
-        self._loop.load_history(new_history)
-        self._loop.save_history(new_sid)
+        self._loop.load_history(new_history, session_id=new_sid)
+        if moved_message is not None:
+            self._loop.mark_history_dirty()
+            await self._loop.flush_history_now()
         # 通知前端之前，Loop 必须已经挂到延续会话，历史接口才能读到它。
         sm.rotate_session(session_id, new_sid)
         await announce_context_limit_rotation(
@@ -326,6 +328,7 @@ class LoopSessionManager:
             history_count=self._loop.history.count,
             usage=self._loop.get_usage_snapshot(),
             processing=self._loop.is_processing(),
+            agents=list(self._loop.get_agents().keys()),
         )
 
         transfer_result = self._transfer_session_runtime_resources(
@@ -360,21 +363,9 @@ class LoopSessionManager:
         )
         return new_sid
 
-    def _build_inherited_context(
-        self,
-        old_sid: str,
-        summary: str
-        ) -> str:
-        """为继承会话构建初始上下文消息。"""
-        return (
-            read_template("session_inherit.txt")
-            .replace("{{old_sid}}", old_sid)
-            .replace("{{summary}}", summary)
-        )
-
 
 # ---------------------------------------------------------------------------
-# 公共旋转函数 — 供 ParentAgentLoop 和 MultiAgentLoop 共用
+# 公共旋转函数
 # ---------------------------------------------------------------------------
 
 
@@ -385,16 +376,16 @@ def context_limit_rotation_finished_status(new_sid: str) -> str:
     return f"{CONTEXT_LIMIT_ROTATION_FINISHED_STATUS} 延续会话：{new_sid}"
 
 
-async def _notify_context_limit_rotation_started(session_id: str) -> None:
+async def _notify_context_limit_rotation_started(loop: IMainSessionLoop) -> None:
     """旋转开始时立刻通知当前页面。这条状态不写入 History。"""
     from entity.constant import CONTEXT_LIMIT_ROTATION_STARTED_STATUS
-    from system.application import Application
+    from entity.puretype import SystemMessageOutput
 
-    await Application.current().get_system(IFrontendSink).emit_system_message(
-        session_id,
-        CONTEXT_LIMIT_ROTATION_STARTED_STATUS,
+    await loop.loop.publish_output(SystemMessageOutput(
+        session_id=loop.loop.session_id,
+        content=CONTEXT_LIMIT_ROTATION_STARTED_STATUS,
         is_system_status=True,
-    )
+    ))
 
 
 async def announce_context_limit_rotation(
@@ -462,8 +453,6 @@ async def terminate_and_rotate_session(
     session_manager: ISessionManager,
     metadata_service: ISessionMetadataService,
     summary_context_extender: Callable[[UserMessage, str], UserMessage],
-    loop_meta: LoopMeta | None = None,
-    current_character_agent: str = ""
     ) -> str:
     """确保摘要并完整初始化延续会话后，才归档旧会话。"""
     from entity.constant import INHERIT_LAST_ROUNDS, USER_CHARACTER_NAME
@@ -472,19 +461,22 @@ async def terminate_and_rotate_session(
 
     info = session_manager.get(session_id)
     current_loop = session_manager.get_loop(session_id)
-    if (session_id == COLLOQUY_SESSION_ID
-            or (info is not None and info.loop_type == Loop.colloquy)
-            or (loop_meta is not None and loop_meta.loopType == Loop.colloquy)
-            or (current_loop is not None and current_loop.loop_type == Loop.colloquy)):
+    if (
+        (info is not None and info.fixed_builtin)
+        or (current_loop is not None and current_loop.loop.fixed_builtin)
+    ):
         raise SessionAccessError(
             GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
-            "Colloquy sessions cannot rotate",
+            "Fixed built-in sessions cannot rotate",
         )
     if session_store is None:
         raise MetadataGenerationError("session store not available")
 
     old_sid = session_id
-    await _notify_context_limit_rotation_started(old_sid)
+    loaded_loop = session_manager.get_loop(old_sid)
+    if loaded_loop is not None:
+        await loaded_loop.loop.flush_history_now()
+        await _notify_context_limit_rotation_started(loaded_loop)
     summary = await metadata_service.ensure_summary(old_sid)
     context = (
         read_template("session_inherit.txt")
@@ -539,7 +531,6 @@ async def terminate_and_rotate_session(
             context,
             parent_sid=old_sid,
             role=Role.USER,
-            loop_meta=loop_meta,
             strict=track_goal_state,
         )
         if track_goal_state:
@@ -548,17 +539,18 @@ async def terminate_and_rotate_session(
             approval_mode_store.inherit_session(old_sid, new_sid)
         with variable_service.install_inheritance(inheritance, new_sid):
             session_store.copy_active_profile_name(old_sid, new_sid)
-            session_store.copy_loaded_toolsets(old_sid, new_sid)
+            session_manager.copy_loaded_toolsets(old_sid, new_sid)
             summary_history = History()
             summary_message = UserMessage(
                 character_name=USER_CHARACTER_NAME,
                 content=text_content_blocks(context),
-                visible_characters=(
-                    [current_character_agent] if current_character_agent else None
-                ),
+                visible_characters=[ALL_AGENTS_CHARACTER_REF_NAME],
             )
             summary_history.add_message(summary_context_extender(summary_message, new_sid))
-            session_store.write_history(new_sid, summary_history)
+            history_persistence = Application.current().get_system(IHistoryPersistenceSystem)
+            await history_persistence.persist_explicit(
+                lambda: session_store.write_history(new_sid, summary_history),
+            )
             for sid in (old_sid, new_sid):
                 if not session_manager.exists(sid) or session_manager.is_session_deleting(sid):
                     raise SessionVariableConflictError("Session changed during initialization",

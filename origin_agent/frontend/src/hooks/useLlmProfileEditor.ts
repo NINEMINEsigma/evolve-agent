@@ -82,7 +82,7 @@ export function useLlmProfileEditor(manager: LlmProfileManager) {
   const save = useCallback(async (): Promise<boolean> => {
     const current = stateRef.current;
     if (!current.draft || current.busy || current.externalConflict || current.saveOutcome === "uncertain") return false;
-    const validation = validateLlmProfileDraft(current.draft, currentManager.current.profiles, current.originalName);
+    const validation = validateLlmProfileDraft(current.draft, currentManager.current.profiles, current.originalName, currentManager.current.soulFiles);
     if (!validation.profile) { publish({ ...current, error: "请修正标记的字段后再保存。" }); return false; }
     const payload = validation.profile;
     submitted.current = {
@@ -200,7 +200,7 @@ export function useLlmProfileEditor(manager: LlmProfileManager) {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty, state.saveOutcome]);
-  const validation: LlmProfileDraftValidation = state.draft ? validateLlmProfileDraft(state.draft, manager.profiles, state.originalName)
+  const validation: LlmProfileDraftValidation = state.draft ? validateLlmProfileDraft(state.draft, manager.profiles, state.originalName, manager.soulFiles)
     : { profile: null, errors: {} };
   return {
     state, dirty, validation, pendingLeave, deleteTarget, conflictOpen, notice,

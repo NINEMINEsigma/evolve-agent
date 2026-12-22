@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ModalWindow from "../primitives/ModalWindow";
+import ChoiceField from "../primitives/ChoiceField";
 import type { LlmProfileManager } from "../../hooks/useLlmProfiles";
 import type { LlmProfileEditorController } from "../../hooks/useLlmProfileEditor";
 
@@ -14,10 +15,13 @@ export function LlmConfirmation({ title, children, actions, onCancel }: {
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = root.current;
-    const focusable = () => Array.from(dialog?.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex='0']") ?? []);
+    const focusable = () => Array.from(dialog?.querySelectorAll<HTMLElement>("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), [tabindex='0']") ?? []);
     (dialog?.querySelector<HTMLElement>("[data-llm-cancel]") ?? focusable()[0])?.focus();
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelRef.current(); }
+      if (event.key === "Escape") {
+        if (event.target instanceof Element && event.target.closest('[data-choice-open="true"]')) return;
+        event.preventDefault(); event.stopPropagation(); cancelRef.current();
+      }
       if (event.key !== "Tab") return;
       const items = focusable();
       const first = items[0], last = items[items.length - 1];
@@ -37,6 +41,7 @@ export function LlmConfirmation({ title, children, actions, onCancel }: {
 export default function LlmProfileDialogs({ manager, editor }: {
   manager: LlmProfileManager; editor: LlmProfileEditorController;
 }) {
+  const replacementId = useId();
   const { state, deleteTarget } = editor;
   const remaining = manager.profiles.filter((profile) => profile.name !== deleteTarget);
   const defaultReplacement = remaining.some((profile) => profile.name === manager.activeProfileName)
@@ -59,9 +64,11 @@ export default function LlmProfileDialogs({ manager, editor }: {
       onClick={() => void editor.confirmDelete(replacement || null)}>{state.busy ? "删除中…" : "确认删除"}</button>
   </>}><p>将删除 <strong>{deleteTarget}</strong>。引用该配置的会话名称指针会改为下方选择；正在处理的回复不在中途切换。</p>
     <p>若它是审批或元数据模型，对应全局引用将被清空，各会话审批模式保持不变。</p>
-    <label className="llm-field">替换配置<select value={replacement} onChange={(event) => setReplacement(event.target.value)} disabled={state.busy}>
-      <option value="">无配置</option>{remaining.map((profile) => <option key={profile.name} value={profile.name}>{profile.name}</option>)}
-    </select></label>
+    <div className="llm-field"><label id={`${replacementId}-label`} htmlFor={replacementId}>替换配置</label>
+      <ChoiceField id={replacementId} labelId={`${replacementId}-label`} value={replacement}
+        options={[{ value: "", label: "无配置" }, ...remaining.map((profile) => ({ value: profile.name, label: profile.name }))]}
+        onChange={setReplacement} disabled={state.busy} />
+    </div>
     {state.error && <p className="llm-field-error" role="alert">{state.error}</p>}
   </LlmConfirmation>;
   if (editor.conflictOpen) return <LlmConfirmation title="处理配置冲突" onCancel={editor.closeConflict} actions={<>

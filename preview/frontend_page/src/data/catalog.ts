@@ -2,6 +2,7 @@ import type {
   CharacterAvatarsResponseDto, CharacterProfilesResponseDto, LlmProfile,
 } from "@origin/types";
 import { PREVIEW } from "../constants";
+import { DEFAULT_SOUL_FILE } from "@origin/constants/llmProfile";
 import content from "../content/zh-CN.json";
 import type { PreviewCatalog } from "../types";
 
@@ -13,7 +14,7 @@ function createProfile(name: string, model: string): LlmProfile {
     default_headers: {}, client_kwargs: {},
     force_read_media_as_user: false,
     vision_image_profile: null, audio_profile: null, vision_video_profile: null,
-    soul_file: "ws:SOUL.md",
+    soul_file: DEFAULT_SOUL_FILE,
   };
 }
 

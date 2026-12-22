@@ -1,7 +1,7 @@
-"""Agent 交互实现 — 向上（用户/父Agent）通信的事件契约见 interface.agent_sink。
+"""Agent 交互实现 — 向上（用户/父Agent）通信的事件契约见 interface.agent_interaction 与 interface.agent_output。
 
-- FrontendSink：主 Agent 通过 WebSocket 与前端用户交互，槽位类型为 IFrontendSink
-- ParentAgentSink：子 Agent 通过 outbox + orchestrator 与父 Agent 交互，类型为 IAgentSink
+- FrontendSink：主 Agent 通过 WebSocket 与前端用户交互，并订阅主 Loop 输出事件
+- ParentAgentInteraction：子 Agent 的异步审批/提问代理；子 Loop 输出由编排器订阅转发
 """
 
 from __future__ import annotations
@@ -24,38 +24,58 @@ from entity.constant import (
     SYSTEM_CHARACTER_NAME,
 )
 from entity.puretype import (
+    AgentOutputEvent,
     ApprovalProfileState,
     ApprovalMode,
+    ApprovalModeOutput,
+    ApprovalPendingOutput,
+    ApprovalDecisionOutput,
     ApprovalResult,
     AskAnswerItem,
+    AssistantMessageOutput,
     HistoryUpdatedEvent,
+    HistoryUpdatedOutput,
+    MainAgentIdentity,
+    MainAgentIdentityOutput,
     Message,
     MessageContent,
     MessageMetrics,
     MessageType,
     MetadataProfileState,
     ModalityProfileStates,
-    StreamDeltaEvent,
-    StreamDoneEvent,
-    StreamEvent,
-    ToolCallDelta,
+    ProgressOutput,
     ReplyDisplayPart,
+    StreamDeltaEvent,
+    StreamDeltaOutput,
+    StreamDoneEvent,
+    StreamDoneOutput,
+    StreamEvent,
+    SubAgentFeedback,
+    SubAgentStateOutput,
+    SubagentUpdateOutput,
+    SystemMessageOutput,
+    ToolCallDelta,
+    ToolCallOutput,
     ToolCallRequest,
+    ToolCallsDiscardedOutput,
+    ToolResultOutput,
     ToolchainSummaryProfileState,
-    MainAgentIdentity,
     TokenUsageRecord,
+    UsageUpdateOutput,
+    UserMessageOutput,
 )
 from framework import AsyncSystem
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from system.lifecycle import TaskOwner
 from system.expected_errors import is_connection_loss, split_expected_errors
-from interface.agent_sink import IAgentSink
+from interface.agent_interaction import IAgentInteraction
+from interface.agent_output import IAgentOutputSubscriber
 from interface.frontend_sink import IFrontendSink
 from interface.tool_registry import IToolRegistry
 
 if TYPE_CHECKING:
     from fastapi import WebSocket
-    from subagent.loop import SubAgentLoop
+    from entry.agent_loop import AgentLoop
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +98,8 @@ class WsConnectionEntry:
 class FrontendSink(IFrontendSink):
     """主 Agent 的实现 — 通过 WebSocket 与前端用户通信。
 
-    通过 IFrontendSink 同时满足 System 槽位与 IAgentSink 事件出口；依赖
-    RuntimeSystem。发送与交互属有调用方等待的请求级操作，经
+    通过 IFrontendSink 同时满足 System 槽位、独立交互接口与输出订阅者；
+    依赖 RuntimeSystem。发送与交互属有调用方等待的请求级操作，经
     TaskOwner.run_request 登记：新交互（审批/提问）只在 RUNNING 接收；
     既有结果与 History 回显在 STOPPING 仍允许到关闭输出，发送期限不超过
     SHUTDOWN_SEND_TIMEOUT_SECONDS。
@@ -521,10 +541,14 @@ class FrontendSink(IFrontendSink):
         args: dict,
         reason: str = "",
         content: str = "",
-        session_id: str = ""
+        session_id: str = "",
+        *,
+        tool_call_id: str | None = None
         ) -> ApprovalResult:
         """向 WebSocket 发送 confirm_request 并等待前端响应。"""
         from entity.puretype import ApprovalResult
+
+        del tool_call_id
 
         request_id: str = uuid.uuid4().hex[:8]
         loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
@@ -727,188 +751,167 @@ class FrontendSink(IFrontendSink):
                     {"answers": None}, ensure_ascii=False,
                 ))
 
-    # -- 事件推送 --
+    # -- 输出订阅 --
 
-    async def emit_tool_call(
-        self,
-        session_id: str,
-        tool_name: str,
-        tool_call_id: str,
-        args: dict,
-        character_name: str | None = None
-        ) -> None:
-        visible_args = {k: v for k, v in args.items() if not k.startswith("_")}
-        await self._send_msg(session_id, "tool_call", tool_name,
-                             json.dumps(visible_args, ensure_ascii=False),
-                             tool_call_id=tool_call_id,
-                             character_name=character_name)
-
-    async def emit_tool_result(
-        self,
-        session_id: str,
-        tool_name: str,
-        tool_call_id: str,
-        content: MessageContent,
-        character_name: str | None = None,
-        tool_call_meta: dict | None = None,
-        embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None,
-        *,
-        is_error: bool,
-        ) -> None:
-        msg = Message(
-            type=MessageType.TOOL_RESULT,
-            session_id=session_id,
-            tool=tool_name,
-            result=content,
-            is_error=is_error,
-            tool_call_id=tool_call_id,
-            character_name=character_name,
-            tool_call_meta=tool_call_meta,
-            embedded_messages=embedded_messages,
-            consumed_client_message_ids=consumed_client_message_ids,
-        )
-        await self._requests.run_request(
-            lambda: self._send_message_model(session_id, msg),
-            name="frontend-send-tool_result",
-            admission=self._admit_send,
-            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
-        )
-
-    async def emit_history_updated(self, session_id: str) -> None:
-        event = HistoryUpdatedEvent(session_id=session_id)
-        await self._requests.run_request(
-            lambda: self._send_message_model(session_id, event),
-            name="frontend-history-updated",
-            admission=self._admit_send,
-            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
-        )
-
-    async def emit_tool_calls_discarded(
-        self,
-        session_id: str,
-        stream_id: str,
-        tool_call_ids: list[str]
-        ) -> None:
-        if not session_id or not stream_id or any(not tool_call_id for tool_call_id in tool_call_ids):
-            raise ValueError("Discarded tool calls require session, stream and non-empty call IDs")
-        await self._send_msg(
-            session_id,
-            "tool_calls_discarded",
-            "",
-            "",
-            stream_id=stream_id,
-            tool_call_ids=tool_call_ids,
-        )
-
-    async def emit_user_message(
-        self,
-        session_id: str,
-        content: MessageContent,
-        character_name: str,
-        message_index: int,
-        visible_characters: list[str] | None = None,
-        response_characters: list[str] | None = None,
-        client_message_id: str | None = None,
-        message_suffix: str | None = None,
-        dynamic_message_suffix: str | None = None
-        ) -> None:
-        msg = Message(
-            type=MessageType.USER_MESSAGE,
-            session_id=session_id,
-            content=content,
-            character_name=character_name,
-            index=message_index,
-            visible_characters=visible_characters,
-            response_characters=response_characters,
-            client_message_id=client_message_id,
-            message_suffix=message_suffix,
-            dynamic_message_suffix=dynamic_message_suffix,
-        )
-        await self._requests.run_request(
-            lambda: self._send_message_model(session_id, msg),
-            name="frontend-emit-user-message",
-            admission=self._admit_send,
-            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
-        )
-
-    async def emit_assistant_message(
-        self,
-        session_id: str,
-        content: MessageContent,
-        character_name: str,
-        visible_characters: list[str] | None = None,
-        response_characters: list[str] | None = None
-        ) -> None:
-        msg = Message(
-            type=MessageType.ASSISTANT_MESSAGE,
-            session_id=session_id,
-            content=content,
-            character_name=character_name,
-            visible_characters=visible_characters,
-            response_characters=response_characters,
-        )
-        await self._requests.run_request(
-            lambda: self._send_message_model(session_id, msg),
-            name="frontend-emit-assistant-message",
-            admission=self._admit_send,
-            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
-        )
-
-    async def emit_stream_delta(
-        self,
-        session_id: str,
-        stream_id: str,
-        delta: str = "",
-        reasoning_delta: str = "",
-        tool_call: ToolCallRequest | None = None,
-        tool_call_delta: ToolCallDelta | None = None,
-        character_name: str | None = None,
-        reply_part: ReplyDisplayPart | None = None,
-        reply_parts: list[ReplyDisplayPart] | None = None,
-        ) -> None:
-        event = StreamDeltaEvent(
-            session_id=session_id,
-            stream_id=stream_id,
-            delta=delta or None,
-            reasoning_delta=reasoning_delta or None,
-            tool_call=tool_call,
-            tool_call_delta=tool_call_delta,
-            reply_part=reply_part,
-            reply_parts=reply_parts,
-            character_name=character_name or None,
-        )
-        await self._requests.run_request(
-            lambda: self._send_stream_event(event),
-            name="frontend-emit-stream-delta",
-            admission=self._admit_send,
-            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
-        )
-
-    async def emit_stream_done(
-        self,
-        session_id: str,
-        stream_id: str,
-        finish_reason: str = "stop",
-        content: str = "",
-        metrics: MessageMetrics | None = None,
-        *, discard: bool = False,
-        ) -> None:
-        event = StreamDoneEvent(
-            session_id=session_id,
-            stream_id=stream_id,
-            finish_reason=finish_reason,
-            # 维持既有语义：调用方的空文本省略，前端保留累计的部分正文。
-            content=content or None,
-            metrics=metrics,
-            discard=discard or None,
-        )
-        await self._requests.run_request(
-            lambda: self._send_stream_event(event),
-            name="frontend-emit-stream-done",
-            admission=self._admit_send,
-            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
-        )
+    async def deliver_output_event(self, event: AgentOutputEvent) -> None:
+        """Translate one main-Loop output event into the existing WebSocket protocol."""
+        session_id = event.session_id
+        if isinstance(event, ToolCallOutput):
+            visible_args = {k: v for k, v in event.args.items() if not k.startswith("_")}
+            await self._send_message(session_id, Message(
+                type=MessageType.TOOL_CALL, session_id=session_id,
+                tool=event.tool_name, args=visible_args,
+                tool_call_id=event.tool_call_id or None,
+                character_name=event.character_name,
+            ), name="frontend-send-tool_call")
+        elif isinstance(event, ToolResultOutput):
+            msg = Message(
+                type=MessageType.TOOL_RESULT,
+                session_id=session_id,
+                tool=event.tool_name,
+                result=event.content,
+                is_error=event.is_error,
+                tool_call_id=event.tool_call_id,
+                character_name=event.character_name,
+                tool_call_meta=event.tool_call_meta,
+                embedded_messages=event.embedded_messages,
+                consumed_client_message_ids=event.consumed_client_message_ids,
+            )
+            await self._requests.run_request(
+                lambda: self._send_message_model(session_id, msg),
+                name="frontend-send-tool_result",
+                admission=self._admit_send,
+                cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
+            )
+        elif isinstance(event, HistoryUpdatedOutput):
+            await self._requests.run_request(
+                lambda: self._send_message_model(
+                    session_id, HistoryUpdatedEvent(session_id=session_id),
+                ),
+                name="frontend-history-updated",
+                admission=self._admit_send,
+                cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
+            )
+        elif isinstance(event, ToolCallsDiscardedOutput):
+            if (not session_id or not event.stream_id
+                    or any(not tool_call_id for tool_call_id in event.tool_call_ids)):
+                raise ValueError("Discarded tool calls require session, stream and non-empty call IDs")
+            await self._send_message(session_id, Message(
+                type=MessageType.TOOL_CALLS_DISCARDED,
+                session_id=session_id,
+                stream_id=event.stream_id,
+                tool_call_ids=event.tool_call_ids,
+            ), name="frontend-send-tool_calls_discarded")
+        elif isinstance(event, UserMessageOutput):
+            msg = Message(
+                type=MessageType.USER_MESSAGE,
+                session_id=session_id,
+                content=event.content,
+                character_name=event.character_name,
+                index=event.message_index,
+                visible_characters=event.visible_characters,
+                response_characters=event.response_characters,
+                client_message_id=event.client_message_id,
+                message_suffix=event.message_suffix,
+                dynamic_message_suffix=event.dynamic_message_suffix,
+            )
+            await self._requests.run_request(
+                lambda: self._send_message_model(session_id, msg),
+                name="frontend-emit-user-message",
+                admission=self._admit_send,
+                cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
+            )
+        elif isinstance(event, AssistantMessageOutput):
+            msg = Message(
+                type=MessageType.ASSISTANT_MESSAGE,
+                session_id=session_id,
+                content=event.content,
+                character_name=event.character_name,
+                visible_characters=event.visible_characters,
+                response_characters=event.response_characters,
+            )
+            await self._requests.run_request(
+                lambda: self._send_message_model(session_id, msg),
+                name="frontend-emit-assistant-message",
+                admission=self._admit_send,
+                cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
+            )
+        elif isinstance(event, StreamDeltaOutput):
+            stream_event = StreamDeltaEvent(
+                session_id=session_id,
+                stream_id=event.stream_id,
+                delta=event.delta or None,
+                reasoning_delta=event.reasoning_delta or None,
+                tool_call=event.tool_call,
+                tool_call_delta=event.tool_call_delta,
+                reply_part=event.reply_part,
+                reply_parts=event.reply_parts,
+                character_name=event.character_name or None,
+            )
+            await self._requests.run_request(
+                lambda: self._send_stream_event(stream_event),
+                name="frontend-emit-stream-delta",
+                admission=self._admit_send,
+                cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
+            )
+        elif isinstance(event, StreamDoneOutput):
+            stream_event = StreamDoneEvent(
+                session_id=session_id,
+                stream_id=event.stream_id,
+                finish_reason=event.finish_reason,
+                # 维持既有语义：调用方的空文本省略，前端保留累计的部分正文。
+                content=event.content or None,
+                metrics=event.metrics,
+                discard=event.discard or None,
+            )
+            await self._requests.run_request(
+                lambda: self._send_stream_event(stream_event),
+                name="frontend-emit-stream-done",
+                admission=self._admit_send,
+                cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
+            )
+        elif isinstance(event, UsageUpdateOutput):
+            payload = json.dumps({
+                "usage": event.usage.model_dump(mode="json", exclude_none=False),
+            }, ensure_ascii=False)
+            await self._send_message(session_id, Message(
+                type=MessageType.SYSTEM, session_id=session_id, content=payload,
+            ), name="frontend-send-usage_update")
+        elif isinstance(event, ProgressOutput):
+            await self._send_message(session_id, Message(
+                type=MessageType.TASK_PROGRESS, session_id=session_id,
+                tool=event.tool_name, result=event.payload,
+            ), name="frontend-send-task_progress")
+        elif isinstance(event, SubagentUpdateOutput):
+            await self._send_message(session_id, Message(
+                type=MessageType.SUBAGENT_UPDATE, session_id=session_id,
+                result=json.dumps(event.payload, ensure_ascii=False),
+            ), name="frontend-send-subagent_update")
+        elif isinstance(event, SystemMessageOutput):
+            await self._send_system_message(
+                session_id, event.content,
+                history_index=event.history_index,
+                is_system_status=event.is_system_status,
+            )
+        elif isinstance(event, MainAgentIdentityOutput):
+            payload: dict[str, Any] = {
+                "main_agent_identity": event.identity.model_dump(mode="json"),
+            }
+            if event.agents is not None:
+                payload["agents"] = event.agents
+            await self._send_system_message(session_id, json.dumps(payload, ensure_ascii=False))
+        elif isinstance(event, ApprovalModeOutput):
+            await self._send_message(session_id, Message(
+                type=MessageType.HANDSFREE_MODE, session_id=session_id,
+                handsfree_mode=event.mode is ApprovalMode.HANDSFREE,
+                approval_mode=event.mode.value,
+            ), name="frontend-send-approval_mode")
+        elif isinstance(event, (ApprovalPendingOutput, ApprovalDecisionOutput, SubAgentStateOutput)):
+            raise LifecycleFailure(
+                "Child-session output events cannot be delivered to the frontend subscriber"
+            )
+        else:
+            raise TypeError(f"Unsupported output event: {type(event).__name__}")
 
     async def _send_stream_event(self, event: StreamEvent) -> None:
         """流式事件唯一发送边界；模型/序列化错误不作为网络异常吞掉。"""
@@ -919,39 +922,14 @@ class FrontendSink(IFrontendSink):
         payload = event.model_dump_json(exclude_none=True)
         await self._send_raw(ws, payload, event.session_id)
 
-    async def emit_usage_update(
-        self,
-        session_id: str,
-        usage: TokenUsageRecord
-        ) -> None:
-        payload = json.dumps({
-            "usage": usage.model_dump(mode="json", exclude_none=False),
-        }, ensure_ascii=False)
-        await self._send_msg(session_id, "usage_update", "", payload)
-
-    async def emit_progress(
-        self,
-        session_id: str,
-        tool_name: str,
-        payload: str
-        ) -> None:
-        await self._send_msg(session_id, "task_progress", tool_name, payload)
-
-    async def emit_subagent_update(
-        self,
-        session_id: str,
-        payload: dict
-        ) -> None:
-        await self._send_msg(session_id, "subagent_update", "",
-                             json.dumps(payload, ensure_ascii=False))
-
-    async def emit_system_message(
+    async def _send_system_message(
         self,
         session_id: str,
         content: str,
+        *,
         history_index: int | None = None,
-        is_system_status: bool = False
-        ) -> None:
+        is_system_status: bool = False,
+    ) -> None:
         """推送系统消息到前端。"""
         msg = Message(
             type=MessageType.SYSTEM,
@@ -967,19 +945,16 @@ class FrontendSink(IFrontendSink):
             cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
         )
 
-    async def emit_main_agent_identity(
-        self, session_id: str, identity: MainAgentIdentity, *, agents: list[str] | None = None,
-    ) -> None:
-        payload: dict[str, Any] = {"main_agent_identity": identity.model_dump(mode="json")}
-        if agents is not None:
-            payload["agents"] = agents
-        await self.emit_system_message(session_id, json.dumps(payload, ensure_ascii=False))
-
-    async def emit_approval_mode(self, session_id: str, mode: ApprovalMode) -> None:
-        await self._send_message_model(session_id, Message(
-            type=MessageType.HANDSFREE_MODE, session_id=session_id,
-            handsfree_mode=mode is ApprovalMode.HANDSFREE, approval_mode=mode.value,
-        ))
+    async def _send_message(self, session_id: str, msg: Message, *, name: str) -> None:
+        # 无连接时与既有非流式事件一致：不登记发送请求。
+        if self.get_ws(session_id) is None:
+            return
+        await self._requests.run_request(
+            lambda: self._send_message_model(session_id, msg),
+            name=name,
+            admission=self._admit_send,
+            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
+        )
 
     async def _send_message_model(
         self,
@@ -993,70 +968,20 @@ class FrontendSink(IFrontendSink):
         payload = json.dumps(msg.model_dump(exclude_none=True), ensure_ascii=False)
         await self._send_raw(ws, payload, session_id)
 
-    async def _send_msg(
-        self,
-        session_id: str,
-        event_type: str,
-        tool_name: str,
-        payload: str,
-        *,
-        tool_call_id: str = "",
-        character_name: str | None = None,
-        tool_call_meta: dict | None = None,
-        embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None,
-        stream_id: str = "",
-        tool_call_ids: list[str] | None = None
-        ) -> None:
-        """推送既有非流式事件；流式事件只走 _send_stream_event。"""
-        ws = self.get_ws(session_id)
-        if ws is None:
-            return
-
-        if event_type == "tool_call":
-            msg_type = MessageType.TOOL_CALL
-            data = json.loads(payload) if payload else None
-            msg = Message(type=msg_type, session_id=session_id, tool=tool_name, args=data,
-                          tool_call_id=tool_call_id or None,
-                          character_name=character_name)
-        elif event_type == "usage_update":
-            msg = Message(type=MessageType.SYSTEM, session_id=session_id, content=payload)
-        elif event_type == "task_progress":
-            msg = Message(type=MessageType.TASK_PROGRESS, session_id=session_id, tool=tool_name,
-                          result=payload)
-        elif event_type == "subagent_update":
-            msg = Message(type=MessageType.SUBAGENT_UPDATE, session_id=session_id,
-                          result=payload)
-        elif event_type == "tool_calls_discarded":
-            msg = Message(
-                type=MessageType.TOOL_CALLS_DISCARDED,
-                session_id=session_id,
-                stream_id=stream_id,
-                tool_call_ids=tool_call_ids,
-            )
-        else:
-            return
-
-        await self._requests.run_request(
-            lambda: self._send_message_model(session_id, msg),
-            name=f"frontend-send-{event_type}",
-            admission=self._admit_send,
-            cancel_timeout=SHUTDOWN_SEND_TIMEOUT_SECONDS,
-        )
-
     async def virtual_prepare_shutdown(self) -> None:
         """所有System业务收尾完成之后，等待实际输出资源关闭。"""
         await self.close_all_connections()
 
 
-class ParentAgentSink(IAgentSink):
-    """子 Agent 的交互抽象 — 通过 outbox + orchestrator 与父 Agent 通信。
+class ParentAgentInteraction(IAgentInteraction):
+    """子 Agent 的父 Agent 审批/提问代理。
 
-    子 Agent 不能直接与前端通信；所有交互事件通过 outbox
-    和 orchestrator 转发到父 Agent，最终由 FrontendSink 处理。
+    脱手模式直接走审批模型；正常模式把待审批调用登记到子 Loop，由编排器
+    汇总给父 Agent，父 Agent 通过 approve_tools 驱动 Future。审批状态通过
+    子 Loop 的输出订阅事件通知上游界面。
     """
 
-    def __init__(self, loop: SubAgentLoop) -> None:  # loop: SubAgentLoop
+    def __init__(self, loop: "AgentLoop") -> None:
         self._loop = loop
 
     async def ask_question(
@@ -1073,252 +998,66 @@ class ParentAgentSink(IAgentSink):
         args: dict,
         reason: str = "",
         content: str = "",
-        session_id: str = ""
+        session_id: str = "",
+        *,
+        tool_call_id: str | None = None
         ) -> ApprovalResult:
-        """将审批请求放入子 Agent 的待审批队列，阻塞等待父 Agent 决策。
-
-        脱手模式走 request_user_confirm 到父 session（由 approval 模型审批）；
-        正常模式创建 PendingToolCall 入 _pending_approvals 队列，
-        orchestrator 的 _collect_and_inject 会收集待审批项目注入父 Agent，
-        父 Agent 通过 approve_subagent 工具回调 approve_tools() 驱动 Future。
-        """
+        """将审批请求交给父主会话策略或待审批队列，并等待结果。"""
         import uuid
         from entity.puretype import ApprovalResult, ToolCallRequest
-        from system.approval import is_handsfree_mode, request_user_confirm
-        from subagent.loop import PendingToolCall
+        from system.approval.handsfree import _handsfree_confirm, is_handsfree_mode
+        from entry.agent_loop import PendingToolCall
 
-        # 脱手模式：直接向父 session 发起审批（走 approval 模型）
         if is_handsfree_mode(self._loop.parent_session_id):
-            result = await request_user_confirm(
-                session_id=self._loop.parent_session_id,
-                tool_name=tool_name,
-                args=args,
-                reason=reason or "Sub-agent initiated tool call",
-                content=content or f"Sub-agent {tool_name} tool call",
+            result = await _handsfree_confirm(
+                tool_name, args, reason or "Sub-agent initiated tool call",
             )
+            if tool_call_id:
+                if result.action in ("allow_once", "allow_always"):
+                    content_text = "approved"
+                else:
+                    content_text = f"rejected: {result.deny_reason}"
+                await self._loop.publish_output(ApprovalDecisionOutput(
+                    session_id=self._loop.session_id,
+                    tool_call_id=tool_call_id,
+                    tool_name=tool_name,
+                    content=content_text,
+                ))
             return result
 
-        # 正常模式：创建 PendingToolCall 入队列，等待父 Agent 审批
-        tool_call_id = uuid.uuid4().hex[:8]
-        tc = ToolCallRequest(id=tool_call_id, name=tool_name, arguments=args)
+        approval_call_id = tool_call_id or uuid.uuid4().hex[:8]
+        tc = ToolCallRequest(id=approval_call_id, name=tool_name, arguments=args)
         pending = PendingToolCall(tc)
         self._loop.add_pending_approval(pending)
-
-        self._loop.emit_event(
-            "approval_pending",
-            tool_call_id=tool_call_id,
+        await self._loop.publish_output(ApprovalPendingOutput(
+            session_id=self._loop.session_id,
+            tool_call_id=approval_call_id,
             tool_name=tool_name,
-            tool_args=args,
-        )
-
+            tool_args=dict(args),
+        ))
         try:
             result = await pending.result
             if result["approved"]:
-                self._loop.emit_event(
-                    "approval_decision",
-                    tool_call_id=tool_call_id,
+                await self._loop.publish_output(ApprovalDecisionOutput(
+                    session_id=self._loop.session_id,
+                    tool_call_id=approval_call_id,
                     tool_name=tool_name,
                     content="approved",
-                )
+                ))
                 return ApprovalResult(action="allow_once", denied_by="")
-            else:
-                reason_text = result.get("reason", "Rejected by parent agent.")
-                self._loop.emit_event(
-                    "approval_decision",
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    content=f"rejected: {reason_text}",
-                )
-                return ApprovalResult(action="deny", deny_reason=reason_text, denied_by="parent_agent")
+            reason_text = result.get("reason", "Rejected by parent agent.")
+            await self._loop.publish_output(ApprovalDecisionOutput(
+                session_id=self._loop.session_id,
+                tool_call_id=approval_call_id,
+                tool_name=tool_name,
+                content=f"rejected: {reason_text}",
+            ))
+            return ApprovalResult(action="deny", deny_reason=reason_text, denied_by="parent_agent")
         except RuntimeError as exc:
-            self._loop.emit_event(
-                "approval_decision",
-                tool_call_id=tool_call_id,
+            await self._loop.publish_output(ApprovalDecisionOutput(
+                session_id=self._loop.session_id,
+                tool_call_id=approval_call_id,
                 tool_name=tool_name,
                 content=f"rejected: {exc}",
-            )
+            ))
             return ApprovalResult(action="deny", deny_reason=str(exc), denied_by="parent_agent")
-
-    async def emit_tool_call(
-        self,
-        session_id: str,
-        tool_name: str,
-        tool_call_id: str,
-        args: dict,
-        character_name: str | None = None
-        ) -> None:
-        self._loop.emit_event("tool_call", tool_call_id=tool_call_id,
-                         tool_name=tool_name, tool_args=args)
-
-    async def emit_tool_result(
-        self,
-        session_id: str,
-        tool_name: str,
-        tool_call_id: str,
-        content: MessageContent,
-        character_name: str | None = None,
-        tool_call_meta: dict | None = None,
-        embedded_messages: list[dict] | None = None,
-        consumed_client_message_ids: list[str] | None = None,
-        *,
-        is_error: bool,
-        ) -> None:
-        # consumed_client_message_ids 仅为接口一致性；子 Agent 工具结果不消费主会话消息队列
-        self._loop.emit_event("tool_result", tool_call_id=tool_call_id,
-                         tool_name=tool_name, content=content, is_error=is_error)
-
-    async def emit_history_updated(self, session_id: str) -> None:
-        # 子会话没有父主会话 History 的更新权限。
-        return
-
-    async def emit_tool_calls_discarded(
-        self,
-        session_id: str,
-        stream_id: str,
-        tool_call_ids: list[str]
-        ) -> None:
-        # SubAgent tools do not own an independent frontend stream.
-        return
-
-    async def emit_user_message(
-        self,
-        session_id: str,
-        content: MessageContent,
-        character_name: str,
-        message_index: int,
-        visible_characters: list[str] | None = None,
-        response_characters: list[str] | None = None,
-        client_message_id: str | None = None,
-        message_suffix: str | None = None,
-        dynamic_message_suffix: str | None = None
-        ) -> None:
-        # 子 Agent 的用户消息不直接显示在父会话主聊天区，由 subagent_update 处理
-        pass
-
-    async def emit_assistant_message(
-        self,
-        session_id: str,
-        content: MessageContent,
-        character_name: str,
-        visible_characters: list[str] | None = None,
-        response_characters: list[str] | None = None
-        ) -> None:
-        # 子 Agent 的 assistant 消息不直接显示在父会话主聊天区，由 subagent_update 处理
-        pass
-
-    async def emit_stream_delta(
-        self,
-        session_id: str,
-        stream_id: str,
-        delta: str = "",
-        reasoning_delta: str = "",
-        tool_call: ToolCallRequest | None = None,
-        tool_call_delta: ToolCallDelta | None = None,
-        character_name: str | None = None,
-        reply_part: ReplyDisplayPart | None = None,
-        reply_parts: list[ReplyDisplayPart] | None = None,
-        ) -> None:
-        if delta or reply_parts:
-            self._loop.emit_event("assistant", content=delta, reasoning=reasoning_delta,
-                             character_name=character_name, reply_parts=reply_parts)
-        if tool_call_delta:
-            # 子会话事件仍走独立的反馈通道，按属性适配而非降级/展开模型。
-            self._loop.emit_event(
-                "tool_call_delta",
-                id=tool_call_delta.id,
-                index=tool_call_delta.index,
-                name=tool_call_delta.name,
-                args_delta=tool_call_delta.args_delta,
-                phase=tool_call_delta.phase.value,
-            )
-
-    async def emit_stream_done(
-        self,
-        session_id: str,
-        stream_id: str,
-        finish_reason: str = "stop",
-        content: str = "",
-        metrics: MessageMetrics | None = None,
-        *, discard: bool = False,
-        ) -> None:
-        """转发流结束事件到父 Agent 前端。"""
-        try:
-            from system.application import Application
-            sink = Application.current().get_system(IFrontendSink)
-            await sink.emit_stream_done(
-                self._loop.parent_session_id, stream_id, finish_reason,
-                content=content,
-                metrics=metrics,
-                discard=discard,
-            )
-        except Exception:
-            logger.warning(
-                "Failed to forward stream_done to parent session=%s", session_id, exc_info=True
-            )
-
-    async def emit_usage_update(
-        self,
-        session_id: str,
-        usage: TokenUsageRecord
-        ) -> None:
-        """Keep child usage scoped to its own session, never the parent snapshot."""
-        from system.application import Application
-        sink = Application.current().get_system(IFrontendSink)
-        await sink.emit_usage_update(session_id, usage)
-
-    async def emit_progress(
-        self,
-        session_id: str,
-        tool_name: str,
-        payload: str
-        ) -> None:
-        """转发进度事件到父 Agent 前端。"""
-        try:
-            from system.application import Application
-            sink = Application.current().get_system(IFrontendSink)
-            await sink.emit_progress(
-                self._loop.parent_session_id, tool_name, payload,
-            )
-        except Exception:
-            logger.warning(
-                "Failed to forward progress event to parent session=%s", session_id, exc_info=True
-            )
-
-    async def emit_subagent_update(
-        self,
-        session_id: str,
-        payload: dict
-        ) -> None:
-        """转发子 Agent 状态更新到父 Agent 前端。"""
-        try:
-            from system.application import Application
-            sink = Application.current().get_system(IFrontendSink)
-            await sink.emit_subagent_update(
-                self._loop.parent_session_id, payload,
-            )
-        except Exception:
-            logger.warning(
-                "Failed to forward subagent_update to parent session=%s", session_id, exc_info=True
-            )
-
-    async def emit_system_message(
-        self,
-        session_id: str,
-        content: str,
-        history_index: int | None = None,
-        is_system_status: bool = False
-        ) -> None:
-        """转发系统消息到父 Agent 前端。"""
-        try:
-            from system.application import Application
-            sink = Application.current().get_system(IFrontendSink)
-            await sink.emit_system_message(
-                self._loop.parent_session_id,
-                content,
-                history_index=history_index,
-                is_system_status=is_system_status,
-            )
-        except Exception:
-            logger.warning(
-                "Failed to forward system message to parent session=%s", session_id, exc_info=True,
-            )

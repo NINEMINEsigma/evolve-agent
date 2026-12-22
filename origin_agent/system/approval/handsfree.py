@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from interface.approval_system import IApprovalSystem
-from interface.frontend_sink import IFrontendSink
 from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.tool_registry import IToolRegistry

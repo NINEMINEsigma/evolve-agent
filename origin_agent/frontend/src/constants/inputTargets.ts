@@ -1,7 +1,9 @@
 /** 主会话的协议目标引用。 */
 export const MAIN_INPUT_TARGET = "main";
-/** 多Agent默认全体可见的协议引用。 */
+/** 路由字段/标签中表示全体可用 Agent 的记号。 */
 export const ALL_INPUT_CHARACTERS = "all-agents";
+/** 路由字段/标签中表示无人可见或无响应者的记号，与后端 @visible/@response 解析一致。 */
+export const NONE_INPUT_CHARACTERS = "none";
 /** 等待输入接收回执的毫秒数，不是等待模型回复的预算。 */
 export const INPUT_DELIVERY_TIMEOUT_MS = 30_000;
 /** 额外保留的终态失败/未知材料条数上限。 */

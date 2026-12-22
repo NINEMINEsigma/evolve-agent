@@ -21,7 +21,7 @@ from typing import Any
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from system.application import Application
 from interface.lsp_manager import ILSPManager
 
@@ -457,7 +457,6 @@ class LSPStartTool(TypedTool[None]):
             toolset="lsp",
             schema=_LSP_START_SCHEMA,
             danger_level=ToolDangerLevel.write,
-            availability=ToolAvailability.EVERY,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -474,7 +473,6 @@ class LSPReferencesTool(TypedTool[None]):
             toolset="lsp",
             schema=_LSP_REFERENCES_SCHEMA,
             is_async=True,
-            availability=ToolAvailability.EVERY,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -491,7 +489,6 @@ class LSPDefinitionTool(TypedTool[None]):
             toolset="lsp",
             schema=_LSP_DEFINITION_SCHEMA,
             is_async=True,
-            availability=ToolAvailability.EVERY,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -508,7 +505,6 @@ class LSPDiagnosticsTool(TypedTool[None]):
             toolset="lsp",
             schema=_LSP_DIAGNOSTICS_SCHEMA,
             is_async=True,
-            availability=ToolAvailability.EVERY,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -525,7 +521,6 @@ class LSPSymbolsTool(TypedTool[None]):
             toolset="lsp",
             schema=_LSP_SYMBOLS_SCHEMA,
             is_async=True,
-            availability=ToolAvailability.EVERY,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -542,7 +537,6 @@ class LSPRefreshTool(TypedTool[None]):
             toolset="lsp",
             schema=_LSP_REFRESH_SCHEMA,
             is_async=True,
-            availability=ToolAvailability.EVERY,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

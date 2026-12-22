@@ -19,7 +19,7 @@ from entity.error import (
     ApplicationStoppingError, LifecycleFailure, SessionGoalsPersistenceFailure,
     SessionGoalsRequestError, SessionGoalsStorageError,
 )
-from entity.puretype import ApprovalMode, GoalExecutionTicket, SessionStatus
+from entity.puretype import ApprovalMode, ApprovalModeOutput, GoalExecutionTicket, SessionStatus
 from entity.puretype.session_goals import (
     GoalCloseRequest, GoalContinuationHandoff, GoalContinuationTransfer,
     GoalDetailInfo, GoalDetailResponse, GoalJournalEntry, GoalJournalKind, GoalJournalPage,
@@ -31,7 +31,6 @@ from entity.puretype.session_goals import (
     TodoCreateInput, TodoMutationRequest, TodoStatus, TodoStatusCounts,
 )
 from system.templates import read_template
-from interface.frontend_sink import IFrontendSink
 from .store import SessionGoalStore
 from .validation import require_counter, validate_mutation_request, validate_page, validate_state
 
@@ -598,9 +597,13 @@ class SessionGoalService:
                     and info and info.status is SessionStatus.active and not self._manager.is_session_deleting(session_id))
 
     async def publish_approval_mode(self, session_id: str) -> None:
-        await self._manager.get_system(IFrontendSink).emit_approval_mode(
-            session_id, self._approval.mode_store.get_mode(session_id),
-        )
+        loop = self._loops.get(session_id) or self._manager.get_loop(session_id)
+        if loop is None:
+            raise LifecycleFailure("Approval mode publication requires an active session Loop")
+        await loop.loop.publish_output(ApprovalModeOutput(
+            session_id=session_id,
+            mode=self._approval.mode_store.get_mode(session_id),
+        ))
 
     def request_idle_check(self, session_id: str) -> None:
         self._event_loop.call_soon_threadsafe(self._schedule_idle_check, session_id)

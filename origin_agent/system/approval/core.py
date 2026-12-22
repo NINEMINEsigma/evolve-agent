@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from interface.frontend_sink import IFrontendSink
-
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from entity.constant import SYSTEM_CHARACTER_NAME
+from entity.error import LifecycleFailure
 from entity.puretype import ApprovalResult
+
+if TYPE_CHECKING:
+    from interface.agent_interaction import IAgentInteraction
 
 
 async def request_user_confirm(
@@ -16,8 +18,10 @@ async def request_user_confirm(
     args: dict,
     reason: str,
     content: str,
+    *,
+    interaction: "IAgentInteraction | None" = None,
     ) -> ApprovalResult:
-    """按会话模式分流到审批 Profile 或前端人工审批。"""
+    """按会话模式分流到审批 Profile 或注入的交互接口。"""
     from system.approval.handsfree import _handsfree_confirm, is_handsfree_mode
 
     if is_handsfree_mode(session_id):
@@ -27,9 +31,9 @@ async def request_user_confirm(
             reason,
         )
 
-    from system.application import Application
-
-    return await Application.current().get_system(IFrontendSink).request_approval(
+    if interaction is None:
+        raise LifecycleFailure("User approval requires an injected interaction backend")
+    return await interaction.request_approval(
         tool_name=tool_name,
         args=args,
         reason=reason,

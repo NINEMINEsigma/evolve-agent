@@ -22,7 +22,7 @@ from entity.error import (
     HistoryMediaNotFoundError,
     HistoryMediaPreviewError,
 )
-from entity.puretype import ModalityType, SessionMediaItem, SessionMediaListResponse
+from entity.puretype import MediaPolicy, ModalityType, SessionMediaItem, SessionMediaListResponse, SessionMediaPolicyTotals
 from entity.puretype_after import MessageBlockLocation
 from util.message_content import iter_message_blocks, replace_message_block
 
@@ -160,7 +160,7 @@ def project_media_item(occurrence: HistoryMediaOccurrence) -> SessionMediaItem:
         character_name=character_name,
         source_path=safe_media_source_path(block.source_path),
         tool_call_id=message.tool_call_id if isinstance(message, ToolResultMessage) else block.source_tool_call_id,
-        send_multimodal=block.send_multimodal,
+        media_policy=block.media_policy,
         has_forward_description=bool(block.forward_result_verified and block.forward_result_content and block.forward_result_content.strip()),
         mime_type=mime_type,
         inline_payload_chars=payload_chars,
@@ -180,38 +180,25 @@ def project_history_media(
         raise ValueError("Invalid History media page")
     items: list[SessionMediaItem] = []
     total = 0
-    # 同一次遍历同时产出当前页 items 与全 History 聚合，避免为悬停做第二次扫描。
-    enabled_count = 0
-    disabled_count = 0
-    enabled_inline_payload_chars = 0
-    disabled_inline_payload_chars = 0
-    enabled_unknown_payload_count = 0
-    disabled_unknown_payload_count = 0
+    policy_totals: dict[MediaPolicy, SessionMediaPolicyTotals] = {
+        "auto": SessionMediaPolicyTotals(),
+        "no_forward": SessionMediaPolicyTotals(),
+        "fixed_forward": SessionMediaPolicyTotals(),
+    }
     for occurrence in iter_history_media(history):
         projected = project_media_item(occurrence)
         if offset <= total < offset + limit:
             items.append(projected)
         total += 1
-        if projected.send_multimodal:
-            enabled_count += 1
-            if projected.inline_payload_chars is None:
-                enabled_unknown_payload_count += 1
-            else:
-                enabled_inline_payload_chars += projected.inline_payload_chars
+        totals = policy_totals[projected.media_policy]
+        totals.count += 1
+        if projected.inline_payload_chars is None:
+            totals.unknown_payload_count += 1
         else:
-            disabled_count += 1
-            if projected.inline_payload_chars is None:
-                disabled_unknown_payload_count += 1
-            else:
-                disabled_inline_payload_chars += projected.inline_payload_chars
+            totals.inline_payload_chars += projected.inline_payload_chars
     return SessionMediaListResponse(
         session_id=session_id, history_count=history.count, total_count=total,
-        offset=offset, limit=limit, editable=editable, items=items,
-        enabled_count=enabled_count, disabled_count=disabled_count,
-        enabled_inline_payload_chars=enabled_inline_payload_chars,
-        disabled_inline_payload_chars=disabled_inline_payload_chars,
-        enabled_unknown_payload_count=enabled_unknown_payload_count,
-        disabled_unknown_payload_count=disabled_unknown_payload_count,
+        offset=offset, limit=limit, editable=editable, items=items, policy_totals=policy_totals,
     )
 
 

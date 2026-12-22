@@ -11,8 +11,10 @@ import SplashScreen from "./components/SplashScreen";
 import { ConnectionDiagnosticsProvider } from "./context/ConnectionDiagnosticsContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import NoticeBanner from "./components/primitives/NoticeBanner";
+import ConfirmationDialog from "./components/primitives/ConfirmationDialog";
 import Agentspace from "./pages/Agentspace";
 import { SessionInfo } from "./types";
+import sessionActionLabels from "./constants/sessionActionLabels.json";
 
 function ChatApp() {
   useGlobalTooltip();
@@ -24,6 +26,12 @@ function ChatApp() {
   const handleSplashExit = useCallback(() => setOnboardingReady(true), []);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; sid: string } | null>(null);
   const [tagEditorSession, setTagEditorSession] = useState<SessionInfo | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SessionInfo | null>(null);
+  const requestDeleteSession = useCallback((sid: string) => {
+    const target = ws.sessions.find((item) => item.id === sid);
+    if (!target || target.fixed_builtin) return;
+    setDeleteTarget(target);
+  }, [ws.sessions]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, sid: string) => {
     e.preventDefault();
@@ -59,7 +67,7 @@ function ChatApp() {
             onContextMenu={handleContextMenu}
             contextMenuOpen={contextMenu !== null}
             onboardingReady={onboardingReady}
-            blockingDialogOpen={tagEditorSession !== null}
+            blockingDialogOpen={tagEditorSession !== null || deleteTarget !== null}
           />
         </ConnectionDiagnosticsProvider>
         <ChatContextMenu
@@ -77,7 +85,7 @@ function ChatApp() {
           onEditTags={(sid) => setTagEditorSession(ws.sessions.find((s) => s.id === sid) || null)}
           onBranch={ws.branchSession}
           onTerminate={ws.terminateSession}
-          onDelete={ws.deleteSession}
+          onDelete={requestDeleteSession}
           onRegenerateSummary={ws.regenerateSummary}
         />
         <NoticeBanner
@@ -92,6 +100,20 @@ function ChatApp() {
             onSave={async (sid, tags) => {
               await ws.updateSessionTags(sid, tags);
               ws.fetchAllTags();
+            }}
+          />
+        )}
+        {deleteTarget && (
+          <ConfirmationDialog
+            title={sessionActionLabels.deleteTitle}
+            message={sessionActionLabels.deleteMessage}
+            confirmLabel={sessionActionLabels.deleteConfirm}
+            cancelLabel={sessionActionLabels.cancel}
+            onCancel={() => setDeleteTarget(null)}
+            onConfirm={() => {
+              const target = deleteTarget;
+              setDeleteTarget(null);
+              if (target) void ws.deleteSession(target.id);
             }}
           />
         )}

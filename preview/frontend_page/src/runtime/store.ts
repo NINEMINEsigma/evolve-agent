@@ -6,12 +6,13 @@ import type { HistoryContentRowDto, HistorySkeletonResponseDto, HistoryPageRespo
 import { toolCardLiveId } from "@origin/features/chat/toolCards";
 import type { SessionFileChangesSummaryDto } from "@origin/features/sessionFileChanges/types";
 import { getTextVersion } from "@origin/services/agentspaceApi";
-import { COLLOQUY_SID } from "@origin/constants/session";
-import type { PreviewFile, PreviewSceneId, PreviewSession } from "../types";
+import type { PreviewDraft, PreviewFile, PreviewSceneId, PreviewSession } from "../types";
 import { createSeedSessions } from "../data/sessions";
 import { createCatalog } from "../data/catalog";
 import { createSeedFiles } from "../data/files";
-import { DEMO_ASSETS, PREVIEW, PREVIEW_MEDIA_URLS } from "../constants";
+import {
+  DEFAULT_LOADED_TOOLSETS, DEMO_ASSETS, MAIN_SESSION_AGENTS, PREVIEW, PREVIEW_MEDIA_URLS, PREVIEW_MAIN_AGENT,
+} from "../constants";
 import { PreviewHttpError, PreviewValidationError } from "../transport/contracts";
 import type { GoalSummary, GoalTodoSnapshot } from "@origin/features/sessionGoals/types";
 import goalLabels from "../data/goalsLabels.json";
@@ -23,7 +24,7 @@ export class PreviewStore {
   readonly seedIds: ReadonlySet<string>;
   readonly files: Map<string, PreviewFile>;
   readonly trash = new Map<string, StoredTrash>();
-  readonly drafts = new Map<string, { streamId: string; author: string; content: string; reasoning: string }>();
+  readonly drafts = new Map<string, PreviewDraft>();
   readonly locks: FileLock[] = [];
   profiles: LlmProfile[];
   spaces: DynamicSandboxSpaceWithAvailability[];
@@ -128,7 +129,7 @@ export class PreviewStore {
     return session;
   }
   listSessions(): SessionInfo[] {
-    const items = [...this.sessions.values()].filter((session) => session.info.id !== COLLOQUY_SID);
+    const items = [...this.sessions.values()].filter((session) => !session.info.fixed_builtin);
     const byId = new Map(items.map((session) => [session.info.id, session.info]));
     const children = new Map(items.map((session) => [session.info.id, new Set<string>()]));
     for (const session of items) {
@@ -152,7 +153,12 @@ export class PreviewStore {
     empty.contextLimitRevision = 0;
     empty.usage = { version: 2, revision: 0, token_usage: 0, agents: { "main-agent": null } };
     const id = this.nextId("preview-session");
-    empty.info = { id, title: sources.length ? labels.script.title : "", status: "active", created_at: PREVIEW.epochMs / 1000, parents: sources };
+    empty.info = {
+      id, title: sources.length ? labels.script.title : "", status: "active", created_at: PREVIEW.epochMs / 1000,
+      parents: sources, parent: null, pinned: false, tags: [],
+      fixed_builtin: false, loaded_toolsets_locked: false, loaded_toolsets: [...DEFAULT_LOADED_TOOLSETS],
+    };
+    empty.runtimeAgents = [...MAIN_SESSION_AGENTS];
     empty.variables.session_id = id;
     empty.goalState.session_id = id;
     this.sessions.set(id, empty);
@@ -160,7 +166,11 @@ export class PreviewStore {
   }
   appendMessage(
     id: string, role: "user" | "assistant" | "system", content: MessageContent, characterName: string,
-    displayStreamId?: string,
+    options: {
+      displayStreamId?: string;
+      visibleCharacters?: string[];
+      responseCharacters?: string[] | null;
+    } = {},
   ): HistoryContentRowDto {
     const session = this.session(id);
     const index = session.historyCount++;
@@ -169,12 +179,14 @@ export class PreviewStore {
       character_name: characterName, is_system_status: false, content,
       content_excerpt: role === "user" && typeof content === "string" ? content.slice(0, 80) : null,
     };
-    if (role === "assistant" && displayStreamId) this.liveIdsByHistoryRow.set(row, displayStreamId);
+    if (options.visibleCharacters !== undefined) row.visible_characters = options.visibleCharacters;
+    if (options.responseCharacters !== undefined) row.response_characters = options.responseCharacters;
+    if (role === "assistant" && options.displayStreamId) this.liveIdsByHistoryRow.set(row, options.displayStreamId);
     session.rows.push(row);
     this.syncMessageMedia(id, row);
     return row;
   }
-  syncMessageMedia(id: string, row: HistoryContentRowDto): void {
+  syncMessageMedia(id: string, row: HistoryContentRowDto, previousContent?: MessageContent): void {
     const session = this.session(id);
     const previous = session.media.filter((item) => item.history_index === row.history_index);
     session.media = session.media.filter((item) => item.history_index !== row.history_index);
@@ -186,25 +198,32 @@ export class PreviewStore {
         ? `data:audio/${block.input_audio.format};base64,${block.input_audio.data}` : block.video_url.url;
       const available = url.startsWith("data:image/") || url.startsWith("data:audio/") || url.startsWith("data:video/")
         || url.startsWith(`blob:${location.origin}/`) || Object.values(DEMO_ASSETS).some((asset) => url === asset);
-      const old = previous.find((item) => item.block_index === index && item.media_type === type);
-      const mediaId = old?.media_id ?? this.nextId("preview-media");
+      const formerBlock = Array.isArray(previousContent) ? previousContent[index] : undefined;
+      const samePayload = block.type === "image_url" && formerBlock?.type === "image_url"
+        ? block.image_url.url === formerBlock.image_url.url
+        : block.type === "video_url" && formerBlock?.type === "video_url"
+          ? block.video_url.url === formerBlock.video_url.url
+          : block.type === "input_audio" && formerBlock?.type === "input_audio"
+            && block.input_audio.data === formerBlock.input_audio.data && block.input_audio.format === formerBlock.input_audio.format;
+      const old = samePayload ? previous.find((item) => item.block_index === index && item.media_type === type) : undefined;
+      const mediaId = old?.media_id ?? `1${(++this.sequence).toString(16).padStart(31, "0")}`;
       PREVIEW_MEDIA_URLS.set(`${id}/${mediaId}`, available ? url : "");
       session.media.push({ media_id: mediaId, history_index: row.history_index, block_index: index, media_type: type,
         role: row.role === "assistant" ? "assistant" : row.role === "system" ? "system" : "user",
         character_name: row.character_name ?? null, source_path: old?.source_path ?? null, tool_call_id: null,
-        send_multimodal: old?.send_multimodal ?? true, has_forward_description: old?.has_forward_description ?? false,
+        media_policy: old?.media_policy ?? "auto", has_forward_description: old?.has_forward_description ?? false,
         mime_type: url.startsWith("data:") ? url.slice(5, url.indexOf(";")) : type === "image" ? "image/svg+xml" : null,
         inline_payload_chars: url.startsWith("data:") ? url.slice(url.indexOf(",") + 1).length : null, preview_available: available });
     });
     const retained = new Set(session.media.map((item) => item.media_id));
     for (const item of previous) if (!retained.has(item.media_id)) PREVIEW_MEDIA_URLS.delete(`${id}/${item.media_id}`);
   }
-  appendTool(id: string, toolId: string, result: string): HistoryContentRowDto {
+  appendTool(id: string, toolId: string, result: string, characterName = PREVIEW_MAIN_AGENT): HistoryContentRowDto {
     const session = this.session(id);
     const index = session.historyCount; session.historyCount += 2;
     const row: HistoryContentRowDto = {
       row_id: `history:${index}:tool:0`, history_index: index, row_kind: "tool_card", role: "assistant",
-      character_name: "main-agent", tool_index: 0, tool_call_id: toolId, is_system_status: false, content: "",
+      character_name: characterName, tool_index: 0, tool_call_id: toolId, is_system_status: false, content: "",
       tool_card: { tool_call_id: toolId, tool_name: "Write", request_args: { path: "ws:reports/brief.md", content: result },
         status: "succeeded", result_content: result, result_history_index: index + 1, is_error: false },
     };
@@ -217,7 +236,7 @@ export class PreviewStore {
       changed.last_operation = "modify"; changed.last_tool_name = "Write"; changed.last_operated_at = PREVIEW.timestamp;
     } else session.changes.push({ path: "ws:reports/brief.md", kind: "file", display_state: "created", created_by_session: true,
       operation_count: 1, last_revision: session.revision, last_operation: "create", last_tool_name: "Write",
-      last_operated_at: PREVIEW.timestamp, actors: [{ session_id: id, character_name: "main-agent" }], source_path: null, destination_path: null });
+      last_operated_at: PREVIEW.timestamp, actors: [{ session_id: id, character_name: characterName }], source_path: null, destination_path: null });
     return row;
   }
   skeleton(id: string, start: number): HistorySkeletonResponseDto {
@@ -269,7 +288,7 @@ export class PreviewStore {
     const session = this.session(id);
     session.usage = { ...session.usage, revision: session.usage.revision + 1,
       agents: Object.fromEntries([...new Set([...Object.keys(session.usage.agents),
-        ...(session.agents.length ? session.agents : ["main-agent"])])].map((name) => [name, null])) };
+        ...(session.runtimeAgents.length ? session.runtimeAgents : [PREVIEW_MAIN_AGENT])])].map((name) => [name, null])) };
   }
   trim(id: string, keep: number): void {
     const session = this.session(id);

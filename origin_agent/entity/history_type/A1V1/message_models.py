@@ -1,4 +1,4 @@
-"""Current A1V1 History schema and message operations."""
+"""Current History message schema and operations."""
 
 import re
 from collections.abc import Callable, Collection, Iterator
@@ -9,7 +9,7 @@ from typing import Annotated, ClassVar, Literal, TypeGuard
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, PrivateAttr, field_validator
 
 from entity.constant import ALL_AGENTS_CHARACTER_REF_NAME, CONTEXT_EXTENSION_TAG_PATTERN
-from entity.puretype import Role, SessionMessageDeletionResult
+from entity.puretype import MediaPolicy, Role, SessionMessageDeletionResult
 
 
 class IHistoryData(BaseModel):
@@ -46,8 +46,8 @@ class IMediaBlock(IHistoryData):
     '''多模态块'''
     # 单次进入历史的媒体实例标识；空字符串表示尚未分配标识。
     media_id: str = ""
-    # 控制模型请求是否发送原始媒体，不影响历史保留载荷。
-    send_multimodal: bool = True
+    # 发送策略只影响模型请求，不影响历史保留载荷。
+    media_policy: MediaPolicy = "auto"
     source_path: str | None = None  # 原始文件的逻辑路径（如果已知）。
     source_tool_call_id: str | None = None  # 产生该媒体的工具调用 ID（如果有）。
     forward_result_content: str | None = None  # 已保存的媒体文字描述。

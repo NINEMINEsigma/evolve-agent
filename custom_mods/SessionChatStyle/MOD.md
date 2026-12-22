@@ -8,7 +8,7 @@ Use standard file tools to deploy or modify the CSS and referenced resources. Re
 
 ## Selector scoping
 
-The system prefixes ordinary selectors with `.chat-area` unless they already start with that prefix. The exact native-player selectors below can also target players in the current main session's independent sub-sessions; ordinary selectors do not gain that scope. Target only chat content; this feature is intended for the chat area, not the left sidebar, header, input bar, other Tabs, lightbox, or approval dialogs. This prefix transformation is not a general CSS safety analysis or a strong isolation boundary. Do not attempt to escape the intended scope or assume every unsafe selector or declaration will be detected.
+The system prefixes ordinary selectors with `.chat-area` unless they already start with that prefix. The exact player selectors below can also target players in the current main session's independent sub-sessions; ordinary selectors do not gain that scope. Target only chat content; this feature is intended for the chat area, not the left sidebar, header, input bar, other Tabs, lightbox, or approval dialogs. This prefix transformation is not a general CSS safety analysis or a strong isolation boundary. Do not attempt to escape the intended scope or assume every unsafe selector or declaration will be detected.
 
 ## Public style selectors
 
@@ -33,19 +33,19 @@ Prefer these stable public attributes over internal class names:
 | Waiting indicator | `[data-chat-scope="waiting"]` |
 | Hovered message | `.chat-area [data-chat-scope="message"]:hover` |
 | Same-character hovered | `.chat-area [data-character-hovered="true"]` |
-| Audio player in Agent Markdown | `audio[controls][data-chat-media="audio"]` |
-| Video player in Agent Markdown | `video[controls][data-chat-media="video"]` |
+| Audio player in Agent Markdown | `[data-chat-media-player="audio"]` |
+| Video player in Agent Markdown | `[data-chat-media-player="video"]` |
 
-## Native media players
+## Project media players
 
-These selectors target native controls rendered directly in Agent message Markdown, not attachments, tool or approval content, or isolated HTML. For the same override in the main chat, its independent sub-sessions, and a newly exported offline viewer, use the exact syntax above (including attribute order and double quotes) in a rule containing only declarations or comments. The rule may be inside `@media`, `@supports`, or `@container`, but must not use CSS nesting. You may append `:focus-visible` to either selector, or append one of `::-webkit-media-controls-enclosure`, `::-webkit-media-controls-panel`, `::-webkit-media-controls-play-button`, `::-webkit-media-controls-current-time-display`, `::-webkit-media-controls-time-remaining-display`, or `::-webkit-media-controls-timeline` to the audio selector. Put each nonstandard pseudo-element in its own rule. Chromium control internals are optional enhancements and may not paint as requested.
+These selectors target players rendered directly in Agent message Markdown, not attachments, tool or approval content, or isolated HTML. Use the exact selector in a rule containing only declarations or comments; it may be inside `@media`, `@supports`, or `@container` but must not use CSS nesting. Append `:focus-within` to style focus on the controls, or append a descendant selector such as `[data-player-part="play"]` after a space. The other named parts are `panel`, `current-time`, `duration`, and `timeline`. Supported leaf rules also reach independent sub-sessions. The old exact native-player selectors are translated for compatibility, but their browser-specific layout and `@supports` conditions are not reproduced. Prefer the project selectors for new rules.
 
 ```css
-audio[controls][data-chat-media="audio"] {
+[data-chat-media-player="audio"] {
   --chat-style-media-audio-max-width: 400px;
 }
 
-video[controls][data-chat-media="video"] {
+[data-chat-media-player="video"] {
   box-shadow: none;
 }
 ```

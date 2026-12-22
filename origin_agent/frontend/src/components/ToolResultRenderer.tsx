@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import DiffBlock from "./DiffBlock";
+import MediaPlayer from "./primitives/MediaPlayer";
 import type { MessageResourceResolver } from "./primitives/MessageRenderEnvironment";
 
 // 逻辑路径 "ws:uploads/test.png" → "/files/ws/uploads/test.png"
@@ -67,7 +68,7 @@ const renderRead: RenderFn = (parsed, onImageClick, resolveResource, unavailable
       if (!src) return resourcePlaceholder("video", unavailableLabel);
       return (
         <div className="message-video">
-          <video src={src} controls className="message-video-player" />
+          <MediaPlayer kind="video" src={src} className="message-video-player" />
         </div>
       );
     }

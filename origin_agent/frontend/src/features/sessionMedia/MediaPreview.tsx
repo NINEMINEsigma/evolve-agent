@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { SESSION_MEDIA } from "../../constants/sessionMedia";
 import { mediaContentUrl } from "./api";
 import { formatMediaLabel, mediaInputLabels as labels } from "./labels";
+import MediaPlaybackControls from "../../components/primitives/MediaPlaybackControls";
 import type { MediaPreviewProps, MediaType } from "./types";
 
 function MediaTypeIcon({ mediaType }: { mediaType: MediaType }): ReactElement {
@@ -67,14 +68,16 @@ export default function MediaPreview({ item, sessionId, variant }: MediaPreviewP
       {item.media_type === "image" && <img src={source} loading={thumbnail ? "lazy" : "eager"}
         alt={formatMediaLabel(labels.imageAlt, { name })} className={loaded ? "is-loaded" : ""}
         onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />}
-      {videoMounted && <video src={source} controls={!thumbnail} muted={thumbnail} preload="metadata"
-        tabIndex={thumbnail ? undefined : 0} ref={(element) => { player.current = element; }}
+      {videoMounted && <video src={source} muted={thumbnail} playsInline preload="metadata"
+        ref={(element) => { player.current = element; }}
         className={loaded ? "is-loaded" : ""} aria-label={labels.videoPreview}
         onLoadedMetadata={(event) => { if (thumbnail) event.currentTarget.currentTime = 0; }}
         onLoadedData={() => setLoaded(true)} onError={() => setFailed(true)} />}
-      {item.media_type === "audio" && !thumbnail && <audio src={source} controls preload="metadata"
+      {item.media_type === "audio" && !thumbnail && <audio src={source} preload="metadata"
         ref={(element) => { player.current = element; }}
         aria-label={labels.mediaTypes.audio} onError={() => setFailed(true)} />}
+      {!thumbnail && item.media_type !== "image" && <MediaPlaybackControls player={player} container={container}
+        video={item.media_type === "video"} failed={failed} />}
       {item.media_type !== "audio" && !loaded && <span className="session-media-preview-placeholder">
         <MediaTypeIcon mediaType={item.media_type} />
         <span>{failed ? labels.previewFailed : labels.previewLoading}</span>

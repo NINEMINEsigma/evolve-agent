@@ -5,6 +5,7 @@ import { ChatMessage, ContentBlock, MessageContent } from "../types";
 import { contentToText } from "../features/chat/messageCollapse";
 export { contentToText } from "../features/chat/messageCollapse";
 import MarkdownRenderer from "./primitives/MarkdownRenderer";
+import MediaPlayer from "./primitives/MediaPlayer";
 import { renderToolResult } from "./ToolResultRenderer";
 import DiffBlock from "./DiffBlock";
 import { extractPartialStringField } from "../utils/partialJson";
@@ -94,7 +95,7 @@ function renderBlocksContent(
             if (!src) return placeholder(`${messageId}-audio-${idx}`, "audio");
             return (
               <div key={`${messageId}-audio-${idx}`} className="message-audio">
-                <audio controls src={src} className="message-audio-player" />
+                <MediaPlayer kind="audio" src={src} className="message-audio-player" />
               </div>
             );
           }
@@ -103,7 +104,7 @@ function renderBlocksContent(
             if (!src) return placeholder(`${messageId}-video-${idx}`, "video");
             return (
               <div key={`${messageId}-video-${idx}`} className="message-video">
-                <video controls src={src} className="message-video-player" />
+                <MediaPlayer kind="video" src={src} className="message-video-player" />
               </div>
             );
           }

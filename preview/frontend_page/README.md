@@ -1,5 +1,15 @@
 # Evolve Agent 独立前端预览
 
+## 统一 Agent Loop 协议与路由预览（2026-12-21）
+
+预览的模拟会话记录已移除 `loop_type` 与持久化 `agents` 名单：`SessionInfo` 投影新增 `fixed_builtin`、`loaded_toolsets_locked`、`loaded_toolsets`，所有主会话种子（含空会话、归档、随意聊聊、目标页种子与新建/合并会话）使用同一套执行语义。主会话向界面展示的 `agents` 仅由 WS 状态投影（`history_sync.agents`）作为只读运行时名单返回，值为 `main-agent` 加全部有效角色档案（`Research`、`Design`、`Editor`）；它不写入会话记录。子会话保持各自单一 Agent。
+
+路由标签 `@visible(...)` / `@response(...)` 在预览内存中旁路解析并保留正文原文。用户消息无标签时默认全体可见、仅主 Agent 响应；Agent 回复无标签时默认全体可见、无响应者；支持 `all`/`all-agents` 与 `none`/`null`，`@response(all)` 展开为全体已加载 Agent，`@response(none)` 清空响应队列；未知角色被忽略，不改投主 Agent。模拟器按“发起者 pending 集合清空后将发起者回调一次”的规则维护串行级联，默认演示场景为 `/?scene=multi`：在输入框发送 `@response(Design) 请评审发布方案`，可观察 Design 首轮回复（正文保留 `@visible(all-agents)` 与 `@response(Research)`）、Research 回复（保留 `@response(none)`）以及 Design 被自动回调一次后的汇总；消息行与实时消息携带可见/响应元数据。输入框的 `@` 标签菜单和只读名单展示复用正式前端共享组件，本工程不改写 `origin_agent/frontend/`。
+
+随意聊聊种子以 `fixed_builtin: true`、`loaded_toolsets_locked: true` 与加载白名单工具集表达锁定；不可删除、终结、重生成摘要及修改超限处理方式均由 `fixed_builtin` 字段判断，不由会话 ID 推断；固定会话不在普通会话列表中，超限处理读取为原地压缩、不可编辑、修订号 0。其他会话 `fixed_builtin: false`，默认 `loaded_toolsets_locked: false`。预览辅助面板的场景选择使用项目样式菜单与键盘导航（Arrow/Home/End/Escape），临时会话导航提示使用项目样式通知区域，不再使用原生下拉弹层或系统弹窗。
+
+以上均为固定内存模拟，不接真实模型、磁盘或网络。协议与正式前后端须成组更新；预览已与正式前端共享组件按同一协议同步（`fixed_builtin`、`loaded_toolsets_locked`、`loaded_toolsets`、只读运行时 Agent 名单与 `@` 路由标签两级菜单）。输入框不再保存受众/响应角色选择：未使用路由标签时默认全体可见、仅主 Agent 响应。开发助手AI未运行安装、构建、类型检查、测试、截图或应用；人工验收清单见 [COVERAGE.md](COVERAGE.md)。
+
 ## 子会话聊天展示
 
 在 `/?scene=showcase&tab=subagents` 选择 Research，可展开用户消息的固定和动态上下文扩展。使用底部子会话输入栏发送，预览返回该目标的投递回执，展示模型等待气泡，再显示预写回复并回到空闲。Design 保持已完成、不可直投。数据和媒体只在页面内存中往返；子会话不写主 History、不选主会话 Profile，也不启动真实模型。
@@ -12,19 +22,23 @@
 
 ## 会话超限处理方式
 
-正式命令菜单复用useSessionContextLimit，预览以每个PreviewSession的contextLimitMode/contextLimitRevision模拟GET/PUT `/api/sessions/{id}/context-limit`。普通种子默认旋转，multi种子展示原地压缩，随意聊聊固定原地压缩且不可修改；归档只读。新建/继续/合并显式重置rotate/0，不复制来源或模板的已改设置。同一页面内修改保留，刷新预览恢复种子；不将此演示当作正式持久化。
+正式命令菜单复用useSessionContextLimit，预览以每个PreviewSession的contextLimitMode/contextLimitRevision模拟GET/PUT `/api/sessions/{id}/context-limit`。普通种子默认旋转，multi种子展示原地压缩，随意聊聊以 `fixed_builtin: true` 固定原地压缩且不可修改，归档只读；固定保护由显式字段驱动。新建/继续/合并显式重置rotate/0，不复制来源或模板的已改设置。同一页面内修改保留，刷新预览恢复种子；不将此演示当作正式持久化。
 
 模拟端点同步必需字段、枚举/安全整数、额外字段拒绝、revision比较与no-store；同值写也递增，旧revision返回409。只改变页面内存，不执行实际摘要、工具或旋转，不访问真实会话/工作空间。命令菜单未知写入、切会话与键盘/窄屏交互仍须用户验收，见COVERAGE；实际压缩失败中断与多Agent历史/计时需要在正式应用另行验收。
 
 ## 模型配置JSON选项
 
-模拟客户端目录提供 responses_client。预览中的 POST/PUT 将模型配置保存在内存中。
+模拟客户端目录提供 responses_client。预览中的 POST/PUT 将模型配置保存在内存中。人格字段复用正式选择列表，虚拟工作空间提供 SOUL.md（默认）和 SOUL_Review.md；`GET /api/llm/soul-files` 每次从虚拟文件树筛选，刷新可反映虚拟新建、改名和删除，保存时复核实际选择。
 
 模型种子和模拟POST/PUT必含default_headers字符串字典及client_kwargs JSON对象。模型配置Tab复用正式两个JSON文本框、空白视为空对象的解析和内容比较；非法结构按PreviewValidationError标准422定位到字段，不回显输入。保存、复制、刷新仅在页面内存中往返，不初始化SDK、不校验SDK关键字或重名、不请求端点。只读详情仅显示设置状态，编辑JSON可见原值；不要在预览填写真实密钥。新字段协议与正式前端必须配套，具体待验收场景见COVERAGE。
 
+## 媒体发送策略
+
+预览复用正式媒体输入 Tab：种子和新媒体默认自动，可在详情选择不转发或固定转发。模拟端点在内存做策略比较及全会话三态聚合；编辑仅在同位置、同类型且原载荷相同时保留媒体 ID 和策略。预览不调模型，也不模拟请求字节计量。
+
 ## 按Agent的上下文用量
 
-预览PreviewSession持有与正式协议同构的usage快照（version/revision/token_usage/agents），握手与轮次同步复用它。multi场景展示main-agent与Design的不同占用/模型上限，Research为null；普通/随意聊聊/归档各有独立测量，空会话没有伪造请求数据。回复仅更新实际模拟响应者，历史编辑/删除/重生成使各角色测量为空并递增revision，累计保留；新会话独立初始记录。顶部使用28px原布局、主Agent长条/百分比；多Agent tooltip保留标题/主百分比/已用/剩余/会话累计，仅在进度区域逐行列出名称/进度条，不展示模型信息，最多五行后内部纵向滚动。未知与已测零分开，待用Profile不改变已测比例。
+预览PreviewSession持有与正式协议同构的usage快照（version/revision/token_usage/agents），握手与轮次同步复用它。multi场景展示main-agent与Design的不同占用/模型上限，Research为null；普通/随意聊聊/归档各有独立测量，空会话没有伪造请求数据。回复仅更新实际模拟响应者，历史编辑/删除/重生成使各角色测量为空并递增revision，累计保留；新会话独立初始记录。顶部使用28px原布局、主Agent长条/百分比；多Agent tooltip保留标题/主百分比/已用/剩余/会话累计，仅在进度区域逐行列出名称/进度条，不展示模型信息，没有记录的角色不显示，有记录的行按占用比例从大到小排序，最多五行后内部纵向滚动。未知与已测零分开，待用Profile不改变已测比例。
 
 以上都是固定内存演示；不读取真实会话、工作空间或模型。协议与正式前后端成组更新，预览不兼容旧双标量用量。320/390px、多角色tooltip内部纵向滚动、悬停/键盘/触摸/隐藏清理及迟到revision场景须由用户自行验收；源码同步不表示已构建或运行通过。
 
@@ -95,7 +109,7 @@ HTTP、聊天 WebSocket 与服务端事件订阅均由浏览器内固定演示�
 |---|---|
 | 完整聊天 | `/?scene=showcase` |
 | 空会话 | `/?scene=empty` |
-| 多Agent协作 | `/?scene=multi` |
+| 多Agent路由协作 | `/?scene=multi` |
 | 审批输入栏 | `/?scene=approval` |
 | 多题提问 | `/?scene=question` |
 | 归档会话 | `/?scene=archived` |
@@ -117,7 +131,7 @@ HTTP、聊天 WebSocket 与服务端事件订阅均由浏览器内固定演示�
 
 空会话没有媒体、变量、子会话或网页时，相应 Tab 按正式能力规则禁用。请求进入禁用 Tab 会明确报错，不伪造内容或绕过正式组件。
 
-`session` 可指定预设演示 ID，例如 `/?scene=showcase&session=preview-main`。新建/合并产生的临时会话只存在于当前标签页，不能在新标签页恢复；会显示说明。预设会话的新标签页会继承场景，但不会同步另一个标签页的临时编辑。
+`session` 可指定预设演示 ID，例如 `/?scene=showcase&session=preview-main` 或随意聊聊 `/?scene=showcase&session=____buildin_colloquy__`。新建/合并产生的临时会话只存在于当前标签页，不能在新标签页恢复；会显示说明。预设会话的新标签页会继承场景，但不会同步另一个标签页的临时编辑。
 
 ## 截图方法
 

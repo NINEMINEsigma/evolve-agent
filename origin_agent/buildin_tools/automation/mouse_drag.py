@@ -23,7 +23,7 @@ from typing import Any
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 # 复用 mouse_click 的按键→Win32消息映射表
 from buildin_tools.automation.mouse_click import _BUTTON_MESSAGES
@@ -321,7 +321,6 @@ class MouseDragTool(TypedTool[None]):
             schema=_MOUSE_DRAG_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
             check_fn=_check_pyautogui,
         )
 

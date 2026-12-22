@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from abstract.tools.tool import TypedTool, TypedToolExecution, ToolHandlerResult
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from interface.runtime_system import IRuntimeSystem
 from interface.sandbox import ISandbox
 from util.tool_results import output_from_data
@@ -107,7 +107,6 @@ class DeepSeekOCRTool(TypedTool[None]):
         super().__init__(
             name="DeepSeekOCR", state_type=type(None), toolset="deepseek",
             is_async=True, no_timeout=True, danger_level=ToolDangerLevel.dangerous,
-            availability=ToolAvailability.EVERY,
             schema={
                 "description": (
                     "Upload a document or image to the selected DeepSeek OCR service. "
@@ -178,7 +177,6 @@ class DeepSeekASRTool(TypedTool[None]):
         super().__init__(
             name="DeepSeekASR", state_type=type(None), toolset="deepseek",
             is_async=True, no_timeout=True, danger_level=ToolDangerLevel.dangerous,
-            availability=ToolAvailability.EVERY,
             schema={
                 "description": (
                     "Upload an audio file to the selected DeepSeek speech recognition service. "
@@ -272,7 +270,6 @@ class DeepSeekTTSTool(TypedTool[None]):
         super().__init__(
             name="DeepSeekTTS", state_type=type(None), toolset="deepseek",
             is_async=True, no_timeout=True, danger_level=ToolDangerLevel.dangerous,
-            availability=ToolAvailability.EVERY,
             schema={
                 "description": (
                     "Synthesize a complete text via the DeepSeek HTTP TTS API and create an "

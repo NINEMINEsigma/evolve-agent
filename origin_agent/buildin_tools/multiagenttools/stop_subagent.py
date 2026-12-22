@@ -20,7 +20,7 @@ from abstract.tools.tool import (
     tool_result,
 )
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 
 async def _handle_stop_subagent(args: dict[str, Any]) -> dict:
@@ -119,7 +119,6 @@ The returned history path is temporary. Use Copy or Move if you want to retain t
         },
         is_async=True,
         danger_level=ToolDangerLevel.safe,
-        availability=ToolAvailability.MAIN,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

@@ -27,7 +27,7 @@ from typing import Any
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 logger = logging.getLogger(__name__)
 
@@ -438,7 +438,6 @@ class KeyboardTypeTool(TypedTool[None]):
             schema=_KEYBOARD_TYPE_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
             check_fn=_check_pyautogui,
         )
 

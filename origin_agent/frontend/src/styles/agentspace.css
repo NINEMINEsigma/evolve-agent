@@ -51,8 +51,10 @@
   object-fit: contain;
 }
 
-.agentspace-media-content video { background: #000; }
-.agentspace-media-content audio { width: 100%; max-width: 560px; }
+.agentspace-media-player { width: 100%; max-height: 100%; }
+.agentspace-media-player[data-media-kind="audio"] { max-width: 560px; }
+.agentspace-media-player video { flex: 0 1 auto; min-height: 0; }
+.agentspace-media-player:fullscreen video { flex: 1 1 0; }
 
 .agentspace-media-loading {
   position: absolute;

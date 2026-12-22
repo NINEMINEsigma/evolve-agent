@@ -15,11 +15,10 @@ interface HeaderProps {
   sessionTitle: string;
   tokenUsage: number | null;
   agentUsage: readonly AgentUsageItem[];
-  isMultiAgent: boolean;
+  hasMultipleAgents: boolean;
   primaryAgentName: string | null;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
-  agents?: string[];
   isMobile?: boolean;
   llmProfiles?: LlmProfileManager;
   modelMenuBlocked?: boolean;
@@ -32,7 +31,7 @@ export default function Header({
   sessionTitle,
   tokenUsage,
   agentUsage,
-  isMultiAgent,
+  hasMultipleAgents,
   primaryAgentName,
   sidebarCollapsed,
   onToggleSidebar,
@@ -43,7 +42,7 @@ export default function Header({
   const reviewingMemory = useChatRuntimeStore((state) => sessionReady && state.sessionId === sessionId
     && state.mainSessionActivity?.phase === "reviewing_memory");
   const primaryUsage = agentUsage.find((item) => item.characterName === primaryAgentName);
-  const usageKey = JSON.stringify([sessionId, primaryAgentName, isMultiAgent, agentUsage.map((item) => item.characterName)]);
+  const usageKey = JSON.stringify([sessionId, primaryAgentName, hasMultipleAgents, agentUsage.map((item) => item.characterName)]);
   return (
     <header className="app-header" data-tour="header">
       <div className="header-session-area">
@@ -73,7 +72,7 @@ export default function Header({
           characterName={primaryUsage.characterName}
           usage={primaryUsage.usage}
           tokenUsage={tokenUsage}
-          tooltipItems={isMultiAgent ? agentUsage : undefined}
+          tooltipItems={hasMultipleAgents ? agentUsage : undefined}
         />}
         {reviewingMemory && (
           <span className="dream-memory-status" role="status" aria-label={dreamMemoryMessages.reviewing}

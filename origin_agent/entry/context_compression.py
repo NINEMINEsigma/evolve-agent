@@ -13,7 +13,7 @@ from entity.constant import (
 )
 from entity.error import SessionMetadataError
 from entity.history_type import History, UserMessage
-from entity.puretype import Loop
+from entity.puretype import HistoryUpdatedOutput, SystemMessageOutput, UsageUpdateOutput
 from entry.agent_support.history_compression import select_sliding_window_cutoff
 from entry.base_agent_loop import IMainSessionLoop
 from interface.runtime_system import IRuntimeSystem
@@ -31,9 +31,9 @@ async def _report_compression_blocked(
     loop.fail_active_goal(f"Context compression blocked: {reason}")
     status = read_template(CONTEXT_COMPRESSION_BLOCKED_TEMPLATE).replace("{{reason}}", reason)
     index = loop.append_system_status(status, session_id=session_id)
-    await loop.get_sink().emit_system_message(
-        session_id, status, history_index=index, is_system_status=True,
-    )
+    await loop.publish_output(SystemMessageOutput(
+        session_id=session_id, content=status, history_index=index, is_system_status=True,
+    ))
 
 
 async def compress_main_session_history(
@@ -42,7 +42,6 @@ async def compress_main_session_history(
     """Summarize a safe prefix, then save before publishing in the original History."""
     loop = main_loop.loop
     runtime = loop.app.get_system(IRuntimeSystem)
-    sink = loop.get_sink()
 
     def require_active() -> None:
         runtime.require_running()
@@ -50,7 +49,10 @@ async def compress_main_session_history(
             raise asyncio.CancelledError
 
     require_active()
-    await sink.emit_system_message(session_id, read_template(CONTEXT_COMPRESSION_STARTED_TEMPLATE))
+    await loop.publish_output(SystemMessageOutput(
+        session_id=session_id,
+        content=read_template(CONTEXT_COMPRESSION_STARTED_TEMPLATE),
+    ))
     require_active()
     original_history = loop.history
     guard = loop.get_session_export_guard()
@@ -99,10 +101,7 @@ async def compress_main_session_history(
 
     summary_message = UserMessage(
         character_name=SYSTEM_CHARACTER_NAME, content=text_content_blocks(summary),
-        visible_characters=(
-            [ALL_AGENTS_CHARACTER_REF_NAME] if main_loop.loop_type == Loop.multi
-            else [main_loop.primary_agent_name]
-        ),
+        visible_characters=[ALL_AGENTS_CHARACTER_REF_NAME],
     )
     summary_message = loop.extend_summary_message_context(summary_message, session_id)
     candidate = History(
@@ -118,16 +117,21 @@ async def compress_main_session_history(
 
     history_notification_attempted = False
     try:
-        loop.commit_prefix_compression(session_id, candidate, cutoff=cutoff)
+        await loop.commit_prefix_compression(session_id, candidate, cutoff=cutoff)
         history_notification_attempted = True
-        await sink.emit_history_updated(session_id)
-        await sink.emit_usage_update(session_id, loop.get_usage_snapshot())
-        await sink.emit_system_message(session_id, read_template(CONTEXT_COMPRESSION_DONE_TEMPLATE))
+        await loop.publish_output(HistoryUpdatedOutput(session_id=session_id))
+        await loop.publish_output(UsageUpdateOutput(
+            session_id=session_id, usage=loop.get_usage_snapshot(),
+        ))
+        await loop.publish_output(SystemMessageOutput(
+            session_id=session_id,
+            content=read_template(CONTEXT_COMPRESSION_DONE_TEMPLATE),
+        ))
     except BaseException as error:
         # 已提交历史不能回滚；必要后续步骤失败时，仍尽力让前端失效旧索引。
         if not history_notification_attempted and runtime.state is ApplicationState.RUNNING:
             try:
-                await sink.emit_history_updated(session_id)
+                await loop.publish_output(HistoryUpdatedOutput(session_id=session_id))
             except BaseException as notification_error:
                 if notification_error is not error:
                     raise BaseExceptionGroup(

@@ -1,4 +1,4 @@
-from enum import Enum, IntFlag
+from enum import Enum
 from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -100,19 +100,10 @@ class ToolDangerLevel(str, Enum):
     critical = "critical"
 
 
-class ToolAvailability(IntFlag):
-    """工具的可用范围（位掩码）。
-
-    MAIN        : 仅 ParentAgent 可用。
-    SUBAGENT    : 仅子 agent 可用。
-    MULTI_AGENT : 多 Agent 协作模式可用。
-    EVERY       : 所有模式均可用（MAIN | SUBAGENT | MULTI_AGENT）。
-    """
-
-    MAIN = 1
-    SUBAGENT = 2
-    MULTI_AGENT = 4
-    TASKAGENT = 8
-    """仅一次性任务 Agent (TaskAgentLoop) 可用。"""
-    EVERY = MAIN | SUBAGENT | MULTI_AGENT | TASKAGENT
-    """所有模式均可用（MAIN | SUBAGENT | MULTI_AGENT | TASKAGENT）。"""
+# 危险等级由低到高；临时子会话等显式上限比较使用该顺序。
+TOOL_DANGER_LEVEL_ORDER: tuple[ToolDangerLevel, ...] = (
+    ToolDangerLevel.safe,
+    ToolDangerLevel.write,
+    ToolDangerLevel.dangerous,
+    ToolDangerLevel.critical,
+)

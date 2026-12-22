@@ -41,6 +41,7 @@ export default function ChatContextMenu({
   if (!contextMenu) return null;
 
   const session = sessions.find((s) => s.id === contextMenu.sid);
+  const fixedBuiltin = session?.fixed_builtin === true;
 
   return (
     <PopupLayer
@@ -72,6 +73,7 @@ export default function ChatContextMenu({
       />
       <SessionLifecycleItem
         session={session}
+        fixedBuiltin={fixedBuiltin}
         sid={contextMenu.sid}
         terminating={terminatingSessions.has(contextMenu.sid)}
         generatingSummary={generatingSummarySessions.has(contextMenu.sid)}
@@ -80,12 +82,16 @@ export default function ChatContextMenu({
         onTerminate={onTerminate}
         onRegenerateSummary={onRegenerateSummary}
       />
-      <div className="context-menu-separator" />
-      <ContextMenuItem
-        danger
-        onClick={() => { onClose(); onDelete(contextMenu.sid); }}
-        label="删除会话"
-      />
+      {!fixedBuiltin && (
+        <>
+          <div className="context-menu-separator" />
+          <ContextMenuItem
+            danger
+            onClick={() => { onClose(); onDelete(contextMenu.sid); }}
+            label="删除会话"
+          />
+        </>
+      )}
     </PopupLayer>
   );
 }
@@ -113,6 +119,7 @@ function ContextMenuItem({
 
 function SessionLifecycleItem({
   session,
+  fixedBuiltin,
   sid,
   terminating,
   generatingSummary,
@@ -122,6 +129,7 @@ function SessionLifecycleItem({
   onRegenerateSummary,
 }: {
   session?: SessionInfo;
+  fixedBuiltin: boolean;
   sid: string;
   terminating: boolean;
   generatingSummary: boolean;
@@ -130,7 +138,7 @@ function SessionLifecycleItem({
   onTerminate: (sid: string) => void;
   onRegenerateSummary: (sid: string) => void;
 }) {
-  if (!session) return null;
+  if (!session || fixedBuiltin) return null;
   if (session.status === "archived") {
     return (
       <>

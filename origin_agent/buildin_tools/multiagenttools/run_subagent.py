@@ -19,7 +19,7 @@ from abstract.tools.tool import (
     tool_result,
 )
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from system.application import Application
 from entity.error import CharacterProfileError
 from subagent.profile import CharacterProfileResolver
@@ -122,7 +122,7 @@ Each call creates a new sub-agent session from the current character files and c
 
 `initial_prompt` is the first message sent to the sub-agent. `history_path` is optional. If omitted, no history is inherited. If provided, it must be a sandbox logical path to an easysave `.es` history file, such as `ws:tmp/<session_id>.es`.
 
-The sub-agent can use the tools available to the SUBAGENT scope. The same character cannot have two active sessions under one parent session.
+The sub-agent can use tools from its loaded toolsets; calls that need approval follow the parent main session's approval policy. The same character cannot have two active sessions under one parent session.
 
 ## Returns
 ```json
@@ -171,7 +171,6 @@ The sub-agent can use the tools available to the SUBAGENT scope. The same charac
         },
         is_async=True,
         danger_level=ToolDangerLevel.safe,
-        availability=ToolAvailability.MAIN,
         )
 
     def ensure_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:

@@ -21,3 +21,10 @@ CONTEXT_COMPRESSION_RATIO: float = 0.3
 CONTEXT_COMPRESSION_STARTED_TEMPLATE: str = "messages/context_compression_started.txt"
 CONTEXT_COMPRESSION_DONE_TEMPLATE: str = "messages/context_compression_done.txt"
 CONTEXT_COMPRESSION_BLOCKED_TEMPLATE: str = "messages/context_compression_blocked.txt"
+
+# 工具结果上下文占用提醒：最新完成请求测量越过这些整数百分比时，每个阈值触发一次内嵌提醒。
+CONTEXT_USAGE_REMINDER_THRESHOLDS: tuple[int, ...] = (50, 75)
+# 运行时自动提醒的来源标识，区别于真实用户、互联或子 Agent 输入。
+CONTEXT_USAGE_REMINDER_SOURCE: str = "context_usage"
+# 提醒正文模板路径；占位符由本次测量与触发阈值填充。
+CONTEXT_USAGE_REMINDER_TEMPLATE: str = "messages/context_usage_reminder.txt"

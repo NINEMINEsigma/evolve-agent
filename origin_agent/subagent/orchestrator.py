@@ -21,6 +21,7 @@ from typing import Any, Callable, Coroutine, Iterator
 from fastapi import WebSocket
 
 from entity.constant import (
+    DEFAULT_MAIN_AGENT_CHARACTER_NAME,
     SYSTEM_CHARACTER_NAME,
     USER_CHARACTER_NAME,
     SUBAGENT_TEMP_DIR_NAME,
@@ -30,7 +31,6 @@ from entity.constant import (
 )
 from entity.history_type import AssistantReplyMessage, FormalBlock, HistoryMessage, ToolResultMessage, UserMessage
 from entity.puretype import (
-    ToolAvailability,
     ToolDangerLevel,
     LLMProfile,
     CharacterProfile,
@@ -44,16 +44,35 @@ from entity.puretype import (
     SubAgentSnapshotResponse,
     SubAgentUpdate,
     QueuedMessage,
+    AgentOutputEvent,
+    ApprovalPendingOutput,
+    ApprovalDecisionOutput,
+    AssistantMessageOutput,
+    HistoryUpdatedOutput,
+    ProgressOutput,
+    StreamDeltaOutput,
+    StreamDoneOutput,
+    SubAgentStateOutput,
+    SubagentUpdateOutput,
+    SystemMessageOutput,
+    ToolCallOutput,
+    ToolCallsDiscardedOutput,
+    ToolResultOutput,
+    UsageUpdateOutput,
+    UserMessageOutput,
 )
+from entity.puretype_after import InboxMessageInput
 from entity.error import ApplicationStoppingError, LifecycleFailure, SessionAccessError, SubAgentPresentationError
 from entry.agent_support.multimodal import project_message_display_content
 from gateway.notifications import get_subagent_update_socket, push_subagent_update
 from system.lifecycle import TaskOwner, requires_lifecycle_propagation
 from system.templates import read_template
 from util.assistant_content import reply_display_parts, reply_reasoning_text
-from util.message_content import parse_content_blocks
+from util.message_content import parse_content_blocks, text_content_blocks
+from interface.agent_output import IAgentOutputSubscriber, IAgentOutputSubscription
 from interface.frontend_sink import IFrontendSink
 from interface.filesystem import IFileSystem
+from interface.history_persistence import IHistoryPersistenceSystem
 from interface.approval_system import IApprovalSystem
 from interface.agentspace_service import IAgentspaceService
 from interface.cron_router import ICronRouter
@@ -64,13 +83,19 @@ from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
 from interface.subagent_orchestrator import Decision, ISubAgentOrchestrator
 from interface.tool_registry import IToolRegistry
-from entry.base_agent_loop import IMainSessionLoop, UserMessage as InboxUserMessage
+from entry.base_agent_loop import IMainSessionLoop
+from entry.agent_loop import (
+    AgentLoop,
+    SUB_MESSAGE_SEPARATOR,
+    format_user_message,
+    format_user_message_blocks,
+)
+from entry.agent_sink import ParentAgentInteraction
+from entry.input_terminal import build_inbox_input, build_queued_input
 from entity.puretype import SubAgentFeedbackDelivery
 
 from .context import build_subagent_context, build_taskagent_context
 from .feedback_projection import project_subagent_user_feedback
-from .loop import SUB_MESSAGE_SEPARATOR, SubAgentLoop, format_user_message_blocks
-from .taskloop import TaskAgentLoop
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +147,139 @@ def _history_feedback(
         )
 
 
+class _ChildOutputSubscriber(IAgentOutputSubscriber):
+    """Subscribes to one child Loop and converts formal output events upward."""
+
+    def __init__(self, context: "_OrchestratorContext", session_id: str, name: str) -> None:
+        self._context = context
+        self._session_id = session_id
+        self._name = name
+
+    async def deliver_output_event(self, event: AgentOutputEvent) -> None:
+        ctx = self._context
+        sid = self._session_id
+        name = self._name
+        if isinstance(event, SubAgentStateOutput):
+            ctx._queue_subagent_update(sid, name, None)
+            return
+        if isinstance(event, UserMessageOutput):
+            ctx._queue_subagent_update(sid, name, SubAgentFeedback(
+                role="user",
+                content=event.content,
+                character_name=event.character_name,
+                history_index=event.message_index,
+                context_ready=event.context_ready,
+                message_suffix=event.message_suffix,
+                dynamic_message_suffix=event.dynamic_message_suffix,
+            ))
+            return
+        if isinstance(event, AssistantMessageOutput):
+            ctx._queue_subagent_update(sid, name, SubAgentFeedback(
+                role="assistant",
+                content=event.content,
+                reasoning=event.reasoning,
+                reply_parts=event.reply_parts,
+                character_name=event.character_name,
+            ))
+            return
+        if isinstance(event, ToolCallOutput):
+            ctx._queue_subagent_update(sid, name, SubAgentFeedback(
+                role="tool_call",
+                tool_call_id=event.tool_call_id,
+                tool_name=event.tool_name,
+                tool_args=event.args,
+                character_name=event.character_name,
+            ))
+            return
+        if isinstance(event, ToolResultOutput):
+            ctx._queue_subagent_update(sid, name, SubAgentFeedback(
+                role="tool_result",
+                tool_call_id=event.tool_call_id,
+                tool_name=event.tool_name,
+                content=event.content,
+                is_error=event.is_error,
+                character_name=event.character_name,
+            ))
+            return
+        if isinstance(event, ApprovalPendingOutput):
+            ctx._queue_subagent_update(sid, name, SubAgentFeedback(
+                role="approval_pending",
+                tool_call_id=event.tool_call_id,
+                tool_name=event.tool_name,
+                tool_args=event.tool_args,
+            ))
+            return
+        if isinstance(event, ApprovalDecisionOutput):
+            ctx._queue_subagent_update(sid, name, SubAgentFeedback(
+                role="approval_decision",
+                tool_call_id=event.tool_call_id,
+                tool_name=event.tool_name,
+                content=event.content,
+            ))
+            return
+        if isinstance(event, StreamDeltaOutput):
+            if event.delta or event.reply_parts:
+                ctx._queue_subagent_update(sid, name, SubAgentFeedback(
+                    role="assistant",
+                    content=event.delta,
+                    reasoning=event.reasoning_delta,
+                    reply_parts=event.reply_parts,
+                    character_name=event.character_name,
+                ))
+            if event.tool_call_delta is not None:
+                ctx._queue_subagent_update(sid, name, SubAgentFeedback(role="tool_call_delta"))
+            return
+        if isinstance(event, StreamDoneOutput):
+            await self._forward(ctx, StreamDoneOutput(
+                session_id=ctx._parent_session_id,
+                stream_id=event.stream_id,
+                finish_reason=event.finish_reason,
+                content=event.content,
+                metrics=event.metrics,
+                discard=event.discard,
+            ), warn=True)
+            return
+        if isinstance(event, UsageUpdateOutput):
+            await self._forward(ctx, event, warn=False)
+            return
+        if isinstance(event, ProgressOutput):
+            await self._forward(ctx, ProgressOutput(
+                session_id=ctx._parent_session_id,
+                tool_name=event.tool_name,
+                payload=event.payload,
+            ), warn=True)
+            return
+        if isinstance(event, SubagentUpdateOutput):
+            await self._forward(ctx, SubagentUpdateOutput(
+                session_id=ctx._parent_session_id,
+                payload=event.payload,
+            ), warn=True)
+            return
+        if isinstance(event, SystemMessageOutput):
+            await self._forward(ctx, SystemMessageOutput(
+                session_id=ctx._parent_session_id,
+                content=event.content,
+                history_index=event.history_index,
+                is_system_status=event.is_system_status,
+            ), warn=True)
+            return
+        if isinstance(event, (HistoryUpdatedOutput, ToolCallsDiscardedOutput)):
+            return
+        raise LifecycleFailure(f"Unsupported child output event: {event.kind.value}")
+
+    @staticmethod
+    async def _forward(ctx: "_OrchestratorContext", event: AgentOutputEvent, *, warn: bool) -> None:
+        try:
+            await ctx._forward_parent_output(event)
+        except Exception:
+            if not warn:
+                raise
+            logger.warning(
+                "Failed to forward child output event | kind=%s parent=%s",
+                event.kind.value, ctx._parent_session_id, exc_info=True,
+            )
+
+
 class _OrchestratorContext:
     """单个主会话的子 Agent 上下文。"""
 
@@ -136,17 +294,47 @@ class _OrchestratorContext:
         self._on_failure = on_failure
         self._parent_session_id: str = parent_session_id
         self._session_manager = session_manager
-        self._active: dict[str, SubAgentLoop] = {}
+        self._active: dict[str, AgentLoop] = {}
         self._active_task: dict[str, asyncio.Task] = {}
         self._subagent_names: dict[str, str] = {}  # session_id -> registry_name
         self._starting: dict[str, str] = {}  # session_id -> registry_name, startup registration
         self._startup_tasks: dict[str, asyncio.Task] = {}
         self._waiter_tasks: dict[str, asyncio.Task] = {}  # SP-5 D4：per-subagent event waiter
+        self._output_subscriptions: dict[str, IAgentOutputSubscription] = {}
         self._notifications = TaskOwner(f"child-notifications:{parent_session_id}", on_failure)
         self._pending_updates: deque[tuple[WebSocket, SubAgentUpdate]] = deque()
         self._notification_drain: asyncio.Task[None] | None = None
         self._interrupted: bool = False
         self._shutting_down: bool = False
+
+    def _subscribe_child_output(self, session_id: str, loop: AgentLoop, name: str) -> None:
+        interaction = ParentAgentInteraction(loop)
+        loop.set_interaction(interaction)
+        subscription = loop.output_terminal.subscribe(
+            _ChildOutputSubscriber(self, session_id, name),
+        )
+        self._output_subscriptions[session_id] = subscription
+
+    def _unsubscribe_child_output(self, session_id: str, loop: AgentLoop | None = None) -> None:
+        subscription = self._output_subscriptions.pop(session_id, None)
+        if subscription is not None:
+            subscription.unsubscribe()
+        if loop is not None:
+            loop.output_terminal.close()
+
+    def _unsubscribe_all_child_output(self) -> None:
+        for session_id, subscription in tuple(self._output_subscriptions.items()):
+            subscription.unsubscribe()
+            loop = self._active.get(session_id)
+            if loop is not None:
+                loop.output_terminal.close()
+        self._output_subscriptions.clear()
+
+    async def _forward_parent_output(self, event: AgentOutputEvent) -> None:
+        parent_loop = self._session_manager.get_loop(self._parent_session_id)
+        if parent_loop is None:
+            return
+        await parent_loop.loop.publish_output(event)
 
     async def _drain_subagent_updates(self) -> None:
         try:
@@ -283,28 +471,30 @@ class _OrchestratorContext:
         prompt: str,
         profile: LLMProfile
         ) -> None:
-        """创建 TaskAgentLoop 并以 asyncio.Task 启动。"""
-        parent_ctx = self._require_agent_loop().loop.app.get_system(IRuntimeSystem).context
+        """创建临时子 Agent（统一 AgentLoop 显式配置）并以 asyncio.Task 启动。"""
+        parent_loop = self._require_agent_loop()
+        await parent_loop.loop.app.get_system(IHistoryPersistenceSystem).wait_if_paused()
+        parent_ctx = parent_loop.loop.app.get_system(IRuntimeSystem).context
         ctx = build_taskagent_context(profile, parent_ctx)
 
-        tools = self._build_task_tool_set()
-
-        def _push_msg(event: SubAgentFeedback | dict[str, Any] | None) -> None:
-            self._queue_subagent_update(session_id, "taskagent", event, interactive=False)
-
-        loop = TaskAgentLoop(
-            ctx, session_id, tools,
-            on_message=_push_msg,
+        loop = AgentLoop(
+            parent_loop.loop.app,
+            session_id,
+            subagent_context=ctx,
             parent_session_id=self._parent_session_id,
-            parent_character_agent=self._require_agent_loop().current_character_agent,
+            parent_character_agent=parent_loop.current_character_agent,
             name="taskagent",
+            prompt_mode="task",
+            max_tool_danger_level=ToolDangerLevel.safe,
+            wait_for_input=False,
+            persist_history_on_stop=False,
+            interactive=False,
+            approval_required=False,
         )
-        # TODO: 后续可按任务类型或调用方声明为临时Agent预加载工具集，
-        # 减少先调用 LoadToolset 再执行任务所占用的工具循环轮次；
-        # 预加载不得绕过“已加载工具集 ∩ TASKAGENT ∩ safe”权限过滤。
         self._active[session_id] = loop
         self._subagent_names[session_id] = "taskagent"
         try:
+            self._subscribe_child_output(session_id, loop, "taskagent")
             self._queue_subagent_update(session_id, "taskagent", status_override="running", interactive=False)
             task = asyncio.create_task(
                 self._run_subagent_observed(loop, prompt, loop.user_character_name, "direct"),
@@ -326,7 +516,8 @@ class _OrchestratorContext:
 
         logger.info(
             "Taskagent started | parent=%s session=%s model=%s tools=%d",
-            self._parent_session_id, session_id, ctx.llm_profile.model, len(tools),
+            self._parent_session_id, session_id, ctx.llm_profile.model,
+            len(loop.get_effective_visible_tool_names()),
         )
 
     async def stop_taskagent(self, session_id: str) -> SubAgentStopResult:
@@ -366,6 +557,7 @@ class _OrchestratorContext:
         if waiter is not None and not waiter.done():
             waiter.cancel()
             await asyncio.gather(waiter, return_exceptions=True)
+        self._unsubscribe_child_output(session_id, sub)
 
         logger.info("Taskagent stopped | session=%s", session_id)
 
@@ -385,7 +577,7 @@ class _OrchestratorContext:
 
     # ── 交互 ────────────────────────────────────────────────────────
 
-    def _drain_outbox(self, sub: SubAgentLoop) -> list[str]:
+    def _drain_outbox(self, sub: AgentLoop) -> list[str]:
         """将反馈作为显式交付返回给调用方并确认一次。"""
         items = sub.get_pending_feedback()
         if not items:
@@ -403,13 +595,11 @@ class _OrchestratorContext:
             raise LookupError(f"Sub-agent does not exist: {session_id}")
         if sub.completed or sub.terminated or sub.inbox.frozen:
             raise ApplicationStoppingError(f"Sub-agent no longer accepts input: {session_id}")
-        return sub.enqueue_inbox_message(
-            InboxUserMessage(
-                content=parse_content_blocks(message.content),
-                character_name=message.character_name or USER_CHARACTER_NAME,
-            ),
+        return sub.input_terminal.publish(build_inbox_input(
+            parse_content_blocks(message.content),
+            character_name=message.character_name or USER_CHARACTER_NAME,
             from_parent=message.source != "user",
-        )
+        ))
 
     def user_direct_unavailable_reason(self, session_id: str) -> str | None:
         if session_id in self._starting:
@@ -417,7 +607,7 @@ class _OrchestratorContext:
         sub = self._active.get(session_id)
         if sub is None:
             return "Sub-Agent is no longer available in this parent session."
-        if isinstance(sub, TaskAgentLoop):
+        if not sub.interactive:
             return "Task Agents do not accept direct user input."
         if sub.completed or sub.terminated or sub.inbox.frozen:
             return "Sub-Agent no longer accepts input."
@@ -439,10 +629,9 @@ class _OrchestratorContext:
             )
         sub = self._active[session_id]
         wrapped = format_user_message_blocks("User", "user_direct", message, co_recipients)
-        sub.enqueue_inbox_message(
-            InboxUserMessage(content=wrapped, character_name=USER_CHARACTER_NAME),
-            from_parent=False,
-        )
+        sub.input_terminal.publish(build_inbox_input(
+            wrapped, character_name=USER_CHARACTER_NAME, from_parent=False,
+        ))
         return SubAgentChatResult(success=True, session_id=session_id)
 
     async def chat(
@@ -485,9 +674,12 @@ class _OrchestratorContext:
             )
         # 没有未送达反馈，正常发送
         character_name = self._require_agent_loop().current_character_agent
-        sub.inject_parent_message(
-            message, user_name, message_type, co_recipients, character_name=character_name
-        )
+        content = format_user_message(user_name, message_type, message, co_recipients)
+        sub.input_terminal.publish(build_inbox_input(
+            content,
+            character_name=character_name if message_type != "user_direct" else USER_CHARACTER_NAME,
+            from_parent=message_type != "user_direct",
+        ))
         return SubAgentChatResult(success=True, session_id=session_id)
 
     async def approve(
@@ -551,6 +743,7 @@ class _OrchestratorContext:
             waiter.cancel()
             await asyncio.gather(waiter, return_exceptions=True)
         self._subagent_names.pop(session_id, None)
+        self._unsubscribe_child_output(session_id, sub)
 
         logger.info("Subagent stopped | session=%s path=%s", session_id, history_logical_path)
         self._queue_subagent_update(
@@ -592,7 +785,7 @@ class _OrchestratorContext:
                 status=status,
                 feedback=feedback,
                 pending_approvals=sub.pending_approvals_info,
-                interactive=not isinstance(sub, TaskAgentLoop),
+                interactive=sub.interactive,
                 reply_wait=sub.reply_wait,
             )
         return SubAgentSnapshotResponse(
@@ -628,7 +821,9 @@ class _OrchestratorContext:
         """运行任务完全结束后，提交普通子Agent Inbox并保存历史。"""
         for session_id, sub in tuple(self._active.items()):
             await sub.flush_inbox(
-                history_path=None if isinstance(sub, TaskAgentLoop) else self._history_path(session_id),
+                history_path=(
+                    self._history_path(session_id) if sub.persist_history_on_stop else None
+                ),
             )
 
     async def transfer_shutdown_feedback(self) -> None:
@@ -654,6 +849,7 @@ class _OrchestratorContext:
         await self.stop_rounds()
         await self.flush_inputs()
         await self.transfer_shutdown_feedback()
+        self._unsubscribe_all_child_output()
 
         await self._notifications.cancel_and_wait(timeout=SYSTEM_QUIESCE_TIMEOUT_SECONDS)
         self._pending_updates.clear()
@@ -674,7 +870,7 @@ class _OrchestratorContext:
         try:
             sub = self._active.get(session_id)
             if interactive is None:
-                interactive = not isinstance(sub, TaskAgentLoop)
+                interactive = sub.interactive if sub is not None else True
             status = (
                 SubAgentStatus(status_override) if status_override is not None
                 else SubAgentStatus.completed if sub is not None and sub.completed
@@ -708,11 +904,26 @@ class _OrchestratorContext:
         except Exception as error:
             raise SubAgentPresentationError("Child update registration failed") from error
 
+    def _publish_initial_prompt(
+        self, sub: AgentLoop, initial_prompt: str, user_name: str, message_type: str,
+    ) -> None:
+        initial_character_name = (
+            USER_CHARACTER_NAME if message_type == "user_direct"
+            else (sub.parent_character_agent or DEFAULT_MAIN_AGENT_CHARACTER_NAME)
+        )
+        event = InboxMessageInput(
+            content=text_content_blocks(format_user_message(user_name, message_type, initial_prompt)),
+            character_name=initial_character_name,
+            from_parent=message_type != "user_direct",
+        )
+        sub.input_terminal.publish(event)
+
     async def _run_subagent_observed(
-        self, sub: SubAgentLoop, initial_prompt: str, user_name: str, message_type: str,
+        self, sub: AgentLoop, initial_prompt: str, user_name: str, message_type: str,
     ) -> None:
         try:
-            await sub.run(initial_prompt, user_name, message_type)
+            self._publish_initial_prompt(sub, initial_prompt, user_name, message_type)
+            await sub.run()
         except SubAgentPresentationError as error:
             self._on_failure(error)
         except BaseExceptionGroup as error:
@@ -745,7 +956,7 @@ class _OrchestratorContext:
     def _rollback_startup(
         self,
         session_id: str,
-        loop: SubAgentLoop
+        loop: AgentLoop
         ) -> None:
         """回滚已经提交但尚未完成的子Agent启动。"""
         if self._active.get(session_id) is loop:
@@ -759,6 +970,7 @@ class _OrchestratorContext:
         waiter = self._waiter_tasks.pop(session_id, None)
         if waiter is not None and not waiter.done():
             waiter.cancel()
+        self._unsubscribe_child_output(session_id, loop)
         loop.stop()
 
     def _observe_startup_presentation_failure(self, error: BaseException) -> None:
@@ -791,26 +1003,30 @@ class _OrchestratorContext:
         message_type: str,
         history_path: str | None = None
         ) -> None:
-        """创建 SubAgentLoop 并以 asyncio.Task 启动。
+        """创建普通子 Agent（统一 AgentLoop 配置）并以 asyncio.Task 启动。
 
         历史文件与前端回放事件先在未提交状态中准备；只有全部准备成功后，
         才将实例登记为 active。登记后若启动阶段失败，则统一回滚运行态对象。
         """
-        parent_ctx = self._require_agent_loop().loop.app.get_system(IRuntimeSystem).context
+        parent_loop = self._require_agent_loop()
+        await parent_loop.loop.app.get_system(IHistoryPersistenceSystem).wait_if_paused()
+        parent_ctx = parent_loop.loop.app.get_system(IRuntimeSystem).context
         ctx = build_subagent_context(
-            profile, parent_ctx, self._require_agent_loop().loop.app.get_system(ILLMProfileStore),
+            profile, parent_ctx, parent_loop.loop.app.get_system(ILLMProfileStore),
         )
-        tools = self._build_tool_set()
 
-        def _push_msg(event: SubAgentFeedback | dict[str, Any] | None) -> None:
-            self._queue_subagent_update(session_id, name, event)
-
-        loop = SubAgentLoop(
-            ctx, session_id, tools,
-            on_message=_push_msg,
+        loop = AgentLoop(
+            parent_loop.loop.app,
+            session_id,
+            subagent_context=ctx,
             parent_session_id=self._parent_session_id,
-            parent_character_agent=self._require_agent_loop().current_character_agent,
+            parent_character_agent=parent_loop.current_character_agent,
             name=name,
+            prompt_mode="child",
+            wait_for_input=True,
+            persist_history_on_stop=True,
+            interactive=True,
+            approval_required=True,
         )
 
         history_events: list[SubAgentFeedback] = []
@@ -835,6 +1051,7 @@ class _OrchestratorContext:
         self._active[session_id] = loop
         self._subagent_names[session_id] = name
         try:
+            self._subscribe_child_output(session_id, loop, name)
             self._queue_subagent_update(session_id, name, status_override="running")
             for event in history_events:
                 self._queue_subagent_update(session_id, name, event)
@@ -859,34 +1076,9 @@ class _OrchestratorContext:
 
         logger.info(
             "Subagent started | parent=%s session=%s model=%s tools=%d",
-            self._parent_session_id, session_id, ctx.llm_profile.model, len(tools),
+            self._parent_session_id, session_id, ctx.llm_profile.model,
+            len(loop.get_effective_visible_tool_names()),
         )
-
-    def _build_tool_set(self) -> list[dict[str, Any]]:
-        """构建子 Agent 的工具集 — 仅包含 availability 包含 SUBAGENT 或 EVERY 的工具。"""
-        from system.application import Application
-        tool_registry = Application.current().get_system(IToolRegistry)
-        return tool_registry.get_definitions_for_availability(ToolAvailability.SUBAGENT)
-
-    def _build_task_tool_set(self) -> list[dict[str, Any]]:
-        """构建 taskagent 工具集 — 仅 TASKAGENT 作用域 + safe 等级。
-
-        复用 get_definitions_for_availability 获取 OpenAI 包装格式的 schema，
-        然后按 danger_level 过滤为 safe。
-        """
-        from system.application import Application
-        tool_registry = Application.current().get_system(IToolRegistry)
-        all_defs: list[dict] = tool_registry.get_definitions_for_availability(
-            ToolAvailability.TASKAGENT,
-        )
-        result: list[dict] = []
-        for schema in all_defs:
-            func: dict = schema.get("function") or {}
-            name: str = func.get("name", "")
-            entry = tool_registry.get_tool(name)
-            if entry is not None and entry.danger_level == ToolDangerLevel.safe:
-                result.append(schema)
-        return result
 
     def _get_agent_loop(self) -> IMainSessionLoop | None:
         """只从SessionManager取得当前仍存在的真实父会话Loop。"""
@@ -905,7 +1097,7 @@ class _OrchestratorContext:
     async def _subagent_waiter(
         self,
         session_id: str,
-        sub: SubAgentLoop
+        sub: AgentLoop
         ) -> None:
         """per-subagent 事件驱动 waiter：outbox/pending 变化时即时投递父队列。
 
@@ -922,7 +1114,7 @@ class _OrchestratorContext:
                 # 正常运行期间才把反馈投递到父队列；关闭阶段由专用交接处理。
                 await self._flush_subagent_message(session_id, sub)
                 if sub.completed or sub.terminated:
-                    if isinstance(sub, TaskAgentLoop) and sub.completed:
+                    if not sub.wait_for_input and sub.completed:
                         await sub.flush_inbox()
                         self._cleanup_taskagent(session_id)
                     self._waiter_tasks.pop(session_id, None)
@@ -933,7 +1125,7 @@ class _OrchestratorContext:
     async def _flush_subagent_message(
         self,
         session_id: str,
-        sub: SubAgentLoop
+        sub: AgentLoop
         ) -> None:
         """收集单个子 Agent 的 outbox + pending 快照，格式化为 [subagent-result] 并 push 父队列。"""
         feedback = sub.get_pending_feedback()
@@ -963,20 +1155,21 @@ class _OrchestratorContext:
         if loop.loop.message_queue is None:
             logger.warning("Cannot flush subagent message: parent queue unavailable | session=%s", session_id)
             return
-        loop.loop.message_queue.push(
+        loop.loop.input_terminal.publish(build_queued_input(
             full_message, character_name=SYSTEM_CHARACTER_NAME, source="subagent",
-        )
+        ))
         if feedback:
             sub.mark_feedback_delivered([item.sequence for item in feedback])
         logger.debug("Subagent result pushed to parent queue | parent=%s session=%s", self._parent_session_id, session_id)
 
     def _cleanup_taskagent(self, session_id: str) -> None:
         """清理已完成的 taskagent。"""
-        self._active.pop(session_id, None)
+        loop = self._active.pop(session_id, None)
         task = self._active_task.pop(session_id, None)
         if task and not task.done():
             task.cancel()
         self._subagent_names.pop(session_id, None)
+        self._unsubscribe_child_output(session_id, loop)
         logger.info("Taskagent cleaned up | session=%s", session_id)
 
     @staticmethod

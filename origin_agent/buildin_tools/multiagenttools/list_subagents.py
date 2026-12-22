@@ -15,7 +15,7 @@ from abstract.tools.tool import (
     tool_result,
 )
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from system.application import Application
 from subagent.profile import CharacterProfileResolver
 
@@ -142,7 +142,6 @@ The `agents` result is an array so duplicate names and their individual errors r
         },
         is_async=True,
         danger_level=ToolDangerLevel.safe,
-        availability=ToolAvailability.MAIN,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

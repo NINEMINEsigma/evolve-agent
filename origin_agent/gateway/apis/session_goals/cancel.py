@@ -24,9 +24,10 @@ class SessionGoalCancelAPI(APIComponent):
             )
             interrupt = None
             if receipt.changed and loop is not None and task is not None:
-                interrupt = await loop.request_interrupt(
+                from entity.puretype_after import InterruptInput
+                interrupt = await loop.loop.input_terminal.dispatch(InterruptInput(
                     reason="goal_cancel", expected_round_task=task, match_expected_round=True,
-                )
+                ))
             return GoalCancelResponse(
                 session_id=session_id, goal_id=goal_id, revision=receipt.revision,
                 changed=receipt.changed, status=receipt.status or manager.goals.read_goal(session_id, goal_id).goal.status,

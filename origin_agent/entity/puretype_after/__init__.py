@@ -10,9 +10,24 @@ from .mods import ModMessageReplacement
 from .session import ToolChainReplacement
 from .session_export import SessionExportHistorySource
 from .tool import MessageBlockLocation, ReservedToolInputs, ToolOutput, ToolResultNotification
+from .input_events import (
+    AgentInputKind,
+    AgentInputEvent,
+    QueuedMessageInput,
+    InboxMessageInput,
+    ResumeInput,
+    RegenerateInput,
+    ContinuationInput,
+    InterruptInput,
+    CancelInput,
+    DisgustInput,
+)
 
 __all__ = [
     "ModMessageReplacement", "ToolChainReplacement", "SessionExportHistorySource",
     "MessageBlockLocation", "ReservedToolInputs", "ToolOutput", "ToolResultNotification",
     "LLMResponse", "PreparedMultimodalRequest", "StreamChunk", "WorkerResult",
+    "AgentInputKind", "AgentInputEvent", "QueuedMessageInput", "InboxMessageInput",
+    "ResumeInput", "RegenerateInput", "ContinuationInput", "InterruptInput",
+    "CancelInput", "DisgustInput",
 ]

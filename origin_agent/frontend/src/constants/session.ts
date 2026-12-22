@@ -1,8 +1,5 @@
-/** 内置会话 ID */
+/** 固定内置会话（随意聊聊）的固定 ID；保护策略按会话 fixed_builtin 字段判断，不由此 ID 推断。 */
 export const COLLOQUY_SID = "____buildin_colloquy__";
-
-/** 角色选择已全部退役时保留显式空受众，避免空数组被解释为全体。 */
-export const NO_CHARACTER_SELECTION = "";
 
 /** 会话 ID 截断长度 */
 export const SID_SHORT_LEN = 8;    // 用于标题回退显示

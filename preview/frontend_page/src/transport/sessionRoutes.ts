@@ -1,9 +1,8 @@
 import type { MessageContent } from "@origin/types";
-import type { SessionMediaListResponseDto } from "@origin/features/sessionMedia/types";
+import { isMediaPolicy, type SessionMediaListResponseDto } from "@origin/features/sessionMedia/types";
 import type { SessionContextLimitState } from "@origin/features/sessionContextLimit/types";
 import type { GoalDetailResponse, GoalJournalPage, GoalTodosPage, SessionGoalsPage, SessionTodosPage } from "@origin/features/sessionGoals/types";
 import type { PreviewRuntime } from "../types";
-import { COLLOQUY_SID } from "@origin/constants/session";
 import { SESSION_MEDIA } from "@origin/constants/sessionMedia";
 import { enqueueReply, finishInterruptedReply, syncHistory } from "../runtime/conversation";
 import { PreviewHttpError, PreviewValidationError, flag, integer, jsonResponse, queryInteger, readBody, strings, text } from "./contracts";
@@ -100,7 +99,7 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       if (body.mode !== "rotate" && body.mode !== "compress") throw new PreviewValidationError([{ loc: ["body", "mode"], msg: "Expected rotate or compress", type: "enum" }]);
       const expected = integer(body.expected_revision, 0, ["body", "expected_revision"]);
       const current = store.session(id);
-      if (id === COLLOQUY_SID || current.info.loop_type === "colloquy") throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Colloquy context-limit mode is fixed", { session_id: id });
+      if (current.info.fixed_builtin) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Fixed built-in session context-limit mode is fixed", { session_id: id });
       if (current.info.status === "archived") throw new PreviewHttpError(403, "session_archived", "Archived session cannot be changed", { session_id: id });
       if (current.contextLimitRevision !== expected) throw new PreviewHttpError(409, "context_limit_revision_conflict", "Context-limit settings changed; read the current setting before retrying", { session_id: id });
       if (current.contextLimitRevision === Number.MAX_SAFE_INTEGER) throw new Error("Context-limit settings revision cannot be incremented");
@@ -108,7 +107,7 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       current.contextLimitRevision++;
     }
     const current = store.session(id);
-    const fixed = id === COLLOQUY_SID || current.info.loop_type === "colloquy";
+    const fixed = current.info.fixed_builtin;
     const response = jsonResponse({
       session_id: id, mode: fixed ? "compress" : current.contextLimitMode,
       revision: fixed ? 0 : current.contextLimitRevision, editable: !fixed && current.info.status !== "archived",
@@ -117,7 +116,7 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
     return response;
   }
   if (!suffix && method === "DELETE") {
-    if (id === COLLOQUY_SID) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Built-in session cannot be deleted", { session_id: id });
+    if (session.info.fixed_builtin) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Fixed built-in session cannot be deleted", { session_id: id });
     runtime.events.closeSession(id, 4004); store.drafts.delete(id); store.sessions.delete(id);
     return jsonResponse({ deleted: true });
   }
@@ -214,16 +213,21 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       }
       case "history/media": {
         const offset = queryInteger(url, "offset", 0), limit = queryInteger(url, "limit", 100, ["query", "limit"], 1, 500);
-        const enabled = session.media.filter((item) => item.send_multimodal);
-        const disabled = session.media.filter((item) => !item.send_multimodal);
+        const policyTotals: SessionMediaListResponseDto["policy_totals"] = {
+          auto: { count: 0, inline_payload_chars: 0, unknown_payload_count: 0 },
+          no_forward: { count: 0, inline_payload_chars: 0, unknown_payload_count: 0 },
+          fixed_forward: { count: 0, inline_payload_chars: 0, unknown_payload_count: 0 },
+        };
+        for (const item of session.media) {
+          const totals = policyTotals[item.media_policy];
+          totals.count++;
+          if (item.inline_payload_chars === null) totals.unknown_payload_count++;
+          else totals.inline_payload_chars += item.inline_payload_chars;
+        }
         const data: SessionMediaListResponseDto = {
           session_id: id, history_count: session.historyCount, total_count: session.media.length, offset, limit,
           editable: session.info.status !== "archived", items: session.media.slice(offset, offset + limit),
-          enabled_count: enabled.length, disabled_count: disabled.length,
-          enabled_inline_payload_chars: enabled.reduce((sum, item) => sum + (item.inline_payload_chars ?? 0), 0),
-          disabled_inline_payload_chars: disabled.reduce((sum, item) => sum + (item.inline_payload_chars ?? 0), 0),
-          enabled_unknown_payload_count: enabled.filter((item) => item.inline_payload_chars === null).length,
-          disabled_unknown_payload_count: disabled.filter((item) => item.inline_payload_chars === null).length,
+          policy_totals: policyTotals,
         };
         return jsonResponse(data);
       }
@@ -234,11 +238,11 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       case "auto-title": session.info.title = labels.script.title; return jsonResponse({ title: session.info.title });
       case "auto-tags": session.info.tags = [...labels.script.tags]; return jsonResponse({ tags: session.info.tags });
       case "regenerate-summary":
-        if (id === COLLOQUY_SID) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Built-in session summary cannot be regenerated", { session_id: id });
+        if (session.info.fixed_builtin) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Fixed built-in session summary cannot be regenerated", { session_id: id });
         return jsonResponse({ success: true, summary: labels.script.summary });
       case "pin": session.info.pinned = !session.info.pinned; return jsonResponse({ pinned: session.info.pinned });
       case "terminate":
-        if (id === COLLOQUY_SID) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Built-in session cannot be terminated", { session_id: id });
+        if (session.info.fixed_builtin) throw new PreviewHttpError(403, "colloquy_operation_forbidden", "Fixed built-in session cannot be terminated", { session_id: id });
         runtime.events.cancelSession(id, true); finishInterruptedReply(runtime, id); session.confirm = null; session.ask = null;
         session.info.status = "archived"; syncHistory(runtime, id);
         return jsonResponse({ terminated: true, metadata_warnings: [] });
@@ -253,7 +257,8 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
         store.trim(id, index + 1);
         runtime.events.emitSession(id, { type: "system", session_id: id, content: JSON.stringify({ regenerate_trim: true,
           keep_count: index + 1, message_index: index, usage: session.usage }) });
-        enqueueReply(runtime, id, { content: row.content, profileName, requireToolCall: body.require_tool_call === true, regenerate: true });
+        enqueueReply(runtime, id, { content: row.content, profileName, requireToolCall: body.require_tool_call === true, regenerate: true,
+          visibleCharacters: row.visible_characters ?? undefined, responseCharacters: row.response_characters ?? undefined });
         return jsonResponse({ regenerate: true });
       }
       case "resume": store.idle(id); enqueueReply(runtime, id, { content: "", regenerate: true }); return jsonResponse({ resumed: true });
@@ -290,11 +295,18 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       if (!SESSION_MEDIA.ID_PATTERN.test(mediaId)) throw new PreviewValidationError([{ loc: ["path", "media_id"], msg: "Invalid media instance identity", type: "string_pattern_mismatch" }]);
       store.writable(id);
       const entry = session.media.find((item) => item.media_id === mediaId);
-      const enabled = flag(body.send_multimodal, ["body", "send_multimodal"]);
-      const expected = flag(body.expected_send_multimodal, ["body", "expected_send_multimodal"]);
-      if (!entry) throw new PreviewHttpError(404, "media_not_found", "Media instance does not exist", { media_id: decodeURIComponent(media[1]) });
-      if (entry.send_multimodal !== expected) throw new PreviewHttpError(409, "media_conflict", "Media state has changed", { media_id: entry.media_id });
-      entry.send_multimodal = enabled;
+      for (const key of Object.keys(body)) {
+        if (key !== "media_policy" && key !== "expected_media_policy") {
+          throw new PreviewValidationError([{ loc: ["body", key], msg: "Extra inputs are not permitted", type: "extra_forbidden" }]);
+        }
+      }
+      const policy = body.media_policy;
+      const expected = body.expected_media_policy;
+      if (!isMediaPolicy(policy)) throw new PreviewValidationError([{ loc: ["body", "media_policy"], msg: "Invalid media policy", type: "literal_error" }]);
+      if (!isMediaPolicy(expected)) throw new PreviewValidationError([{ loc: ["body", "expected_media_policy"], msg: "Invalid media policy", type: "literal_error" }]);
+      if (!entry) throw new PreviewHttpError(404, "media_not_found", "Media instance does not exist", { media_id: mediaId });
+      if (entry.media_policy !== expected) throw new PreviewHttpError(409, "media_conflict", "Media policy has changed", { media_id: entry.media_id });
+      entry.media_policy = policy;
       return jsonResponse({ session_id: id, item: entry });
     }
     const message = suffix.match(/^messages\/([^/]+)$/);
@@ -306,8 +318,9 @@ export async function handleSessionRequest(request: Request, runtime: PreviewRun
       const visible = body.visible_characters === undefined ? undefined : strings(body.visible_characters, ["body", "visible_characters"]);
       if (body.content !== undefined) {
         if (typeof body.content !== "string" && !Array.isArray(body.content)) throw new PreviewValidationError([{ loc: ["body", "content"], msg: "Invalid message content", type: "value_error" }]);
+        const previousContent = row.content;
         row.content = body.content as MessageContent;
-        store.syncMessageMedia(id, row);
+        store.syncMessageMedia(id, row, previousContent);
         row.content_excerpt = typeof row.content === "string" ? row.content.slice(0, 80) : null;
       }
       if (visible !== undefined) row.visible_characters = visible;

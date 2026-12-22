@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter
 from entity.constant import GatewayErrorCode, WEBSOCKET_CLOSE_SESSION_DELETED
 from entity.error import LifecycleFailure, SessionFileChangesBusyError
-from entity.puretype import Loop, GoalStatus
+from entity.puretype import GoalStatus
 from entity.constant.session_goals import GOAL_DELETION_REASON
 from gateway.http_boundary import business_http_error, require_business_http
 from interface.api_component import APIComponent
@@ -81,9 +81,9 @@ class DeleteSessionAPI(APIComponent):
         if info is None:
             logger.warning("Delete session rejected (not found) | session=%s", session_id)
             raise business_http_error(404, GatewayErrorCode.SESSION_NOT_FOUND, "Session not found", details={"session_id": session_id})
-        if info.loop_type == Loop.colloquy:
-            logger.warning("Delete session rejected (colloquy) | session=%s", session_id)
-            raise business_http_error(403, GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, "Colloquy session cannot be deleted", details={"session_id": session_id})
+        if info.fixed_builtin:
+            logger.warning("Delete session rejected (fixed built-in) | session=%s", session_id)
+            raise business_http_error(403, GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, "Fixed built-in session cannot be deleted", details={"session_id": session_id})
         if not manager.begin_session_delete(session_id):
             logger.warning("Delete session rejected (already deleting) | session=%s", session_id)
             raise business_http_error(409, GatewayErrorCode.SESSION_DELETING, "Session deletion already in progress", details={"session_id": session_id})

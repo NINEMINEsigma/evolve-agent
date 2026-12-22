@@ -12,6 +12,7 @@ from interface.dynamic_endpoint_system import IDynamicEndpointSystem
 from interface.filesystem import IFileSystem
 from interface.frontend_sink import IFrontendSink
 from interface.gateway_system import IGatewaySystem
+from interface.history_persistence import IHistoryPersistenceSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.lsp_manager import ILSPManager
 from interface.mcp_system import IMCPSystem
@@ -51,6 +52,7 @@ def build_system_manifest(
     from system.agentspace.service import AgentspaceService
     from system.llm_profile_store import LLMProfileStore
     from system.filesystem import FileSystem
+    from system.history_persistence import HistoryPersistenceSystem
     from system.lsp import LSPManager
     from system.modality_capability import ModalityCapabilitySystem
     from system.runtime import RuntimeSystem
@@ -62,6 +64,7 @@ def build_system_manifest(
     return [
         (IFileSystem, FileSystem()),
         (IRuntimeSystem, RuntimeSystem(context)),
+        (IHistoryPersistenceSystem, HistoryPersistenceSystem()),
         (ISubprocessRunner, SubprocessRunner()),
         (ISandbox, Sandbox()),
         (IShellManager, ShellManager()),

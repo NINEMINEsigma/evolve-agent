@@ -1,9 +1,15 @@
 """Per-request context assembly shared by History-consuming clients."""
 
 from collections.abc import Callable
-from typing import Literal, TYPE_CHECKING
+from copy import deepcopy
+from typing import Any, Literal, TYPE_CHECKING
 
+from abstract.llm.history_context import RequestBodyEncoder
 from entity.history_type import History, SystemPromptMessage
+from llm_clients.media import MediaRequestPlan, prepare_media_request, require_media_request_ready
+from llm_clients.message_view import request_template_reader
+from system.templates import read_template
+from util.json_value import same_json_value
 from entity.puretype_after import PreparedMultimodalRequest
 from entity.puretype.soul import MainAgentIdentity
 from util.message_content import text_content_blocks
@@ -17,15 +23,18 @@ class AgentHistoryContext:
 
     def __init__(
         self, actor: "ToolContext", system_prompts: Callable[[], list[str]], *,
-        tool_media_only: bool = False, dynamic_suffix: bool = True,
+        dynamic_suffix: bool = True,
     ) -> None:
         self.actor = actor
         self.system_prompts = system_prompts
-        self.tool_media_only = tool_media_only
         self.dynamic_suffix = dynamic_suffix
-        self._view: PreparedMultimodalRequest | None = None
+        self._plan: MediaRequestPlan | None = None
         self._source: History | None = None
         self._reply_source: str | None = None
+        self._reader = request_template_reader(read_template)
+        self._stream_body: dict[str, Any] | None = None
+        self._stream_owner: object | None = None
+        self._stream_options: dict[str, Any] | None = None
 
     @classmethod
     def for_agent(cls, actor: "ToolContext", *, main_identity: MainAgentIdentity | None = None,
@@ -40,12 +49,11 @@ class AgentHistoryContext:
             from system.mods import load_mod_catalog_block
 
             loop = actor.loop
-            scope = loop.get_tool_availability_scope()
             loaded = loop.get_loaded_toolsets()
             prompts = []
             if main_identity is not None:
                 prompts.extend(build_agent_system_prompt(
-                    actor.runtime_context, collect_skill_prompts(), scope, profile=actor.llm_profile,
+                    actor.runtime_context, collect_skill_prompts(), profile=actor.llm_profile,
                     session_id=actor.session_id, loaded_toolsets=loaded, main_identity=main_identity,
                 ))
             prompts.extend(role_prompts)
@@ -53,7 +61,7 @@ class AgentHistoryContext:
             if spaces:
                 prompts.append(spaces)
             if mode == "child":
-                catalog = build_toolset_catalog_block(loaded, scope)
+                catalog = build_toolset_catalog_block(loaded)
                 if catalog:
                     prompts.append(catalog)
             if mode == "multi":
@@ -82,28 +90,58 @@ class AgentHistoryContext:
                 prompts.append(block)
             return prompts
 
-        return cls(actor, instructions, tool_media_only=mode == "task", dynamic_suffix=mode != "multi")
+        return cls(actor, instructions, dynamic_suffix=mode != "multi")
 
     async def prepare(
         self, history: History, character: str, *, reply_source: str | None = None,
     ) -> PreparedMultimodalRequest:
-        current = self._source if self._view is not None else self.actor.loop.history
+        current = self._source if self._plan is not None else self.actor.loop.history
         if character != self.actor.character_name or history is not current:
             raise ValueError("History context does not belong to this Agent request")
-        if self._view is not None:
+        if self._plan is not None:
             if self._reply_source != reply_source:
                 raise ValueError("History context reply source changed during a logical request")
-            return self._view
-
-        from llm_clients.media import prepare_main_multimodal_request, prepare_tool_media_request
+            return self._plan.view
 
         prompts = [SystemPromptMessage(character_name=character, content=text_content_blocks(text))
                    for text in self.system_prompts()]
         last = history.find_last_user_message() if self.dynamic_suffix else None
-        prepare = prepare_tool_media_request if self.tool_media_only else prepare_main_multimodal_request
-        request = await prepare(history, self.actor, last_user_message=last, reply_source=reply_source)
-        request.messages[:0] = prompts
-        self._view = request
+        plan = await prepare_media_request(history, self.actor, last_user_message=last, reply_source=reply_source)
+        plan.prepend_prompts(prompts)
+        self._plan = plan
         self._source = history
         self._reply_source = reply_source
-        return request
+        return plan.view
+
+    async def build_request_body(self, encode: RequestBodyEncoder) -> dict[str, Any]:
+        if self._plan is None:
+            raise RuntimeError("Agent request context was not prepared")
+        return await self._plan.with_budget(encode)
+
+    def require_request_ready(self) -> None:
+        require_media_request_ready(self.actor)
+
+    def request_template_reader(self) -> Callable[[str], str]:
+        return self._reader
+
+    def find_initial_stream_body(
+        self, owner: object, *, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+    ) -> dict[str, Any] | None:
+        if self._stream_body is not None and (
+            self._stream_owner is not owner or self._stream_options is None or not same_json_value(
+                self._stream_options, dict(tools=tools, response_format=response_format, require_tool_call=require_tool_call),
+            )
+        ):
+            raise ValueError("Initial stream request changed during a logical request")
+        return self._stream_body
+
+    def remember_initial_stream_body(
+        self, owner: object, body: dict[str, Any], *, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None, require_tool_call: bool,
+    ) -> None:
+        if self._plan is None or self._stream_body is not None:
+            raise RuntimeError("Invalid initial stream body registration")
+        self._stream_options = deepcopy(dict(tools=tools, response_format=response_format, require_tool_call=require_tool_call))
+        self._stream_owner = owner
+        self._stream_body = body

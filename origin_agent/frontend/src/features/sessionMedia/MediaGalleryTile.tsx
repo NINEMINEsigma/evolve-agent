@@ -9,14 +9,14 @@ export default function MediaGalleryTile({
   const path = item.source_path?.replace(/^[^:]+:/, "");
   const name = path?.split(/[\\/]/).pop()
     || formatMediaLabel(labels.unnamed, { type: labels.mediaTypes[item.media_type], index });
-  const status = pending ? labels.saving : hasError ? labels.needsAttention : item.send_multimodal ? labels.enabled : labels.disabled;
-  return <button type="button" className={`session-media-tile${item.send_multimodal ? "" : " is-disabled"}`}
+  const status = pending ? labels.saving : hasError ? labels.needsAttention : labels.policies[item.media_policy];
+  return <button type="button" className="session-media-tile" data-media-policy={item.media_policy}
     aria-label={formatMediaLabel(labels.openDetails, { name })} onClick={(event) => onOpen(event.currentTarget)}>
     <span className="session-media-tile-image">
       <MediaPreview key={`${sessionId}:${item.media_id}`} item={item} sessionId={sessionId} variant="thumbnail" />
       <span className="session-media-type-badge">{labels.mediaTypes[item.media_type]}</span>
       <span className={`session-media-send-badge${hasError ? " has-error" : ""}`}>{status}</span>
     </span>
-    <span className="session-media-tile-name" title={item.source_path ?? name}>{name}</span>
+    <span className="session-media-tile-name" data-tooltip={item.source_path ?? name}>{name}</span>
   </button>;
 }

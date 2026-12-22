@@ -6,7 +6,7 @@
 流程：
     1. 验证 fork: 中所有 .py 文件（语法 + 可选编译检查）
     2. 如果通过 → 在本次 ToolContext 上登记进化意图
-    3. 所属 Loop 在工具结果严格保存成功后请求进化关闭；
+    3. 所属 Loop 在工具结果提交并立即刷盘该 History 成功后请求进化关闭；
        编排器（run.py）捕获退出码 -1，执行 slow→fast 交换，重启
 """
 
@@ -37,11 +37,11 @@ def finalize_evolution(
     ) -> dict:
     """验证 fork 目录；通过后仅在本次工具调用上登记进化意图。
 
-    实际的关闭请求由所属 Loop 在本工具结果严格保存后发出（D6）；
+    实际的关闭请求由所属 Loop 在本工具结果提交并立即刷盘该 History 成功后发出；
     本函数不直接操作任何运行器或全局退出状态。
 
     - 成功：``{"evolved": true, "validation": {"valid": true, ...}}``
-      （Loop 保存成功后请求进化关闭，由编排器执行 slow→fast 交换）
+      （Loop 在刷盘成功后请求进化关闭，由编排器执行 slow→fast 交换）
     - 失败：``{"evolved": false, "validation": {"valid": false, ...}}``
       （LLM 可以修复问题后重试）
 

@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { SessionInfo, SessionCluster, SidebarItem } from "../types";
 import { formatTime } from "../utils";
 import { useEdgeDrawer } from "../hooks/useEdgeDrawer";
-import { COLLOQUY_SID, SID_SHORT_LEN } from "../constants/session";
+import { SID_SHORT_LEN } from "../constants/session";
 import { DIMENSIONS } from "../constants/dimensions";
 import { getRelatedSessions } from "../utils/sessionRelations";
 
@@ -340,7 +340,10 @@ export default function Sidebar({
   forcePin,
 }: SidebarProps) {
   const [searchFocused, setSearchFocused] = useState(false);
-  const drawer = useEdgeDrawer({ active: !isMobile, pinned: contextMenuOpen || !!forcePin });
+  const drawer = useEdgeDrawer({
+    active: !isMobile,
+    pinned: contextMenuOpen || !!forcePin || searchFocused || renamingSessionId !== null,
+  });
   const currentSession = sessions.find((s) => s.id === sessionId);
   const { parents: parentSessions, continuations: continuationSessions } = getRelatedSessions(currentSession, sessions);
   const asideClassName = isMobile
@@ -413,7 +416,7 @@ export default function Sidebar({
             </svg>
           </button>
           <button
-            className={`colloquy-btn ${searchFocused ? 'toolbar-btn-hidden' : ''} ${sessionId === COLLOQUY_SID ? 'active' : ''}`}
+            className={`colloquy-btn ${searchFocused ? 'toolbar-btn-hidden' : ''} ${currentSession?.fixed_builtin ? 'active' : ''}`}
             onClick={onEnterColloquy}
             data-tooltip="随意聊聊"
             aria-label="随意聊聊"

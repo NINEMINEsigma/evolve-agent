@@ -33,7 +33,7 @@ from entity.constant import (
     COMPRESS_HISTORY_MIN_KEEP_ROUNDS,
     COMPRESS_HISTORY_MIN_MESSAGES,
 )
-from entity.puretype import HistoryCompressionState, ToolAvailability, ToolDangerLevel
+from entity.puretype import HistoryCompressionState, SystemMessageOutput, ToolDangerLevel
 from util.tool_results import error_output, output_from_data
 
 logger = logging.getLogger(__name__)
@@ -79,8 +79,10 @@ _COMPRESS_HISTORY_SCHEMA = {
 - When older conversation rounds need to be replaced by a summary to reduce context.
 - A request to write or display a summary alone does not request history compression.
 
-## Important
-- This is a critical operation: manual and handsfree modes require user approval; YOLO mode bypasses approval.
+## Timing and Confirmation
+- Before proactive compression, call `GetSessionMeta` and compare `context_usage.remaining_tokens` with the expected size of your next work (planned reads, tool output, and long replies), not a fixed used percentage. A small window is not urgent merely because usage crossed a low fixed percentage; a large window can still be exhausted by one large read or tool chain, so do not wait until the last moment. Re-check before large planned reads, long tool chains, or long replies when headroom may be insufficient, and keep enough headroom for the rest of the task.
+- `prompt_tokens` is the latest completed-request measurement, not live: material added after that request is not counted, and null means unmeasured. Automatic over-limit handling (`context_limit_mode`) is only a fallback: `rotate` creates a new session with a new ID; `compress` compresses in place with a generic cutoff. Proactive compression lets you keep this session and write a targeted summary, but it is irreversible.
+- This is a critical operation: YOLO mode bypasses approval; manual and handsfree modes require user approval through the connected frontend. Before calling proactively outside YOLO, check `GetSessionMeta`: do so only when `frontend_connected` is true; otherwise ask the user to confirm at the frontend first. If the frontend is disconnected, approval is denied rather than left pending.
 - This tool has no execution timeout: generating one summary per compressed tool chain may take a while.
 - Do NOT compress the current round (the last user message and your response).
 
@@ -117,7 +119,6 @@ class CompressHistoryTool(TypedTool[HistoryCompressionState]):
             schema=_COMPRESS_HISTORY_SCHEMA,
             is_async=True,
             danger_level=ToolDangerLevel.critical,
-            availability=ToolAvailability.MAIN,
             no_timeout=True,
             accepts_following_calls=False,
         )
@@ -178,7 +179,9 @@ class CompressHistoryTool(TypedTool[HistoryCompressionState]):
         history = loop.history
 
         # 摘要模型调用前先通知前端；完成通知在替换与保存成功后发送。
-        await context.sink.emit_system_message(session_id, "正在压缩历史...")
+        await context.output_terminal.publish(SystemMessageOutput(
+            session_id=session_id, content="正在压缩历史...",
+        ))
 
         # 重新取得提交后的完整历史快照：本次调用此时已有配对结果。
         # 排除集合包含当前 tool_call_id，使当前调用所在整条链不参与压缩。
@@ -221,8 +224,9 @@ class CompressHistoryTool(TypedTool[HistoryCompressionState]):
         # 插入已经完成上下文扩展收集的摘要消息到头部。
         history.insert_message(summary_message, 0)
 
-        # 保存成功后重置 token 计数并通知完成；任一步失败直接传播。
-        loop.save_history(session_id)
+        # 压缩提交属于立即持久化边界，落盘成功后才标记历史更新并重置用量。
+        loop.mark_history_dirty()
+        await loop.flush_history_now()
         execution.mark_history_updated()
         loop.reset_context_tokens()
 

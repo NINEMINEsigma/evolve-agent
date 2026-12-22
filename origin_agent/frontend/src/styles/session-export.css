@@ -2,5 +2,4 @@
 .session-export-dialog .modal-body { line-height: 1.6; overflow-wrap: anywhere; }
 .session-export-warning { color: var(--danger, #ef4444); }
 .session-export-progress { display: grid; gap: 8px; margin: 16px 0; }
-.session-export-progress progress { width: 100%; }
 .session-export-notice { position: fixed; bottom: 20px; left: 20px; right: 64px; z-index: 500; }

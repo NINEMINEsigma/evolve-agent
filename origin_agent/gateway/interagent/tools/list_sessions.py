@@ -9,7 +9,7 @@ from gateway.interagent.tool import InteragentTool
 class ListSessions(InteragentTool[SessionQueryRequest, SessionQueryPage]):
     name = INTERAGENT_LIST_SESSIONS_TOOL
     description = (
-        "List indexed main sessions, including ordinary, Colloquy and multi-Agent sessions. "
+        "List indexed main sessions. All main sessions use the unified Agent Loop with explicit session policy fields. "
         "Returns title, status, parent and continuation IDs and existing Loop state. "
         "Use status to filter active or archived sessions. Listing never loads a Loop."
     )

@@ -61,6 +61,15 @@ class EmptyResponseRetryClient(BaseLLMClient):
     ) -> PreparedMultimodalRequest:
         return await self._client.prepare_context(history, character, context)
 
+    async def prepare_stream_request(
+        self, history: History, character: str, context: HistoryContext, *, tools: list[dict[str, Any]] | None,
+        response_format: dict[str, str] | None = None, require_tool_call: bool = False,
+    ) -> None:
+        await self._client.prepare_stream_request(
+            history, character, context, tools=tools, response_format=response_format,
+            require_tool_call=require_tool_call,
+        )
+
     async def aclose(self) -> None:
         """The owner closes once; closure is never an empty-response retry."""
         await self._client.aclose()

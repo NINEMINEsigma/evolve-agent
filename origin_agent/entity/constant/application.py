@@ -30,7 +30,7 @@ class TaskOwnership(str, Enum):
 
 
 class InputDeliveryState(str, Enum):
-    """输入提交状态；只有实际保存成功才能进入 PERSISTED。"""
+    """输入提交状态；PERSISTED 表示内存已提交并登记，不代表已落盘。"""
 
     ACCEPTED = "accepted"
     RESERVED = "reserved"

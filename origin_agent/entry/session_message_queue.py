@@ -15,11 +15,14 @@ from entity.constant import (
 )
 from entity.puretype import (
     InputDelivery, GoalExecutionTicket, MainSessionActivityPhase, MainSessionActivitySource,
-    MessageContent, QueuedMessage, ShutdownInputReport, LoopContinuationState,
+    MessageContent, ShutdownInputReport, LoopContinuationState,
 )
+from entity.puretype_after import ContinuationInput, QueuedMessageInput
 from entry.input_delivery import InputDeliveryBuffer, ToolInputReservation
 from entry.input_routing import blocks_tool_input, dynamic_endpoint_target
+from entry.input_terminal import build_queued_input
 from entity.constant.session_goals import GOAL_MESSAGE_SOURCE
+from interface.history_persistence import IHistoryPersistenceSystem
 from interface.session_manager import ISessionManager
 from entity.error import ApplicationStoppingError, LifecycleFailure
 
@@ -36,8 +39,8 @@ _QUEUE_ACTIVITY_SOURCES: dict[str, MainSessionActivitySource] = {
 }
 
 
-def activity_source_for_items(items: list[QueuedMessage]) -> MainSessionActivitySource:
-    sources = {_QUEUE_ACTIVITY_SOURCES.get(item.source, MainSessionActivitySource.other) for item in items}
+def activity_source_for_items(items: list[QueuedMessageInput]) -> MainSessionActivitySource:
+    sources = {_QUEUE_ACTIVITY_SOURCES.get(item.message.source, MainSessionActivitySource.other) for item in items}
     if not sources:
         return MainSessionActivitySource.other
     return next(iter(sources)) if len(sources) == 1 else MainSessionActivitySource.mixed
@@ -50,7 +53,7 @@ class SessionMessageQueue:
         self._loop = loop
         self._runtime = loop.loop.app.get_system(IRuntimeSystem)
         self._event_loop = self._runtime.loop
-        self._input_buffer = InputDeliveryBuffer[QueuedMessage](self._runtime)
+        self._input_buffer = InputDeliveryBuffer[QueuedMessageInput](self._runtime)
         self._wakeup = asyncio.Event()
         self._consumer_task: asyncio.Task[None] | None = None
         self._round_tasks: set[asyncio.Task[Any]] = set()
@@ -135,53 +138,47 @@ class SessionMessageQueue:
     def request_idle_check(self) -> None:
         self._loop.loop.app.get_system(ISessionManager).goals.request_idle_check(self.last_known_sid)
 
-    def try_accept_goal_message(self, ticket: GoalExecutionTicket, content: str,
-                               primary_agent_name: str) -> bool:
+    def publish_if_idle(self, event: QueuedMessageInput) -> int | None:
+        """Atomically register a background message event only when input is idle."""
         if asyncio.get_running_loop() is not self._event_loop:
             raise LifecycleFailure("Goal input must be accepted on its owning event loop")
-        if not self.is_idle_for_background_input():
-            return False
-        item = QueuedMessage(
-            content=content, character_name=SYSTEM_CHARACTER_NAME, source=GOAL_MESSAGE_SOURCE,
-            timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
-            response_characters=[primary_agent_name], goal_ticket=ticket,
-        )
-        sequence = self._input_buffer.accept_if_empty(item)
-        if sequence is None:
-            return False
-        self._wake_on_loop()
-        return True
-
-    def push(
-        self,
-        content: MessageContent,
-        *,
-        character_name: str = "",
-        source: str = "",
-        timestamp: str = "",
-        client_message_id: str | None = None,
-        visible_characters: list[str] | None = None,
-        response_characters: list[str] | None = None,
-        llm_profile_name: str | None = None,
-        ready: bool = True
-        ) -> int:
-        item = QueuedMessage(
-            content=content, character_name=character_name or SYSTEM_CHARACTER_NAME, source=source,
-            timestamp=timestamp or datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
-            client_message_id=client_message_id, visible_characters=visible_characters,
-            response_characters=response_characters, llm_profile_name=llm_profile_name,
-        )
-        return self.accept(item, ready=ready)
-
-    def accept(
-        self,
-        item: QueuedMessage,
-        *,
-        ready: bool = True
-        ) -> int:
+        if not isinstance(event, QueuedMessageInput):
+            raise LifecycleFailure("Main input queue accepts queued message events only")
+        item = event.message
         if (item.source == GOAL_MESSAGE_SOURCE) != (item.goal_ticket is not None):
             raise LifecycleFailure("Goal input source and execution ticket must agree")
-        sequence = self._input_buffer.accept(item, ready=ready)
+        if not self.is_idle_for_background_input():
+            return None
+        if not isinstance(item.content, (str, list)):
+            raise LifecycleFailure("Queued message content must be a string or content blocks")
+        sequence = self._input_buffer.accept_if_empty(event)
+        if sequence is None:
+            return None
+        self._wake_on_loop()
+        return sequence
+
+    def try_accept_goal_message(
+        self, ticket: GoalExecutionTicket, text: str, primary_agent_name: str,
+    ) -> bool:
+        """Atomically publish one goal continuation event while the input queue is idle."""
+        if not self.is_idle_for_background_input():
+            return False
+        event = build_queued_input(
+            text, character_name=SYSTEM_CHARACTER_NAME, source=GOAL_MESSAGE_SOURCE,
+            response_characters=[primary_agent_name], goal_ticket=ticket,
+        )
+        try:
+            return self.publish_if_idle(event) is not None
+        except ApplicationStoppingError:
+            return False
+
+    def publish(self, event: QueuedMessageInput, *, ready: bool = True) -> int:
+        if not isinstance(event, QueuedMessageInput):
+            raise LifecycleFailure("Main input queue accepts queued message events only")
+        item = event.message
+        if (item.source == GOAL_MESSAGE_SOURCE) != (item.goal_ticket is not None):
+            raise LifecycleFailure("Goal input source and execution ticket must agree")
+        sequence = self._input_buffer.accept(event, ready=ready)
         try:
             self._event_loop.call_soon_threadsafe(self._wake_on_loop)
         except BaseException as error:
@@ -251,8 +248,19 @@ class SessionMessageQueue:
             ):
                 self._record_failure(error)
 
+    async def _wait_persistence(self) -> bool:
+        try:
+            await self._loop.loop.app.get_system(IHistoryPersistenceSystem).wait_if_paused()
+        except ApplicationStoppingError:
+            if self._input_buffer.frozen or self._runtime.state is not ApplicationState.RUNNING:
+                return False
+            raise
+        return not self._input_buffer.frozen and self._runtime.state is ApplicationState.RUNNING
+
     async def _consume_loop(self) -> None:
         while not self._input_buffer.frozen and self._runtime.state is ApplicationState.RUNNING:
+            if not await self._wait_persistence():
+                return
             self._wakeup.clear()
             state = self._incoming_continuation
             if state is not None:
@@ -265,7 +273,7 @@ class SessionMessageQueue:
                 self.require_reply_admission()
                 self._runtime.require_running()
                 continuation_task = asyncio.create_task(
-                    self._loop.run_loop_continuation(state),
+                    self._loop.input_terminal.dispatch(ContinuationInput(state=state)),
                     name=f"loop-continuation-{self.last_known_sid}",
                 )
                 self._round_tasks.add(continuation_task)
@@ -332,7 +340,7 @@ class SessionMessageQueue:
                 await self._wakeup.wait()
                 continue
             task = asyncio.create_task(
-                self._loop.run_pending_round(reservation_id=reservation_id),
+                self._loop.consume_pending_round(reservation_id=reservation_id),
                 name=f"input-round-{self.last_known_sid}",
             )
             self._round_tasks.add(task)
@@ -427,19 +435,21 @@ class SessionMessageQueue:
         self._tool_reservations.append(reservation)
         return reservation
 
-    def reserve_round_inputs(self, *, reservation_id: str) -> list[InputDelivery[QueuedMessage]]:
+    def reserve_round_inputs(self, *, reservation_id: str) -> list[InputDelivery[QueuedMessageInput]]:
         return self._input_buffer.reserve_pending(
             reservation_id=reservation_id,
-            isolate=lambda item: blocks_tool_input(item) or dynamic_endpoint_target(item) is not None,
+            isolate=lambda event: (
+                blocks_tool_input(event.message) or dynamic_endpoint_target(event.message) is not None
+            ),
         )
 
     def reserve_character_inputs(
         self, character_name: str, *, reservation_id: str,
-    ) -> list[InputDelivery[QueuedMessage]]:
+    ) -> list[InputDelivery[QueuedMessageInput]]:
         return self._input_buffer.reserve_pending(
             reservation_id=reservation_id,
-            stop_before=blocks_tool_input,
-            include=lambda item: dynamic_endpoint_target(item) == character_name,
+            stop_before=lambda event: blocks_tool_input(event.message),
+            include=lambda event: dynamic_endpoint_target(event.message) == character_name,
         )
 
     def release_input_reservation(self, reservation_id: str) -> None:
@@ -447,12 +457,12 @@ class SessionMessageQueue:
 
     def mark_appended(
         self,
-        delivery: InputDelivery[QueuedMessage],
+        delivery: InputDelivery[QueuedMessageInput],
         index: int
         ) -> None:
         self._input_buffer.mark_appended(delivery.sequence, index)
 
-    def mark_persisted(self, items: list[InputDelivery[QueuedMessage]]) -> None:
+    def mark_persisted(self, items: list[InputDelivery[QueuedMessageInput]]) -> None:
         self._input_buffer.mark_persisted([item.sequence for item in items])
 
     def freeze(self) -> None:
@@ -466,24 +476,24 @@ class SessionMessageQueue:
     def accept_shutdown_transfer(
         self,
         sequence: int,
-        item: QueuedMessage
+        event: QueuedMessageInput
         ) -> None:
         if asyncio.get_running_loop() is not self._event_loop:
             raise LifecycleFailure("Shutdown transfer requires the owning event loop")
-        self._input_buffer.accept_shutdown_transfer(sequence, item)
+        self._input_buffer.accept_shutdown_transfer(sequence, event)
 
-    def pending_deliveries(self) -> list[InputDelivery[QueuedMessage]]:
+    def pending_deliveries(self) -> list[InputDelivery[QueuedMessageInput]]:
         return self._input_buffer.uncommitted()
 
     def shutdown_report(self) -> ShutdownInputReport:
         return self._input_buffer.shutdown_report()
 
-    def reserve_shutdown(self) -> list[InputDelivery[QueuedMessage]]:
+    def reserve_shutdown(self) -> list[InputDelivery[QueuedMessageInput]]:
         if self._round_tasks or (self._consumer_task is not None and not self._consumer_task.done()):
             raise LifecycleFailure("Cannot collect shutdown inputs while consumer or rounds are active")
         return self._input_buffer.reserve_shutdown(reservation_id=uuid.uuid4().hex)
 
-    def release_shutdown(self, items: list[InputDelivery[QueuedMessage]]) -> None:
+    def release_shutdown(self, items: list[InputDelivery[QueuedMessageInput]]) -> None:
         for item in items:
             if item.reservation_id is not None:
                 self._input_buffer.release_reservation(item.reservation_id)

@@ -1,4 +1,5 @@
 import { PREVIEW, MCP_CONFIG_PATH } from "../constants";
+import { DEFAULT_SOUL_FILE } from "@origin/constants/llmProfile";
 import content from "../content/zh-CN.json";
 import type { PreviewFile } from "../types";
 import { createCharacterProfiles } from "./catalog";
@@ -25,7 +26,8 @@ export function createSeedFiles(): PreviewFile[] {
   addDirectory(".trash");
   addDirectory("assets");
   addFile("README.md", content.files.readme);
-  addFile("SOUL.md", "# Evolve Agent\n\nHelp turn clear goals into inspectable deliverables. This is a fictional preview profile.\n");
+  addFile(DEFAULT_SOUL_FILE, "# Evolve Agent\n\nHelp turn clear goals into inspectable deliverables. This is a fictional preview profile.\n");
+  addFile("SOUL_Review.md", "# Review\n\nReview deliverables for clarity and correctness.\n");
   addFile("reports/brief.md", content.files.brief);
   addFile("reports/checklist.md", content.files.checklist);
   addFile("reports/review.md", content.files.review);

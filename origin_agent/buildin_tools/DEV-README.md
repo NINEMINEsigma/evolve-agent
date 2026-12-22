@@ -6,13 +6,13 @@
 
 ReadForward 使用本次转发专属 History 调用所选内置客户端。历史工具链压缩使用通用调用名和参数对象构造摘要调用。
 
-CompressHistory/CompressToolChains在History保存成功后调用Loop.reset_context_tokens：使全部角色的最近请求测量为null，保留会话累计并递增usage revision，必要保存失败直接传播；不把未知当已测0。普通工具结果追加不自动清空测量，不重复登记模型消耗。两个工具保持原有after提交顺序和History版本。
+CompressHistory/CompressToolChains在压缩提交时通过 `flush_history_now` 立即刷盘本次 History，成功后调用 `Loop.reset_context_tokens`：使全部角色的最近请求测量为 null，保留会话累计并递增 usage revision；必要刷盘失败直接传播且不 rollout 已变内存；不把未知当已测 0。普通工具结果追加只登记脏、不自动清空测量，不重复登记模型消耗。两个工具保持原有 after 提交顺序和 History 版本。
 
 五个来源按 tools→extools→multiagenttools→automation→browser 顺序发现，包内按路径排序。模块以顶层 `TOOLSET = BaseToolSet(...)` 声明 `TypedTool[S]`，导入只创建无连接对象，不查询 Application 或注册。可选 custom_tools 和独立 component.mcp_tools 之后加入同一 Registry。读取、AST、导入、预热、冲突失败直接传播。
 
 before_handle→handle→正式结果提交→after_handle 为统一顺序。handle 返回 `ToolHandlerResult[S]`，无状态固定 None，有状态使用明确模型；错误无 state。ToolOutput 使用有序正式 blocks、is_error 及 Read 专用 user_blocks，不使用正文暗字段。调用状态、History 引用、进化意图和取消事实不写共享工具实例。
 
-accepts_following_calls 在审批/执行前决定批次前缀；after 不能回头改边界。加载只改变会话加载集合，不扩大 scope、危险等级、main_agent_only、check_fn 或 Sandbox 权限。完整执行器/发现规范见 [abstract](../abstract/DEV-README.md)。
+accepts_following_calls 在审批/执行前决定批次前缀；after 不能回头改边界。加载只改变会话加载集合，不扩大危险等级上限、角色约束、main_agent_only、check_fn 或 Sandbox 权限。完整执行器/发现规范见 [abstract](../abstract/DEV-README.md)。
 
 ## 工具地图
 
@@ -21,15 +21,16 @@ accepts_following_calls 在审批/执行前决定批次前缀；after 不能回�
 | `tools/filesystem/` | Read、Write、Delete、PatchEdit、Copy、Move、SearchFiles、Grep、ReadForward、ReadSessionVariables、ListUploads，11 个独立声明模块 |
 | `tools/code.py` / `frontend.py` | ValidateCode、EvolveCode、ValidateFrontend |
 | `tools/shell.py` | StartShell、ReadShell、WriteShell、InterruptShell、StopShell |
-| `tools/load_toolset.py` / `show_tool.py` | 渐进加载与按当前 Loop 权限查看定义 |
+| `tools/load_toolset.py` / `show_tool.py` | 渐进加载与按会话 `loaded_toolsets` 及角色约束查看定义 |
 | `tools/skills.py` / `mods.py` | RecallSkill/CreateSkill、RecallMod；core 工具集 |
 | `tools/ask_question.py` / `progress_tools.py` | Ask 多问题表单、进度更新与清空 |
 | `tools/compress_history.py` / `compress_tool_chains.py` | 会话摘要压缩与独立工具链压缩 |
+| `tools/session_meta.py` | GetSessionMeta：当前会话ID/标题/角色、审批模式、前端连接、上下文测量与上限、自动超限方式 |
 | `tools/session_search.py` / `session_query.py` | ReadSession（指定会话区间读取）、ListSessions（会话列表） |
 | `tools/session_goals.py` | 七项主Agent专用 TODO/目标工具 |
 | `tools/sandbox_spaces.py` / `refresh_identity.py` / `lsp.py` | 动态空间、会话身份刷新、LSP |
 | `extools/` | Cron、动态端点、归档和 diff |
-| `multiagenttools/` | 动态角色发现、启动/对话/审批/停止、模式进入/退出、Profile 构造 |
+| `multiagenttools/` | 动态角色发现、启动/对话/审批/停止、Profile 构造 |
 | `browser/` | 连接、启动、关闭、标签页、导航、查询、交互、截图、等待及 BrowserSystem |
 | `automation/` | Windows 窗口、输入、截图等自动化及共享 Win32 绑定 |
 
@@ -77,11 +78,11 @@ Write 区分覆盖、追加和目录创建；PatchEdit 使用 strict UTF-8、exa
 
 显式活动引用优先，只有空引用才读全局回退；引用失败不换另一个模型。user follow-up 的 Role.USER/system 角色、受众和交付时点固定，不复制到工具卡片。仅新 Read 受开关影响，旧 History 和其他工具不变。
 
-正式块保留逻辑路径与来源 tool_call_id，不采信客户端内部身份字段。每次新 Read 是默认开启的新媒体实例；关闭旧实例不禁止重读、不删除原媒体。主请求可向受控描述模型发送原媒体，开关不是所有模型隐私禁传。成功描述才缓存；网络/认证/超时/未知400/空描述不能伪成功。
+正式块保留逻辑路径与来源 tool_call_id，不采信客户端内部身份字段。每次新 Read 交付的原始媒体是默认自动的新实例；修改旧实例不禁止重读、不删除原媒体。固定转发或预算转发仍可能让引用模型收到原件，不是所有模型的隐私禁传。成功描述才缓存；网络/认证/超时/未知400/空描述不能伪成功。
 
 ## 指定 Profile 多媒体转发
 
-ReadForward 是 filesystem 的 safe/EVERY、async/no_timeout 无状态工具，接受同批后续调用。输入为有序非空 paths、profile_name、prompt，保留重复项和字符串化/trim 规则，无独立文件数量上限。
+ReadForward 属于 filesystem 工具集，为 safe、async/no_timeout 无状态工具，接受同批后续调用。输入为有序非空 paths、profile_name、prompt，保留重复项和字符串化/trim 规则，无独立文件数量上限。
 
 首次 await 前在同一 Profile Store 锁内按名取根并捕获完整图；必须配置 llm_client_name，在途编辑/删除不改变快照。不用调用方活动或全局引用回退，不探针、不递归转发、不消费 Read 策略。
 
@@ -93,25 +94,31 @@ ReadForward 是 filesystem 的 safe/EVERY、async/no_timeout 无状态工具，�
 
 ## 压缩与 History 更新
 
-工具选择提示词将用户意图明确映射：压缩会话/会话历史使用 CompressHistory；压缩工具链/会话中的工具链使用 CompressToolChains，不要求用户额外强调“仅”。两者不得互相替代，也不因用户只请求其中一种而连续调用两者；单纯要求输出摘要不代表修改 History。该规则同步于两个工具 schema、core 目录说明和 tools 提示模板。
+工具选择提示词将用户意图明确映射：压缩会话/会话历史使用 CompressHistory；压缩工具链/会话中的工具链使用 CompressToolChains，不要求用户额外强调“仅”。两者不得互相替代，也不因用户只请求其中一种而连续调用两者；单纯要求输出摘要不代表修改 History。该规则、压缩时机与前端确认要求同步于两个工具 schema、core 工具集说明和 base/tools 提示模板。
 
-两种压缩工具均 core/MAIN/critical/no_timeout，不向多Agent、子/临时Agent扩展。handle 仅准备调用材料，after 在自己的结果提交后重新扫描完整工具链。共享 `_history_compression.py` 准备非持久化 ToolChainReplacement，阈值4000字符，摘要 Profile 未设置则回退目标会话配置。
+主动压缩时机与确认由提示词教导，不改变自动预算判定或压缩后处理：先用 GetSessionMeta 读取实际剩余容量、当前生效上限与最近测量，按下一步预计工作量（计划读取、工具输出、长回复）判断，不用固定已用百分比。小窗口在低占比时不应急于压缩，大窗口在单次大读取或长工具链面前也不能拖到接近上限；prompt_tokens 仅为最近一次已完成请求的测量，之后追加的材料未计入，null 表示未测；自动超限处理（rotate/compress）只是兜底。两种压缩工具仍为 critical：YOLO 免审批，手动与脱手模式需用户经已连接前端确认；提示要求在非 YOLO 模式主动调用前检查 GetSessionMeta，仅 frontend_connected=true 时发起，否则先请用户在前端确认。前端断开时既有审批入口立即拒绝而非保留挂起确认，连通性仅表示前端 WebSocket 连接，不证明用户正在观看。
+
+两种压缩工具均 core/critical/no_timeout，由会话 `loaded_toolsets` 与通用可见性规则（含显式危险等级上限）约束；临时Agent上限为safe时不包含它们。handle 仅准备调用材料，after 在自己的结果提交后重新扫描完整工具链。共享 `_history_compression.py` 准备非持久化 ToolChainReplacement，阈值4000字符，摘要 Profile 未设置则回退目标会话配置。
 
 CompressHistory 保留轮次、排除当前调用整链，预生成链摘要后构造唯一会话 user 摘要，并收集一次消息钩子；CompressToolChains 不截断轮次、不插会话摘要，可压缩自身已经完整的链，未完成和纯占位链跳过，不收集摘要钩子。
 
-全部摘要成功且中断检查通过后，逆序 replace_range，必要时截断并插会话摘要，再保存/reset_context_tokens。准备失败不提交，保存失败不承诺回滚已变内存。结果回填 ToolOutput 的压缩数、净移除数、剩余数；零链也是明确零计数。真实保存后 mark_history_updated，后处理完成必要结果回填再通知完整重载，成功提示在通知后；取消不伪成功但已保存事实仍尝试通知。
+全部摘要成功且中断检查通过后，逆序 replace_range，必要时截断并插会话摘要，再立即刷盘本次 History 并 reset_context_tokens。准备失败不提交，立即刷盘失败不承诺回滚已变内存。结果回填 ToolOutput 的压缩数、净移除数、剩余数；零链也是明确零计数。刷盘成功后 mark_history_updated，后处理完成必要结果回填再通知完整重载，成功提示在通知后；取消不伪成功但已刷盘事实仍尝试通知。
 
 discarded_tool_call_ids 只用于内部移除事实与 suppress 校验，不让前端自行重构。只有 CompressToolChains 自身结果随链被移除才 suppress，不更新已离开 History 的消息；CompressHistory 当前调用保留。链内正文/媒体也被摘要替代，字符阈值不保证 token 必然减少。
 
 ## 会话、目标与模式
 
-ListSessions 为 core/safe/MAIN|MULTI_AGENT，在主 Loop 同步捕获，普通子/临时不可用。status 省略/null为全部，active/archived 区分归档，loaded_only 严格 bool，offset/limit 严格整数（0起，默认20/最多100）；不夹取/忽略未知字段。按原 last_activity_at 降序、ID升序，0不改用创建时间而展示 null，置顶不影响。只返概况，不读 History/创建 Loop，跨页非快照；正文用 ReadSession。内置工具不提供跨会话正文搜索。
+ListSessions 属于 core 工具集、safe，在 Runtime 所属循环同步捕获；可见性由会话 `loaded_toolsets` 与通用角色/运行期规则决定。status 省略/null为全部，active/archived 区分归档，loaded_only 严格 bool，offset/limit 严格整数（0起，默认20/最多100）；不夹取/忽略未知字段。按原 last_activity_at 降序、ID升序，0不改用创建时间而展示 null，置顶不影响。只返概况，不读 History/创建 Loop，跨页非快照；正文用 ReadSession。内置工具不提供跨会话正文搜索。
 
-内置 ReadSession 按会话 ID 读取单个会话，要求显式提供 0 起的 `start_index`（包含）和 `end_index`（不包含）。请求跨度超过 100 时自动缩短至 100 个消息位置，并在成功结果中附 `_note`；会话末尾之后的位置不返回条目。先按用户/助手消息序号选区间，再省略最终投影 `content` 为空字符串的条目，不返回工具调用或工具结果。响应的消息 `index` 与 `total_conversation_messages` 仍按省略前的序列计算。响应的 `end_index` 是应用跨度上限后的右边界，不随会话实际长度变动；若小于 `total_conversation_messages`，可将其用作下一次的 `start_index`。互联MCP的同名工具使用独立参数和序号口径。
+GetSessionMeta 为 core/safe、无参数只读查询（async handle 在运行时事件循环执行，以便读取本 Loop 自动超限设置）。返回当前会话 ID、会话索引标题、执行角色名、会话审批模式、frontend_connected（IFrontendSink 当前会话 WebSocket 是否已注册）、context_usage（当前角色最近有效 prompt_tokens，可为 null；当前请求固定 Profile 的生效 max_context_tokens，配置 0 使用默认 Profile 上限，无 Profile 为 null；remaining_tokens 二者皆有效时相减；model）及 context_limit_mode（rotate/compress，固定内置会话固定 compress）。prompt_tokens 是最近一次已完成请求测量，不实时计入之后提交的工具结果，读取用量快照可触发首次加载；不读/改 History、不改变审批或连接。会话未在索引中返回明确错误。
 
-七项目标工具的权限、guard、after 提交和模式转换见 [session_goals](../system/session_goals/DEV-README.md)。ReadSessionVariables 用 resource_session_id 读完整池及 meta/issues，safe/EVERY，逐明确文件登记接触，不锁整树，不提供原子增减或聊天回滚。
+内置 ReadSession 为 core/safe，按会话 `loaded_toolsets` 与通用角色、危险等级及运行期规则提供给参与 Agent（含符合资格的普通和临时子会话）。它读取索引中的单个主会话完整用户/助手对话投影（用户后缀保留），不按调用者角色过滤；与自动记忆审查的共享素材边界独立。在 Runtime 所属循环无 await 选择来源并完成投影：已加载 Loop 的当前内存 History 为权威，空历史也不退回磁盘；未加载的索引会话经 SessionStore 读取磁盘版本，未配对工具调用清理仅作用于本次独立对象。不创建 Loop、不强制刷盘。索引缺失、删除中、已加载 Loop 的 ID 不匹配及冷读历史缺失均明确拒绝，损坏不伪空，生命周期失败传播。冷读取同步加载完整 History，分页不限制磁盘读取量。
 
-EnterMultiAgent/ExitMultiAgent 拒绝同批后续调用，handle 仅准备，after 在结果保存后构造/替换 Loop 并请求 continue_reply。旧轮次停止并完整结算媒体、用量与资源，新队列从已提交 History 接续一次；进入先主Agent再级联，不新增 user 或重放工具。RefreshIdentity 的 after 只登记下一请求重读，当前请求/重试/批次身份固定。详见 [entry](../entry/DEV-README.md)。
+ReadSession 要求显式提供 0 起的 `start_index`（包含）和 `end_index`（不包含）。请求跨度超过 100 时自动缩短至 100 个消息位置，并在成功结果中附 `_note`；会话末尾之后的位置不返回条目。先按用户/助手消息序号选区间，再省略最终投影 `content` 为空字符串的条目，不返回工具调用或工具结果。响应的消息 `index` 与 `total_conversation_messages` 仍按省略前的序列计算。响应的 `end_index` 是应用跨度上限后的右边界，不随会话实际长度变动；若小于 `total_conversation_messages`，可将其用作下一次的 `start_index`。互联MCP的同名工具使用独立参数和序号口径。
+
+七项目标工具的权限、guard、after 提交和审批模式转换见 [session_goals](../system/session_goals/DEV-README.md)。ReadSessionVariables 属于 filesystem 工具集、safe，用 resource_session_id 读完整池及 meta/issues，逐明确文件登记接触，不锁整树，不提供原子增减或聊天回滚。
+
+主会话始终加载全体可用 Agent，路由标签决定可见与响应。`RefreshIdentity` 的 after 只登记下一请求重读，当前请求/重试/批次身份固定。`LoadToolset` 按统一写入路径更新会话级 `loaded_toolsets`（`loaded_toolsets_locked` 会话拒绝）。详见 [entry](../entry/DEV-README.md)。
 
 RunSubAgent 配置来自角色完整 Profile，不接受 temperature 覆盖；RunTaskAgent 在工具执行时捕获父主会话最新已提交配置。角色发现、审批和多轮交流见 [subagent](../subagent/DEV-README.md)。RecallMod 的显式请求可重读当前全文；递归关联中已向同一角色交付的正文跳过，但仍遍历其传递依赖。结果使用有序结构化数据，正文与 `History.mod_load` 登记随成功结果一同提交；不自动加载工具或扩权。
 
@@ -119,7 +126,7 @@ RunSubAgent 配置来自角色完整 Profile，不接受 temperature 覆盖；Ru
 
 Shell 跨命令/回复复用，不因单条完成、等待超时或回复结束 StopShell。PowerShell 使用 -NoProfile，启动尝试移除 PSReadLine/关闭预测，单行以 CR 提交；使用 EVOLVE_PYTHON/命名空间环境变量。ConPTY 由 ShellManager 的高层 PtyProcess 管理，输出规范化 CR/退格/CSI，静默提示符可 quiet 返回。termination 区分 natural/forced/error，非零 exit_code 不等于 StopShell 清理失败，stopped 只表示实际确认释放。
 
-动态空间 sandbox 工具集 fast-only、按需加载，Add/Remove 为 critical，仅普通/多Agent主Agent管理。Add 同名同配置幂等、不同配置拒绝，Remove 缺名幂等；用户通过动态沙盒空间 Tab 的 REST 管理。随意聊聊可使用已有空间但不提供管理工具。
+动态空间 sandbox 工具集 fast-only、按需加载，Add/Remove 为 critical，仅主角色管理。Add 同名同配置幂等、不同配置拒绝，Remove 缺名幂等；用户通过动态沙盒空间 Tab 的 REST 管理。非主角色不提供管理工具，随意聊聊固定工具集不包含 sandbox，可使用已有空间。
 
 ListSessions、Shell、端点及 Cron 的日期只在工具副本格式化，本地秒级附 UTC 偏移；调用元信息绝对时刻含毫秒，耗时仍数值。服务/REST 时间不改，副作用后格式化失败不承诺回滚。
 

@@ -10,6 +10,13 @@ from typing import Any, Literal
 # LLM Types
 # ---------------------------------------------------------------------------
 
+class RequestPayloadMeasurement(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    total_bytes: int
+    media_costs: tuple[tuple[str, int], ...]
+
+
 class ToolCallRequest(BaseModel):
     """LLM 返回的工具调用描述。"""
     model_config = ConfigDict(frozen=True)

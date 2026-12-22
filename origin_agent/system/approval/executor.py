@@ -1,8 +1,8 @@
 """ApprovalExecutor — 统一审批执行器。
 
-提取 parent_agent_loop.py 与 multi_agent_loop.py 中重复的审批逻辑，
 提供纯函数 `execute_with_approval`，封装 dangerous/write 判断、白名单检查、
-脱手/正常两种审批模式、拒绝结果构建和 allow_always 加白名单。
+脱手/正常两种审批模式、拒绝结果构建和 allow_always 加白名单；统一主会话与
+子 Agent 路径共用同一实现。
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from system.approval.allowlist import is_allowed as is_tool_allowlisted
 from system.approval.policy import needs_approval as _policy_needs_approval, MAIN_SESSION_POLICY
 
 if TYPE_CHECKING:
-    from interface.agent_sink import IAgentSink
+    from interface.agent_interaction import IAgentInteraction
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ async def execute_with_approval(
     args: dict,
     session_id: str,
     *,
-    sink: "IAgentSink",
+    interaction: "IAgentInteraction",
     ) -> ApprovalOutcome:
     """统一的工具审批流程。
 
@@ -63,7 +63,7 @@ async def execute_with_approval(
         tool_name: 工具名称。
         args: 工具参数 dict（审批通过后会原地修改，加入 _pre_approved / _approval_action）。
         session_id: 会话 ID。
-        sink: IAgentSink 实例，用于手动模式通过前端请求审批。
+        interaction: IAgentInteraction 实例，用于手动模式通过前端请求审批。
 
     Returns:
         ApprovalOutcome:
@@ -106,10 +106,11 @@ async def execute_with_approval(
             session_id, tool_name, approval_args,
             reason=str(args.get("reason", "")),
             content=_build_approval_content(tool_name, approval_args),
+            interaction=interaction,
         )
     else:
-        # 正常模式 或 critical 级别：通过 IAgentSink 请求前端用户审批
-        approval = await sink.request_approval(
+        # 正常模式 或 critical 级别：通过注入的交互接口请求前端用户审批
+        approval = await interaction.request_approval(
             tool_name=tool_name,
             args=approval_args,
             reason=str(args.get("reason", "")),

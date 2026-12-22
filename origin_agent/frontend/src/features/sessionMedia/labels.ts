@@ -1,5 +1,5 @@
 import raw from "./zh-CN.json?raw";
-import type { MediaRole, MediaType } from "./types";
+import type { MediaPolicy, MediaRole, MediaType } from "./types";
 
 interface MediaInputLabels {
   title: string;
@@ -33,8 +33,7 @@ interface MediaInputLabels {
   unnamed: string;
   openDetails: string;
   imageAlt: string;
-  enabled: string;
-  disabled: string;
+  policies: Record<MediaPolicy, string>;
   saving: string;
   needsAttention: string;
   sendLabel: string;
@@ -74,6 +73,7 @@ function text(value: unknown): string {
 
 // 中文文案属于正式JSON数据资源；源代码标识保持英文，资源缺字段快速失败。
 const data = object(JSON.parse(raw) as unknown);
+const policies = object(data.policies);
 const mediaTypes = object(data.mediaTypes);
 const roles = object(data.roles);
 export const mediaInputLabels: MediaInputLabels = {
@@ -87,7 +87,8 @@ export const mediaInputLabels: MediaInputLabels = {
   unknownSave: text(data.unknownSave), previewLoading: text(data.previewLoading), previewFailed: text(data.previewFailed),
   previewUnavailable: text(data.previewUnavailable), audioPreview: text(data.audioPreview), videoPreview: text(data.videoPreview),
   unnamed: text(data.unnamed), openDetails: text(data.openDetails), imageAlt: text(data.imageAlt),
-  enabled: text(data.enabled), disabled: text(data.disabled), saving: text(data.saving), needsAttention: text(data.needsAttention),
+  saving: text(data.saving), needsAttention: text(data.needsAttention),
+  policies: { auto: text(policies.auto), no_forward: text(policies.no_forward), fixed_forward: text(policies.fixed_forward) },
   sendLabel: text(data.sendLabel), sendDescription: text(data.sendDescription), forwardingNote: text(data.forwardingNote),
   timingNote: text(data.timingNote), identity: text(data.identity), source: text(data.source),
   unknownSource: text(data.unknownSource), character: text(data.character), messageType: text(data.messageType),

@@ -1,11 +1,12 @@
 import { useId } from "react";
+import ChoiceField from "../primitives/ChoiceField";
 import type { ReactNode } from "react";
 import type { LlmProfile } from "../../types";
 import type { LlmProfileDraft, LlmProfileJsonField } from "../../types/llmProfileUi";
 import profileLabels from "../../constants/llmProfileMessages.json";
 import type { LlmProfileManager } from "../../hooks/useLlmProfiles";
 import type { LlmProfileEditorController } from "../../hooks/useLlmProfileEditor";
-import { LLM_REASONING_EFFORT_OPTIONS } from "../../constants/llmProfile";
+import { DEFAULT_SOUL_FILE, LLM_REASONING_EFFORT_OPTIONS } from "../../constants/llmProfile";
 import readMediaLabels from "./readMediaLabels.json";
 
 interface LlmProfileDetailsProps {
@@ -29,14 +30,13 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
   }) => {
     if (!draft) return null;
     const value = draft[key] ?? "";
-    const error = validation.errors[key];
+    const error = key === "soul_file" && manager.soulFiles === null && !manager.soulFilesError
+      ? undefined : validation.errors[key];
     return <div className={`llm-field${options?.full ? " llm-field--full" : ""}`} key={key}>
-      <label htmlFor={`${id}-${key}`}>{label}</label>
-      {options?.choices ? <select id={`${id}-${key}`} value={String(value)} disabled={disabled}
-        aria-invalid={!!error} aria-describedby={error ? `${id}-${key}-error` : undefined}
-        onChange={(event) => editor.updateField(key, key.endsWith("_profile") ? event.target.value || null : event.target.value)}>
-        {options.choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-      </select> : <input id={`${id}-${key}`} type={options?.type ?? "text"} value={String(value)}
+      <label id={`${id}-${key}-label`} htmlFor={`${id}-${key}`}>{label}</label>
+      {options?.choices ? <ChoiceField id={`${id}-${key}`} labelId={`${id}-${key}-label`} value={String(value)} disabled={disabled}
+        invalid={!!error} describedBy={error ? `${id}-${key}-error` : undefined} options={options.choices}
+        onChange={(selected) => editor.updateField(key, key.endsWith("_profile") ? selected || null : selected)} /> : <input id={`${id}-${key}`} type={options?.type ?? "text"} value={String(value)}
         disabled={disabled} placeholder={options?.placeholder} autoComplete={key === "api_key" ? "new-password" : "off"}
         inputMode={key === "temperature" ? "decimal" : key.endsWith("_tokens") ? "numeric" : undefined}
         aria-invalid={!!error} aria-describedby={error ? `${id}-${key}-error` : undefined}
@@ -114,7 +114,7 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
       <section className="llm-section"><h4>多模态分工</h4><div className="llm-field-grid">
         <div className="llm-field llm-field--full llm-read-media-toggle">
           <label className="llm-read-media-toggle__control" htmlFor={`${id}-force-read-media-as-user`}>
-            <input id={`${id}-force-read-media-as-user`} type="checkbox"
+            <input className="ui-checkbox" id={`${id}-force-read-media-as-user`} type="checkbox"
               checked={draft.force_read_media_as_user} disabled={disabled}
               onChange={(event) => editor.updateField("force_read_media_as_user", event.target.checked)} />
             <span>{readMediaLabels.label}</span>
@@ -125,7 +125,19 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
         {referenceField("vision_video_profile", "视觉（读视频）配置")}
       </div></section>
       <section className="llm-section"><h4>人格</h4>
-        <div className="llm-field-grid">{field("soul_file", "灵魂文件名", { full: true, placeholder: "SOUL.md" })}</div>
+        <div className="llm-field-grid">{field("soul_file", profileLabels.soulFileLabel, {
+          full: true, choices: (manager.soulFiles ?? []).map((value) => ({
+            value, label: value === DEFAULT_SOUL_FILE ? profileLabels.soulDefaultLabel : value,
+          })),
+        })}</div>
+        <div className="llm-field llm-soul-file-actions">
+          <small className="llm-field-help">{profileLabels.soulFilesHelp}</small>
+          <button type="button" className="llm-button" disabled={state.busy || (manager.soulFiles === null && !manager.soulFilesError)}
+            onClick={() => void manager.refreshSoulFiles()}>{profileLabels.soulFilesRefresh}</button>
+        </div>
+        {manager.soulFiles === null && (manager.soulFilesError
+          ? <div className="llm-message llm-message--error" role="alert">{manager.soulFilesError}</div>
+          : <div className="llm-message" role="status">{profileLabels.soulFilesLoading}</div>)}
       </section>
     </> : profile && <>
       <section className="llm-section"><h4>连接</h4><dl className="llm-value-grid">
@@ -156,7 +168,9 @@ export default function LlmProfileDetails({ profile, manager, editor }: LlmProfi
           <ReadValue label="视觉（读视频）">{profile.vision_video_profile || "不引用"}</ReadValue></dl>
       </section>
       <section className="llm-section"><h4>人格</h4>
-        <dl className="llm-value-grid"><ReadValue label="灵魂文件名">{profile.soul_file}</ReadValue></dl>
+        <dl className="llm-value-grid"><ReadValue label={profileLabels.soulFileLabel}>
+          {profile.soul_file === DEFAULT_SOUL_FILE ? profileLabels.soulDefaultLabel : profile.soul_file}
+        </ReadValue></dl>
       </section>
     </>}
   </div>;

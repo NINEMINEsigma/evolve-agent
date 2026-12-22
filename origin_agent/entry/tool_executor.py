@@ -19,6 +19,7 @@ from typing import Any, Awaitable
 
 from entity.puretype import (
     JSONObject,
+    ToolCallOutput,
     ToolCallRequest,
     LLMProfile,
     MainSessionActivityPhase,
@@ -26,7 +27,8 @@ from entity.puretype import (
 from entity.gentype import RefWrapper
 from entity.constant import TOOL_TASK_CANCEL_CLEANUP_TIMEOUT, ApplicationState
 from entity.puretype_after import ToolOutput
-from entry.base_agent_loop import BaseAgentLoop, ToolContext, IMainSessionLoop
+from entity.history_type import EmbeddedUserMessage
+from entry.base_agent_loop import ToolContext, IMainSessionLoop
 from entry.tool_post_dispatch import PreparedToolResult, ToolPostprocessor, prepare_tool_result
 from abstract.tools.tool import ToolExecution
 from entity.error import ApplicationStoppingError, LifecycleFailure, ToolInterrupted, SessionGoalsRequestError
@@ -152,6 +154,24 @@ class ToolExecutor:
         await self._cancel_child_task(task, phase)
         raise ToolInterrupted(phase)
 
+    def _tool_result_reminders(
+        self,
+        *,
+        session_id: str,
+        character_name: str,
+        llm_profile: LLMProfile | None,
+        tool_name: str,
+        tool_call_id: str,
+    ) -> tuple[EmbeddedUserMessage, ...]:
+        """Attach Loop-owned tool-result listener reminders to this result."""
+        return self._loop.loop.collect_tool_result_reminders(
+            session_id=session_id,
+            character_name=character_name,
+            llm_profile=llm_profile,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id,
+        )
+
     async def execute(
         self,
         tc: ToolCallRequest,
@@ -170,7 +190,7 @@ class ToolExecutor:
             session_id: 当前会话 ID。
             round_id: 当前 Agent 回复轮次的唯一 ID。
             character_name: 发起此工具调用的角色名；
-                MultiAgent 模式下由 worker 传入对应 Agent 名称，
+                多 Agent 级联时由当前执行参与者传入对应 Agent 名称，
                 默认回退到 loop.current_character_agent。
             llm_profile: 本次请求已经固定的完整配置；None明确表示未提供，
                 不在工具执行期间重新读取主会话选择。
@@ -196,6 +216,10 @@ class ToolExecutor:
                 application_time_ms=application_time_ms, approval_duration_ms=0,
                 invocation_start_offset_ms=0, invocation_duration_ms=0, end_time_offset_ms=0,
                 session_id=session_id, tool_call_id=tc.id, character_name=char_name,
+                extra_embedded_messages=self._tool_result_reminders(
+                    session_id=session_id, character_name=char_name, llm_profile=llm_profile,
+                    tool_name=tc.name, tool_call_id=tc.id,
+                ),
             )
 
         args = dict(tc.arguments)
@@ -206,9 +230,10 @@ class ToolExecutor:
 
         observe_tool_call(self._loop.loop, session_id)
         if tc.dispatch_error is not None:
-            await self._loop.loop.get_sink().emit_tool_call(
-                session_id, tc.name, tc.id, args, character_name=char_name,
-            )
+            await self._loop.loop.publish_output(ToolCallOutput(
+                session_id=session_id, tool_name=tc.name, tool_call_id=tc.id,
+                args=args, character_name=char_name,
+            ))
             return prepare_early({"error": tc.dispatch_error})
 
         args["_session_id"] = session_id
@@ -226,10 +251,10 @@ class ToolExecutor:
         if self._loop.loop.is_disgusted():
             logger.info("Tool call '%s' rejected — user disgust active", tc.name)
             # 仍推送 tool_call 和 tool_result 事件到前端（厌恶不抑制事件）
-            await self._loop.loop.get_sink().emit_tool_call(
-                session_id, tc.name, tc.id, args,
-                character_name=char_name,
-            )
+            await self._loop.loop.publish_output(ToolCallOutput(
+                session_id=session_id, tool_name=tc.name, tool_call_id=tc.id,
+                args=args, character_name=char_name,
+            ))
             _disgust_result: JSONObject = {
                 "error": "Tool call rejected: the user has expressed strong dissatisfaction (disgust). Stop calling tools and address the user's concerns directly.",
                 "_disgusted": True,
@@ -270,10 +295,10 @@ class ToolExecutor:
         self._tool_stats[tc.name]["calls"] += 1
 
         # 通知前端 tool_call 事件
-        await self._loop.loop.get_sink().emit_tool_call(
-            session_id, tc.name, tc.id, args,
-            character_name=char_name,
-        )
+        await self._loop.loop.publish_output(ToolCallOutput(
+            session_id=session_id, tool_name=tc.name, tool_call_id=tc.id,
+            args=args, character_name=char_name,
+        ))
 
         # 工具集加载检查：未加载工具在审批前拦截
         _entry = tool_registry.get_tool(tc.name)
@@ -326,7 +351,7 @@ class ToolExecutor:
                     tool_name=tc.name,
                     args=args,
                     session_id=session_id,
-                    sink=self._loop.loop.get_sink(),
+                    interaction=self._loop.loop.interaction,
                 ),
                 "approval",
             )
@@ -347,102 +372,84 @@ class ToolExecutor:
         ctx: ToolContext | None = None
         execution: ToolExecution | None = None
         result: ToolOutput | None = None
+        invocation_start: float = time.monotonic()
+        invocation_start_offset_ms: int = 0
+        invocation_duration_ms: int = 0
+        end_time_offset_ms: int = 0
         if outcome.denied:
             result = output_from_data(outcome.deny_result) if outcome.deny_result else error_output("Tool denied")
             _skip_dispatch = True
+            end_time_offset_ms = approval_duration_ms
 
         if not _skip_dispatch:
-            invocation_start: float = time.monotonic()
-            invocation_start_offset_ms: int = int((invocation_start - start_mono) * 1000)
+            invocation_start = time.monotonic()
+            invocation_start_offset_ms = int((invocation_start - start_mono) * 1000)
 
             # dispatch 前再次检查中断（缩短审批返回后→分发前的竞态窗口）
             if self._loop.loop.is_interrupted():
                 return PreparedToolResult(message=_interrupted_result(tc, char_name, "pending"))
 
-            # availability scope 校验：拦截不在当前 loop scope 内的工具
-            _scope = self._loop.get_tool_availability_scope()
-            try:
-                _tool_availability = tool_registry.get_availability(tc.name)
-            except KeyError:
+            if declared_tool is None:
                 logger.warning("Tool %s not registered, blocking dispatch", tc.name)
                 self._tool_stats[tc.name]["errors"] += 1
                 result = error_output(f"Unknown tool: {tc.name}")
-                invocation_duration_ms = 0
                 end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
             else:
-                if (_tool_availability & _scope) == 0:
-                    logger.warning(
-                        "Tool %s blocked (availability=%s, scope=%s)",
-                        tc.name, _tool_availability, _scope,
+                try:
+                    ctx = ToolContext(
+                        loop=self._loop.loop,
+                        session_id=session_id,
+                        round_id=round_id,
+                        stream_id=stream_id,
+                        character_name=char_name,
+                        llm_profile=llm_profile,
+                        goal_guard=goal_guard,
                     )
-                    self._tool_stats[tc.name]["errors"] += 1
-                    result = error_output(f"Tool '{tc.name}' is not available in the current mode.")
-                    invocation_duration_ms = 0
-                    end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
-                else:
                     try:
-                        ctx = ToolContext(
-                            loop=self._loop.loop,
-                            session_id=session_id,
-                            round_id=round_id,
-                            stream_id=stream_id,
-                            character_name=char_name,
-                            llm_profile=llm_profile,
-                            goal_guard=goal_guard,
+                        from entity.constant import TOOL_INTERNAL_ARG_KEYS
+                        normalized_args.update({
+                            key: value for key, value in args.items() if key in TOOL_INTERNAL_ARG_KEYS
+                        })
+                        execution = declared_tool.create_execution(
+                            arguments=normalized_args,
+                            context=ctx,
+                            tool_call_id=tc.id,
                         )
+                        dispatched = await self._await_or_cancel(
+                            tool_registry.async_dispatch(execution),
+                            "dispatch",
+                        )
+                        if not isinstance(dispatched, ToolExecution):
+                            raise LifecycleFailure("Object tool dispatch did not return an execution result")
+                        execution = dispatched
+                        dispatched_result = execution.result
+                        if dispatched_result is None:
+                            raise LifecycleFailure("Object tool dispatch did not return an execution result")
+                        result = dispatched_result
+                    except ToolInterrupted as ti:
+                        # 尽力 kill 子进程（run_command / run_python 登记的 Popen）
                         try:
-                            if declared_tool is not None:
-                                from entity.constant import TOOL_INTERNAL_ARG_KEYS
-                                normalized_args.update({
-                                    key: value for key, value in args.items() if key in TOOL_INTERNAL_ARG_KEYS
-                                })
-                                execution = declared_tool.create_execution(
-                                    arguments=normalized_args,
-                                    context=ctx,
-                                    tool_call_id=tc.id,
-                                )
-                                dispatched = await self._await_or_cancel(
-                                    tool_registry.async_dispatch(execution),
-                                    "dispatch",
-                                )
-                                if not isinstance(dispatched, ToolExecution):
-                                    raise LifecycleFailure("Object tool dispatch did not return an execution result")
-                                execution = dispatched
-                                dispatched_result = execution.result
-                                if dispatched_result is None:
-                                    raise LifecycleFailure("Object tool dispatch did not return an execution result")
-                                result = dispatched_result
-                            else:
-                                raise LifecycleFailure(f"Tool {tc.name!r} disappeared before dispatch")
-                        except ToolInterrupted as ti:
-                            # 尽力 kill 子进程（run_command / run_python 登记的 Popen）
-                            try:
-                                from system.application import Application
-                                Application.current().get_system(ISandbox).kill_active(session_id)
-                            except Exception:
-                                logger.warning(
-                                    "kill_active failed for session=%s", session_id, exc_info=True,
-                                )
-                            return PreparedToolResult(message=_interrupted_result(tc, char_name, ti.phase))
-                    except ApplicationStoppingError:
-                        return PreparedToolResult(message=_interrupted_result(tc, char_name, "dispatch"))
-                    except BaseException as exc:
-                        if requires_lifecycle_propagation(exc):
-                            raise
-                        if not isinstance(exc, Exception):
-                            raise
-                        logger.exception("Tool %s dispatch error: %s", tc.name, exc)
-                        self._tool_stats[tc.name]["errors"] += 1
-                        if execution is not None:
-                            execution.clear_body_result()
-                        result = error_output(f"Tool execution failed: {type(exc).__name__}: {exc}")
-                    invocation_duration_ms = int((time.monotonic() - invocation_start) * 1000)
-                    end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
-        else:
-            # 审批拒绝：没有实际调用
-            invocation_start_offset_ms = 0
-            invocation_duration_ms = 0
-            end_time_offset_ms = approval_duration_ms
+                            from system.application import Application
+                            Application.current().get_system(ISandbox).kill_active(session_id)
+                        except Exception:
+                            logger.warning(
+                                "kill_active failed for session=%s", session_id, exc_info=True,
+                            )
+                        return PreparedToolResult(message=_interrupted_result(tc, char_name, ti.phase))
+                except ApplicationStoppingError:
+                    return PreparedToolResult(message=_interrupted_result(tc, char_name, "dispatch"))
+                except BaseException as exc:
+                    if requires_lifecycle_propagation(exc):
+                        raise
+                    if not isinstance(exc, Exception):
+                        raise
+                    logger.exception("Tool %s dispatch error: %s", tc.name, exc)
+                    self._tool_stats[tc.name]["errors"] += 1
+                    if execution is not None:
+                        execution.clear_body_result()
+                    result = error_output(f"Tool execution failed: {type(exc).__name__}: {exc}")
+                invocation_duration_ms = int((time.monotonic() - invocation_start) * 1000)
+                end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
 
         if result is None:
             raise LifecycleFailure("Tool execution completed without an output")
@@ -460,6 +467,10 @@ class ToolExecutor:
             character_name=char_name,
             input_injector=self._loop.get_tool_input_injector(character_name=char_name),
             execution=execution,
+            extra_embedded_messages=self._tool_result_reminders(
+                session_id=session_id, character_name=char_name, llm_profile=llm_profile,
+                tool_name=tc.name, tool_call_id=tc.id,
+            ),
         )
 
         result_msg.stop_current_round = bool(

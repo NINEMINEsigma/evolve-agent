@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ConfirmationDialog from "../../components/primitives/ConfirmationDialog";
 import { TIMING } from "../../constants/timing";
 import { AgentspaceApiError, readFile, writeFile } from "../../services/agentspaceApi";
 import { fetchJsonWithTimeout } from "../../services/fetchJsonWithTimeout";
@@ -84,6 +85,7 @@ export default function McpConfigTab({ active }: { active: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [mustReload, setMustReload] = useState(false);
+  const [discardAction, setDiscardAction] = useState<"cancel" | "reload" | null>(null);
   const operation = useRef<AbortController | null>(null);
   const opened = useRef(false);
   const dirty = baseline !== null && baseline.content !== draft;
@@ -205,20 +207,39 @@ export default function McpConfigTab({ active }: { active: boolean }) {
   const status = phase === "write" ? labels.saving : phase === "read" ? labels.loading : saved ? labels.saved : "";
   const banner = error ?? (!editing ? parseError : null);
 
-  const cancel = () => {
-    if (!baseline || (dirty && !window.confirm(labels.discard))) return;
+  useEffect(() => {
+    if (!active) setDiscardAction(null);
+  }, [active]);
+
+  const discardDraft = () => {
+    if (!baseline || operation.current) return;
     setDraft(baseline.content);
     setEditing(false);
     if (!mustReload) setError(null);
   };
 
+  const requestDiscard = (action: "cancel" | "reload") => {
+    if (operation.current) return;
+    if (dirty) setDiscardAction(action);
+    else if (action === "reload") void load();
+    else discardDraft();
+  };
+
   return (
     <section className="mcp-config-tab" aria-label={labels.title}>
+      {active && dirty && discardAction && phase === null && <ConfirmationDialog
+        title={labels.title} message={labels.discard} cancelLabel={labels.keepEditing}
+        confirmLabel={discardAction === "reload" ? labels.discardAndReload : labels.discardAction}
+        onCancel={() => setDiscardAction(null)} onConfirm={() => {
+          setDiscardAction(null);
+          if (discardAction === "reload") void load();
+          else discardDraft();
+        }} />}
       <header className="mcp-config-heading">
         <h2>{labels.title}</h2>
         <div className="mcp-config-actions">
           <button type="button" className="modal-btn modal-btn--secondary" disabled={phase !== null}
-            onClick={() => { if (!dirty || window.confirm(labels.discard)) void load(); }}>{labels.reload}</button>
+            onClick={() => requestDiscard("reload")}>{labels.reload}</button>
           {!editing && <button type="button" className="modal-btn modal-btn--primary"
             disabled={!baseline || phase !== null} onClick={() => { setSaved(false); setEditing(true); }}>{labels.edit}</button>}
         </div>
@@ -232,7 +253,7 @@ export default function McpConfigTab({ active }: { active: boolean }) {
               spellCheck={false} autoComplete="off" autoCapitalize="off" readOnly={phase !== null}
               onChange={(event) => { setDraft(event.target.value); if (!mustReload) setError(null); }} />
             <div className="mcp-config-actions mcp-config-edit-actions">
-              <button type="button" className="modal-btn modal-btn--secondary" onClick={cancel} disabled={phase !== null}>{labels.cancel}</button>
+              <button type="button" className="modal-btn modal-btn--secondary" onClick={() => requestDiscard("cancel")} disabled={phase !== null}>{labels.cancel}</button>
               <button type="button" className="modal-btn modal-btn--primary" onClick={save}
                 disabled={!baseline || mustReload || phase !== null || (!dirty && baseline.version !== null)}>{labels.save}</button>
             </div>

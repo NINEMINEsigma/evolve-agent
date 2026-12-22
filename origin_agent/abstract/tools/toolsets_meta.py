@@ -14,8 +14,13 @@ from abstract.tools.tool import BaseToolSet
 BUILTIN_TOOLSETS = (
     BaseToolSet(
         name="core",
-        description="Essential tools: ask questions, list sessions and loaded main-session Loops, search sessions, compress conversation history with CompressHistory or tool chains with CompressToolChains, manage session TODOs and goals, manage skills, load toolsets.",
-        usage_guide="The main Agent can use ReadTodos/UpdateTodos independently, or StartGoal to enter persistent goal mode; maintain progress notes and explicitly CloseGoal with a report.",
+        description="Essential tools: ask questions, list sessions and loaded main-session Loops, read indexed session conversation ranges with ReadSession, inspect own session metadata with GetSessionMeta, compress conversation history with CompressHistory or tool chains with CompressToolChains, manage session TODOs and goals, manage skills, load toolsets.",
+        usage_guide="""The main Agent can use ReadTodos/UpdateTodos independently, or StartGoal to enter persistent goal mode; maintain progress notes and explicitly CloseGoal with a report.
+
+Context and compression conventions:
+- Call GetSessionMeta to read this session's ID, title, character name, approval mode, frontend connection state, latest prompt token measurement, effective context limit, remaining tokens, and automatic context-limit mode.
+- When compression tools are available, decide whether to compress from remaining tokens and the expected size of the next work, not from a fixed used percentage. A small window with ample room does not need early compression; a large window can still be exhausted by one large read or tool chain. Re-check before large planned reads, long tool chains, or long replies when headroom may be insufficient. `prompt_tokens` reflects the last completed model request only (messages and tool results added after it are not counted); null means unmeasured.
+- CompressHistory replaces older conversation rounds with your summary; CompressToolChains only summarizes complete tool chains. Both are critical. Outside YOLO mode they require user confirmation through a connected frontend: call them proactively only when approval_mode is "yolo" or frontend_connected is true; otherwise ask the user to confirm at the frontend first. Automatic over-limit handling is only a fallback.""",
         loaded_by_default=True,
     ),
     BaseToolSet(
@@ -27,7 +32,7 @@ BUILTIN_TOOLSETS = (
 - Load this toolset only when the user needs to grant or revoke a global logical namespace.
 - AddSandboxSpace never overwrites an existing name; remove the old space before adding changed configuration.
 - is_readonly must be supplied explicitly. Read-only is enforced by Sandbox file APIs, not by OS-level process isolation.
-- The Colloquy session intentionally cannot load this management toolset.""",
+- Sessions with locked loaded toolsets (including fixed built-in sessions) intentionally cannot load this management toolset.""",
     ),
     BaseToolSet(
         name="filesystem",
@@ -98,7 +103,7 @@ Explicit-profile media forwarding:
     ),
     BaseToolSet(
         name="multiagent",
-        description="Delegate independent work to ordinary sub-Agents or one-shot safe temporary Agents; discover and manage roles; enter and exit multi-Agent mode.",
+        description="Delegate independent work to ordinary sub-Agents or one-shot safe temporary Agents; discover and manage roles.",
         usage_guide="""Sub-agent conventions:
 - After launching a sub-agent with RunSubAgent, you MUST wait for the [subagent-result] message before interacting with it again.
 - Do NOT call ChatSubAgent to check whether the sub-agent is alive, to ask "are you there", or to urge it to respond faster. The system will reject such calls while the sub-agent is still generating its current response.
@@ -108,8 +113,8 @@ Explicit-profile media forwarding:
 
 Task-agent conventions:
 - Use RunTaskAgent to launch a one-shot task agent with a single prompt. It inherits a snapshot of the parent main session's active LLM Profile at call time; RunTaskAgent does not accept separate model or temperature parameters.
-- A task agent can only use tools from its loaded toolsets whose availability includes TASKAGENT and whose danger level is safe.
-- LoadToolset may load additional toolsets when it is available, but loading never authorizes tools outside the same TASKAGENT-and-safe intersection.
+- A task agent can only use tools from its loaded toolsets and its execution authorization is capped at the `safe` danger level.
+- LoadToolset may load additional toolsets when it is available, but loading never raises the `safe` danger-level cap.
 - The result will be delivered as a [subagent-result] message when the task completes. Do not poll or chat with task agents.
 - Use StopTaskAgent with the session_id if a task agent must be terminated early.
 - Task agents are fire-and-forget: no history is saved, no persistent session.

@@ -24,7 +24,7 @@ function DeliveryNotice({ id, item, onImageClick }: Pick<InputDeliveryNoticesPro
       {target}: {item.targetOutcomes[target].status}{item.targetOutcomes[target].reason ? ` · ${item.targetOutcomes[target].reason}` : ""}
     </li>)}</ul>
     {item.materialTruncated && <p>{labels.truncated}</p>}
-    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details className="ui-disclosure" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>{labels.details}</summary>
       {expanded && <div className="input-delivery-material">
         <MessageBody message={message} onImageClick={onImageClick} />

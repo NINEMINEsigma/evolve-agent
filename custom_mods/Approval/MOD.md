@@ -4,7 +4,7 @@ Tool approval depends on registered danger level, the main session's server-side
 
 ## Main-session policy
 
-The following applies to ordinary main sessions, Colloquy, and all multi-Agent main-session participants, before an allowlist match:
+The following applies to all main sessions and their loaded participants, before an allowlist match:
 
 | Danger level | Manual mode | Handsfree mode | YOLO mode |
 |---|---|---|---|

@@ -19,7 +19,7 @@ from abstract.tools.tool import (
     tool_error,
     tool_result,
 )
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from util.tool_results import output_from_data
 
 
@@ -176,7 +176,6 @@ The optional 'feedback' field is a list of text responses from the sub-agent's o
         },
         is_async=True,
         danger_level=ToolDangerLevel.safe,
-        availability=ToolAvailability.MAIN,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

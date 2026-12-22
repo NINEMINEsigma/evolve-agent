@@ -33,7 +33,7 @@ from interface.sandbox import ISandbox
 from interface.subprocess_runner import ISubprocessRunner
 
 if TYPE_CHECKING:
-    from entry.base_agent_loop import BaseAgentLoop
+    from entry.agent_loop import AgentLoop
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +45,8 @@ class CronRouter(ICronRouter):
         super().__init__(dependencies=(ISandbox, ISubprocessRunner, IFileSystem))
         self._sandbox: ISandbox | None = None
         self._runner: ISubprocessRunner | None = None
-        self._routes: dict[str, BaseAgentLoop] = {}
-        self._main_session_loader: Callable[[str], BaseAgentLoop | None] | None = None
+        self._routes: dict[str, AgentLoop] = {}
+        self._main_session_loader: Callable[[str], AgentLoop | None] | None = None
         self._is_main_session: Callable[[str], bool] | None = None
         self._tasks: dict[str, dict[str, _CronTask]] = {}
         self._lock = threading.RLock()
@@ -119,7 +119,7 @@ class CronRouter(ICronRouter):
     def register(
         self,
         session_id: str,
-        loop: BaseAgentLoop
+        loop: AgentLoop
         ) -> None:
         with self.runtime.admission(), self._lock:
             self._require_open()
@@ -131,7 +131,7 @@ class CronRouter(ICronRouter):
             self._routes.pop(session_id, None)
 
     def bind_main_session_loader(
-        self, loader: Callable[[str], BaseAgentLoop | None], *,
+        self, loader: Callable[[str], AgentLoop | None], *,
         is_main_session: Callable[[str], bool],
     ) -> None:
         if asyncio.get_running_loop() is not self.runtime.loop:
@@ -194,7 +194,7 @@ class CronRouter(ICronRouter):
             # 已开始的同步交接不能撤回；Timer和_running保留到实际结束。
             return result.result()
 
-    def _resolve_dispatch_loop(self, session_id: str) -> BaseAgentLoop | None:
+    def _resolve_dispatch_loop(self, session_id: str) -> AgentLoop | None:
         if asyncio.get_running_loop() is not self.runtime.loop:
             raise LifecycleFailure("Cron delivery requires the runtime loop")
         with self._lock:
@@ -214,17 +214,20 @@ class CronRouter(ICronRouter):
 
     @staticmethod
     def _push_result(
-        loop: BaseAgentLoop, task_id: str, name: str, exit_code: int, stdout_preview: str,
+        loop: AgentLoop, task_id: str, name: str, exit_code: int, stdout_preview: str,
     ) -> None:
         status = "completed" if exit_code == 0 else f"failed (exit={exit_code})"
         text = f"[cron-result] {name} ({task_id}) — {status}\n{stdout_preview}"
-        queue = loop.message_queue
-        if queue is not None:
-            queue.push(text, character_name=SYSTEM_CHARACTER_NAME, source="cron")
+        if loop.is_main_session:
+            from entry.input_terminal import build_queued_input
+            loop.input_terminal.publish(build_queued_input(
+                text, character_name=SYSTEM_CHARACTER_NAME, source="cron",
+            ))
         else:
-            from entry.base_agent_loop import UserMessage
-            loop.inbox.put(UserMessage(content=text, character_name=SYSTEM_CHARACTER_NAME))
-            loop.inbox.wake()
+            from entry.input_terminal import build_inbox_input
+            loop.input_terminal.publish(build_inbox_input(
+                text, character_name=SYSTEM_CHARACTER_NAME,
+            ))
 
     def dispatch(
         self,

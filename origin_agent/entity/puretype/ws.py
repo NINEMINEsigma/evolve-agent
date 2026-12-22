@@ -202,7 +202,7 @@ class Message(BaseModel):
     reasoning_delta: str | None = None  # STREAM_DELTA：reasoning 增量
     finish_reason: str | None = None    # STREAM_DONE：结束原因或错误
     target_sessions: list[str] | None = None  # USER_MESSAGE：目标会话列表
-    # 多 Agent 模式：用户消息的可见性和响应指定
+    # 路由字段：用户/助手消息的可见性和响应指定
     visible_characters: list[str] | None = None   # USER_MESSAGE：可见角色列表
     response_characters: list[str] | None = None  # USER_MESSAGE：需响应角色列表
     # tool_call / tool_result / confirm_request 相关字段

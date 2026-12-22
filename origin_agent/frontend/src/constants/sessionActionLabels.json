@@ -1,0 +1,6 @@
+{
+  "deleteTitle": "删除会话",
+  "deleteMessage": "确定要删除这个会话吗？此操作不可撤销。",
+  "deleteConfirm": "删除",
+  "cancel": "取消"
+}

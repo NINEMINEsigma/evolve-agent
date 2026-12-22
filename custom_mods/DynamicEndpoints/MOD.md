@@ -37,7 +37,7 @@ Supported blocks include text, image data URLs, input audio data with its format
 Only the registered Agent receives its callback. While another Agent is busy, the input stays queued.
 
 - During the target's tool chain, a tool result can carry the input as an embedded user message.
-- If the target is already in the current cascade queue, its callbacks can be committed between Agents, immediately before its Worker and first request are created.
+- If the target is already in the current cascade queue, its callbacks can be committed between Agents, immediately before that participant's turn and first request begin.
 - Otherwise, an idle queued round selects that target. Dynamic callbacks are isolated from other response targets.
 
 These paths share one input record and commit confirmation, so taking an input at one opportunity does not create another copy at the next. The service does not reorder the cascade or insert an extra participant merely to receive a callback. Inputs that are not ready, require a tool call, or belong to goal continuation can form ordering barriers.

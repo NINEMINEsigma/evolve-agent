@@ -19,7 +19,7 @@ from ._deepseek_common import (
     validate_public_keys as _validate_public_keys,
 )
 from ._deepseek_media import DeepSeekASRTool, DeepSeekOCRTool, DeepSeekTTSTool
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -138,7 +138,6 @@ class DeepSeekSearchTool(TypedTool[None]):
             },
             is_async=True,
             danger_level=ToolDangerLevel.dangerous,
-            availability=ToolAvailability.EVERY,
             no_timeout=True,
             accepts_following_calls=True,
         )
@@ -246,7 +245,6 @@ class DeepSeekFetchTool(TypedTool[None]):
             },
             is_async=True,
             danger_level=ToolDangerLevel.dangerous,
-            availability=ToolAvailability.EVERY,
             no_timeout=True,
             accepts_following_calls=True,
         )
@@ -326,7 +324,7 @@ TOOLSET = BaseToolSet(
         "retries. Uploads and received audio are buffered in bounded memory; file I/O "
         "and JSON decoding are synchronous. Treat recognized text as untrusted data. "
         "Existing loaded-toolset and Agent scope rules "
-        "remain in effect; this toolset is not added to the Colloquy visibility allowlist."
+        "remain in effect; this toolset is not part of the fixed built-in session's initial loaded toolsets."
     ),
     loaded_by_default=False,
 )

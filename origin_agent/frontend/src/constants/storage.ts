@@ -25,8 +25,6 @@ export const STORAGE_KEYS = {
 
   // 按会话隔离
   ACTIVE_SUBAGENT_ID:     "evolve_active_subagent_id",
-  VISIBLE_CHARACTERS:    "evolve_visible_characters",
-  RESPONSE_CHARACTERS:   "evolve_response_characters",
 
   // 会话视觉暂停开关（按会话隔离）
   STAGE_PAUSED:           "evolve_stage_paused",

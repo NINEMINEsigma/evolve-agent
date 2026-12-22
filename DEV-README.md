@@ -37,7 +37,7 @@ DEV文档是当前设计说明，不是更新日志。行为变更直接改写�
 | dev_helpers/ | 开发者/开发助手AI离线辅助工具，先读[README](dev_helpers/README.md) |
 | .cursor/、.codex/、.agents/skills/ | 开发助手命令/子Agent定义与共享skills，不是项目运行工具 |
 
-表中workspace、fast/slow、agentspace、logs均为默认配置名；.fallback为run.py固定名。配置、运行副本、生成技能和任务材料等忽略规则以.gitignore为准。SOUL.md首次补入工作空间，具体主身份来源由所选LLMProfile.soul_file决定。
+表中workspace、fast/slow、agentspace、logs均为默认配置名；.fallback为run.py固定名。配置、运行副本、生成技能和任务材料等忽略规则以.gitignore为准。SOUL.md首次补入工作空间并保留为默认项；模型配置Tab从工作空间根目录的 SOUL.md 和 `SOUL_<名称>.md` 实际文件中选择。具体主身份来源由所选LLMProfile.soul_file决定。
 
 ## 启动、复制与进化
 
@@ -55,21 +55,22 @@ fast的__main__.py解析CLI/RuntimeContext、构建前端和日志后执行async
 
 进化备份/提升均copytree合并覆盖，不清目标独有文件；force_init禁用fallback，因为备份已与初始化源码同源。fallback缺失可从origin补齐，仍无入口则停止。fallback运行体与修复目标不同：`--fix_fork`指向fast，`fix:`映射该目标，不映射fallback自身。
 
-项目Agent通过fork:修改slow并调用其正式验证/进化工具；通过后只在ToolContext登记本次进化意图。工具结果严格保存成功后，EvolveCodeTool.after_handle消费意图并请求EVOLUTION关闭，Loop根据后处理效果停止当前轮次；关闭失败不能返回进化成功。开发助手AI不得据此运行验证器、入口或应用。
+项目Agent通过fork:修改slow并调用其正式验证/进化工具；通过后只在ToolContext登记本次进化意图。工具结果提交后先立即刷盘该 History（进化边界），EvolveCodeTool.after_handle 在刷盘成功后才消费意图并请求EVOLUTION关闭，Loop根据后处理效果停止当前轮次；关闭失败不能返回进化成功。开发助手AI不得据此运行验证器、入口或应用。
 
 ## Application与System生命周期
 
-Application继承AsyncArchitecture，一个进程只创建一次。util.system_manifest.build_system_manifest构造当前21个接口/实现配对；Application校验槽位重复、实现类型、缺失依赖与环，再串行注册，实际唤醒由framework依赖就绪驱动，不要求清单拓扑排序或单次register后立即awake。
+Application继承AsyncArchitecture，一个进程只创建一次。util.system_manifest.build_system_manifest构造当前22个接口/实现配对；Application校验槽位重复、实现类型、缺失依赖与环，再串行注册，实际唤醒由framework依赖就绪驱动，不要求清单拓扑排序或单次register后立即awake。
 
-FileSystem 无 System 依赖，是关闭级联的根；Runtime 依赖 FileSystem。其余19个接口继承IDPRuntimeSystem，自动获得Runtime依赖。具体System按接口查询，不缓存Runtime或覆写公共runtime。诊断使用 Python 标准库 `logging`，不依赖 System 生命周期。全部注册/网关就绪后 mark_running，激活 Cron 并调度 MCP 客户端首次连接；业务输入不等待 MCP 连接或工具发现。完整槽位表见[类关系文档](DEV-class_relationships.md)。
+FileSystem 无 System 依赖，是关闭级联的根；Runtime 依赖 FileSystem。其余20个接口继承IDPRuntimeSystem，自动获得Runtime依赖。具体System按接口查询，不缓存Runtime或覆写公共runtime。诊断使用 Python 标准库 `logging`，不依赖 System 生命周期。全部注册/网关就绪后 mark_running，激活 Cron 并调度 MCP 客户端首次连接；业务输入不等待 MCP 连接或工具发现。完整槽位表见[类关系文档](DEV-class_relationships.md)。
 
 关闭由唯一shield协调task执行：
 
 1. Runtime原子关闭新输入，失败原因优先；Gateway、队列/Inbox、目标、Cron、工具/交互准入冻结，旧输出暂留。
 2. 停止主/子回复及真实工具工作，取消路由/元数据/审批/媒体任务并解除交互等待。
-3. 子Agent未消费输入落自身History并保存，反馈一次性交主会话；主会话按sequence只落History，不调模型/标题/摘要/旋转。TaskAgent不持久化。
-4. 提交完成后关闭WS/SSE/serve；等待失败awake清理、真实工具屏障和逆依赖关闭准备。
-5. 仅调用一次framework的shoudown_system(IFileSystem)根级联。成功后使用局部Runtime引用关闭清理生产者并drain；级联失败不继续最终drain。
+3. 普通子会话未消费输入落自身内存 History 并按其显式 `history_path` 立即保存（临时Agent不持久化），反馈一次性交主会话；主会话按sequence只落内存History并登记脏，不调模型/标题/摘要/旋转。
+4. History 持久化计时器系统停止周期任务，逐个尝试全量刷盘仍脏的 History，失败聚合报告。
+5. 刷盘完成后关闭WS/SSE/serve；等待失败awake清理、真实工具屏障和逆依赖关闭准备。
+6. 仅调用一次framework的shoudown_system(IFileSystem)根级联。成功后使用局部Runtime引用关闭清理生产者并drain；级联失败不继续最终drain。
 
 失败启动在准备期间保持STOPPING，collect_failed_awake_systems只筛同槽位仍绑定、未awake的IDPRuntimeSystem，不接管生命周期。全部必要准备成功后进入FAILED；准备失败保留依赖/主循环直到硬截止。公共基类在解绑前完成依赖型释放，解绑后钩子只核对。Runtime watchdog硬截止5秒，超时os._exit(1)，成功路径在asyncio.run及默认线程池结束后解除。
 
@@ -81,7 +82,7 @@ TaskOwner区分后台任务与有等待方请求，登记预期取消/失败并�
 |---|---|
 | interface/ | [System/事件/APIComponent公共契约](origin_agent/interface/DEV-README.md) |
 | entity/ | 正式消息、消息前/后纯类型、常量、typeref与[异常定义包](origin_agent/entity/error/DEV-README.md) |
-| entry/ | [输入、主Loop、Worker、工具执行/提交、流、History与接续](origin_agent/entry/DEV-README.md) |
+| entry/ | [输入终端、统一AgentLoop、工具执行/提交、输出订阅、History与接续](origin_agent/entry/DEV-README.md) |
 | subagent/ | [角色解析、独立子/临时Agent、审批/反馈/停止](origin_agent/subagent/DEV-README.md) |
 | abstract/ | [LLM客户端、对象工具、发现、技能、插件、MCP](origin_agent/abstract/DEV-README.md)；[mod加载](origin_agent/abstract/mods/DEV-README.md) |
 | buildin_tools/ | [tools/extools/multiagenttools/automation/browser五包](origin_agent/buildin_tools/DEV-README.md) |
@@ -97,26 +98,27 @@ TaskOwner区分后台任务与有等待方请求，登记预期取消/失败并�
 ```mermaid
 flowchart LR
     UI[Web前端] -->|WS输入| Router[MessageRouter]
-    Router -->|同步登记 sequence| Queue[SessionMessageQueue]
+    Router -->|同步登记 sequence 与输入事件| Input[AgentInputTerminal / SessionMessageQueue]
     Router -->|后台准备后 ready 与回执| UI
-    Queue --> Loop[Parent / Colloquy / Multi Loop]
+    Input --> Loop[AgentLoop]
     Loop -->|固定配置与身份| LLM[客户端 Scope]
     LLM --> Stream[StreamConsumer]
-    Stream --> Sink[FrontendSink]
-    Loop --> Executor[ToolExecutor / 子Loop执行路径]
+    Loop --> Output[AgentOutputTerminal]
+    Output -->|有序订阅事件| Sink[FrontendSink / 子会话输出订阅者]
+    Loop --> Executor[ToolExecutor / ToolPostprocessor / 子会话执行]
     Executor --> Registry[ToolRegistry]
     Registry --> Tool[单次 TypedToolExecution]
-    Tool --> Commit[正式结果写入 History]
+    Tool --> Commit[正式结果写入内存 History]
     Commit --> After[after 后处理]
-    After --> Sink
-    Commit --> Store[SessionStore / 子History保存]
+    After --> Output
+    Commit --> Store[IHistoryPersistenceSystem 周期与立即刷盘]
     Sink --> UI
     UI -->|WS接受后独立读取History| Gateway[Gateway API组件]
     Gateway --> Loop
     Gateway -->|骨架含明确行关联，正文按页返回| UI
 ```
 
-输入登记、接收、History提交、消费、回复完成是不同事实。聊天Tab只投主会话；子会话Tab的输入栏只投当前打开的独立子会话，发送前复核资格，失败不改投。子会话直投的文字与媒体按正文块保序进入独立 History，模型能力按子会话实例固定配置决定。主回执accepted只证明队列登记，子回执证明Inbox注入；严格保存后才PERSISTED/通知，APPENDED失败不能重放。工具中补充为正式EmbeddedUserMessage，不新建顶层轮次；Read的user_blocks则是批次末尾独立后续user。
+输入登记、接收、History提交、消费、回复完成是不同事实。聊天Tab只投主会话；子会话Tab的输入栏只投当前打开的独立子会话，发送前复核资格，失败不改投。子会话直投的文字与媒体按正文块保序进入独立 History，模型能力按子会话实例固定配置决定。主回执accepted只证明队列登记，子回执证明Inbox注入；原始消息在内存 History 追加并登记脏后标 PERSISTED/通知，PERSISTED 表示内存已提交/已登记，不代表已落盘；APPENDED失败不能重放。工具中补充为正式EmbeddedUserMessage，不新建顶层轮次；Read的user_blocks则是批次末尾独立后续user。工具结果监听在结果准备时按该角色最近完整请求的分角色测量与固定 Profile 有效上限检查上下文占用，越过 50%/75% 阈值时各附加一次内嵌用户消息提醒，仍不新建顶层轮次；已触发阈值只在进程内按会话+角色记录，不改变持久化格式。
 
 工具采用before→handle→History commit→after。TypedTool[S]/TypedToolExecution[S]保留具体调用状态，ToolOutput分有序blocks/is_error/user_blocks；ToolResultMessage把正文、call_meta、embedded_messages分开。共享工具不保存调用材料；批次accepts_following_calls在审批执行前截断。主体异常不运行after，正常业务错误仍运行；after替换正文保元信息，不额外产生follow-up。
 
@@ -124,19 +126,19 @@ flowchart LR
 
 ## 会话、配置、身份与协作
 
-Parent为普通主会话，Colloquy为固定随意聊聊，Multi共享主History按response_characters串行级联，每个Worker完成独立工具循环。普通子Agent有独立History/Inbox、实例Profile和父反馈；TaskAgent一次任务、无system/持久化、仅已加载∩TASKAGENT∩safe工具。角色目录动态解析profile.md/meta，无效列表条目保错误并拒绝启动。
+统一 `AgentLoop` 承载全部会话：主会话运行时加载主 Agent 与全部有效角色档案，共享主 History 按 response_characters/路由标签串行级联，每个参与者完成独立工具循环；用户与 Agent 的路由标签旁路解析并保留正文，默认规则由已加载 Agent 集合决定。普通子Agent是单 Agent 实例，有独立History/Inbox、实例Profile和父反馈；TaskAgent是一次任务、无system/持久化的单 Agent 配置，危险等级上限为safe。角色目录动态解析profile.md/meta，无效列表条目保错误并拒绝启动。
 
-主会话在命令菜单独立选择超限旋转或原地压缩，默认旋转；随意聊聊保持固定ID、固定原地压缩，不旋转、不归档。选择按会话持久化，刷新/重启及普通/多Agent模式切换保留；新建、人工继续/合并、MCP创建与自动后继不继承。回复期间可修改，下一次超限检查采用新选择；已经选定并开始的处理不撤销，终结期间修改来源不会改变后继默认值。
+主会话在命令菜单独立选择超限旋转或原地压缩，默认旋转；`fixed_builtin` 固定内置会话保持固定ID、固定原地压缩与锁定设置，不旋转、不归档。选择按会话持久化，刷新/重启保留；新建、人工继续/合并、MCP创建与自动后继不继承。回复期间可修改，下一次超限检查采用新选择；已经选定并开始的处理不撤销，终结期间修改来源不会改变后继默认值。
 
-自动压缩由entry/context_compression共享，在完整轮次边界摘要最早约30%，保护近期消息与工具配对。多Agent摘要全体可见，未压缩尾部保留受众。候选严格保存、计时索引重映射和全部角色测量失效后才通知历史重载；业务失败保留历史并停止本轮/活跃目标，不自动旋转。Multi完整响应先正式提交，工具批次及after/follow-up后复核有效测量，工具已压缩而测量失效时不重复处理；旋转等Worker资源收尾后执行。普通、多Agent和随意聊聊主会话共用独立的超限检测、原地压缩两个入口。检测只返回布尔值，上限字段为0时使用对应的Profile默认值；检查时机与旋转交接仍由各Loop决定。预算公式和详细提交边界见[entry](origin_agent/entry/DEV-README.md)。旋转和归档各层仍在业务副作用前保护固定/colloquy会话，旧错误归档及资源不自动恢复。
+自动压缩由entry/context_compression共享，在完整轮次边界摘要最早约30%，保护近期消息与工具配对。主会话摘要使用全体已加载 Agent 可见标记，未压缩尾部保留受众。候选立即刷盘成功、计时索引重映射和全部角色测量失效后才通知历史重载；业务失败保留历史并停止本轮/活跃目标，不自动旋转。参与者完整响应先正式提交，工具批次及after/follow-up后复核有效测量，工具已压缩而测量失效时不重复处理；旋转在参与者资源收尾后执行。统一主会话共用独立的超限检测、原地压缩两个入口。检测只返回布尔值，上限字段为0时使用对应的Profile默认值。预算公式和详细提交边界见[entry](origin_agent/entry/DEV-README.md)。旋转和归档各层仍在业务副作用前保护 `fixed_builtin` 会话，旧错误归档及资源不自动恢复。
 
 设置存于每会话context_limit.es的v1，缺文件只读返回rotate/0；损坏、未知key或备份冲突失败，不伪默认。GET/PUT `/api/sessions/{id}/context-limit` 返回权威值，PUT通过修订号比较后保存，坏成功/超时不自动重发。后端类型、接口、Loop、正式前端与三个context_compression提示模板须成组部署并重启，预览另行同步；合并复制残留的colloquy_compression模板由用户定向清理。旧程序回滚仍可能旋转，不保证尊重新设置；原History/Profile key不变。
 
-EnterMultiAgent/ExitMultiAgent可逆，结果提交后的after发布新Loop并封闭其消费，旧回复/工具/用量/资源完整收尾后交接输入和释放。一次模式切换接续使用已提交History，不追加user/重放工具，不持久化；自动进入先主Agent，手动resume仍全体初始响应。
+会话参与者始终是运行时主 Agent 与全部有效角色档案，没有可持久化或可编辑的名单字段；`SessionManager.replace_loop(continue_reply=True)` 仅作为内部 Loop 交接基础设施保留（无工具/API 暴露入口）：结果提交后发布新Loop并封闭其消费，旧回复/工具/用量/资源完整收尾后交接输入和释放。一次接续使用已提交History，不追加user/重放工具，不持久化。
 
-Profile根存完整对象图与实例引用；浏览器待用名称、服务端已选根引用、请求固定副本、实例固定副本分别管理。主Agent每逻辑请求捕获完整配置/身份，在途重试与普通工具批次固定；普通子/非主Multi创建时固定，Task在工具执行时取父最新。显式媒体引用随副本，全局回退每次转发读取。客户端由Scope退役，真实关闭登记，不设进程池。
+Profile根存完整对象图与实例引用；浏览器待用名称、服务端已选根引用、请求固定副本、实例固定副本分别管理。主Agent每逻辑请求捕获完整配置/身份，在途重试与普通工具批次固定；普通子/非主参与者创建时固定，Task在工具执行时取父最新。显式媒体引用随副本，全局回退每次转发读取。客户端由Scope退役，真实关闭登记，不设进程池。
 
-主身份归主Loop，由所选SOUL完整文件名追加.meta解析，owner/revision非持久化。RefreshIdentity登记下次请求重读；改名不重写历史/建旧名别名，Multi先保存候选名单再发布。头像按实际会话身份同步，不由浏览器待用Profile驱动。
+主身份归主Loop，由所选SOUL完整文件名追加.meta解析，owner/revision非持久化。RefreshIdentity登记下次请求重读；改名不重写历史/建旧名别名，主身份冲突先校验已加载参与者再发布。头像按实际会话身份同步，不由浏览器待用Profile驱动。
 
 主索引只保存parents，延续数组由投影生成。HTTP/MCP共用无状态会话业务，终结先停父轮次再停子Agent、摘要/标签/归档，辅助元数据失败可warnings；元数据等待后按固定History/活动guard及队列空闲复核，已完成的新回复或未ready输入也拒绝归档。拒绝前摘要可能已写，需最新摘要时显式重生成再重试。人工分支/合并与MCP继承共用摘要、最近10轮文本、变量和关系，摘要受众按目标主身份。自动旋转先保证摘要和变量继承，严格创建新会话后归档来源。输入/文件/索引非跨文件事务，提交后资源迁移失败不反向回滚。
 
@@ -177,27 +179,29 @@ Agentspace提供版本化编辑、垃圾桶、回复轮次文件锁、事件、�
 
 custom_mods目录提供名称简介，正文按RecallMod或正式user关键词加载。`History.mod_load` 按角色记录已交付的名称，仅对关联加载去重；显式读取及关键词直接命中可重读。普通 custom_mods: 文件读取不渲染、不跟随关联、不写登记。详见[功能指导文档](custom_mods/DEV-README.md)。
 
-默认梦境记忆另有[自动记忆审查](origin_agent/entry/DEV-README.md#自动记忆审查)：只有前端用户消息发起且本轮有工具调用、未操作梦境记忆的已完成主会话回复，才在本轮收尾判断是否新增、更新或合并记忆。顶部栏显示进行状态，结算回顾作为正式系统状态保存。首次固着器仍只读，不负责审查和写入。
+默认梦境记忆另有[自动记忆审查](origin_agent/entry/DEV-README.md#自动记忆审查)：统一 AgentLoop 仅在完全由前端用户消息发起、有工具调用、未接触梦境记忆且正常完成的主会话级联收尾审查一次。使用共享可见的本轮素材，排除混入其他投递、身份变化及未完成级联等情况。顶部栏显示进行状态，记忆回顾作为正式系统状态提交到内存 History 并随懒持久化周期或退出刷盘。首次固着器仍只读，不负责审查和写入。
 
-压缩保会话、旋转换会话、摘要作载体。CompressHistory与CompressToolChains共享完整候选摘要准备；后者可在自身结果提交后压本链，前者排除当前链。所有候选备齐再修改，写盘失败不声称自动回滚。
+压缩保会话、旋转换会话、摘要作载体。CompressHistory与CompressToolChains共享完整候选摘要准备；后者可在自身结果提交后压本链，前者排除当前链。所有候选备齐再修改，压缩提交立即刷盘本次 History，失败不声称自动回滚。GetSessionMeta只读返回当前主会话ID、标题、角色、审批模式、前端连接状态、最近有效上下文测量与当前生效上限（配置0使用默认上限）及自动超限方式；提示词指导按剩余容量与下一步预计工作量判断主动压缩时机而非固定已用百分比，且非YOLO模式主动压缩前检查前端连接，断开时审批入口直接拒绝、不保留挂起确认。
 
-媒体实例与发送开关随History保存，关闭不删除载荷，也不禁止转发模型看原媒体。每次对话请求只允许最近 6 个可见媒体块原始输入，图片、音频、视频合计；更早的块仅在请求副本中关闭，使用可信描述、转发或占位符。主请求隔离视图并发准备可见媒体，已保存描述不因兄弟失败回滚。Read按能力决定tool/user/描述，force_read_media_as_user禁止退回tool；ReadForward显式指定完整Profile一次逻辑调用，不能力探测或改投，不把原始媒体写调用方History。
+媒体实例与发送策略随 History 保存。完整对话请求正文超过 20 MiB 时，自动媒体只原样保留最新连续且累计不超过 10 MiB 的整块，其余改用描述或占位符。不转发保留原件或明确拒绝，固定转发始终走描述或占位；两者不占 10 MiB。策略和预算不删除载荷，描述模型仍可能收到原媒体。详细计量与续传见[内置客户端](origin_agent/llm_clients/DEV-README.md)。Read 按能力决定 tool/user/描述，force_read_media_as_user 禁止退回 tool；ReadForward 显式指定完整 Profile 一次逻辑调用，不探测能力或改投，不写原媒体到调用方 History。
 
 SessionGoalService是SessionManager叶服务，单主会话至多一个未关闭目标，关联稳定TODO并在真实空闲时事件驱动续行。主目标活跃豁免工具循环上限，子会话不豁免；中断/关闭结束目标，关闭不恢复审批模式。工具handle准备、after检查Loop/代际/轮次/取消后提交。目标/转移各v1严格存储，prepared恢复先读严格原索引。无额外总时长/token/无进展预算。
 
 ## 模型、存储与扩展开发
 
-主会话用量保存在 token_usage.json v2，TokenUsageRecord 保存会话累计消耗、单调 revision 和按实际角色名的最近请求测量（prompt_tokens/max_context_tokens/model）。null 表示无有效测量，真实零值独立保留；旧无版本文件只迁移累计消耗，无法归属的占用不猜测。流自然结束、清理成功且收到明确 usage 时，Parent/Multi 按本次请求登记一次，Worker 结束不再累计。提前中断或缺少 usage 时保留原 Agent上下文用量快照和用量修订号。压缩与人工历史修改使测量失效且修订号递增，普通追加不重算占用；同会话清空仍保留累计消耗。模式切换深复制交接完整记录，旋转换新会话才归零。快照查询供既有传输与未来查询复用，不新增公开端点；独立子/临时Agent不并入本统计。
+History 以内存为权威，普通消息、工具结果、mod/媒体描述与人工编辑等修改立即在内存生效并只登记脏，不再把同步写盘成功作为普通路径前置。`IHistoryPersistenceSystem`（`system/history_persistence.py`）持唯一全局 30 秒周期与脏登记表：持有主 History 的 Loop 创建时登记、`session_id` 变化时换绑、真正退役且不再持有 History 时注销（存在未刷脏数据时注销失败）；周期只刷本轮脏项，无脏跳过，保存期间的后续脏登记不丢失。立即刷盘仅用于压缩（含旋转后新会话 History 首次写入）、进化工具结果（刷盘成功后才消费意图）、新建/合并/分支/旋转/终结/归档/删除等会话生命周期边界、内部 Loop 交接及子会话显式 `history_path` 保存，且只刷本次涉及的 History。`token_usage`、metrics、`loaded_toolsets`、context limit、目标与索引等 sidecar 保持各自写入策略，不纳入周期。会话持久化层异常链含 `OSError` 为可重试 I/O 故障：暂停全部 Loop 的新模型请求、新工具批次、新级联、新子会话启动与输入消费（在途请求/工具自然完成并提交内存后停在安全点，未消费输入保留在内存队列），按常量最多合计 4 次尝试、间隔 2 秒逐轮刷全部脏登记项；任一轮成功即解除暂停恢复，耗尽或非 I/O 错误记录 Runtime 失败并以非零退出码异常退出交由回退流程。退出关闭编排停止业务后调用 `flush_all_for_shutdown` 逐个尝试全量刷盘并聚合失败。启动早期读会话持久化层的 I/O 错误沿相同上限重试后异常退出；Sandbox 工具自身文件错误不触发暂停。
 
-既有 WS/HTTP 用量统一传 usage 正式快照，旧 token_usage/context_tokens 标量传输退役。前端按 sid/revision 拒绝迟到快照，只展示实际名单，使用请求记录中的上限。Header保持28px，顶部主Agent长条不显示角色名；tooltip在普通/多Agent模式都保留标题、主Agent百分比/已用/剩余与会话累计，仅将多Agent进度区域扩展为逐角色名称/进度条列表，超过五行在容器内纵向滚动，不展示模型信息。后端、正式前端、预览须成组部署并刷新，不混用旧协议；不变更 History/Profile/easysave key。
+主会话用量保存在 token_usage.json v2，TokenUsageRecord 保存会话累计消耗、单调 revision 和按实际角色名的最近请求测量（prompt_tokens/max_context_tokens/model）。null 表示无有效测量，真实零值独立保留；旧无版本文件只迁移累计消耗，无法归属的占用不猜测。工具结果监听使用这些最近请求测量按固定 Profile 有效上限判断 50%/75% 阈值并在内嵌提醒中交付，触发状态不进入 token_usage 存储。流自然结束、清理成功且收到明确 usage 时，主会话参与者按本次请求登记一次，参与者结束不再累计。提前中断或缺少 usage 时保留原 Agent上下文用量快照和用量修订号。压缩与人工历史修改使测量失效且修订号递增，普通追加不重算占用；同会话清空仍保留累计消耗。内部 Loop 交接深复制交接完整记录，旋转换新会话才归零。快照查询供既有传输与未来查询复用，不新增公开端点；独立子/临时Agent不并入本统计。
+
+既有 WS/HTTP 用量统一传 usage 正式快照，旧 token_usage/context_tokens 标量传输退役。前端按 sid/revision 拒绝迟到快照，只展示实际名单，使用请求记录中的上限。Header保持28px，顶部主Agent长条不显示角色名；tooltip保留标题、主Agent百分比/已用/剩余与会话累计，并把多参与者进度区域扩展为逐角色名称/进度条列表，仅列有最近请求记录的角色并按占用比例从大到小排序，超过五行在容器内纵向滚动，不展示模型信息。后端、正式前端、预览须成组部署并刷新，不混用旧协议；不变更 History/Profile/easysave key。
 
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
-easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。普通消息以 `TextBlock`、`StructuredDataBlock` 和其他正式块承载正文；`AssistantReplyMessage.parts` 按顺序保存正文、推理和工具调用。用户上下文扩展带模式，与原始输入分开存储。模型请求按完整历史推导末用户，不另存末用户引用。读取依次选择 `A1V1`、`v3`、`v2`、`v1`，所选格式不合约即失败，不回退。`v1`～`v3` 只在读取时转换为当前模型；旧工具结果沿用独立解析规则，非空旧后缀整体转为扩展块。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
+easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。普通消息以 `TextBlock`、`StructuredDataBlock` 和其他正式块承载正文；`AssistantReplyMessage.parts` 按顺序保存正文、推理和工具调用。用户上下文扩展带模式，与原始输入分开存储。模型请求按完整历史推导末用户，不另存末用户引用。读取依次选择 `A1V2`、`A1V1`、`v3`、`v2`、`v1`，所选格式不合约即失败，不回退。`v1`～`v3` 只在读取时转换为当前模型；旧工具结果沿用独立解析规则，非空旧后缀整体转为扩展块。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
 
-主会话和子会话继续使用 `A1V1`，不双写，也不兼容此前未完成的 `A1V1` 结构。选择旧开发结构时明确报错，不覆盖原文件或回退到早期 key。部署前保留备份；有效的 `v1`～`v3` 仍可按其存储格式读取。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
+主会话和普通子会话仅写 `A1V2`。有效的 `A1V1` 严格检查旧字段后在内存中迁移：旧 `true` 转自动，旧 `false` 转固定转发；未完成的旧开发结构仍拒绝。部署前备份存档并同时部署后端与正式前端，独立预览也需配套更新。已存在的旧 key 不再更新，回滚时不能把它当作最新历史。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
-模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断；前端和已保存的系统状态仍显示 HTTP 状态。详见[流与 Sink](origin_agent/entry/DEV-README.md#流与-sink)。
+模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断。失败占位消息（`[character 响应失败: ...]`）作为 assistant 消息进入 History，可能再送入模型，因此只显示 HTTP 状态；详细 Provider 诊断只保留在运行日志。详见[流与输出订阅](origin_agent/entry/DEV-README.md#流与输出订阅)。
 
 浏览器右侧的 MCP 配置Tab 使用工作空间的版本化文件接口展示服务器列表并编辑 MCP 客户端 JSON。保存不连接服务器，与对外 `/mcp` 互联服务无关。详见[前端文档](origin_agent/frontend/DEV-README.md#mcp-配置tab)。
 
@@ -211,4 +215,4 @@ origin只放正式运行/构建必需文件，不放测试源/配置/夹具。�
 
 活动大盘已移除。覆盖部署时，须在保留业务数据与进化内容的前提下，从复用的运行副本定向清理旧 `frontend/src/features/activity/` 和 `gateway/apis/activity/` 两个目录。前端 TypeScript 构建会检查整个 `src`，即使旧大盘组件已不再被导入，残留源码仍会被检查；网关也会自动发现并尝试导入残留端点。清理后再构建并重启，浏览器刷新后使用新前端。
 
-源码修改不会自动同步已初始化fast。合并复制保留删/迁文件，force_init亦不清fast独有文件且会重置其他空间；用户先保护进化内容与业务数据，再按范围部署、处理残留、构建和重启。前后端/类型/扩展协议成组升级，生成skills需定向同步而非覆盖用户修改。开发助手命令仅显式调用才加载入口，RIPER-5模式与Codex/Cursor交互模式及项目Agent提示器模式相互独立。
+源码修改不会自动同步已初始化fast。合并复制保留删/迁文件，force_init亦不清fast独有文件且会重置其他空间；用户先保护进化内容与业务数据，再按范围部署、处理残留、构建和重启。会话索引升级为 v2 对象根，旧裸数组索引与旧会话级 `loaded_toolsets.json` 在读取时明确迁移，迁移后清理旧文件；v2 不含 `loop_type`/持久 `agents`，新增 `fixed_builtin`、`loaded_toolsets_locked`、`loaded_toolsets`。前后端/类型/扩展协议成组升级，生成skills需定向同步而非覆盖用户修改。History 懒持久化与 `PERSISTED` 内存提交语义改变了输入回执含义；后端、正式前端、预览与提示/部署说明须成组更新，旧前端不兼容新回执语义（不再把 PERSISTED 视为已落盘）。开发助手命令仅显式调用才加载入口，RIPER-5模式与Codex/Cursor交互模式及项目Agent提示器模式相互独立。

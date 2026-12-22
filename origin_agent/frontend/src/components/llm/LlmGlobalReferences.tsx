@@ -3,6 +3,16 @@ import type { ModalityType } from "../../types";
 import type { LlmProfileManager } from "../../hooks/useLlmProfiles";
 import { groupLlmProfiles } from "../../utils/llmProfile";
 import { LlmConfirmation } from "./LlmProfileDialogs";
+import ChoiceField, { type ChoiceOption } from "../primitives/ChoiceField";
+import choiceLabels from "./choiceLabels.json";
+
+function referenceChoices(options: readonly ChoiceOption[], value: string | null, loading: boolean): ChoiceOption[] {
+  const choices: ChoiceOption[] = [{ value: "", label: loading ? choiceLabels.loading : choiceLabels.unset, disabled: true }];
+  if (value && !options.some((option) => option.value === value)) {
+    choices.push({ value, label: choiceLabels.unavailable.replace("{name}", value), disabled: true });
+  }
+  return [...choices, ...options];
+}
 
 type ReferenceRole = "approval" | "metadata" | "toolchainSummary";
 interface LlmGlobalReferencesProps {
@@ -16,7 +26,12 @@ export default function LlmGlobalReferences({ manager, onOpenProfiles, onDialogO
   const [confirmRole, setConfirmRole] = useState<ReferenceRole | null>(null);
   const [modalityConfirmRole, setModalityConfirmRole] = useState<ModalityType | null>(null);
   const [errors, setErrors] = useState<Partial<Record<ReferenceRole, string>>>({});
-  const groups = useMemo(() => groupLlmProfiles(manager.profiles, ""), [manager.profiles]);
+  const profileOptions = useMemo(() => groupLlmProfiles(manager.profiles, "").flatMap((group) =>
+    group.baseUrls.flatMap((url) => url.profiles.map((profile) => ({
+      value: profile.name,
+      label: `${profile.name} · ${profile.model || choiceLabels.modelUnset}`,
+      group: `${group.client} · ${url.baseUrl || choiceLabels.endpointUnset}`,
+    })))), [manager.profiles]);
   useEffect(() => {
     onDialogOpenChange(confirmRole !== null || modalityConfirmRole !== null);
     return () => onDialogOpenChange(false);
@@ -93,22 +108,17 @@ export default function LlmGlobalReferences({ manager, onOpenProfiles, onDialogO
     {cards.map(({ role, title, description, empty }) => {
       const { state, status, busy, error: referenceError, refresh } = roleRefs[role];
       const error = errors[role] || referenceError;
-      const unknown = !!state.profile_name && !manager.profiles.some((profile) => profile.name === state.profile_name);
       const help = `${description} ${empty} 已明确指定的模型不可用时，不会静默切换到其他模型。`;
       return <section key={role} className="llm-reference-card">
         <div className="llm-reference-title"><h3>{title}</h3><span className="llm-tag">全局</span>
           <button type="button" className="llm-help" data-tooltip={help} aria-label={`${title}说明：${help}`}>?</button>
         </div>
-        <label className="llm-field" htmlFor={`${id}-${role}`}>引用配置
-          <select id={`${id}-${role}`} value={state.profile_name ?? ""} disabled={busy || status === "loading" || manager.profilesStatus !== "ready"}
-            onChange={(event) => { if (event.target.value) void assign(role, event.target.value); }}>
-            <option value="" disabled>{status === "loading" ? "正在读取…" : "未配置"}</option>
-            {unknown && <option value={state.profile_name!}>{state.profile_name}（目录中不可用）</option>}
-            {groups.map((group) => group.baseUrls.map((url) => <optgroup key={JSON.stringify([group.client, url.baseUrl])} label={`${group.client} · ${url.baseUrl || "未设置端点"}`}>
-              {url.profiles.map((profile) => <option key={profile.name} value={profile.name}>{profile.name} · {profile.model || "未设置模型"}</option>)}
-            </optgroup>))}
-          </select>
-        </label>
+        <div className="llm-field"><label id={`${id}-${role}-label`} htmlFor={`${id}-${role}`}>{choiceLabels.reference}</label>
+          <ChoiceField id={`${id}-${role}`} labelId={`${id}-${role}-label`} value={state.profile_name ?? ""}
+            disabled={busy || status === "loading" || manager.profilesStatus !== "ready"}
+            options={referenceChoices(profileOptions, state.profile_name, status === "loading")}
+            onChange={(name) => { void assign(role, name); }} />
+        </div>
         <div className="llm-reference-footer"><span className={`llm-reference-status${state.profile_name && !state.available ? " llm-reference-status--warning" : ""}`} role="status">
           {busy ? "保存中…" : status === "loading" ? "正在读取引用状态…" : status === "error" ? "读取失败，状态尚未确认" : state.profile_name ? state.available ? `已配置 · ${state.model || state.profile_name}` : "配置不可用" : "未配置"}
         </span><button className="llm-button" disabled={busy || status !== "ready" || !state.profile_name}
@@ -123,22 +133,17 @@ export default function LlmGlobalReferences({ manager, onOpenProfiles, onDialogO
       const status = modalityStatus(mediaType);
       const busy = modalityBusy(mediaType);
       const error = modalityError(mediaType);
-      const unknown = !!state.profile_name && !manager.profiles.some((profile) => profile.name === state.profile_name);
       const help = `${description} 活动 Profile 已明确指定引用但调用失败时，不会切换到这里的全局回退。`;
       return <section key={mediaType} className="llm-reference-card">
         <div className="llm-reference-title"><h3>{title}</h3><span className="llm-tag">全局回退</span>
           <button type="button" className="llm-help" data-tooltip={help} aria-label={`${title}说明：${help}`}>?</button>
         </div>
-        <label className="llm-field" htmlFor={`${id}-modality-${mediaType}`}>引用配置
-          <select id={`${id}-modality-${mediaType}`} value={state.profile_name ?? ""} disabled={busy || status === "loading" || manager.profilesStatus !== "ready"}
-            onChange={(event) => { if (event.target.value) void assignModality(mediaType, event.target.value); }}>
-            <option value="" disabled>{status === "loading" ? "正在读取…" : "未配置"}</option>
-            {unknown && <option value={state.profile_name!}>{state.profile_name}（目录中不可用）</option>}
-            {groups.map((group) => group.baseUrls.map((url) => <optgroup key={JSON.stringify([mediaType, group.client, url.baseUrl])} label={`${group.client} · ${url.baseUrl || "未设置端点"}`}>
-              {url.profiles.map((profile) => <option key={profile.name} value={profile.name}>{profile.name} · {profile.model || "未设置模型"}</option>)}
-            </optgroup>))}
-          </select>
-        </label>
+        <div className="llm-field"><label id={`${id}-modality-${mediaType}-label`} htmlFor={`${id}-modality-${mediaType}`}>{choiceLabels.reference}</label>
+          <ChoiceField id={`${id}-modality-${mediaType}`} labelId={`${id}-modality-${mediaType}-label`} value={state.profile_name ?? ""}
+            disabled={busy || status === "loading" || manager.profilesStatus !== "ready"}
+            options={referenceChoices(profileOptions, state.profile_name, status === "loading")}
+            onChange={(name) => { void assignModality(mediaType, name); }} />
+        </div>
         <div className="llm-reference-footer"><span className={`llm-reference-status${state.profile_name && !state.available ? " llm-reference-status--warning" : ""}`} role="status">
           {busy ? "保存中…" : status === "loading" ? "正在读取引用状态…" : status === "error" ? "读取失败，状态尚未确认" : state.profile_name ? state.available ? `已配置 · ${state.model || state.profile_name}` : "配置不可用" : "未配置"}
         </span><button className="llm-button" disabled={busy || status !== "ready" || !state.profile_name}

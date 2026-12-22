@@ -5,7 +5,7 @@ from __future__ import annotations
 from interface.mcp_system import IMCPSystem
 
 from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from util.tool_results import output_from_data
 
 _MCP_REFRESH_SCHEMA = {
@@ -43,7 +43,6 @@ class MCPRefreshTool(TypedTool[None]):
             schema=_MCP_REFRESH_SCHEMA,
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:

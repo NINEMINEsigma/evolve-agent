@@ -5,7 +5,6 @@ from typing import Any
 from fastapi import APIRouter
 from entity.constant import GatewayErrorCode
 from entity.error import MetadataProfileUnavailableError, MetadataGenerationError
-from entity.puretype import Loop
 from gateway.api_support.domain_errors import raise_metadata_http
 from gateway.api_support.sessions import require_session
 from gateway.http_boundary import business_http_error
@@ -23,9 +22,9 @@ class RegenerateSessionSummaryAPI(APIComponent):
     async def handler(self, session_id: str) -> dict[str, Any]:
         """Regenerate the selected session summary through the metadata service."""
         info = require_session(self.get_system(ISessionManager), session_id)
-        if info.loop_type == Loop.colloquy:
-            logger.warning("Regenerate summary rejected (colloquy) | session=%s", session_id)
-            raise business_http_error(403, GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, "Colloquy session cannot be manually compressed", details={"session_id": session_id})
+        if info.fixed_builtin:
+            logger.warning("Regenerate summary rejected (fixed built-in) | session=%s", session_id)
+            raise business_http_error(403, GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, "Fixed built-in session cannot be manually compressed", details={"session_id": session_id})
         logger.info("Regenerate summary | session=%s", session_id)
         try:
             summary = await self.get_system(ISessionMetadataService).regenerate_summary(session_id)

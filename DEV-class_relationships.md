@@ -12,11 +12,14 @@ classDiagram
     AsyncSystem <|-- IDPRuntimeSystem
     IFileSystem <|-- FileSystem
     IRuntimeSystem <|-- RuntimeSystem
+    IDPRuntimeSystem <|-- IHistoryPersistenceSystem
+    IHistoryPersistenceSystem <|-- HistoryPersistenceSystem
     IDPRuntimeSystem <|-- ISessionManager
     IDPRuntimeSystem <|-- IGatewaySystem
     IDPRuntimeSystem <|-- IToolRegistry
     IDPRuntimeSystem <|-- IFrontendSink
-    IAgentSink <|-- IFrontendSink
+    IAgentInteraction <|-- IFrontendSink
+    IAgentOutputSubscriber <|-- IFrontendSink
     ISessionManager <|-- SessionManager
     IGatewaySystem <|-- GatewaySystem
     IToolRegistry <|-- ToolRegistry
@@ -26,12 +29,13 @@ classDiagram
     RuntimeSystem --> IFileSystem : dependency
 ```
 
-图中仅展开代表性业务接口。当前清单由util.system_manifest.build_system_manifest(context)返回21组配对，次序如下；接口为唯一注册/依赖/查询槽位，具体类型只在装配入口构造。
+图中仅展开代表性业务接口。当前清单由util.system_manifest.build_system_manifest(context)返回22组配对，次序如下；接口为唯一注册/依赖/查询槽位，具体类型只在装配入口构造。
 
 | 槽位 | 实现位置 | 所有权 |
 |---|---|---|
 | IFileSystem | system/filesystem/::FileSystem | 同步物理I/O能力，无业务资源Owner |
 | IRuntimeSystem | system/runtime.py::RuntimeSystem | 配置、状态、准入、关闭/失败、清理登记器、循环配置 |
+| IHistoryPersistenceSystem | system/history_persistence.py::HistoryPersistenceSystem | 全局30秒脏History计时器、登记表与I/O暂停/重试门禁 |
 | ISubprocessRunner | system/subprocess_utils.py::SubprocessRunner | 创建中/运行中子进程、消费者与退出交接 |
 | ISandbox | system/sandbox.py::Sandbox | 静态/动态命名空间、权限和映射配置 |
 | IShellManager | system/shell_manager.py::ShellManager | ConPTY、reader、输出与主会话/角色所有权 |
@@ -39,7 +43,7 @@ classDiagram
 | ILLMProfileStore | system/llm_profile_store.py::LLMProfileStore | 唯一Profile根图、引用和共享锁 |
 | ISessionMetadataService | system/session_metadata.py::SessionMetadataService | 标题/标签/摘要/链摘要请求 |
 | IApprovalSystem | system/approval/system.py::ApprovalSystem | 模式Store、审批后端和任务 |
-| IFrontendSink | entry/agent_sink.py::FrontendSink | WS、交互Future、发送任务 |
+| IFrontendSink | entry/agent_sink.py::FrontendSink | WS、交互Future、发送任务、主Loop输出订阅者 |
 | IToolRegistry | abstract/tools/registry.py::ToolRegistry | 工具/工具集对象、异步task、真实同步Future和线程池 |
 | ILSPManager | system/lsp.py::LSPManager | pyright进程/reader、启动替换与清理锁 |
 | IBrowserSystem | buildin_tools/browser/system.py::BrowserSystem | CDP/Playwright连接、自有浏览器进程 |
@@ -52,51 +56,46 @@ classDiagram
 | IToolDiscoverySystem | abstract/tools/discover.py::ToolDiscoverySystem | AST发现、导入、显式注册与预热流程 |
 | IGatewaySystem | gateway/system.py::GatewaySystem | APIComponent、FastAPI/socket/serve、路由Owner、导出叶服务 |
 
-FileSystem 无 System 依赖，Runtime 依赖 FileSystem；其余19个接口继承IDPRuntimeSystem，自动获得Runtime依赖。IDPRuntimeSystem 不是槽位。清单顺序不作为拓扑约束，framework按依赖唤醒；Application只检查图完整性/重复/类型/环。
+FileSystem 无 System 依赖，Runtime 依赖 FileSystem；其余20个接口继承IDPRuntimeSystem，自动获得Runtime依赖。IDPRuntimeSystem 不是槽位。清单顺序不作为拓扑约束，framework按依赖唤醒；Application只检查图完整性/重复/类型/环。
 
 Application自身只保启动上下文、状态、唯一关闭task与失败集合，不保存服务镜像、Runtime缓存、注册类型副表。collect_failed_awake_systems(architecture, systems)位于util/system_lifecycle.py，只按原顺序筛IDPRuntimeSystem、同槽位实例、非空system_slot且未awake者，不注册/关闭或查询Application。
 
-## Loop继承与组合
+## Loop 统一执行与组合
 
 ```mermaid
 classDiagram
-    BaseAgentLoop <|-- BasePrivateChatAgentLoop
-    BasePrivateChatAgentLoop <|-- ParentAgentLoop
-    ParentAgentLoop <|-- ColloquyLoop
-    BasePrivateChatAgentLoop <|-- SubAgentLoop
-    SubAgentLoop <|-- TaskAgentLoop
-    BaseAgentLoop <|-- MultiAgentLoop
-    IMainSessionLoop <|-- ParentAgentLoop
-    IMainSessionLoop <|-- MultiAgentLoop
-    ParentAgentLoop *-- LoopSessionManager
-    ParentAgentLoop *-- ToolExecutor
-    ParentAgentLoop *-- StreamConsumer
-    ParentAgentLoop *-- SessionMessageQueue
-    MultiAgentLoop *-- SessionMessageQueue
-    MultiAgentLoop --> MultiAgentWorker : serial response
-    MultiAgentWorker *-- ToolExecutor
-    MultiAgentWorker *-- StreamConsumer
-    BaseAgentLoop *-- History
-    BaseAgentLoop *-- Inbox
+    IMainSessionLoop <|-- AgentLoop
+    AgentLoop *-- LoopSessionManager
+    AgentLoop *-- SessionMessageQueue
+    AgentLoop *-- History
+    AgentLoop *-- Inbox
+    AgentLoop *-- AgentInputTerminal
+    AgentLoop *-- AgentOutputTerminal
+    AgentLoop *-- ToolPostprocessor
+    AgentLoop ..> ToolExecutor : per participant call
+    AgentLoop ..> StreamConsumer : per request
+    AgentLoop ..> SubRuntimeContext : sub-session config
+    AgentLoop o-- IAgentInteraction : injected approval and question backend
+    AgentOutputTerminal --> IAgentOutputSubscriber : ordered await publish
+    IAgentInteraction <|-- ParentAgentInteraction
+    IAgentOutputSubscriber <|-- _ChildOutputSubscriber
+    _OrchestratorContext *-- ParentAgentInteraction : per child Loop
+    _OrchestratorContext --> _ChildOutputSubscriber : per child output subscription
     Inbox *-- InputDeliveryBuffer
     SessionMessageQueue *-- InputDeliveryBuffer
-    SubAgentLoop *-- SubRuntimeContext
-    SubAgentLoop --> ParentAgentSink
-    IAgentSink <|-- ParentAgentSink
-    ParentAgentSink --> SubAgentLoop : public feedback and approval
 ```
 
-IMainSessionLoop是独立ABC与共享实现，不继承BaseAgentLoop；通过loop公开属性接入共同能力。Parent和Multi实现它，Colloquy继承Parent。MultiWorker不是Loop，不持独立正典History；每个参与者一次完整工具循环串行运行，汇总到Multi。
+`AgentLoop` 是唯一具体 Loop 实现，同时实现 `IMainSessionLoop`。主会话、固定内置会话、普通子会话与临时子会话都由它运行，差异由构造配置字段与注入协作者表达。主会话加载运行时主 Agent + 全部有效角色档案（不持久化名单），共享一份正典 History 串行级联；子会话/临时子会话只加载单个角色、持有独立 History/Inbox。`ToolExecutor`、`StreamConsumer`、`ToolPostprocessor`、`LLMClientScope` 与轮次计数在参与者执行期间局部创建，调用结束即释放。
 
-LoopSessionManager仅由Parent持有；Multi复用模块级终结/旋转函数。Gateway SessionManager是全局System，chat.SessionManager是它持有的索引对象，entry.LoopSessionManager是单Parent生命周期协作者，三者不得混称。
+`LoopSessionManager` 由每个主会话 `AgentLoop` 持有，负责初始化加载与终结/旋转高层编排；Gateway SessionManager 是全局 System，chat.SessionManager 是它持有的索引对象，entry.LoopSessionManager 是单主会话生命周期协作者，三者不得混称。
 
-主会话共享两个独立入口：`is_session_context_over_limit` 通过 `IMainSessionLoop.iter_context_profiles` 和 `get_context_tokens` 同步检查当前参与者，亦可指定单个角色和请求固定配置；`compress_main_session_history` 执行原地压缩。两者不调度旋转。Multi 真实文本响应的请求固定配置只随单次 WorkerResult 内部传回，不序列化；正式提交后才按当前有效测量判定，不跨等待传递先前算好的超限标记。
+主会话共享两个独立入口：`is_session_context_over_limit` 通过 `IMainSessionLoop.iter_context_profiles` 和 `get_context_tokens` 同步检查当前参与者，亦可指定单个角色和请求固定配置；`compress_main_session_history` 执行原地压缩。两者不调度旋转。参与者真实文本响应的请求固定配置只随单次 `WorkerResult` 内部传回，不序列化；正式提交后才按当前有效测量判定，不跨等待传递先前算好的超限标记。
 
-Parent 的入口/工具批次超限检查读取会话处理方式；_check_over_limit_after_response(sid, *, request) 仅在compress时处理，默认rotate不增加纯文本结束旋转。Colloquy由会话服务固定compress并复用Parent路径。队列不直接调用生命周期协作者旋转。entry/context_compression候选归单次调用，Base.commit_prefix_compression同步保存并在原History容器发布，保留尾部消息身份，不新增共享候选字段或System。
+统一主会话的级联入口与参与者完整工具批次/纯文本提交后按当前会话处理方式检查超限；`_cascade` 返回 CONTINUE/ROTATE/STOP，ROTATE 在参与者 Scope/round 收尾后由外层一次执行（主会话经 `LoopSessionManager.rotate_session_for_continuation` 使用模块级 `terminate_and_rotate_session`）。`fixed_builtin` 由会话服务固定 compress 且设置不可编辑。队列不直接调用生命周期协作者旋转。entry/context_compression候选归单次调用，`AgentLoop.commit_prefix_compression` 同步保存并在原History容器发布，保留尾部消息身份，不新增共享候选字段或System。
 
-Base._persist_input_deliveries 同步持久化整批，局部tuple保存投递/正式消息/索引；_emit_persisted_input_deliveries仅回显，取消后不退回已保存输入。Parent入轮取消与关闭交接、唯一完成通知由本次run_pending_round局部状态负责。Parent和Multi工具assistant保存后、下一await前立即交付计时；Multi最终文本由级联保存后交付last_metrics，不保留延后索引列表。共享压缩重映射已存计时，再失效用量并通知历史重载。
+`AgentLoop`在回复锁内按sequence把整批输入提交到内存History、登记脏并标PERSISTED，局部tuple保存投递/正式消息/索引；回显只发送已提交消息，取消后不退回已提交输入。主会话入轮取消与关闭交接、唯一完成通知由本次`consume_pending_round`局部状态负责。工具assistant保存后、下一await前立即交付计时；级联最终文本由正式保存后交付last_metrics，不保留延后索引列表。共享压缩重映射已存计时，再失效用量并通知历史重载。外部输入经 `AgentInputTerminal` 事件进入队列/Inbox，输出经 `AgentOutputTerminal` 按订阅顺序交付；FrontendSink 与子会话 `_ChildOutputSubscriber` 是两类订阅者，审批/提问经独立 `IAgentInteraction`。
 
-MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile)在完整工具批次后复核当前正式测量，沿该请求固定Profile判定；null/缺失不消费旧超限事实。MultiAgentLoop._cascade返回CONTINUE/ROTATE/STOP，真实文本先提交再处理；ROTATE回到外层、Worker收尾后执行，STOP不落入旋转兜底。设置由SessionManager公开接口查询，SessionStore无缓存，按会话文件与修订号同步保存，不放Loop/Profile镜像。
+参与者完整工具批次后经 `_check_worker_context_limit(character_name, profile)` 复核当前正式测量，沿该请求固定Profile判定；null/缺失不消费旧超限事实。真实文本先提交再处理；设置由SessionManager公开接口查询，SessionStore无缓存，按会话文件与修订号同步保存，不放Loop/Profile镜像。
 
 ## protected字段归属
 
@@ -107,37 +106,34 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | Application | _startup_context、_state、_shutdown_task、_shutdown_failures | 装配输入与协调状态，无业务服务镜像 |
 | RuntimeSystem | _context、_lock、_state、_loop、_shutdown_event、_shutdown_reason、_failures | 进程准入/生命周期，不持会话身份 |
 | RuntimeSystem | _cleanup、_llm_cleanup_producer、_agent_loop_settings、_input_sequence、_shutdown_deadline | 清理登记、循环配置、全局输入序号、5秒watchdog |
-| BaseAgentLoop | _history、_session_store、_history_failure、_token_record、_token_record_loaded | 正典历史、严格保存状态、会话累计与按角色最近请求快照；明确加载状态不靠零值猜测，Multi共用 |
+| AgentLoop | _history、_session_store、_token_record、_token_record_loaded、_context_usage_reminder | 正典历史、会话累计与按角色最近请求快照、工具结果阈值提醒监听；明确加载状态不靠零值猜测，持久化脏登记归计时器系统 |
 | CharacterConversationMessage | _display_stream_id | 当前进程正式assistant消息的流身份，通过公开绑定与读取接口访问。骨架按当前行索引投影关联，easysave不保存私有属性 |
-| BaseAgentLoop | _inbox、_cancel_event、_disgust_event | 输入与轮次信号，公开访问cancel/is_interrupted |
-| BaseAgentLoop | _active_llm_profile、_session_manager | 已提交根选择、主会话管理接口，非请求SDK |
-| BaseAgentLoop | _processing、_process_lock、_main_session_activity、_main_session_activity_revision | 串行回复及非持久活动，is_active包含准备/排队 |
-| BaseAgentLoop | _message_queue、_on_round_done | 主队列与当前轮次通知回调 |
-| BaseAgentLoop | _message_hooks_cache | MessageHookDefinition回调清单，不缓存说明文本/服务 |
-| BaseAgentLoop | _agentspace_round_ids、_loaded_toolsets | 按角色round锁与会话加载意图 |
-| BaseAgentLoop | _session_export_instance_id、_session_export_epoch | 导出捕获guard，变更/活动/切ID/重置时更新 |
+| AgentLoop | _inbox、_cancel_event、_disgust_event | 输入与轮次信号，公开访问cancel/is_interrupted |
+| AgentLoop | _active_llm_profile、_session_manager | 已提交根选择、主会话管理接口，非请求SDK |
+| AgentLoop | _processing、_process_lock、_main_session_activity、_main_session_activity_revision | 串行回复及非持久活动，is_active包含准备/排队 |
+| AgentLoop | _message_queue、_on_round_done | 主队列与当前轮次通知回调 |
+| AgentLoop | _message_hooks_cache | MessageHookDefinition回调清单，不缓存说明文本/服务 |
+| AgentLoop | _agentspace_round_ids、_loaded_toolsets、_loaded_toolsets_locked、_fixed_builtin | 按角色round锁、会话加载工具集与显式策略字段 |
+| AgentLoop | _session_export_instance_id、_session_export_epoch | 导出捕获guard，变更/活动/切ID/重置时更新 |
 | IMainSessionLoop公共实现 | _main_agent_identity、_identity_reload_requested、_identity_notified | Loop身份快照、下次重读意图与通知token |
 | IMainSessionLoop公共实现 | _interrupt_lock、_active_round_task、_reply_tasks | 中断互斥、已取得处理锁的真实回复与等待请求集合 |
-| ParentAgentLoop | _frontend_sink、_lifecycle、_tool_executor、_stream_consumer、_event_loop | 组合协作者，无_llm字段 |
-| MultiAgentLoop | _agents、_agent_names、_main_agent_name、_sink、_session_rotated_notify | 参与档案/主槽位、串行路由与旋转通知 |
-| MultiAgentWorker | _request_provider、_required_character_name、_tools、_sink、_loop | 每请求材料提供者、目标校验与工具定义，不保存旧_system_prompts/_messages/_llm |
-| MultiAgentWorker | _round_id、_activity_id、_stream_consumer、_tool_executor、_turn_counter | 单参与者本轮协作材料 |
-| MultiAgentWorker | _total_token_usage、_last_prompt_tokens、_on_context_limit | 本Worker结果/测量及工具后处理回调；有效用量逐次交Base登记，再更新局部计数；metrics及时提交，不保留延后索引列表 |
-| StreamConsumer | _sink、_cancel_event、_last_partial | 流发送/取消/当前部分结果；客户端与角色是consume实参，流结束、用量有效性及包含工具调用生成的首末输出计时属于单次调用 |
+| AgentLoop | _lifecycle、_session_rotated_notify、_input_terminal、_output_terminal、_interaction | 主会话生命周期协作者、旋转通知、公开输入/输出终端与注入交互后台；无_llm字段 |
+| AgentLoop | _participants、_agent_names、_main_agent_name | 只读运行时参与档案、主槽位与串行路由名单（不持久化） |
+| AgentLoop | _ctx、_name、_parent_session_id、_parent_character_agent | 子会话完整实例配置、角色、资源父ID与构造字段 |
+| AgentLoop | _prompt_mode、_max_tool_danger_level、_wait_for_input、_persist_history_on_stop、_interactive、_approval_required | 子会话显式行为字段：child/task模式、危险等级上限、等待与持久化策略、交互/审批开关 |
+| AgentLoop | _feedback_records、_pending_approvals、_outbox_event、_last_message_from_parent | 反馈交接、审批等待、父消息来源与出站唤醒 |
+| AgentLoop | _completed、_terminated、_round_active、_tool_postprocessor、_cancel_cleanup_tasks | 子生命周期/真实执行；无独立_llm/_llm_profile |
+| AgentLoop | _reply_wait | 本实例非持久化的模型等待状态；编排器只读公开 `reply_wait` |
+| StreamConsumer | _output_terminal、_cancel_event、_last_partial | 输出事件发布/取消/当前部分结果；客户端与角色是consume实参，流结束、用量有效性及包含工具调用生成的首末输出计时属于单次调用 |
 | ToolExecutor | _loop、_tool_stats、_turn_counter、_cancel_cleanup_tasks、_runtime | 单Loop分发与清理等待；它非System，可持显式Runtime引用，无SDK字段 |
 | SessionMessageQueue | _loop、_runtime、_event_loop、_input_buffer、_wakeup | 输入唯一登记与所属循环，不是旧_pending裸deque |
 | SessionMessageQueue | _consumer_task、_round_tasks、_tool_reservations、_stop_task、_failures | consumer、真实child、预订与完整停止观察 |
-| SessionMessageQueue | _handoff_pending、_handoff_ready、_incoming_continuation、_outgoing_continuation | 替换门禁和共享非持久接续state |
-| SubAgentLoop | _ctx、_name、_parent_session_id、_parent_character_agent | 完整实例配置、角色、资源父ID与父角色 |
-| SubAgentLoop | _tools、_allowed_tool_names | 静态全量授权闸门，不是最终可见工具表 |
-| SubAgentLoop | _feedback_records、_pending_approvals、_outbox_event、_paused_event、_wake_event | 反馈交接、审批等待和空闲唤醒 |
-| SubAgentLoop | _completed、_terminated、_round_active、_tool_postprocessor、_cancel_cleanup_tasks、_runtime | 子生命周期/真实执行；无独立_llm/_llm_profile |
-| TaskAgentLoop | 继承Sub字段 | 无system/持久化，safe交集，一次任务；不新增全局资源Owner |
-| SubAgentLoop | _reply_wait | 本实例非持久化的模型等待状态；编排器只读公开 `reply_wait` |
+| SessionMessageQueue | _handoff_pending、_handoff_ready、_incoming_continuation、_outgoing_continuation | 内部 Loop 交接门禁和共享非持久接续state |
 | SubAgentOrchestrator | _publication_sequence | 同进程子会话展示发布序号，快照同步捕获水位，不参与输入投递 |
 | _OrchestratorContext | _notifications、_pending_updates、_notification_drain | 所属父会话通知 TaskOwner、在途队列与唯一消费者；不延长真实子运行生命周期 |
-| _OrchestratorContext | _active、_active_task、_starting、_startup_tasks | 活跃/启动中的Loop和真实任务，不承担数量限制 |
+| _OrchestratorContext | _active、_active_task、_starting、_startup_tasks、_output_subscriptions | 活跃/启动中的Loop、真实任务与子Loop输出订阅句柄；不承担数量限制，停止/清理/回滚解除订阅并关闭终端 |
 | SessionManager System | _loops、_retiring_loops、_retirement_tasks、_discarded_loops、_stop_task | 当前/退役及失败清理对象，交接后才释放 |
+| HistoryPersistenceSystem | _entries、_pending_explicit、_flush_lock、_resumed、_paused、_fatal_error、_shutting_down、_timer_task | 脏History登记表、唯一30秒计时器、立即边界刷盘与全局I/O暂停/重试状态 |
 | SessionManager System | _goals、_client_infos、_deleting_sessions、_deleting_sessions_lock、_inputs_frozen | 目标叶服务、客户端信息、删除准入和关闭冻结 |
 | ToolRegistry | _tools、_toolsets、_tool_names_by_toolset、_preheated_toolsets | BaseTool/BaseToolSet本体，无ToolsetEntry镜像 |
 | ToolRegistry | _executor、_sync_calls、_task_owner、_executor_shutdown_task、_dispatch_closed | 真实同步Future/异步task/线程池，不因等待取消删登记 |
@@ -150,18 +146,19 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 
 | 调用方 | 当前公开入口 | 被调用方责任 |
 |---|---|---|
-| ToolContext | get_resource_session_id、get_sink、is_interrupted | BaseAgentLoop/子类提供资源父ID、Sink与取消状态，不读旧protected字段 |
+| ToolContext | get_resource_session_id、output_terminal、interaction、is_interrupted | AgentLoop提供资源父ID、输出终端、交互后台与取消状态，不读旧protected字段 |
 | 工具/Loop/API | Application.current().get_system(I...) | framework注册表唯一实例，不用Application旧服务属性 |
-| ToolExecutor/Registry/ShowTool | is_toolset_loaded、get_effective_visible_tool_names、get_tool_availability_scope | Loop统一加载/范围/可用性，Task叠safe |
-| LoadToolset与prompt | load_toolsets、get_loaded_toolsets | Loop保存加载意图并动态计算目录 |
+| ToolExecutor/Registry/ShowTool | is_toolset_loaded、get_effective_visible_tool_names、loaded_toolsets_locked | Loop统一加载/可见性/锁定，可见性由已加载工具集与通用角色/危险等级规则决定 |
+| ToolExecutor | collect_tool_result_reminders | 工具结果准备时由Loop监听器生成上下文占用内嵌提醒；触发状态归Loop，不写独立存储 |
+| LoadToolset与prompt | load_toolsets、get_loaded_toolsets | Loop持久化会话级加载集合并动态计算目录 |
 | 文件工具 | ToolContext.agentspace_access、Sandbox文件接口（含write_bytes_atomic） | 明确路径round锁与逻辑授权；二进制默认不覆盖、完整写入后发布，实际FS由业务层查询 |
-| Worker/ToolExecutor | IMainSessionLoop.loop的history/cancel_event/get_sink/persist_history等 | 使用公开Loop视图，不借Worker缓存复制History |
-| LoopSessionManager | session_store、history、load_history、last_prompt_tokens、handoff_token_usage等 | Parent的公开生命周期/存储接口，不读旧_llm |
-| ParentAgentSink/编排器 | 子Loop公开反馈、审批、事件、history/load_history接口 | 子Loop拥有记录及一次性交接，编排器不清裸outbox |
-| MessageRouter | ensure_session_loop(writable=True)、get_loop、队列accept/mark_ready、bind_round_done_callback | 主Manager恢复或观察当前Loop，队列拥有输入 |
+| 参与者执行/ToolExecutor | IMainSessionLoop.loop的history/cancel_event/publish_output/persist_history等 | 使用公开Loop视图，不缓存History |
+| LoopSessionManager | session_store、history/load_history/save_history、last_prompt_tokens、handoff_token_usage等 | 主会话公开生命周期/存储接口，不读旧_llm |
+| 子会话输出订阅/ParentAgentInteraction/编排器 | 子Loop公开输出终端订阅、独立交互接口、反馈与history/load_history接口 | 子Loop拥有记录及一次性交接，编排器不清裸outbox；订阅随停止/清理/回滚解除 |
+| MessageRouter | ensure_session_loop(writable=True)、get_loop、input_terminal.publish/mark_ready/dispatch/signal、bind_round_done_callback | 主Manager恢复或观察当前Loop，输入终端拥有事件入口与输入链路回执 |
 | 用户直投 | user_direct_unavailable_reason、chat_user_direct | Gateway 解码正式块；编排器只查已有上下文并在注入前无 await 复检，将有序块交给子会话 Inbox |
-| Gateway握手/轮次同步 | MultiAgentLoop.get_agents及主Loop的活动/身份公开能力 | agents=[]明确普通，缺Loop不猜；await后重查 |
-| 模式工具 | replace_loop(continue_reply=True)、identity_refresh_pending/request_identity_refresh | Manager发布/退役，刷新意图OR交接，不复用旧身份快照；用量在来源完整收尾后get_usage_snapshot/adopt_token_usage深复制交接 |
+| Gateway握手/轮次同步 | AgentLoop.get_agents只读运行时投影及主Loop的活动/身份公开能力 | agents 为当前已加载 Agent 名单，未加载省略；await后重查 |
+| 内部 Loop 交接 | replace_loop(continue_reply=True)、identity_refresh_pending/request_identity_refresh | 仅内部交接基础设施（无工具或API入口）；Manager发布/退役，刷新意图OR交接，不复用旧身份快照；用量在来源完整收尾后get_usage_snapshot/adopt_token_usage深复制交接 |
 | RunTaskAgent | capture_active_llm_profile | 工具执行时捕父最新完整配置，非旧ToolContext快照 |
 | Profile变更 | Store锁与replace_loops_using_profile | 根提交后更新所有选择，在途固定副本保持 |
 | Shell工具/资源API | IShellManager的list/stop/migrate公开接口 | 按资源父ID+角色权限与真实cleanup状态 |
@@ -173,11 +170,12 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | MCPCore刷新 | MCPServerTask.connection_finished、shutdown | 先确认旧连接任务真实结束并完成资源关闭，才替换失败服务 |
 | HTTP/MCP会话变更 | gateway.session_lifecycle.create_main_session/merge_main_sessions/terminate_main_session | 无状态函数共用继承和终结，单次请求归Gateway TaskOwner；不新增System/叶对象或反向依赖 |
 | 互联MCP | SessionManager查询/直接模式创建/加载、Loop用量/对话/system状态投影、Profile名称列表、动态端点接口 | Gateway持MCP叶服务，单次上下文提供服务与origin，创建固定YOLO并返回端点 |
-| Parent/Multi终结 | assert_termination_target、get_session_export_guard、message_queue.is_idle_for_background_input | 固定对象/History/活动代际和队列复核，无protected访问，跨等待变化拒绝归档 |
+| 主会话终结 | assert_termination_target、get_session_export_guard、message_queue.is_idle_for_background_input | 固定对象/History/活动代际和队列复核，无protected访问，跨等待变化拒绝归档 |
 | 配置恢复/摘要后缀 | resolve_saved_session_profile、agent_support.messages.extend_summary_message_context | 恢复只容忍失效名称，不吞坏文件；Loop与Gateway共用一次后缀采集，目标身份决定继承受众 |
-| 主Loop/设置API | ISessionManager.get_context_limit_state/set_context_limit_mode | Runtime循环同步读写独立会话设置，比较revision后保存；固定Colloquy不可修改，不恢复Loop |
-| 自动压缩共享函数 | BaseAgentLoop.commit_prefix_compression、history/session_store/get_session_export_guard/get_sink/get_usage_snapshot | 候选局部准备，严格保存、原容器发布、计时重映射与用量失效；无外部protected访问 |
-| 活动轮次 | observe_dream_memory_round / review_dream_memory | 仅前端用户输入批次绑定轮次局部观察器，跟踪工具调用和记忆文件接触；复用已选 Profile、工作空间版本检查与正式系统状态提交；仅维护指定摘要条目，不新增 System 或后台任务 |
+| 主Loop/设置API | ISessionManager.get_context_limit_state/set_context_limit_mode | Runtime循环同步读写独立会话设置，比较revision后保存；`fixed_builtin` 不可修改，不恢复Loop |
+| 自动压缩共享函数 | AgentLoop.commit_prefix_compression、history/session_store/get_session_export_guard/publish_output/get_usage_snapshot | 候选局部准备，立即刷盘候选、原容器发布、计时重映射与用量失效；无外部protected访问 |
+| 主会话Loop/会话编排/压缩与进化工具/子Agent编排 | IHistoryPersistenceSystem 的登记、换绑、注销、脏登记、立即刷盘、候选刷盘、显式写入与暂停等待接口 | 唯一全局脏登记与计时器、I/O 暂停/重试门禁；调用方只持 History 引用并使用公开接口 |
+| 活动轮次/工具执行 | observe_dream_memory_round、observe_tool_call、observe_agentspace_access、observe_user_replacement、observe_incomplete_round、is_dream_memory_response_complete、review_dream_memory | 统一主会话仅绑定实际前端输入的轮次局部观察器，核对角色和正式输入身份，以短同步锁封闭写入资格；审查复用已选 Profile、持久化暂停门禁及工作空间版本检查，回顾通过 append_system_status 内存提交并登记脏、publish_output 发布正式事件；不新增 System 或后台任务 |
 | 标题/标签/摘要 | ISessionMetadataService | 专属Profile选择、Scope、真实请求及持久提交 |
 | 目标工具/API/队列 | ISessionManager.goals | 唯一目标缓存、严格Store与自动续行准入 |
 | 视觉/变量/文件记录 | IAgentspaceService所属叶服务 | 共享业务预算/事件/版本，非新全局System |
@@ -187,8 +185,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 
 | 访问方 | 内部入口 | 用途与限制 |
 |---|---|---|
-| MultiAgentWorker | BaseAgentLoop._push_usage_update | 流自然结束且清理成功、确有用量时先登记再顺序await推送；记录通过公开record_request_usage/get_usage_snapshot访问，不创建后台统计任务 |
-| Parent、Multi、普通子会话、临时 Agent | BaseAgentLoop.complete_unexecuted_tool_calls | 只补当前开放批次的未提交调用，沿各 Loop 的结果提交边界；生命周期失败仍传播 |
+| （保留项见上表） | — | 新增跨类访问优先公开方法，不以反射或字典化绕过字段契约 |
 
 以上清单覆盖主要协作者，不宣称源代码不存在其他局部实现耦合。维护跨类契约时同时核对定义、调用方与此表，已改为公开接口的旧protected访问不继续登记为当前事实。
 
@@ -219,9 +216,9 @@ TypedTool[S]声明具体状态类型，handle返回ToolHandlerResult[S]，无状
 
 批次声明在审批执行前截断；before/handle由Registry真实任务管理，Loop提交正式结果，after再经Registry执行，最后通知。正文/调用元信息/嵌入分别持有；after替换仅body/is_error，保留原metadata/预订/嵌入，不新增user后续。工具主体异常无after，业务错误可after，未知后处理失败传播。
 
-ToolContext含当前session/round/stream/角色、完整请求或实例Profile、goal_guard与调用级进化意图。resource_session_id通过Loop公开方法取父主ID；不能拿子会话ID给长期资源建目录。EvolveCodeTool.after_handle仅在真实结果严格保存后消费进化意图并请求关闭，Loop处理停止轮次效果；模式切换也仅提交后的after提出。
+ToolContext含当前session/round/stream/角色、完整请求或实例Profile、goal_guard与调用级进化意图。resource_session_id通过Loop公开方法取父主ID；不能拿子会话ID给长期资源建目录。EvolveCodeTool.after_handle仅在真实结果提交并立即刷盘该 History 成功后消费进化意图并请求关闭，Loop处理停止轮次效果。
 
-entity.puretype_after 使用当前消息模型，entity.messages 从 entity.history_type 转出正式类型，并保留宿主钩子原有输入契约。`UserMessage`、工具结果和系统消息分别保存正式块；`AssistantReplyMessage.parts` 按顺序持有 `ReplyBodyPart`、`ReasoningPart` 和 `ReplyToolCallPart`，本地调用参数只保存在调用部件。`presentation` 可覆盖前端展示，但不替代同来源回放的部件。`StreamConsumer` 交付正式响应和有序展示投影，History 页面与离线导出复用投影；Multi 的最终回复经 `WorkerResult` 交给共享 History。密文和签名不进入公开展示。钩子收集器将宿主返回值转成带模式的 `UserMessage.context_extensions`；末用户从当前历史推导，不存独立引用。
+entity.puretype_after 使用当前消息模型，entity.messages 从 entity.history_type 转出正式类型，并保留宿主钩子原有输入契约。`UserMessage`、工具结果和系统消息分别保存正式块；`AssistantReplyMessage.parts` 按顺序持有 `ReplyBodyPart`、`ReasoningPart` 和 `ReplyToolCallPart`，本地调用参数只保存在调用部件。`presentation` 可覆盖前端展示，但不替代同来源回放的部件。`StreamConsumer` 交付正式响应和有序展示投影，History 页面与离线导出复用投影；参与者最终回复经 `WorkerResult` 交给共享 History。密文和签名不进入公开展示。钩子收集器将宿主返回值转成带模式的 `UserMessage.context_extensions`；末用户从当前历史推导，不存独立引用。
 
 ## 配置与客户端作用域
 
@@ -246,11 +243,11 @@ Profile根存储为v2.2，兼容v2.1/v2。default_headers 和 client_kwargs 均�
 
 主LoopProfile根选择可被更新/删除替代，当前请求副本不变，下一请求重捕获；非主实例不热跟随。主身份在请求准备应用，Multi主槽位由_main_agent_name定位，不能按改名字符串猜旧主。入口initial_main_request局部快照仅首主请求消费一次，即使非主先await；未运行主槽位不带到下次级联。
 
-媒体显式引用随完整图固定，全局回退每转发读取。请求级TaskGroup持并发描述任务，正典身份/可信描述保存与隔离模型视图分离，已完成保存不因兄弟失败回滚。
+媒体显式引用随完整图固定，全局回退每次转发读取。AgentHistoryContext 持有一次请求的 MediaRequestPlan、模板读取器及按客户端身份和选项核对的初始流正文；计划持候选视图与阶段内 TaskGroup，编码器提供实际媒体节点，抽象层计量。正典身份及可信描述保存与隔离视图分开，已完成保存不因兄弟失败回滚。
 
-## 输入、模式接续与目标所有权
+## 输入、Loop 交接与目标所有权
 
-InputDeliveryBuffer为唯一登记表，sequence由Runtime分配。Queue/Inbox持缓冲，Loop取得处理锁后预订ready输入；APPENDED即不可重放，严格保存后PERSISTED再通知。工具嵌入的预订在真实结果绑定后消费一次，只有未APPENDED可释放。关闭刷新不执行新模型。
+InputDeliveryBuffer为唯一登记表，sequence由Runtime分配。Queue/Inbox持缓冲，Loop取得处理锁后预订ready输入；APPENDED即不可重放，内存提交并登记脏后标PERSISTED再通知（不代表已落盘）。工具嵌入的预订在真实结果绑定后消费一次，只有未APPENDED可释放。关闭刷新不执行新模型。主会话consumer与新子会话启动在持久化暂停时停于安全点，未消费输入保留内存队列。
 
 SessionMessageQueue持consumer与round child，IMainSessionLoop只把已取得处理锁的单次回复登记_active_round_task；不能中断长期consumer。reply_scope提前登记等锁请求以便完整关闭。中断先协作、后只取消目标task，finally清旧取消，不污染后续输入。
 
@@ -273,7 +270,8 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | Owner | 数据/资源 | 隔离要求 |
 |---|---|---|
 | chatRuntimeStore/Controller | Store持骨架、正文、覆盖范围、实时行与明确关联；Controller持骨架、页、尾部同步及资源请求 | session/generation和请求归属隔离；骨架与关联一次发布，正文页独立合并。历史失效保留指令后新流，WS同步仅触发补读 |
-| useInputTargetSelection | 主会话受众/响应选择 | 权威名单与发送前校正；发送目标不持久化，由输入栏所在Tab确定 |
+| RichInput / RouteAgentMenu | 路由标签两级菜单（标签选择与 Agent 多选）与不可编辑 route chip | 输入框不持久保存受众/响应选择；无标签时默认全体可见、主Agent响应，发送不带结构化名单；只读运行时名单来自 WS 投影 |
+| mention 引用菜单 | `/` 技能与工作空间文件引用 | 目录下钻与文件/技能 chip 保持输入框内草稿状态，不持久化跨会话 |
 | pendingMessages | 每目标接收与独立主消费事实 | 乱序合并、未知不重发，deadline不持正文 |
 | useSessionStore | 列表/交互/资源Scope | 请求代际、sid、已提交交互detached不反答 |
 | useSubagentManager | 有序子反馈、正式用户行合并、等待确认与运行确认 | epoch/requestSequence/wsRevision 与发布序号共同隔离；旧等待不显示，启动状态不入气泡 |
@@ -282,11 +280,12 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | TabDataProvider | 角色/动态空间/媒体/变量Hook | 每种唯一，预览不请求 |
 | useSessionGoals | summary与五个页面通道 | 各自Owner/revision/cursor，摘要不擦页面错误 |
 | characterAvatarStore/Sync | 实际会话身份与映射 | sid/generation/owner/revision，待用Profile不驱动 |
-| useGlobalTooltip | 唯一DOM浮层、隐藏timer、活动/抑制宿主和临时MutationObserver | 多Agent用量仅名称/条行，限高内部滚动；仅可见context浮层命中，按会话/主身份/模式/名单退役宿主；context与消息角色提示观察宿主卸载，后者还跟随宿主提示文本变化，关闭移除焦点项/活动引用并断开观察 |
+| useGlobalTooltip | 唯一DOM浮层、隐藏timer、活动/抑制宿主和临时MutationObserver | 多Agent用量仅名称/条行，限高内部滚动；仅可见context浮层命中，按会话、主身份、审批模式与名单退役宿主；context与消息角色提示观察宿主卸载，后者还跟随宿主提示文本变化，关闭移除焦点项/活动引用并断开观察 |
 | useSessionVisualResource/ChatStyle | HEAD链、CSS请求、timer/controller | entry与目录独立，旧finally不改新代际 |
 | useAgentspace/MediaFilePreview | 文本/媒体标签、SSE、HEAD/player来源租约 | kind/id/path/epoch，播放器按effect释放 |
 | McpConfigTab | 全局配置 JSON 草稿、版本与唯一读写请求 | 激活才读取；不持久化草稿；冲突和结果不明重新读取，不自动重发 |
 | useLlmProfileEditor / useAgentLoopSettings | 内存草稿与写入不确定状态 | 不由读取覆盖脏值，不重放未知写入 |
+| useLlmProfiles | 可选SOUL文件列表及读取请求 | 读取结果不改草稿，未知/缺失禁保存，过期请求不能覆盖新目录 |
 | useSessionContextLimit | 当前会话权威选择、读取/保存/不确定状态及唯一请求 | Layout唯一持有，sid/generation隔离；不乐观翻转或重发未知写入，重读后以revision比较写入 |
 | useOnboardingTour | 临时布局、准备租约与观察器 | 不写业务/持久偏好，迟到准备先失效 |
 | SessionExport controller | 捕获、资源队列、ZIP worker/Blob | sid/generation，verify后下载，取消释放 |

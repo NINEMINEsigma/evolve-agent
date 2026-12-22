@@ -4,36 +4,25 @@ from abc import ABC, abstractmethod
 
 from entity.puretype import (
     ApprovalProfileState,
-    ApprovalMode,
     AskAnswerItem,
     MetadataProfileState,
     ModalityProfileStates,
     ToolchainSummaryProfileState,
-    MainAgentIdentity,
 )
 from fastapi import WebSocket
-from .agent_sink import IAgentSink
+from .agent_interaction import IAgentInteraction
+from .agent_output import IAgentOutputSubscriber
 from .runtime_system import IDPRuntimeSystem
 
 
-class IFrontendSink(IDPRuntimeSystem, IAgentSink, ABC):
-    """Declare frontend-specific connection, broadcast and interaction resolution.
+class IFrontendSink(IDPRuntimeSystem, IAgentInteraction, IAgentOutputSubscriber, ABC):
+    """Declare frontend WebSocket ownership, interaction and output delivery.
 
-    The upward event contract comes from ``IAgentSink``; this interface only adds
-    the WebSocket connection ownership and Profile broadcast operations.
+    The frontend implements the independent interaction backend for approvals
+    and questions, and subscribes to main-Loop output events. This interface
+    adds WebSocket connection ownership, Profile broadcasts and answer
+    resolution; it does not declare named ``emit_*`` methods.
     """
-
-    @abstractmethod
-    async def emit_main_agent_identity(
-        self, session_id: str, identity: MainAgentIdentity, *, agents: list[str] | None = None,
-    ) -> None:
-        """Publish session identity metadata over its existing connection."""
-        ...
-
-    @abstractmethod
-    async def emit_approval_mode(self, session_id: str, mode: ApprovalMode) -> None:
-        """Publish the authoritative session approval mode using the existing event."""
-        ...
 
     @abstractmethod
     def close_admission(self) -> None:

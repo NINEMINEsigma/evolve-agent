@@ -10,9 +10,9 @@
 
 ## 工具与提交
 
-core 提供 ReadTodos、UpdateTodos、StartGoal、UpdateGoal、AppendGoalLog、CloseGoal、ReadGoal。StartGoal 为 critical，其他写为 write，读取为 safe；全部 MAIN|MULTI_AGENT 且 main_agent_only。StartGoal/CloseGoal 拒绝同批后续调用，权限在定义过滤、审批前、Registry 和服务提交前一致校验。
+core 提供 ReadTodos、UpdateTodos、StartGoal、UpdateGoal、AppendGoalLog、CloseGoal、ReadGoal。StartGoal 为 critical，其他写为 write，读取为 safe；全部属于 core 工具集且 `main_agent_only`，仅主会话主 Agent 可用。StartGoal/CloseGoal 拒绝同批后续调用，权限在定义过滤、审批前、Registry 和服务提交前一致校验。
 
-handle 校验并准备调用材料，after_handle 在 History 提交后复核 goal_guard 的 Loop、generation、round 和中断事实，再执行真实提交与结果回填。非 YOLO 启动要求审批 Profile，手动先 strict 切脱手再保存目标；保存失败显式补偿，双失败并组，不承诺跨文件事务。模式通过既有 HANDSFREE_MODE 发布，critical 仍按原规则审批。审批基础设施失败在拒绝结果提交后停止本轮并关闭活动目标，正常 deny 与普通工具失败不自动扩大成整轮失败。
+handle 校验并准备调用材料，after_handle 在 History 提交后复核 goal_guard 的 Loop、generation、round 和中断事实，再执行真实提交与结果回填。非 YOLO 启动要求审批 Profile，手动先 strict 切脱手再保存目标；保存失败显式补偿，双失败并组，不承诺跨文件事务。审批模式通过既有 HANDSFREE_MODE 发布，critical 仍按原规则审批。审批基础设施失败在拒绝结果提交后停止本轮并关闭活动目标，正常 deny 与普通工具失败不自动扩大成整轮失败。
 
 ## 自动继续、等待与取消
 

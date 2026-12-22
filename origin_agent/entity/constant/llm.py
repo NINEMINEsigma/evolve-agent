@@ -25,8 +25,11 @@ SESSION_APPROVAL_MODE_ES_KEY: str = "v1"
 MODALITY_CAPABILITY_ES_FILENAME: str = "modality_capability_cache.es"
 MODALITY_CAPABILITY_ES_KEY: str = "v1"
 
-# 每次请求允许原始输入的最近可见媒体块数，图片、音频和视频合计。
-RECENT_RAW_MEDIA_LIMIT: int = 6
+# 完整 SDK 请求正文超过该字节数时，启动自动媒体裁减（20 MiB）。
+REQUEST_MEDIA_BUDGET_TRIGGER_BYTES: int = 20 * 1024 * 1024
+
+# 触发裁减后，允许原样发送的自动媒体最新后缀上限（10 MiB）。
+REQUEST_AUTO_MEDIA_BUDGET_BYTES: int = 10 * 1024 * 1024
 
 # ReadForward 生成的多模态内容块载荷上限（字节，45 MiB）。
 # 仅约束工具构造的 JSON 内容块，不保证第三方 LLM SDK 最终 HTTP 请求体大小。

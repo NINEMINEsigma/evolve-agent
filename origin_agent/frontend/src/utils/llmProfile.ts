@@ -55,11 +55,15 @@ export function createLlmProfileDraft(profile: LlmProfile): LlmProfileDraft {
 
 export function validateLlmProfileDraft(
   draft: LlmProfileDraft, profiles: LlmProfile[], originalName: string | null,
+  soulFiles: readonly string[] | null,
 ): LlmProfileDraftValidation {
   const errors: LlmProfileDraftValidation["errors"] = {};
   const name = draft.name.trim();
   if (!name) errors.name = "请输入配置名称";
   else if (profiles.some((profile) => profile.name === name && profile.name !== originalName)) errors.name = "配置名称已存在";
+  if (soulFiles === null) errors.soul_file = labels.soulFilesUnavailable;
+  else if (soulFiles.length === 0) errors.soul_file = labels.soulFilesEmpty;
+  else if (!soulFiles.includes(draft.soul_file)) errors.soul_file = labels.soulFileUnavailable;
   const numbers = { temperature: Number(draft.temperature), max_output_tokens: Number(draft.max_output_tokens), max_context_tokens: Number(draft.max_context_tokens) };
   for (const field of LLM_NUMERIC_FIELDS) {
     if (!draft[field].trim() || !Number.isFinite(numbers[field])) errors[field] = "请输入有效数字";

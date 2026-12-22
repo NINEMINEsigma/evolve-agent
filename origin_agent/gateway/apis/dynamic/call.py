@@ -53,10 +53,14 @@ class DynamicEndpointAPI(APIComponent):
         if queue is None:
             raise LifecycleFailure("Dynamic endpoint delivery requires a main-session input queue")
         require_business_http(self.gateway.admission)
-        queue.push(
-            prepared.content, character_name=prepared.character_name, source=DYNAMIC_ENDPOINT_SOURCE,
-            visible_characters=[agent_name], response_characters=[agent_name],
-        )
+        from entry.input_terminal import build_queued_input
+        loop.loop.input_terminal.publish(build_queued_input(
+            prepared.content,
+            character_name=prepared.character_name,
+            source=DYNAMIC_ENDPOINT_SOURCE,
+            visible_characters=[agent_name],
+            response_characters=[agent_name],
+        ))
         logger.info("Dynamic endpoint triggered | endpoint=%s session=%s agent=%s used=%s", endpoint_name, session_id, agent_name, prepared.used)
         return Response(json.dumps({
             "delivered": True, "queued": True, "endpoint_name": endpoint_name,

@@ -5,19 +5,11 @@ import { fetchSessionMedia, SessionMediaRequestError, updateSessionMedia } from 
 import { isPreExecutionRejection } from "../../services/httpErrors";
 import { mediaInputLabels } from "./labels";
 import type {
-  SessionMediaAggregateDto, SessionMediaItemDto, SessionMediaListResponseDto, UseSessionMediaState,
+  MediaPolicy, SessionMediaAggregateDto, SessionMediaItemDto, SessionMediaListResponseDto, UseSessionMediaState,
 } from "./types";
 
 function aggregateOf(page: SessionMediaListResponseDto): SessionMediaAggregateDto {
-  return {
-    total_count: page.total_count,
-    enabled_count: page.enabled_count,
-    disabled_count: page.disabled_count,
-    enabled_inline_payload_chars: page.enabled_inline_payload_chars,
-    disabled_inline_payload_chars: page.disabled_inline_payload_chars,
-    enabled_unknown_payload_count: page.enabled_unknown_payload_count,
-    disabled_unknown_payload_count: page.disabled_unknown_payload_count,
-  };
+  return { total_count: page.total_count, policy_totals: page.policy_totals };
 }
 
 export function useSessionMedia(sessionId: string, active: boolean, archived: boolean): UseSessionMediaState {
@@ -89,7 +81,7 @@ export function useSessionMedia(sessionId: string, active: boolean, archived: bo
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
 
-  const setEnabled = useCallback(async (item: SessionMediaItemDto, enabled: boolean) => {
+  const setPolicy = useCallback(async (item: SessionMediaItemDto, policy: MediaPolicy) => {
     const state = current.current;
     if (!state.active || state.archived || state.stale || state.sessionId !== sessionId
       || state.page === null || state.page.session_id !== sessionId || !state.page.editable || writes.current.has(item.media_id)) return;
@@ -109,7 +101,7 @@ export function useSessionMedia(sessionId: string, active: boolean, archived: bo
     });
     try {
       const result = await updateSessionMedia(
-        sessionId, item.media_id, enabled, item.send_multimodal, controller.signal,
+        sessionId, item.media_id, policy, item.media_policy, controller.signal,
       );
       if (generation.current !== owner || current.current.sessionId !== sessionId || !current.current.active) return;
       // 更新只合并自身实例，不能用单项PUT回执覆盖整页或其他并发更新。
@@ -212,6 +204,6 @@ export function useSessionMedia(sessionId: string, active: boolean, archived: bo
   return {
     page: page !== null && page.session_id === sessionId && page.offset === offset ? page : null,
     aggregate: scope.current === sessionId ? aggregate : null,
-    offset, loading, error, stale, pendingIds, itemErrors, refresh, setOffset, setEnabled,
+    offset, loading, error, stale, pendingIds, itemErrors, refresh, setOffset, setPolicy,
   };
 }

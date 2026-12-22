@@ -16,13 +16,14 @@ from entity.error import (
 )
 from entity.history_type import History, UserMessage
 from entity.puretype import (
-    ApprovalMode, CreatedMainSession, InitialSessionProfile, Loop, Role,
+    ApprovalMode, CreatedMainSession, InitialSessionProfile, Role,
     SessionMergeResult, SessionStatus, SessionTerminationResult, SessionVariableInheritanceData,
 )
 from entry.agent_support.history_summary import extract_last_rounds, messages_to_text
 from entry.agent_support.messages import extend_summary_message_context, load_message_hooks
 from interface.agentspace_service import IAgentspaceService
 from interface.gateway_system import IGatewaySystem
+from interface.history_persistence import IHistoryPersistenceSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.sandbox import ISandbox
 from interface.session_manager import ISessionManager
@@ -91,7 +92,7 @@ def _select_creation_profile(
         return InitialSessionProfile(name=name or "", explicit=False)
 
 
-def _initialize_main_session(
+async def _initialize_main_session(
     gateway: IGatewaySystem, *, sources: list[str], profile_selection: InitialSessionProfile,
     approval_mode: ApprovalMode, context: str | None,
     inheritance: SessionVariableInheritanceData | None,
@@ -139,7 +140,10 @@ def _initialize_main_session(
                         summary, hooks=hooks, session_id=new_sid,
                         workspace=str(runtime_context.workspace), runtime_ctx=runtime_context,
                     ))
-                    session_store.write_history(new_sid, history)
+                    persistence = gateway.get_system(IHistoryPersistenceSystem)
+                    await persistence.persist_explicit(
+                        lambda: session_store.write_history(new_sid, history),
+                    )
                 if sources:
                     _validate_sources(manager, sources)
                 if not manager.exists(new_sid) or manager.is_session_deleting(new_sid):
@@ -165,6 +169,13 @@ def _initialize_main_session(
     )
 
 
+async def _flush_loaded_source_history(manager: ISessionManager, sources: list[str]) -> None:
+    for sid in sources:
+        loaded = manager.get_loop(sid)
+        if loaded is not None:
+            await loaded.loop.flush_history_now()
+
+
 async def merge_main_sessions(
     gateway: IGatewaySystem, sources: list[str], *,
     profile_selection: InitialSessionProfile | None = None,
@@ -173,6 +184,7 @@ async def merge_main_sessions(
     _require_operation_admission(gateway)
     manager = gateway.get_system(ISessionManager)
     _validate_sources(manager, sources)
+    await _flush_loaded_source_history(manager, sources)
     selection = profile_selection if profile_selection is not None else _select_creation_profile(
         gateway, llm_profile_name=None, source_session_id=sources[0],
     )
@@ -221,7 +233,7 @@ async def merge_main_sessions(
         _require_operation_admission(gateway)
         _validate_sources(manager, sources)
         inheritance = variables.capture_inheritance(sources)
-        created = _initialize_main_session(
+        created = await _initialize_main_session(
             gateway, sources=sources, profile_selection=selection, approval_mode=approval_mode,
             context=context, inheritance=inheritance,
         )
@@ -234,6 +246,7 @@ async def merge_main_sessions(
         )
     if selection.explicit:
         session_store.write_global_profile_name(selection.name)
+    await _flush_loaded_source_history(manager, sources)
     for sid in sources:
         manager.archive(sid)
     logger.info("Sessions merged | new=%s sources=%s summaries=%d", created.session_id, sources, len(summaries))
@@ -260,7 +273,7 @@ async def create_main_session(
         return CreatedMainSession(
             session_id=result.session_id, llm_profile_name=selection.name or None, parents=list(sources),
         )
-    created = _initialize_main_session(
+    created = await _initialize_main_session(
         gateway, sources=[], profile_selection=selection, approval_mode=ApprovalMode.YOLO,
         context=None, inheritance=None,
     )
@@ -275,9 +288,10 @@ async def terminate_main_session(gateway: IGatewaySystem, session_id: str) -> Se
     info = manager.get(session_id)
     if info is None or manager.is_session_deleting(session_id):
         raise SessionOperationError(GatewayErrorCode.SESSION_NOT_FOUND, "Session not found", session_id=session_id)
-    if info.loop_type is Loop.colloquy:
+    if info.fixed_builtin:
         raise SessionOperationError(
-            GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, "Colloquy session cannot be terminated", session_id=session_id,
+            GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, "Fixed built-in session cannot be terminated",
+            session_id=session_id,
         )
     if manager.goals.is_terminating(session_id):
         raise SessionOperationError(

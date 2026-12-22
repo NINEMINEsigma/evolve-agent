@@ -67,6 +67,10 @@ export class PreviewWebSocket extends EventTarget implements PreviewSocketSink {
           if (typeof body.content !== "string" && !Array.isArray(body.content)) throw new Error("Invalid user content");
           const message = body.content as MessageContent;
           const clientMessageId = body.client_message_id === undefined ? undefined : text(body.client_message_id);
+          const visibleCharacters = body.visible_characters === undefined ? undefined
+            : strings(body.visible_characters, ["body", "visible_characters"]);
+          const responseCharacters = body.response_characters === undefined ? undefined
+            : strings(body.response_characters, ["body", "response_characters"]);
           const targets = body.target_sessions === undefined ? [] : [...new Set(strings(body.target_sessions))];
           if (targets.some((target) => target !== MAIN_INPUT_TARGET)) {
             if (!clientMessageId || targets.some((target) => !target)) throw new Error("Invalid child delivery identity");
@@ -89,6 +93,7 @@ export class PreviewWebSocket extends EventTarget implements PreviewSocketSink {
             content: message, profileName, clientMessageId,
             characterName: body.character_name === undefined ? undefined : text(body.character_name),
             requireToolCall: body.require_tool_call === true,
+            visibleCharacters, responseCharacters,
           }); return;
         }
         case "file_upload": this.emit({ type: "system", session_id: this.sessionId, content: JSON.stringify({ uploaded: true, filename: text(body.filename), path: "ws:uploads/preview" }) }); return;

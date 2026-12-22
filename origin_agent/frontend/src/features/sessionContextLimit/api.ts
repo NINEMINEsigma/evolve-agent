@@ -1,4 +1,3 @@
-import { COLLOQUY_SID } from "../../constants/session";
 import { TIMING } from "../../constants/timing";
 import { fetchJsonWithTimeout } from "../../services/fetchJsonWithTimeout";
 import { decodeHttpError } from "../../services/httpErrors";
@@ -22,9 +21,6 @@ export function decodeSessionContextLimitState(
     || (data.mode !== "rotate" && data.mode !== "compress")
     || typeof data.revision !== "number" || !Number.isSafeInteger(data.revision) || data.revision < 0
     || typeof data.editable !== "boolean") {
-    throw new Error(labels.protocolError);
-  }
-  if (expectedSessionId === COLLOQUY_SID && (data.mode !== "compress" || data.editable || data.revision !== 0)) {
     throw new Error(labels.protocolError);
   }
   return { session_id: expectedSessionId, mode: data.mode, revision: data.revision, editable: data.editable };

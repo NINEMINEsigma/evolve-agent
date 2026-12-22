@@ -24,7 +24,7 @@ from entity.error import (
     UnsupportedModalityError,
 )
 from entity.history_type import FormalBlock, History, TextBlock, UserMessage
-from entity.puretype import ModalityType, ToolAvailability, ToolDangerLevel
+from entity.puretype import ModalityType, ToolDangerLevel
 from util.message_content import block_as_object
 from entity.puretype_after import ToolOutput
 from interface.llm_profile_store import ILLMProfileStore
@@ -345,7 +345,6 @@ On error: `{"error": "..."}`. File-specific errors also identify the 1-based ind
             no_timeout=True,
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
             accepts_following_calls=True,
         )
 

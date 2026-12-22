@@ -5,9 +5,9 @@
 | 工具 | 参数 | 返回及作用 |
 |---|---|---|
 | `CreateSession` | 可选 `llm_profile_name`（非空精确配置名，null/省略使用全局最近名称），`sources=[]`（唯一的已归档来源ID） | 创建普通主会话，第一次审批保存即YOLO；返回session_id、llm_profile_name、approval_mode、parents及完整endpoint。不发送首条消息，不启动回复；继承复用手动合并流程。 |
-| `TerminateSession` | `session_id` | 先停父轮次和子Agent，再摘要/标签/归档并停止Shell；返回terminated/session_id及metadata_warnings，History保留。已归档直接确认，随意聊聊拒绝；支持冷加载。 |
+| `TerminateSession` | `session_id` | 先停父轮次和子Agent，再摘要/标签/归档并停止Shell；返回terminated/session_id及metadata_warnings，History保留。已归档直接确认，`fixed_builtin` 会话拒绝；支持冷加载。 |
 | `ListLLMProfiles` | 空对象 | 按字符串升序返回profile_names，包含字段不完整配置；不返回完整配置/密钥，不探测可用性。 |
-| `ListSessions` | `status` 可选（active/archived），`loaded_only=false`，`offset=0`，`limit=20`（1—100） | 主会话 ID、标题、状态、parents、continuations 和 Loop 状态；另有 total/next_offset。含普通、随意聊聊、多Agent模式主会话；不加载 Loop。 |
+| `ListSessions` | `status` 可选（active/archived），`loaded_only=false`，`offset=0`，`limit=20`（1—100） | 主会话 ID、标题、状态、parents、continuations 和 Loop 状态；另有 total/next_offset。含普通与固定内置主会话；不含子会话；不加载 Loop。 |
 | `GetSessionUsage` | `session_id` | `usage` 是完整正式快照，保留各角色最近测量的请求时配置和会话累计；`contexts` 按当前参与者给出最近 prompt_tokens 和查询时 max_context_tokens/model。null 表示未知或无配置，测得0保持0，上限配置0表示未声明有效上限。 |
 | `ListDynamicEndpoints` | `session_id`，可选 `agent_name` | 注册项含接收方 session_id/agent_name、name、created_at、相对 url 和 absolute_url。归档返回空列表，不为查询加载 Loop。 |
 | `EnsureCommunicationEndpoint` | `session_id` | 取得当前主Agent的固定名 `interagent` 端点，缺失则注册；created 区分新建与复用。归档拒绝，按需恢复已有主Loop。 |

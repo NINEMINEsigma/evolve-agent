@@ -50,8 +50,9 @@ export interface TabPreviewLabels {
   idle: string;
   unknown: string;
   openTabHint: string;
-  mediaEnabled: string;
-  mediaDisabled: string;
+  mediaAuto: string;
+  mediaNoForward: string;
+  mediaFixedForward: string;
   inlinePayloadChars: string;
   unknownPayload: string;
   mediaEmpty: string;
@@ -99,8 +100,8 @@ export const TAB_PREVIEW_LABELS: TabPreviewLabels = {
   previewUnavailable: text(data.previewUnavailable), cronEvent: text(data.cronEvent),
   waitEvent: text(data.waitEvent), triggerAt: text(data.triggerAt), remaining: text(data.remaining),
   reminder: text(data.reminder), archived: text(data.archived), busy: text(data.busy), idle: text(data.idle),
-  unknown: text(data.unknown), openTabHint: text(data.openTabHint), mediaEnabled: text(data.mediaEnabled),
-  mediaDisabled: text(data.mediaDisabled), inlinePayloadChars: text(data.inlinePayloadChars),
+  unknown: text(data.unknown), openTabHint: text(data.openTabHint), mediaAuto: text(data.mediaAuto),
+  mediaNoForward: text(data.mediaNoForward), mediaFixedForward: text(data.mediaFixedForward), inlinePayloadChars: text(data.inlinePayloadChars),
   unknownPayload: text(data.unknownPayload), mediaEmpty: text(data.mediaEmpty),
   mediaNotLoaded: text(data.mediaNotLoaded), variables: text(data.variables),
   variableCount: text(data.variableCount), variableNumbers: text(data.variableNumbers),

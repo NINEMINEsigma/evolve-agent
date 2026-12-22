@@ -22,7 +22,11 @@ export interface PreviewOptions {
   editor: boolean;
 }
 export interface PreviewScene { id: PreviewSceneId; label: string; sessionId: string }
-export type PreviewSessionInfo = Omit<SessionInfo, "continuations">;
+export type PreviewSessionInfo = Omit<SessionInfo, "continuations"> & {
+  fixed_builtin: boolean;
+  loaded_toolsets_locked: boolean;
+  loaded_toolsets: string[];
+};
 export interface PreviewGoalRecord extends Omit<GoalDetailInfo, "todo_counts"> {
   todo_ids: string[];
   final_todos: GoalTodoSnapshot[];
@@ -47,7 +51,8 @@ export interface PreviewSession {
   approvalMode: ApprovalMode;
   contextLimitMode: ContextLimitMode;
   contextLimitRevision: number;
-  agents: string[];
+  /** Read-only runtime roster projection; it is never persisted in SessionInfo. */
+  runtimeAgents: string[];
   activity: MainSessionActivitySnapshot | null;
   usage: TokenUsageRecord;
   media: SessionMediaItemDto[];
@@ -68,6 +73,14 @@ export interface PreviewCatalog {
   profiles: LlmProfile[];
   spaces: DynamicSandboxSpaceWithAvailability[];
 }
+export interface PreviewDraft {
+  streamId: string;
+  author: string;
+  content: string;
+  reasoning: string;
+  visibleCharacters: string[];
+  responseCharacters: string[] | null;
+}
 export interface PreviewUserInput {
   content: MessageContent;
   clientMessageId?: string;
@@ -75,6 +88,8 @@ export interface PreviewUserInput {
   characterName?: string;
   requireToolCall?: boolean;
   regenerate?: boolean;
+  visibleCharacters?: string[];
+  responseCharacters?: string[];
 }
 export interface PreviewFile { path: string; kind: "file" | "dir"; content: string }
 export interface PreviewFault { code: string; message: string; path?: string }

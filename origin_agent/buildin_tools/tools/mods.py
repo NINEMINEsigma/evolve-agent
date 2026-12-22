@@ -12,7 +12,7 @@ from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, Tool
 from entity.constant import MOD_MAX_REQUEST_NAMES, MOD_NAME_PATTERN, MOD_MAX_RENDERED_BYTES
 from entity.error import ModRequestError, ModBudgetExceededError
 from entity.history_type import StructuredDataBlock
-from entity.puretype import JSONObject, ModReadRequest, ToolAvailability, ToolDangerLevel
+from entity.puretype import JSONObject, ModReadRequest, ToolDangerLevel
 from entity.puretype_after import ToolOutput
 from util.message_content import block_as_object
 from util.tool_results import error_output, output_from_data
@@ -22,7 +22,7 @@ from system.mods import get_mods_root, build_mod_render_context
 class RecallModTool(TypedTool[None]):
     def __init__(self) -> None:
         super().__init__(
-            state_type=type(None), name="RecallMod", toolset="core", availability=ToolAvailability.EVERY,
+            state_type=type(None), name="RecallMod", toolset="core",
             danger_level=ToolDangerLevel.safe,
             schema={
                 "description": (

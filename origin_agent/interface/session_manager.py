@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from entity.puretype import (
     ClientInfo,
     ApprovalMode,
-    LoopMeta,
     LLMProfile,
     Role,
     SessionInfo,
@@ -78,8 +77,8 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
-        """Project current visible metadata with all derived continuations."""
+    def get_session_views(self, *, include_fixed_builtin: bool = True) -> list[SessionView]:
+        """Project indexed metadata with all derived continuations; fixed built-in sessions included by default."""
         ...
 
     @abstractmethod
@@ -110,7 +109,6 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         role: Role = Role.USER,
-        loop_meta: LoopMeta | None = None,
         *, strict: bool = False, approval_mode: ApprovalMode = ApprovalMode.MANUAL,
         ) -> str:
         """Create a session with inherited context and initialized approval mode."""
@@ -279,15 +277,15 @@ class ISessionManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    def update_multi_agent_participants(
-        self, session_id: str, *, expected_loop: IMainSessionLoop, agents: list[str],
+    def update_loaded_toolsets(
+        self, session_id: str, toolsets: list[str], *, strict: bool = False,
     ) -> None:
-        """Persist a candidate roster for the currently registered Loop."""
+        """Persist the session-level loaded_toolsets field after loading a toolset."""
         ...
 
     @abstractmethod
-    def terminate_session(self, session_id: str) -> None:
-        """Interrupt and retire one session Loop."""
+    def copy_loaded_toolsets(self, source_session_id: str, target_session_id: str) -> None:
+        """Copy loaded_toolsets policy fields to a continuation session."""
         ...
 
     @abstractmethod
@@ -317,5 +315,5 @@ class ISessionManager(IDPRuntimeSystem, ABC):
 
     @abstractmethod
     def ensure_colloquy_session(self) -> None:
-        """Ensure the built-in Colloquy session is indexed."""
+        """Ensure the fixed built-in session is indexed."""
         ...

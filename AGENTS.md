@@ -7,7 +7,7 @@
 1. **根目录开发文档三件套（必须先读，缺一不可）**：
    - `DEV-README.md` — 总体设计目标、源码与运行时布局、模块地图、端到端数据流、扩展点。
    - `DEV-glossary.md` — 项目术语表（三位一体口径：开发者/用户、开发助手AI、Evolve Agent）。沟通、文档与 prompt 一律使用登记术语：Agent 一律大写、五仓库规范称谓（origin/fast/slow/fallback 仓库、工作空间）、审批三模式（手动/脱手/YOLO）、前端「导航栏」专指左侧 Sidebar 等；新增术语先登记后使用，退役词禁用。
-   - `DEV-class_relationships.md` — Agent Loop 类关系图、protected 字段归属表、跨类/跨模块外部访问清单、关键设计变更记录。
+   - `DEV-class_relationships.md` — 统一 Agent Loop 类关系与组合图、System 槽位表、protected 字段归属表、跨类/跨模块外部访问清单与前端状态所有权。
 2. **子包文档再代码**：`origin_agent/` 各子包目录下带有该包的开发文档（`abstract/`、`component/`、`entry/`、`frontend/`、`gateway/`、`subagent/` 均有 `DEV-README.md`）。深入某个目录的代码前先读其 `DEV-*` 文档；修改该目录代码后若行为或约定发生变化，应同步更新对应文档（包括根目录三件套中受影响的部分）。
 3. **不要误认为riper协议的模式转换要求是agent或者system提示器的模式转换**
 4. **你不是项目 Agent，你是开发助手AI。** Cursor 命令与子 Agent 定义位于 `.cursor/`，Codex 迁移入口与子 Agent 定义位于 `.codex/`，共用 skills 位于 `.agents/skills/`。
@@ -43,6 +43,12 @@
 - **严禁自作主张推进代码进度。** 如果不知道要干什么，最好什么都不要干。
 - **前端语法感知可能不准确。** `origin_agent/frontend/` 不在仓库根目录，编辑器对前端的语法/类型分析未必可靠；需要测试或构建验证时停下来通知用户。
 - **未经明确批准不得切换 RIPER-5 模式。** 尤其严禁未经用户许可从 RESEARCH/PLAN 跳到 EXECUTE。
+
+## 界面样式规则
+
+- 项目自己绘制的界面不得露出浏览器或操作系统的默认控件样式。正式 Web 前端、独立预览、离线阅读器和桌面壳遵守同一规则；新增或修改界面时逐项检查受影响的控件、弹层与错误状态。
+- 允许保留 HTML 元素的语义、焦点、键盘和媒体播放能力；可见外观须由项目样式或共享组件完整提供。原生下拉弹层、默认折叠箭头、浏览器音视频控件等不能仅给外壳换颜色；无法完整覆盖的可见控件须替换为项目组件，并保留键盘操作、清晰的焦点与选中/禁用状态。
+- 操作系统或浏览器独占的界面（文件选择、权限提示、系统级离页确认）不属于项目绘制范围；项目自己的确认、设置与预览不得把系统弹窗当作普通界面。不得靠全局 `appearance: none` 隐藏控件而不提供可操作的替代外观。
 
 ## 代码风格
 
@@ -98,16 +104,16 @@ desktop/               ← Electron 桌面壳（独立 package.json；node_modul
 
 ## 启动与生命周期
 
-> 本节涉及的 workspace 内部目录（fast/slow 空间、agentspace、logs）与 `SOUL.md` 均按**默认配置名**描述；实际名称由 config.py 参数（`workspace_path`、`fast_agent_space_path`、`slow_agent_space_path`、`agentspace_path_name`、`logs_path_name`、`mcp_config_path_name`、`soul_file`）决定，只有 `.fallback/` 为 run.py 硬编码固定名。
+> 本节涉及的 workspace 内部目录（fast/slow 空间、agentspace、logs）与 `SOUL.md` 均按**默认配置名**描述；实际名称由 config.py 参数（`workspace_path`、`fast_agent_space_path`、`slow_agent_space_path`、`agentspace_path_name`、`logs_path_name`、`mcp_config_path_name`）决定，只有 `.fallback/` 为 run.py 硬编码固定名。
 
-- `python run.py`（无参数时提示输入 config key）；`--load <key>` / `--save <key>` / `--interactive` 互斥。`config.json` 用 easysave 按 key 存多份 `Config`，存密钥且被 gitignore。关键配置：`gateway_host/port`、`force_init`、`frontend_force_build`、`yolo`、`merge_concat_threshold`。审批模型（脱手模式）通过前端「模型配置」抽屉选择一个已有 LLM Profile 作为审批 Profile，不通过启动参数配置。
+- `python run.py`（无参数时使用默认配置和显式 CLI 覆盖值）；`--load <key>` / `--save <key>` / `--interactive` 互斥。`config.json` 用 easysave 按 key 存多份 `Config`，存密钥且被 gitignore。关键配置：`gateway_host/port`、`force_init`、`frontend_force_build`、`merge_concat_threshold`。模型、人格与审批模式在应用内配置；脱手模式的审批 Profile 实例引用通过前端「模型配置」Tab 选择已有 LLM Profile，不通过启动参数配置。
 - **`--force_init`**：`true` 时 run.py 重置 workspace 空间，但**三个空间处理方式不同**：`slow_agent_space/` 与 `.fallback/` 先 `rmtree` 删除再 `copytree`（干净重置，旧残留清除）；`fast_agent_space/` **从不删除**，仅 `copytree(..., dirs_exist_ok=True)` 合并覆盖—— origin 中同名文件覆盖 fast，fast 中独有文件原样保留。同时**删除 origin 与 fast 的 `frontend/pnpm-lock.yaml`**（force_init 分支与首次初始化分支都做，run.py 154-173）。`enable_fallback = force_init == False`：force_init 为 true 时 fallback 修复流程被禁用（fallback 已被重置成与 fast 同源，拿它修无意义），fast 崩溃时直接退出。非 force_init 且 fast 尚未初始化（缺 `__main__.py`）时，也会执行同样的首次复制。持久化开发用 `force_init: false`。
 - 每次启动 run.py 还会：把根目录 `SOUL.md` 复制到 agentspace（两者都不存在则创建空文件）；`skills/` 不存在时从 `pre-skills/` 复制；只读收集宿主 `git remote -v` 结果，经 `--git_remotes` 注入 system prompt。
 - run.py 永不执行 `origin_agent/`，而是循环运行 `workspace/fast_agent_space/__main__.py`（`--mode fast --evolve <slow>`）：
   - 退出码 `0` → 正常停止
   - 退出码 `-1` / `4294967295` → 进化成功：fast→.fallback 备份、slow→fast 提升、重启。**备份与提升均为 `copytree(dirs_exist_ok=True)` 合并覆盖，不再先 rmtree**（避免前端 `node_modules`/`dist` 重新下载安装；目标侧独有旧文件残留）。各阶段（backup/swap/complete）追加写入 `workspace/logs/evolution.status` 供前端展示。
   - 其他 → 进入 fallback：`.fallback` 缺失时先从 origin 补齐，仍无 `__main__.py` 则退出；否则运行 `.fallback/__main__.py --mode fallback --fix_fork <fast> --fix <logs/fast_agent_runtime_error.log>` 修复。修复成功（退出码 0）回到循环重启 fast，失败则退出（日志见 `logs/fallback_agent_runtime_error.log`）。
-- 入口链：`__main__.py`（CLI 解析 + 前端构建 + 日志，`asyncio.run` 结束后解除关闭硬截止）→ `main.py::App`（创建唯一 Application、平台信号处理、等待关闭、退出码映射）→ `system/application.py::Application`（继承 `AsyncArchitecture` 的进程级单例；`start()` 按固定拓扑顺序注册 20 个 AsyncSystem 并在全部唤醒后开放输入，`shutdown()` 统一执行业务停止、History 提交与逆拓扑注销，`Application.current()` 访问）。
+- 入口链：`__main__.py`（CLI 解析 + 前端构建 + 日志，`asyncio.run` 结束后解除关闭硬截止）→ `main.py::App`（创建唯一 Application、平台信号处理、等待关闭、退出码映射）→ `system/application.py::Application`（继承 `AsyncArchitecture` 的进程级单例；`start()` 构造 22 组接口/实现配对并在校验依赖图后串行注册，framework 按依赖就绪唤醒，全部注册且网关就绪后标记 RUNNING 并开放业务输入；`shutdown()` 先停止业务、提交并全量刷盘 History，再由 framework 从 FileSystem 根级联注销，`Application.current()` 访问）。
 - 前端在 agent 目录内由 `_build_frontend()` 用 `<pkg_mgr> install && <pkg_mgr> run build`（`CI=true`，包管理器优先 pnpm 回退 npm，由 `util/pkgmgr.py` 检测）构建；构建失败返回退出码 1 触发 fallback。构建结果按 `.frontend_build_signature.json` 签名缓存跳过，`--frontend_force_build` 可强制重建。
 
 ## 沙盒命名空间（system/sandbox.py）
@@ -141,7 +147,7 @@ desktop/               ← Electron 桌面壳（独立 package.json；node_modul
 
 ## 记忆与上下文钩子（custom_hooks/）
 
-核心中**没有 MemoryManager**（已从 `ParentAgentLoop` 移除，详见 `DEV-class_relationships.md`「设计变更记录」）。记忆能力由运行时扩展承载：`custom_hooks/` 中的固着器钩子按需注入长期记忆块，`custom_mods/` 中的功能指导负责读写约定。
+核心中**没有 MemoryManager**；记忆能力由运行时扩展承载：`custom_hooks/` 中的固着器钩子按需注入长期记忆块，`custom_mods/` 中的功能指导负责读写约定。
 
 消息钩子通过 `hook_message()`（非固着器）或 `hook_fixator()`（固着器）返回一个 `ContextExtensionBlock` 或 `None`，无需独立标签回调。动态块和固定块分别随正式用户消息保存；投影为后缀文本，动态块仅在适用的最后用户消息路径发给模型。通用契约见 [custom_hooks/README.md](custom_hooks/README.md)。
 

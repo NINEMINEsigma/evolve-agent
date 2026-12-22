@@ -28,11 +28,11 @@ function JournalFacts({ entry }: { entry: GoalJournalEntry }): ReactElement {
     return item ? `${item.content} (${id})` : id;
   };
   return <div className="goal-journal-facts">
-    {(entry.before_title !== null || entry.after_title !== null) && <details><summary>{goalLabels.titleChanges}</summary>
+    {(entry.before_title !== null || entry.after_title !== null) && <details className="ui-disclosure"><summary>{goalLabels.titleChanges}</summary>
       <p>{goalLabels.before}: {entry.before_title ?? goalLabels.none}</p><p>{goalLabels.after}: {entry.after_title ?? goalLabels.none}</p></details>}
-    {(entry.before_objective !== null || entry.after_objective !== null) && <details><summary>{goalLabels.objectiveChanges}</summary>
+    {(entry.before_objective !== null || entry.after_objective !== null) && <details className="ui-disclosure"><summary>{goalLabels.objectiveChanges}</summary>
       <p>{goalLabels.before}: {entry.before_objective ?? goalLabels.none}</p><p>{goalLabels.after}: {entry.after_objective ?? goalLabels.none}</p></details>}
-    {identities.length > 0 && <details><summary>{goalLabels.todoChanges}</summary>{identities.map((id) => {
+    {identities.length > 0 && <details className="ui-disclosure"><summary>{goalLabels.todoChanges}</summary>{identities.map((id) => {
       const previous = before.get(id), next = after.get(id);
       const action = entry.kind === "todos_changed"
         ? previous ? next ? goalLabels.changed : goalLabels.deleted : goalLabels.created
@@ -46,7 +46,7 @@ function JournalFacts({ entry }: { entry: GoalJournalEntry }): ReactElement {
           <div><h5>{goalLabels.after}</h5>{next ? <TodoSnapshotList items={[next]} /> : <p>{goalLabels.none}</p>}</div></div>
       </section>;
     })}</details>}
-    {(entry.before_order.length > 0 || entry.after_order.length > 0) && <details><summary>{goalLabels.orderChanges}</summary>
+    {(entry.before_order.length > 0 || entry.after_order.length > 0) && <details className="ui-disclosure"><summary>{goalLabels.orderChanges}</summary>
       <div className="goal-fact-columns"><div><h5>{goalLabels.before}</h5><ol>{entry.before_order.map((id) => <li key={id}>{orderName(id)}</li>)}</ol></div>
         <div><h5>{goalLabels.after}</h5><ol>{entry.after_order.map((id) => <li key={id}>{orderName(id)}</li>)}</ol></div></div></details>}
   </div>;

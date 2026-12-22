@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from entity.error import LifecycleFailure
 from entity.messages import ToolResultMessage
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from entity.puretype_after import ToolOutput
 from util.tool_results import check_error_result_effects
 
@@ -100,7 +100,7 @@ class ToolExecution(ABC):
         return self._cancel_requested.is_set()
 
     def mark_history_updated(self) -> None:
-        """Record a structural History change only after its required save succeeds."""
+        """Record a structural History change after required commit/persistence succeeds."""
         self.history_updated = True
 
     @abstractmethod
@@ -144,7 +144,6 @@ class BaseTool(ABC):
         dynamic_schema_overrides: Callable[[], dict[str, Any]] | None = None,
         danger_level: ToolDangerLevel = ToolDangerLevel.safe,
         no_timeout: bool = False,
-        availability: ToolAvailability = ToolAvailability.EVERY,
         resets_turn_counter: bool = False,
         accepts_following_calls: bool = True,
         main_agent_only: bool = False,
@@ -160,7 +159,6 @@ class BaseTool(ABC):
         self.dynamic_schema_overrides = dynamic_schema_overrides
         self.danger_level = danger_level
         self.no_timeout = no_timeout
-        self.availability = availability
         self.resets_turn_counter = resets_turn_counter
         self.accepts_following_calls = accepts_following_calls
         self.main_agent_only = main_agent_only
@@ -195,7 +193,6 @@ class TypedTool(BaseTool, Generic[S]):
         dynamic_schema_overrides: Callable[[], dict[str, Any]] | None = None,
         danger_level: ToolDangerLevel = ToolDangerLevel.safe,
         no_timeout: bool = False,
-        availability: ToolAvailability = ToolAvailability.EVERY,
         resets_turn_counter: bool = False,
         accepts_following_calls: bool = True,
         main_agent_only: bool = False,
@@ -210,7 +207,7 @@ class TypedTool(BaseTool, Generic[S]):
             name=name, toolset=toolset, schema=schema, is_async=is_async,
             description=description, max_result_size_chars=max_result_size_chars,
             dynamic_schema_overrides=dynamic_schema_overrides, danger_level=danger_level,
-            no_timeout=no_timeout, availability=availability,
+            no_timeout=no_timeout,
             resets_turn_counter=resets_turn_counter, accepts_following_calls=accepts_following_calls,
             main_agent_only=main_agent_only, check_fn=check_fn, requires_env=requires_env,
         )

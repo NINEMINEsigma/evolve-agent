@@ -14,6 +14,7 @@ import IframeRenderer from "../IframeRenderer";
 import MermaidRenderer from "../MermaidRenderer";
 import { normalizeMarkdownMathDelimiters } from "../../utils/markdownMath";
 import { useMessageRenderEnvironment } from "./MessageRenderEnvironment";
+import MediaPlayer from "./MediaPlayer";
 
 // 当文本包含 script、style、link 等标签时，需要完整隔离渲染，避免 CSS/JS 污染外层页面
 // iframe 不在此列——<iframe src="url"> 本身就是浏览器沙盒，走 ReactMarkdown 管线即可
@@ -96,22 +97,25 @@ const markdownComponentsBase: Components = {
     return <span className={className} style={style}>{children}</span>;
   },
   button({ className, style, type, onClick, disabled, children }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-    return <button className={className} style={style} type={type} onClick={onClick} disabled={disabled}>{children}</button>;
+    return <button className={`markdown-action${className ? ` ${className}` : ""}`} style={style} type={type ?? "button"} onClick={onClick} disabled={disabled}>{children}</button>;
+  },
+  input({ node: _node, type, className, ...props }) {
+    return <input {...props} type={type} className={type === "checkbox" ? `ui-checkbox${className ? ` ${className}` : ""}` : className} />;
   },
   style({ children }: React.StyleHTMLAttributes<HTMLStyleElement>) {
     return <style>{children}</style>;
   },
   details({ className, style, children }: React.DetailsHTMLAttributes<HTMLDetailsElement>) {
-    return <details className={className} style={style}>{children}</details>;
+    return <details className={`ui-disclosure${className ? ` ${className}` : ""}`} style={style}>{children}</details>;
   },
   summary({ className, style, children }: React.HTMLAttributes<HTMLElement>) {
     return <summary className={className} style={style}>{children}</summary>;
   },
   progress({ className, style, value, max, children }: React.ProgressHTMLAttributes<HTMLProgressElement>) {
-    return <progress className={className} style={style} value={value} max={max}>{children}</progress>;
+    return <progress className={`ui-progress${className ? ` ${className}` : ""}`} style={style} value={value} max={max}>{children}</progress>;
   },
   meter({ className, style, value, min, max, low, high, optimum, children }: React.MeterHTMLAttributes<HTMLMeterElement>) {
-    return <meter className={className} style={style} value={value} min={min} max={max} low={low} high={high} optimum={optimum}>{children}</meter>;
+    return <meter className={`ui-meter${className ? ` ${className}` : ""}`} style={style} value={value} min={min} max={max} low={low} high={high} optimum={optimum}>{children}</meter>;
   },
   iframe(props: React.IframeHTMLAttributes<HTMLIFrameElement>) {
     return <IframeRenderer {...props} />;
@@ -200,22 +204,22 @@ export default function MarkdownRenderer({ content, streaming, onImageClick, ena
         if (offline) return <span>{children}{href && <small className="offline-link-url"> ({href})</small>}</span>;
         return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
       },
-      audio({ src, children, ...props }: React.AudioHTMLAttributes<HTMLAudioElement>) {
-        if (!offline) {
-          return <audio {...props} src={src} data-chat-media={enableDirectMediaSkin && props.controls === true ? "audio" : undefined}>{children}</audio>;
-        }
-        const local = src ? environment.resolveResource(src, "audio") : null;
+      audio({ src, children, className, style, controls, autoPlay, loop, muted, preload, ...props }: React.AudioHTMLAttributes<HTMLAudioElement>) {
+        if (!offline && !controls) return <audio src={src} className={className} style={style} autoPlay={autoPlay} loop={loop} muted={muted} preload={preload}>{children}</audio>;
+        const local = offline && src ? environment.resolveResource(src, "audio") : src;
         if (src && !local) return <span>{environment.labels?.resourceUnavailable}</span>;
-        return <audio src={local || undefined} controls preload="metadata" data-chat-media={enableDirectMediaSkin ? "audio" : undefined}>{children}</audio>;
+        return <MediaPlayer kind="audio" src={local || undefined} chatSkin={enableDirectMediaSkin}
+          className={offline ? undefined : className} style={offline ? undefined : style} label={props["aria-label"]}
+          autoPlay={!offline && autoPlay} loop={!offline && loop} muted={!offline && muted} preload={offline ? undefined : preload}>{children}</MediaPlayer>;
       },
-      video({ src, poster, children, ...props }: React.VideoHTMLAttributes<HTMLVideoElement>) {
-        if (!offline) {
-          return <video {...props} src={src} poster={poster} data-chat-media={enableDirectMediaSkin && props.controls === true ? "video" : undefined}>{children}</video>;
-        }
-        const local = src ? environment.resolveResource(src, "video") : null;
-        const preview = poster ? environment.resolveResource(poster, "image") : null;
+      video({ src, poster, children, className, style, controls, autoPlay, loop, muted, preload, ...props }: React.VideoHTMLAttributes<HTMLVideoElement>) {
+        if (!offline && !controls) return <video src={src} poster={poster} className={className} style={style} autoPlay={autoPlay} loop={loop} muted={muted} preload={preload} playsInline={props.playsInline}>{children}</video>;
+        const local = offline && src ? environment.resolveResource(src, "video") : src;
+        const preview = offline && poster ? environment.resolveResource(poster, "image") : poster;
         if (src && !local) return <span>{environment.labels?.resourceUnavailable}</span>;
-        return <video src={local || undefined} poster={preview || undefined} controls preload="metadata" data-chat-media={enableDirectMediaSkin ? "video" : undefined}>{children}</video>;
+        return <MediaPlayer kind="video" src={local || undefined} poster={preview || undefined} chatSkin={enableDirectMediaSkin}
+          className={offline ? undefined : className} style={offline ? undefined : style} label={props["aria-label"]}
+          autoPlay={!offline && autoPlay} loop={!offline && loop} muted={!offline && muted} preload={offline ? undefined : preload}>{children}</MediaPlayer>;
       },
       source({ src, type, ...props }: React.SourceHTMLAttributes<HTMLSourceElement>) {
         if (!offline) return <source {...props} src={src} type={type} />;

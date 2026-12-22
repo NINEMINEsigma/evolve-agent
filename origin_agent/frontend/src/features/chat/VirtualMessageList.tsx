@@ -46,8 +46,6 @@ interface VirtualMessageListProps {
   onDeleteSingleMessage?: (index: number) => void;
   onRegenerateResponse: (messageIndex: number) => void;
   onDropFiles: (files: FileList) => void;
-  agents?: string[];
-  onToggleMessageVisibility?: (messageId: string, agentName: string) => void;
   topSafeSpacePx: number;
 }
 
@@ -185,8 +183,6 @@ function renderChatRow(
         onDeleteMessages={context.onDeleteMessages}
         onDeleteSingleMessage={context.onDeleteSingleMessage}
         onRegenerateResponse={context.onRegenerateResponse}
-        agents={context.agents}
-        onToggleMessageVisibility={context.onToggleMessageVisibility}
         onUserHeightMutation={context.beginUserHeightMutation}
       />
     </MeasuredChatRow>
@@ -239,8 +235,6 @@ const VirtualMessageList = forwardRef<ChatVirtualListHandle, VirtualMessageListP
       props.onDeleteSingleMessage,
       props.onRegenerateResponse,
       props.onDropFiles,
-      props.agents,
-      props.onToggleMessageVisibility,
       props.topSafeSpacePx,
       skeleton,
       renderRows,

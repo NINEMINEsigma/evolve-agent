@@ -214,7 +214,10 @@ class ValidateCodeTool(TypedTool[None]):
 
 class EvolveCodeTool(TypedTool[None]):
     def __init__(self) -> None:
-        super().__init__(state_type=type(None), name="EvolveCode", toolset="code", schema=_EVOLVE_CODE_SCHEMA)
+        super().__init__(
+            state_type=type(None), name="EvolveCode", toolset="code", schema=_EVOLVE_CODE_SCHEMA,
+            is_async=True,
+        )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         from evolve.code import finalize_evolution
@@ -226,7 +229,10 @@ class EvolveCodeTool(TypedTool[None]):
             compile_timeout=int(arguments.get("compile_timeout", SUBPROCESS_TIMEOUT_DEFAULT)),
         )))
 
-    def after_handle(self, execution: TypedToolExecution[None]) -> ToolPostprocessEffect:
+    async def after_handle(self, execution: TypedToolExecution[None]) -> ToolPostprocessEffect:
+        if not execution.context.evolution_requested:
+            return ToolPostprocessEffect()
+        await execution.context.loop.flush_history_now()
         if not execution.context.consume_evolution_request():
             return ToolPostprocessEffect()
         execution.context.app.get_system(IRuntimeSystem).request_shutdown(ShutdownReason.EVOLUTION)

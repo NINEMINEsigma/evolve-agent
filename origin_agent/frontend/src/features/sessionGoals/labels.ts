@@ -12,7 +12,7 @@ function strings(value: unknown): Record<string, string> {
 export interface GoalLabels {
   title: string; summaryHint: string; refresh: string; loading: string; confirmingSession: string;
   readFailed: string; retry: string; empty: string; currentGoal: string; noCurrentGoal: string;
-  waitingCron: string; running: string; cancel: string; cancelConfirm: string; cancelling: string;
+  waitingCron: string; running: string; cancel: string; keepGoal: string; cancelConfirm: string; cancelling: string;
   cancelSuccess: string; cancelGoalStopped: string; cancelUnconfirmed: string; cancelFailed: string;
   cancelNoInterrupt: string; cancelAlreadyClosed: string; goalState: string; interruptResult: string; noCancel: string;
   todos: string; goalTodos: string; inActiveGoal: string; goalHistory: string; historyHint: string;
@@ -32,7 +32,7 @@ const data = JSON.parse(raw) as Record<string, unknown>;
 export const goalLabels: GoalLabels = {
   title: text(data.title), summaryHint: text(data.summaryHint), refresh: text(data.refresh), loading: text(data.loading), confirmingSession: text(data.confirmingSession),
   readFailed: text(data.readFailed), retry: text(data.retry), empty: text(data.empty), currentGoal: text(data.currentGoal), noCurrentGoal: text(data.noCurrentGoal),
-  waitingCron: text(data.waitingCron), running: text(data.running), cancel: text(data.cancel), cancelConfirm: text(data.cancelConfirm), cancelling: text(data.cancelling),
+  waitingCron: text(data.waitingCron), running: text(data.running), cancel: text(data.cancel), keepGoal: text(data.keepGoal), cancelConfirm: text(data.cancelConfirm), cancelling: text(data.cancelling),
   cancelSuccess: text(data.cancelSuccess), cancelGoalStopped: text(data.cancelGoalStopped), cancelUnconfirmed: text(data.cancelUnconfirmed), cancelFailed: text(data.cancelFailed),
   cancelNoInterrupt: text(data.cancelNoInterrupt), cancelAlreadyClosed: text(data.cancelAlreadyClosed), goalState: text(data.goalState), interruptResult: text(data.interruptResult), noCancel: text(data.noCancel),
   todos: text(data.todos), goalTodos: text(data.goalTodos), inActiveGoal: text(data.inActiveGoal), goalHistory: text(data.goalHistory), historyHint: text(data.historyHint),

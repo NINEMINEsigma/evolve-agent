@@ -13,8 +13,6 @@ interface ChatHistoryRowProps {
   onDeleteMessages: (count: number) => void;
   onDeleteSingleMessage?: (index: number) => void;
   onRegenerateResponse: (messageIndex: number) => void;
-  agents?: string[];
-  onToggleMessageVisibility?: (messageId: string, agentName: string) => void;
   onUserHeightMutation: () => void;
 }
 
@@ -26,8 +24,6 @@ export default function ChatHistoryRow({
   onDeleteMessages,
   onDeleteSingleMessage,
   onRegenerateResponse,
-  agents,
-  onToggleMessageVisibility,
   onUserHeightMutation,
 }: ChatHistoryRowProps) {
   const processing = useChatRuntimeStore((state) => state.processing);
@@ -65,8 +61,6 @@ export default function ChatHistoryRow({
       isAfterLastUser={row.historyIndex !== null && row.historyIndex > lastUserIndex}
       waiting={processing}
       streaming={row.streaming}
-      agents={agents}
-      onToggleMessageVisibility={onToggleMessageVisibility}
       onUserHeightMutation={onUserHeightMutation}
     />
   );

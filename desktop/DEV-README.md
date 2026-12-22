@@ -36,6 +36,8 @@ config.py::Config是Python依据，config-fields.json是桌面唯一字段描述
 | force_init / frontend_force_build | false / false |
 | merge_concat_threshold | 50000 |
 
+配置方案使用桌面壳绘制的选择菜单，方向键和 Home/End 移动焦点，Enter/Space 确认，Escape 返回触发按钮；停用状态沿用启动准入。没有已存方案时展示空状态，新建入口仍可用。布尔字段保留 HTML 复选框语义并使用桌面壳样式。
+
 路径原样保存，不探测存在性或转换绝对/相对；由启动工作目录及config/run组合解释。端口1–65535，merge阈值非负安全整数；整数输入允许符号/首尾空白，不允许小数/指数/部分截断。持久化和IPC要求实际类型，不把字符串当bool/number。旧llm_*不进入表单/CLI，模型在应用内配置；Python路径是独立桌面设置。
 
 field-defs共用selectKnownValues、parseFieldInput、validateConfigValues/assertConfigValues、formatFieldError、buildCliArgs。prepareLaunch合并默认、已存及临时覆盖并验证，CLI和网关连接使用同一有效值。页面即时校验后主进程再次校验，不能信任前端；不强加console_log=true。

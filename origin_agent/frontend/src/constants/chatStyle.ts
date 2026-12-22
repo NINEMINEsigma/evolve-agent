@@ -56,8 +56,8 @@ export const CHAT_STYLE_SELECTORS = {
   // 消息内部区域
   bubble: '[data-chat-scope="bubble"]',
   content: '[data-chat-scope="content"]',
-  audioPlayer: 'audio[controls][data-chat-media="audio"]',
-  videoPlayer: 'video[controls][data-chat-media="video"]',
+  audioPlayer: '[data-chat-media-player="audio"]',
+  videoPlayer: '[data-chat-media-player="video"]',
   reasoning: '[data-chat-scope="reasoning"]',
   toolCall: '[data-chat-scope="tool-call"]',
   toolDetail: '[data-chat-scope="tool-detail"]',

@@ -181,8 +181,9 @@ def _canonical_metadata_digest(info: SessionInfo) -> str:
         "title": info.title,
         "tags": list(info.tags),
         "status": info.status.value,
-        "loop_type": info.loop_type.value,
-        "agents": list(info.agents or ()),
+        "fixed_builtin": info.fixed_builtin,
+        "loaded_toolsets_locked": info.loaded_toolsets_locked,
+        "loaded_toolsets": list(info.loaded_toolsets),
         "pinned": info.pinned,
     }
     return hashlib.sha256(

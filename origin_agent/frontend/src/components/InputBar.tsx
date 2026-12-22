@@ -7,7 +7,6 @@ import ApprovalModeBadge from "./ApprovalModeBadge";
 import PopupLayer from "./primitives/PopupLayer";
 import type { PendingImage, PendingAudio, PendingVideo } from "../hooks/useWebSocket";
 import type { ApprovalMode, ApprovalModeSyncStatus, AskAnswerItem, AskRequest, ConfirmRequest, InterruptStatus, TaskProgress } from "../types";
-import type { InputTargetController } from "../features/inputTargets/types";
 import { escapeHtml } from "../utils";
 import { DIMENSIONS } from "../constants/dimensions";
 import { MAIN_INPUT_TARGET } from "../constants/inputTargets";
@@ -96,10 +95,10 @@ interface InputBarProps {
   onRemovePendingVideo: (id: string) => void;
   onPasteVideo: (file: File) => Promise<{ id: string; dataUrl: string } | null>;
   inputRef: RefObject<HTMLDivElement>;
-  inputTargets: InputTargetController;
   onDeliveryImageClick: (src: string) => void;
-  // multi-agent visibility
+  // 只读运行时 Agent 名单与当前主角色
   agents: string[];
+  primaryAgentName: string | null;
   // 工具交互队列（ask/confirm 变形）
   pendingAsks: AskRequest[];
   pendingConfirms: ConfirmRequest[];
@@ -154,9 +153,9 @@ export default function InputBar({
   onRemovePendingVideo,
   onPasteVideo,
   inputRef,
-  inputTargets,
   onDeliveryImageClick,
   agents,
+  primaryAgentName,
   pendingAsks,
   pendingConfirms,
   onRespondAsk,
@@ -167,7 +166,6 @@ export default function InputBar({
   approvalModelName,
   onSetApprovalMode,
 }: InputBarProps) {
-  const { visibleCharacters, responseCharacters } = inputTargets.selection;
   const runtime = useChatRuntimeStore();
   const input = runtime.draftHtml;
   const inputText = runtime.draftText;
@@ -268,14 +266,13 @@ export default function InputBar({
     setInputFocused(false);
   });
 
-  // 非空普通单Agent输入栏固定使用底部停靠位置；没有必须常驻显示的交互时，启用独立热区控制的三态抽屉。
+  // 非空普通主会话输入栏固定使用底部停靠位置；没有必须常驻显示的交互时，启用独立热区控制的三态抽屉。
   // 空会话保留原有的居中完整输入栏，不参与自动隐藏；空闲且位于聊天底部时自动展开，离底后恢复收缩。
   // ask/审批变形同样遵循三态抽屉规则（不位于底部或不聚焦输入框时收起），不再常驻展开。
   const hasPendingAttachments = pendingImages.length > 0 || pendingAudios.length > 0 || pendingVideos.length > 0;
   const inputBarBottomDocked = !archived
     && !chatEmpty
-    && hasActiveProfile
-    && agents.length === 0;
+    && hasActiveProfile;
   const inputBarAutoHide = inputBarBottomDocked
     && !hasPendingAttachments
     && !uploading
@@ -402,32 +399,6 @@ export default function InputBar({
             ⏳ {pendingMessageCount}
           </div>
         )}
-        {inputTargets.blockedReason && <div className="input-roster-status" role="status">
-          {inputTargets.blockedReason}
-        </div>}
-        {agents.length > 0 && (
-          <div className="input-agent-row">
-            {agents.map((agent) => {
-              const isVisible = visibleCharacters.includes(agent) || visibleCharacters.includes("all-agents");
-              const isResponse = responseCharacters.includes(agent);
-              const stateLabel = isResponse ? "需响应" : isVisible ? "仅可见" : "不可见";
-              const stateClass = isResponse ? "state-response" : isVisible ? "state-visible" : "state-none";
-              return (
-                <button
-                  key={agent}
-                  type="button"
-                  className={`input-agent-chip ${stateClass}`}
-                  onClick={() => inputTargets.toggleAgentState(agent)}
-                  data-tooltip={`${agent} · ${stateLabel}`}
-                >
-                  <span className="input-agent-chip-dot" />
-                  {agent}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        
         <InputDeliveryNotices targetId={MAIN_INPUT_TARGET} onImageClick={onDeliveryImageClick} />
         {/* ── 上行：输入区独占整行 ── */}
         <RichInput
@@ -447,6 +418,8 @@ export default function InputBar({
           onRemoveVideo={onRemovePendingVideo}
           pendingVideos={pendingVideos}
           disabled={!hasActiveProfile}
+          routeAgents={agents}
+          routePrimaryAgent={primaryAgentName}
           placeholder={
             morphItem
               ? morphItem.kind === "ask"

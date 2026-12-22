@@ -16,7 +16,7 @@ from typing import * # type: ignore
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from entity.error import SandboxError
 
 if TYPE_CHECKING:
@@ -384,7 +384,6 @@ class TemplateMatchTool(TypedTool[None]):
             schema=_TEMPLATE_MATCH_SCHEMA,
             is_async=False,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
             check_fn=_check_cv2,
         )
 

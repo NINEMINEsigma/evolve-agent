@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import ConfirmationDialog from "../../components/primitives/ConfirmationDialog";
 import TodoList, { TodoSnapshotList } from "./TodoList";
 import { GoalJournal } from "./GoalJournal";
 import GoalReport from "./GoalReport";
@@ -47,10 +48,14 @@ function GoalDetails({ goals, goalId, transferred }: {
     <JournalContent goals={goals} goalId={goalId} />
   </>;
 }
-export default function GoalsPanel({ goals, onOpenSession }: {
-  goals: UseSessionGoalsState; onOpenSession: (sessionId: string) => void;
+export default function GoalsPanel({ activeTab, goals, onOpenSession }: {
+  activeTab: boolean; goals: UseSessionGoalsState; onOpenSession: (sessionId: string) => void;
 }): ReactElement {
   const disclosureId = useId();
+  const [cancelTarget, setCancelTarget] = useState<string | null>(null);
+  const active = goals.summary?.active_goal;
+  const showCancel = activeTab && goals.canCancel && !goals.cancelling && cancelTarget !== null && cancelTarget === active?.id;
+  useEffect(() => { if (!showCancel) setCancelTarget(null); }, [showCancel]);
   const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null);
   const [sessionJournalOpen, setSessionJournalOpen] = useState(false);
   const toggleGoal = (id: string) => {
@@ -79,7 +84,6 @@ export default function GoalsPanel({ goals, onOpenSession }: {
   if (baseReady && !goals.readStatus.journal.loading && !goals.readStatus.journal.error && !goals.readStatus.journal.stale) readyScope.current = scope;
   const loadState = baseReady && readyScope.current === scope ? "ready" : goals.error ? "error" : "loading";
   if (!goals.sessionId) return <div className="goals-panel" data-goals-load-state="loading"><p>{goalLabels.confirmingSession}</p></div>;
-  const active = goals.summary?.active_goal;
   const continuation = goals.summary?.continuation_session_id;
   const transferred = continuation !== null && continuation !== undefined;
   const summaryError = goals.error !== null && !Object.values(goals.readStatus).some((item) => item.error === goals.error);
@@ -102,7 +106,13 @@ export default function GoalsPanel({ goals, onOpenSession }: {
           <p>{formatGoalLabel(goalLabels.processedCounts, { completed: active.completed_count, cancelled: active.cancelled_count, total: active.todo_count })}</p>
           <p className="goals-muted">{goals.summary?.waiting_for_cron ? goalLabels.waitingCron : goalLabels.running}</p>
           <button type="button" className="goals-cancel-button" disabled={goals.cancelling || !goals.canCancel}
-            onClick={() => void goals.cancelActiveGoal()}>{goals.cancelling ? goalLabels.cancelling : goalLabels.cancel}</button>
+            onClick={() => setCancelTarget(active.id)}>{goals.cancelling ? goalLabels.cancelling : goalLabels.cancel}</button>
+          {showCancel && <ConfirmationDialog title={goalLabels.cancel} message={goalLabels.cancelConfirm}
+            cancelLabel={goalLabels.keepGoal} confirmLabel={goalLabels.cancel}
+            onCancel={() => setCancelTarget(null)} onConfirm={() => {
+              setCancelTarget(null);
+              void goals.cancelActiveGoal(active.id);
+            }} />}
           <h4>{goalLabels.goalTodos}</h4>
           <TodoList page={currentTodos} status={currentTodoStatus} activeGoalCount={active.todo_count}
             onMore={goals.loadMoreTodos} onRefresh={goals.refresh} />

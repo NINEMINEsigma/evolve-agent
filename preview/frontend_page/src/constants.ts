@@ -15,8 +15,17 @@ export const PREVIEW = {
   chunkChars: 14,
   maxFaults: 20,
   defaultMaxTurns: 90,
+  cascadeDepth: 3,
   version: "preview-v1",
 } as const;
+
+export const PREVIEW_MAIN_AGENT = "main-agent";
+export const MAIN_SESSION_AGENTS = [PREVIEW_MAIN_AGENT, "Research", "Design", "Editor"] as const;
+export const DEFAULT_LOADED_TOOLSETS = ["filesystem", "core", "progress", "shell"] as const;
+export const COLLOQUY_LOADED_TOOLSETS = [
+  "filesystem", "core", "progress", "lsp", "frontend", "code",
+  "shell", "extools", "cron", "dynamic", "archive",
+] as const;
 
 export const DEMO_ASSETS = {
   cover: "/demo/cover.svg", diagram: "/demo/diagram.svg",

@@ -20,9 +20,12 @@ from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel
 
-from entity.puretype import LoopMeta, Role, SessionInfo, SessionStatus, SessionView, Loop, GoalRecoveryIndex
+from entity.puretype import Role, SessionInfo, SessionStatus, SessionView, GoalRecoveryIndex
 from entity.error import LifecycleFailure, SessionAccessError, SessionGoalsStorageError
-from entity.constant import COLLOQUY_SESSION_ID, GatewayErrorCode
+from entity.constant import (
+    COLLOQUY_INITIAL_LOADED_TOOLSETS, DEFAULT_LOADED_TOOLSET_NAME,
+    GatewayErrorCode, LOADED_TOOLSETS_FILENAME, SESSION_INDEX_VERSION,
+)
 from gateway.session_projection import project_session_views
 from system.session_goals.validation import validate_session_id
 
@@ -52,6 +55,8 @@ class SessionManager:
         self._index_lock: threading.Lock = threading.Lock()
         self._tags: list[str] = []
         self._goal_recovery_index = GoalRecoveryIndex(primary_trusted=False)
+        self._index_needs_rewrite: bool = False
+        self._pending_index_migration: list[dict] | None = None
         if self._store_dir:
             if not strict_startup:
                 self._filesystem.mkdir(self._store_dir, parents=True, exist_ok=True)
@@ -75,33 +80,146 @@ class SessionManager:
         assert self._store_dir is not None
         return self._store_dir / "tags.json"
 
-    def _read_primary_index_strict(self) -> list[dict]:
-        """Read original primary evidence without recovery, reconstruction or writes."""
-        try:
-            data = json.loads(self._filesystem.read_text(self._index_path(), encoding="utf-8"))
-            if not isinstance(data, list):
-                raise ValueError("Primary session index must be a list")
-            seen: set[str] = set()
-            for entry in data:
-                if not isinstance(entry, dict):
-                    raise ValueError("Session index entries must be objects")
-                sid = validate_session_id(entry.get("id"))
-                if sid in seen:
-                    raise ValueError("Duplicate session index identity")
-                seen.add(sid)
-                if type(entry.get("status")) is not str or entry["status"] not in ("active", "archived"):
-                    raise ValueError("Session status must be explicit and valid")
+    def _decode_index_document(self, raw: Any) -> tuple[list[dict], bool]:
+        """Decode v2 versioned index or legacy bare list; return entries and legacy flag."""
+        if isinstance(raw, list):
+            return raw, True
+        if isinstance(raw, dict) and set(raw) == {"version", "sessions"}:
+            if type(raw["version"]) is not int or raw["version"] != SESSION_INDEX_VERSION:
+                raise ValueError("Unsupported session index version")
+            sessions = raw["sessions"]
+            if not isinstance(sessions, list):
+                raise ValueError("Session index sessions must be a list")
+            return sessions, False
+        raise ValueError("Session index must be a versioned object or legacy list")
+
+    def _read_legacy_loaded_toolsets(self, sid: str) -> list[str]:
+        """Read legacy per-session loaded_toolsets.json while migrating old index entries."""
+        if self._store_dir is None:
+            return [DEFAULT_LOADED_TOOLSET_NAME]
+        path = self._store_dir / sid / LOADED_TOOLSETS_FILENAME
+        filesystem = self._filesystem
+        if not filesystem.exists(path):
+            return [DEFAULT_LOADED_TOOLSET_NAME]
+        data = json.loads(filesystem.read_text(path, encoding="utf-8"))
+        if not isinstance(data, list) or any(not isinstance(name, str) or not name for name in data):
+            raise ValueError(f"Invalid legacy loaded_toolsets file for session {sid}")
+        names: list[str] = []
+        for name in data:
+            if name not in names:
+                names.append(name)
+        return names or [DEFAULT_LOADED_TOOLSET_NAME]
+
+    def _validate_new_policy_fields(self, entry: dict, sid: str) -> tuple[bool, bool, list[str]]:
+        fixed_builtin = entry["fixed_builtin"]
+        loaded_toolsets_locked = entry["loaded_toolsets_locked"]
+        loaded_toolsets = entry["loaded_toolsets"]
+        if type(fixed_builtin) is not bool or type(loaded_toolsets_locked) is not bool:
+            raise ValueError(f"Session policy flags must be booleans for session {sid}")
+        if not isinstance(loaded_toolsets, list) or any(
+            not isinstance(name, str) or not name for name in loaded_toolsets
+        ):
+            raise ValueError(f"Session loaded_toolsets must be a list of names for session {sid}")
+        return fixed_builtin, loaded_toolsets_locked, list(dict.fromkeys(loaded_toolsets))
+
+    def _normalize_index_entries(
+        self, entries: list[dict], *, legacy_envelope: bool,
+    ) -> tuple[list[dict], bool]:
+        """Validate entries and migrate legacy loop_type/agents into explicit policy fields."""
+        normalized: list[dict] = []
+        changed = legacy_envelope
+        seen: set[str] = set()
+        policy_fields = ("fixed_builtin", "loaded_toolsets_locked", "loaded_toolsets")
+        retired_fields = ("loop_type", "agents")
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError("Session index entries must be objects")
+            sid = validate_session_id(entry.get("id"))
+            if sid in seen:
+                raise ValueError("Duplicate session index identity")
+            seen.add(sid)
+            has_all_policy = all(key in entry for key in policy_fields)
+            has_retired = any(key in entry for key in retired_fields)
+            if not legacy_envelope:
+                if has_retired:
+                    raise ValueError("Retired session index fields are not allowed in v2 entries")
+                if not has_all_policy:
+                    raise ValueError("V2 session index entries require explicit policy fields")
+                status = entry.get("status")
                 parents = entry.get("parents")
                 if not isinstance(parents, list):
                     raise ValueError("Session parents must be an explicit list")
-                for parent in parents:
-                    validate_session_id(parent)
-                if len(set(parents)) != len(parents):
-                    raise ValueError("Duplicate session parents")
-                loop_type = entry.get("loop_type", "parent")
-                if type(loop_type) is not str or loop_type not in ("parent", "multi", "colloquy"):
-                    raise ValueError("Invalid session Loop type")
-            return data
+            else:
+                entry = dict(entry)
+                if "parent" in entry and "parents" not in entry:
+                    parent = entry.pop("parent")
+                    entry["parents"] = [parent] if parent else []
+                elif "parents" not in entry:
+                    entry["parents"] = []
+                if "tags" not in entry:
+                    entry["tags"] = []
+                if "status" not in entry:
+                    entry["status"] = "active"
+                status = entry["status"]
+                parents = entry["parents"]
+            if type(status) is not str or status not in ("active", "archived"):
+                raise ValueError("Session status must be explicit and valid")
+            if not isinstance(parents, list):
+                raise ValueError("Session parents must be an explicit list")
+            for parent in parents:
+                validate_session_id(parent)
+            if len(set(parents)) != len(parents):
+                raise ValueError("Duplicate session parents")
+            if has_all_policy and not has_retired:
+                fixed_builtin, loaded_toolsets_locked, loaded_toolsets = self._validate_new_policy_fields(entry, sid)
+                new_entry = {
+                    key: value for key, value in entry.items() if key not in retired_fields
+                }
+                new_entry["parents"] = list(parents)
+                new_entry["status"] = status
+                new_entry["tags"] = list(entry.get("tags", []))
+                new_entry["fixed_builtin"] = fixed_builtin
+                new_entry["loaded_toolsets_locked"] = loaded_toolsets_locked
+                new_entry["loaded_toolsets"] = loaded_toolsets
+                if legacy_envelope:
+                    changed = True
+                normalized.append(new_entry)
+                continue
+            if not legacy_envelope:
+                raise ValueError("Missing required session policy fields")
+            loop_type = entry.get("loop_type", "parent")
+            if type(loop_type) is not str or loop_type not in ("parent", "multi", "colloquy"):
+                raise ValueError("Invalid legacy session Loop type")
+            if loop_type == "colloquy":
+                fixed_builtin = True
+                loaded_toolsets_locked = True
+                loaded_toolsets = list(COLLOQUY_INITIAL_LOADED_TOOLSETS)
+            else:
+                fixed_builtin = False
+                loaded_toolsets_locked = False
+                loaded_toolsets = self._read_legacy_loaded_toolsets(sid)
+            new_entry = {
+                key: value for key, value in entry.items() if key not in retired_fields
+            }
+            new_entry["parents"] = list(parents)
+            new_entry["status"] = status
+            new_entry["tags"] = list(entry.get("tags", []))
+            new_entry["fixed_builtin"] = fixed_builtin
+            new_entry["loaded_toolsets_locked"] = loaded_toolsets_locked
+            new_entry["loaded_toolsets"] = loaded_toolsets
+            changed = True
+            normalized.append(new_entry)
+        return normalized, changed
+
+    def _read_primary_index_strict(self) -> list[dict]:
+        """Read original primary evidence without recovery, reconstruction or writes."""
+        try:
+            raw = json.loads(self._filesystem.read_text(self._index_path(), encoding="utf-8"))
+            entries, legacy_envelope = self._decode_index_document(raw)
+            normalized, changed = self._normalize_index_entries(entries, legacy_envelope=legacy_envelope)
+            if changed:
+                self._index_needs_rewrite = True
+            return normalized
         except Exception as error:
             raise SessionGoalsStorageError("Original primary session index is unavailable or invalid") from error
 
@@ -114,38 +232,46 @@ class SessionManager:
         if not self._store_dir:
             return []
         idx: Path = self._index_path()
-        data: list[dict]
         filesystem = self._filesystem
+
+        def read_document(path: Path) -> tuple[list[dict], bool]:
+            raw = json.loads(filesystem.read_text(path, encoding="utf-8"))
+            return self._decode_index_document(raw)
+
         if not filesystem.exists(idx):
-            # 主文件不存在时尝试从 .bak 恢复（例如前一次写入中途失败）
             backup = idx.with_suffix(".json.bak")
             if filesystem.exists(backup):
                 logger.warning("Primary index missing, recovering from backup")
                 try:
+                    entries, legacy_envelope = read_document(backup)
+                    normalized, changed = self._normalize_index_entries(
+                        entries, legacy_envelope=legacy_envelope,
+                    )
                     filesystem.copy_file(backup, idx)
-                    data = json.loads(filesystem.read_text(idx, encoding="utf-8"))
-                    if isinstance(data, list):
-                        logger.info("Recovered %d sessions from backup", len(data))
-                        return self._upgrade_index_entries(data)
+                    if changed:
+                        self._index_needs_rewrite = True
+                    logger.info("Recovered %d sessions from backup", len(normalized))
+                    return normalized
                 except Exception:
                     logger.exception("Backup recovery failed")
             return []
         try:
-            data = json.loads(filesystem.read_text(idx, encoding="utf-8"))
-            return self._upgrade_index_entries(data if isinstance(data, list) else [])
+            entries, legacy_envelope = read_document(idx)
         except Exception:
             logger.exception("Failed to parse session index, trying backup")
-            # 尝试读取 .bak 备份
             backup = idx.with_suffix(".json.bak")
             if filesystem.exists(backup):
                 try:
-                    data = json.loads(filesystem.read_text(backup, encoding="utf-8"))
-                    if isinstance(data, list):
-                        logger.info("Recovered %d sessions from backup", len(data))
-                        return self._upgrade_index_entries(data)
+                    entries, legacy_envelope = read_document(backup)
+                    normalized, changed = self._normalize_index_entries(
+                        entries, legacy_envelope=legacy_envelope,
+                    )
+                    if changed:
+                        self._index_needs_rewrite = True
+                    logger.info("Recovered %d sessions from backup", len(normalized))
+                    return normalized
                 except Exception:
                     logger.exception("Backup also corrupted")
-            # 最终兜底：从会话目录重建索引
             logger.info("Rebuilding session index from directory scan")
             import time as _time
             recovered: list[dict] = []
@@ -169,29 +295,23 @@ class SessionManager:
                     "pinned": False,
                     "last_activity_at": created_at,
                     "tags": [],
+                    "fixed_builtin": False,
+                    "loaded_toolsets_locked": False,
+                    "loaded_toolsets": [DEFAULT_LOADED_TOOLSET_NAME],
                 })
             if recovered:
                 logger.info("Recovered %d sessions from directory scan", len(recovered))
-                return recovered
+                normalized, _ = self._normalize_index_entries(recovered, legacy_envelope=False)
+                self._index_needs_rewrite = True
+                return normalized
             logger.critical("Session index lost — no valid backup or directories available")
             return []
-
-    @staticmethod
-    def _upgrade_index_entries(entries: list[dict]) -> list[dict]:
-        """将旧格式索引中的 parent 升级为 parents 数组，并补齐 tags / loop_type / agents。"""
-        for entry in entries:
-            if "parent" in entry and "parents" not in entry:
-                p = entry.pop("parent")
-                entry["parents"] = [p] if p else []
-            elif "parents" not in entry:
-                entry["parents"] = []
-            if "tags" not in entry:
-                entry["tags"] = []
-            if "loop_type" not in entry:
-                entry["loop_type"] = "parent"
-            if "agents" not in entry:
-                entry["agents"] = None
-        return entries
+        normalized, changed = self._normalize_index_entries(
+            entries, legacy_envelope=legacy_envelope,
+        )
+        if changed:
+            self._index_needs_rewrite = True
+        return normalized
 
     def _write_index(self, entries: list[dict], *, strict: bool = False) -> None:
         """将 session 索引持久化到磁盘（原子写入 + 备份）。"""
@@ -200,16 +320,16 @@ class SessionManager:
                 raise SessionGoalsStorageError("Strict index persistence requires a store directory")
             return
         idx = self._index_path()
-        # 正常写入时剔除派生与退役字段，不迁移旧反向关系。
         clean_entries: list[dict] = []
-        for e in entries:
-            clean: dict = dict(e)
-            clean.pop("parent", None)
-            clean.pop("continuation", None)
-            clean.pop("continuations", None)
+        for entry in entries:
+            clean: dict = dict(entry)
+            for retired in ("parent", "continuation", "continuations", "loop_type", "agents"):
+                clean.pop(retired, None)
             clean_entries.append(clean)
-        content = json.dumps(clean_entries, ensure_ascii=False, indent=2)
-        # 备份失败沿原政策警告；正式写入或替换失败直接传播。
+        content = json.dumps(
+            {"version": SESSION_INDEX_VERSION, "sessions": clean_entries},
+            ensure_ascii=False, indent=2,
+        )
         filesystem = self._filesystem
         if filesystem.exists(idx):
             try:
@@ -222,6 +342,25 @@ class SessionManager:
         """线程安全的 _write_index 包装。"""
         with self._index_lock:
             self._write_index(entries)
+
+    def _cleanup_legacy_loaded_toolsets_files(self) -> None:
+        """索引迁移完成后清理旧的会话级 loaded_toolsets.json 文件。"""
+        if self._store_dir is None or not self._store_dir.exists():
+            return
+        filesystem = self._filesystem
+        for child in filesystem.iterdir(self._store_dir):
+            if not filesystem.is_dir(child):
+                continue
+            legacy = child / LOADED_TOOLSETS_FILENAME
+            if not filesystem.exists(legacy):
+                continue
+            try:
+                filesystem.unlink(legacy)
+            except Exception:
+                logger.warning(
+                    "Failed to remove migrated legacy loaded_toolsets file: %s", legacy,
+                    exc_info=True,
+                )
 
     def load_from_disk(self, *, strict_startup: bool = False) -> None:
         """从磁盘加载持久化的 session 到内存。"""
@@ -239,33 +378,52 @@ class SessionManager:
                 logger.warning("Failed to resolve workspace sessions directory", exc_info=True)
         if not self._store_dir:
             return
+        self._index_needs_rewrite = False
+        self._pending_index_migration = None
         entries: list[dict] = self._read_primary_index_strict() if strict_startup else self._read_index()
         self._tags = self._read_tags()
         sessions: dict[str, SessionInfo] = {}
         for entry in entries:
-            sid: str = entry.get("id", "")
-            if sid:
-                parents_list: list[str] = entry.get("parents", [])
-                sessions[sid] = SessionInfo(
-                    id=sid,
-                    status=entry.get("status", "active"),
-                    created_at=entry.get("created_at", 0),
-                    title=entry.get("title", ""),
-                    parents=parents_list,
-                    parent=parents_list[0] if parents_list else None,
-                    pinned=entry.get("pinned", False),
-                    last_activity_at=entry.get("last_activity_at", entry.get("created_at", 0)),
-                    tags=entry.get("tags", []),
-                    loop_type=entry.get("loop_type", "parent"),
-                    agents=entry.get("agents"),
-                )
+            sid: str = entry["id"]
+            parents_list: list[str] = entry["parents"]
+            sessions[sid] = SessionInfo(
+                id=sid,
+                status=entry["status"],
+                created_at=entry.get("created_at", 0),
+                title=entry.get("title", ""),
+                parents=parents_list,
+                parent=parents_list[0] if parents_list else None,
+                pinned=entry.get("pinned", False),
+                last_activity_at=entry.get("last_activity_at", entry.get("created_at", 0)),
+                tags=entry["tags"],
+                fixed_builtin=entry["fixed_builtin"],
+                loaded_toolsets_locked=entry["loaded_toolsets_locked"],
+                loaded_toolsets=list(entry["loaded_toolsets"]),
+            )
         self._goal_recovery_index = GoalRecoveryIndex(
             primary_trusted=strict_startup,
             sessions=[info.model_copy(deep=True) for info in sessions.values()],
         )
         self._sessions = sessions
+        if self._index_needs_rewrite:
+            if strict_startup:
+                self._pending_index_migration = entries
+            else:
+                self._write_index(entries)
+                self._cleanup_legacy_loaded_toolsets_files()
+                self._index_needs_rewrite = False
         if entries:
             logger.info("Loaded %d sessions from disk", len(entries))
+
+    def flush_pending_index_migration(self) -> None:
+        """Persist a migrated index only after strict startup recovery has completed."""
+        entries = self._pending_index_migration
+        self._pending_index_migration = None
+        if entries is None or not self._index_needs_rewrite:
+            return
+        self._write_index(entries)
+        self._cleanup_legacy_loaded_toolsets_files()
+        self._index_needs_rewrite = False
 
     def set_store_dir(self, path: str) -> None:
         """设置或更新存储目录并重新从磁盘加载。"""
@@ -277,7 +435,7 @@ class SessionManager:
 
     def _create_strict(
         self, *, parent_sid: str | None, parents: list[str] | None,
-        session_id: str | None, loop_meta: LoopMeta | None,
+        session_id: str | None,
     ) -> str:
         import time
         if self._store_dir is None:
@@ -293,8 +451,6 @@ class SessionManager:
         candidate = SessionInfo(
             id=sid, created_at=now, last_activity_at=now, parents=effective_parents,
             parent=effective_parents[0] if effective_parents else None,
-            loop_type=loop_meta.loopType if loop_meta else Loop.parent,
-            agents=loop_meta.agents if loop_meta else None,
         )
         directory = self._store_dir / sid
         with self._index_lock:
@@ -322,8 +478,9 @@ class SessionManager:
         *, strict: bool = False,
         ) -> str:
         if strict:
-            return self._create_strict(parent_sid=parent_sid, parents=parents,
-                                       session_id=session_id, loop_meta=None)
+            return self._create_strict(
+                parent_sid=parent_sid, parents=parents, session_id=session_id,
+            )
         import time
         sid: str = session_id if session_id else uuid.uuid4().hex[:12]
         now: float = time.time()
@@ -351,10 +508,10 @@ class SessionManager:
     def archive(self, sid: str, *, strict: bool = False) -> None:
         """将会话标记为已归档；延续关系只从子会话 parents 派生。"""
         current = self._sessions.get(sid)
-        if sid == COLLOQUY_SESSION_ID or (current is not None and current.loop_type == Loop.colloquy):
+        if current is not None and current.fixed_builtin:
             raise SessionAccessError(
                 GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, sid,
-                "Colloquy sessions cannot be archived",
+                "Fixed built-in sessions cannot be archived",
             )
         if strict:
             with self._index_lock:
@@ -392,71 +549,115 @@ class SessionManager:
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         role: Role = Role.SYSTEM,
-        loop_meta: LoopMeta | None = None,
         *, strict: bool = False,
         ) -> str:
         """创建新会话并以指定角色的消息作为初始内容。支持多父合并。"""
         if strict:
-            return self._create_strict(parent_sid=parent_sid, parents=parents,
-                                       session_id=None, loop_meta=loop_meta)
+            return self._create_strict(
+                parent_sid=parent_sid, parents=parents, session_id=None,
+            )
         new_sid: str = self.create(parent_sid=parent_sid, parents=parents)
-        # 如果提供了 loop_meta，更新新 session 的 loop_type 和 agents
-        if loop_meta is not None:
-            self.update_loop_type(new_sid, loop_meta.loopType, loop_meta.agents)
         logger.info("Session created | new=%s parents=%s role=%s", new_sid, parents or [parent_sid], role.value)
         return new_sid
 
-    def update_loop_type(
-        self,
-        sid: str,
-        loop_type: Loop,
-        agents: list[str] | None = None,
-        *, strict: bool = False,
-        ) -> None:
-        """更新 session 的 loop 类型和 agents 列表，同步写入内存和磁盘索引。"""
-        if strict:
-            if self._store_dir is None or sid not in self._sessions:
-                raise LifecycleFailure("Cannot persist participants for an unknown session")
-            try:
-                with self._index_lock:
-                    entries = self._read_primary_index_strict()
-                    entry = next((entry for entry in entries if entry["id"] == sid), None)
-                    if entry is None:
-                        raise LifecycleFailure("Session is absent from the primary index")
-                    entry["loop_type"] = loop_type
-                    entry["agents"] = list(agents) if agents is not None else None
-                    self._write_index(entries, strict=True)
-                self._sessions[sid].loop_type = loop_type
-                self._sessions[sid].agents = list(agents) if agents is not None else None
-            except LifecycleFailure:
-                raise
-            except Exception as error:
-                raise LifecycleFailure("Failed to persist the participant roster") from error
-            return
-        if sid in self._sessions:
-            self._sessions[sid].loop_type = loop_type
-            self._sessions[sid].agents = agents
-        if self._store_dir:
-            with self._index_lock:
-                entries: list[dict] = self._read_index()
-                for e in entries:
-                    if e.get("id") == sid:
-                        e["loop_type"] = loop_type
-                        e["agents"] = agents
-                        break
-                self._write_index(entries)
+    def _persist_session_fields(
+        self, sid: str, fields: dict[str, object], *, strict: bool = False,
+    ) -> None:
+        """Apply explicit field updates to memory and index without hiding failures."""
+        info = self._sessions.get(sid)
+        if info is None:
+            raise LifecycleFailure("Cannot update fields for an unknown session")
+        if strict and self._store_dir is None:
+            raise SessionGoalsStorageError("Strict session persistence requires a store directory")
+        with self._index_lock:
+            entries = self._read_primary_index_strict() if strict else self._read_index()
+            updated: list[dict] = []
+            found = False
+            for entry in entries:
+                if entry["id"] != sid:
+                    updated.append(entry)
+                    continue
+                found = True
+                candidate = dict(entry)
+                candidate.update(fields)
+                normalized, _ = self._normalize_index_entries(
+                    [candidate], legacy_envelope=False,
+                )
+                updated.append(normalized[0])
+            if strict and not found:
+                raise LifecycleFailure("Session is absent from the primary index")
+            if found and self._store_dir is not None:
+                self._write_index(updated, strict=strict)
+        self._sessions[sid] = info.model_copy(update=fields)
+
+    def update_loaded_toolsets(
+        self, sid: str, toolsets: list[str], *, strict: bool = False,
+    ) -> None:
+        info = self._sessions.get(sid)
+        if info is None:
+            raise LifecycleFailure("Cannot persist loaded toolsets for an unknown session")
+        if info.loaded_toolsets_locked:
+            raise LifecycleFailure("Loaded toolsets are locked for this session")
+        if not isinstance(toolsets, list) or any(not isinstance(name, str) or not name for name in toolsets):
+            raise ValueError("Loaded toolsets must be a list of non-empty names")
+        self._persist_session_fields(
+            sid, {"loaded_toolsets": list(dict.fromkeys(toolsets))}, strict=strict,
+        )
+
+    def copy_loaded_toolsets(self, source_sid: str, target_sid: str) -> None:
+        source = self._sessions.get(source_sid)
+        target = self._sessions.get(target_sid)
+        if source is None or target is None:
+            raise LifecycleFailure("Cannot copy loaded toolsets between unknown sessions")
+        if target.loaded_toolsets_locked:
+            raise LifecycleFailure("Loaded toolsets are locked for this session")
+        self._persist_session_fields(
+            target_sid,
+            {
+                "loaded_toolsets": list(source.loaded_toolsets),
+                "loaded_toolsets_locked": source.loaded_toolsets_locked,
+            },
+            strict=self._store_dir is not None,
+        )
+
+    def configure_fixed_builtin_session(
+        self, sid: str, *, title: str, loaded_toolsets: list[str],
+    ) -> None:
+        """Initialize explicit fixed-builtin policy fields for the built-in session."""
+        info = self._sessions.get(sid)
+        if info is None:
+            raise LifecycleFailure("Cannot configure an unknown session")
+        if not isinstance(loaded_toolsets, list) or any(
+            not isinstance(name, str) or not name for name in loaded_toolsets
+        ):
+            raise ValueError("Fixed built-in loaded toolsets must be a list of names")
+        self._persist_session_fields(
+            sid,
+            {
+                "fixed_builtin": True,
+                "loaded_toolsets_locked": True,
+                "loaded_toolsets": list(dict.fromkeys(loaded_toolsets)),
+                "title": title,
+                "pinned": True,
+            },
+            strict=self._store_dir is not None,
+        )
 
     def exists(self, sid: str) -> bool:
         return sid in self._sessions
 
     def remove(self, sid: str, *, strict: bool = False) -> None:
+        info = self._sessions.get(sid)
         if strict:
             validate_session_id(sid)
-            info = self._sessions.get(sid)
-            if info and info.loop_type.value == "colloquy":
-                raise ValueError("Colloquy session cannot be removed")
+            if info is not None and info.fixed_builtin:
+                raise ValueError("Fixed built-in session cannot be removed")
             with self._index_lock:
                 entries = self._read_primary_index_strict()
+                if info is not None and any(entry["id"] == sid for entry in entries):
+                    found = next(entry for entry in entries if entry["id"] == sid)
+                    if found["fixed_builtin"]:
+                        raise ValueError("Fixed built-in session cannot be removed")
                 self._write_index([entry for entry in entries if entry["id"] != sid], strict=True)
                 self._sessions.pop(sid, None)
             if self._store_dir is not None:
@@ -465,11 +666,8 @@ class SessionManager:
                 if filesystem.exists(directory):
                     filesystem.rmtree(directory)
             return
-        # colloquy session 不可删除
-        from entity.puretype import Loop
-        info = self._sessions.get(sid)
-        if info and info.loop_type == Loop.colloquy:
-            logger.warning("Colloquy session cannot be removed | id=%s", sid)
+        if info is not None and info.fixed_builtin:
+            logger.warning("Fixed built-in session cannot be removed | id=%s", sid)
             return
         self._sessions.pop(sid, None)
         # 清理磁盘
@@ -559,23 +757,22 @@ class SessionManager:
         return 0
 
     def get_all(self) -> list[SessionInfo]:
-        """返回所有 session 及其元数据的列表。
+        """返回所有普通 session 及其元数据的列表。
 
         排序规则：置顶的 session 排在最前面；
         同一层级内按 last_activity_at 降序（最近的在前）。
-        过滤掉 colloquy session（不在普通列表中显示）。
+        过滤掉 fixed_builtin 固定内置会话（不在普通列表中显示）。
         """
-        from entity.puretype import Loop
         items: list[SessionInfo] = [
             s for s in self._sessions.values()
-            if s.loop_type != Loop.colloquy
+            if not s.fixed_builtin
         ]
         items.sort(key=lambda s: (-int(s.pinned), -s.last_activity_at))
         return items
 
-    def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
-        """从当前可见记录派生关系，不缓存或保存反向列表。"""
-        if include_colloquy:
+    def get_session_views(self, *, include_fixed_builtin: bool = True) -> list[SessionView]:
+        """从索引记录派生关系，不缓存或保存反向列表；默认包含固定内置会话。"""
+        if include_fixed_builtin:
             items = list(self._sessions.values())
             items.sort(key=lambda info: (-int(info.pinned), -info.last_activity_at))
         else:

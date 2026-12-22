@@ -6,9 +6,9 @@
 
 `Application(AsyncArchitecture)` 一个进程只能创建一次。`current()` / `get()` 取得同一已创建实例，不使用惰性工厂；FAILED/CLOSED 后拒绝查询。
 
-`start(shutdown_callbacks=...)` 调用 `util.system_manifest.build_system_manifest(context)` 构造 21 个接口/实现配对，校验重复槽位、实现类型、依赖缺失及循环依赖，然后串行注册。清单顺序不必是拓扑顺序，也不要求每次 register 返回时该节点已唤醒；framework 按依赖就绪唤醒。全部注册并确认网关就绪后取得 Runtime、标记 RUNNING，激活 Cron 并调用 `IMCPSystem.activate()`。MCP 首次连接由 MCPSystem 后台持有，不阻塞业务准入或 Application.start 返回。
+`start(shutdown_callbacks=...)` 调用 `util.system_manifest.build_system_manifest(context)` 构造 22 个接口/实现配对，校验重复槽位、实现类型、依赖缺失及循环依赖，然后串行注册。清单顺序不必是拓扑顺序，也不要求每次 register 返回时该节点已唤醒；framework 按依赖就绪唤醒。全部注册并确认网关就绪后取得 Runtime、标记 RUNNING，激活 Cron 并调用 `IMCPSystem.activate()`。MCP 首次连接由 MCPSystem 后台持有，不阻塞业务准入或 Application.start 返回。
 
-清单首部为 FileSystem、Runtime。FileSystem 无 System 依赖；Runtime 依赖 FileSystem；其余 19 个接口经 `IDPRuntimeSystem` 自动获得 Runtime 依赖。具体 System 另显式声明业务依赖。运行诊断使用 Python 标准库 `logging`，控制台和文件输出继续由启动入口配置。
+清单首部为 FileSystem、Runtime 与 HistoryPersistenceSystem。FileSystem 无 System 依赖；Runtime 依赖 FileSystem；其余 20 个接口经 `IDPRuntimeSystem` 自动获得 Runtime 依赖。具体 System 另显式声明业务依赖。运行诊断使用 Python 标准库 `logging`，控制台和文件输出继续由启动入口配置。
 
 Application 不维护服务镜像、Runtime 缓存或第二份注册清单字段。装配清单与失败唤醒筛选是 util 函数，生命周期决策仍在 Application。
 
@@ -19,10 +19,11 @@ Application 不维护服务镜像、Runtime 缓存或第二份注册清单字段
 1. Runtime 原子封闭新输入，记录关闭原因；失败优先于进化，跨线程通过所属事件循环发信号。
 2. Gateway 停止接收，SessionManager 冻结输入并关闭活动目标，子Agent冻结 Inbox，Cron 停止安排 Timer，Sink 和 MCP 关闭新交互/调用准入。既有输出连接保留。
 3. 停止主/子回复，取消工具、MCP、子进程、元数据、审批、媒体与 Gateway 后台工作，解除待审批/提问等待。
-4. 子Agent未消费输入先落各自 History，反馈一次性交给主会话；主会话按投递顺序严格落 History。临时Agent不持久化；此阶段不调用模型、标题、摘要或旋转。
-5. History 完成后关闭 WS/SSE 与服务器。
-6. 等待失败唤醒实例准备、真实工具工作屏障，再按 framework 依赖栈局部逆序等待 `prepare_shutdown()`。
-7. 一次调用 `shoudown_system(IFileSystem)`，由 framework 从根级联关闭依赖方。成功后用函数局部 Runtime 引用关闭清理生产者并 drain；根级联失败不继续最终 drain。
+4. 子Agent未消费输入先落各自 History，反馈一次性交给主会话；主会话按投递顺序提交到内存 History。临时Agent不持久化；此阶段不调用模型、标题、摘要或旋转。
+5. 停止业务后调用 HistoryPersistenceSystem 的全量刷盘，逐个尝试仍脏的 History 并聚合报告失败。
+6. 刷盘完成后关闭 WS/SSE 与服务器。
+7. 等待失败唤醒实例准备、真实工具工作屏障，再按 framework 依赖栈局部逆序等待 `prepare_shutdown()`。
+8. 一次调用 `shoudown_system(IFileSystem)`，由 framework 从根级联关闭依赖方。成功后用函数局部 Runtime 引用关闭清理生产者并 drain；根级联失败不继续最终 drain。
 
 注册/唤醒失败先进入 STOPPING，通过 `collect_failed_awake_systems` 筛出同槽位仍绑定且未唤醒的 Runtime 依赖实例。全部准备完成后才进入 FAILED 并执行根级联，确保准备期间非 System 文件入口仍可查询 FileSystem；Runtime 仍拒绝新业务。准备失败/取消保留依赖与主循环到硬截止，不在 finally 提前写终态。尚无 Runtime 时不创建备用实例。纯端口占用拒绝可正常退出，混合启动/清理失败保留异常组并按失败退出。
 
@@ -77,7 +78,7 @@ ripgrep stdout 的 JSON 事件可能在生成预览前超过 `StreamReader.readl
 
 `LLMProfileStore` 唯一持有根对象及共享 RLock，通过 `locked()` 暴露同一事务边界。候选准备、磁盘保存成功、原实例内存提交依次完成；根成员与引用图身份保持。`snapshot_profile` 校验根身份后用 `util.llm_profile_graph` 复制完整图；运行副本不重新要求根身份。
 
-`session_profile_selection.resolve_saved_session_profile`在同一Profile锁下读取会话/全局名称，仅对ProfileNotFoundError返回None并记录warning，保留失效名；真正存储/类型错误传播。Parent与Multi主配置恢复复用它，显式选择仍精确拒绝不存在名称。已加载Loop不自动采用后来出现的同名配置；冷加载/重启按名称正常重解析，无自动补跑回复。
+`session_profile_selection.resolve_saved_session_profile`在同一Profile锁下读取会话/全局名称，仅对ProfileNotFoundError返回None并记录warning，保留失效名；真正存储/类型错误传播。统一主会话及参与者的配置恢复复用它，显式选择仍精确拒绝不存在名称。已加载Loop不自动采用后来出现的同名配置；冷加载/重启按名称正常重解析，无自动补跑回复。
 
 `llm_profiles.es` 写 v2.2，根稳定名 `v2.2::LLMProfileData`。按 contains 依次选择 v2.2、v2.1、v2，所选版本损坏即失败。旧配置按版本补齐缺省的 force_read_media_as_user 和 SDK 选项。load 后和 save 前检查字段类型、JSON/有限数字和根引用归属。按所选版本检查新增字段确实写入。保存直接写模型并保留旧 key 的冻结快照，内存迁移在下一次正常保存时写入新版。
 
@@ -93,7 +94,9 @@ Store在投影、创建和候选/最终提交前隔离可变选项；update在�
 
 ## SOUL、身份与提示词
 
-`soul.resolve_soul_files` 沿 Profile.soul_file 选择正文，完整文件名追加 `.meta` 得同级元数据。可选元数据读取只在明确缺失、I/O、解码和格式边界记录诊断，不读取另一个 SOUL 的 meta。主角色名由各主会话 Loop 的身份快照持有，Runtime 不维护进程全局名称。
+`LLMProfileStore.list_soul_files()` 每次通过 FileSystem 扫描工作空间根目录，只列真实普通文件 `SOUL.md`（默认，存在时固定首项）和大小写精确匹配的 `SOUL_<非空名称>.md`；不含子目录、链接/reparse、元数据文件或路径分隔符/控制字符。POST/PUT 新建、复制和编辑配置在持久化前重新检查所选完整文件名是否在当前列表中，不存在或不合规则明确拒绝，不自动改投默认项。列表不缓存、不读正文。既有任意路径或缺失文件引用不改写，运行仍按既有解析规则读取；编辑旧配置时须重新选择有效文件。字段与持久化语义不变，Profile key 仍为 v2.2。
+
+`soul.resolve_soul_files` 沿 Profile.soul_file 选择正文，空值使用 SOUL.md，完整文件名追加 `.meta` 得同级元数据。可选元数据读取只在明确缺失、I/O、解码和格式边界记录诊断，不读取另一个 SOUL 的 meta。主角色名由各主会话 Loop 的身份快照持有，Runtime 不维护进程全局名称。
 
 头像服务接收已应用 `MainAgentIdentity` 和必需 session_id，线程不回查 Loop；通过 Sandbox 绑定读取并执行 5 MiB 上限。身份在请求准备边界更新，头像按会话 owner/revision 发布。详细交接规则见 entry。
 
@@ -103,17 +106,29 @@ Store在投影、创建和候选/最终提交前隔离可变选项；update在�
 
 SessionStore的read_context_limit/write_context_limit管理每会话context_limit.es，key为v1，正式根SessionContextLimitData含必需mode/revision，模式枚举与根均登记v1类型稳定名。缺文件返回rotate/0且不写盘；正式.bak、未知key、损坏、缺字段、非法枚举或非安全整数revision均失败。load前contains，恢复后显式检查字段与真实类型；保存直接传BaseModel给save_model_atomic，不降级dict、不建已删除会话目录。SessionContextLimitStorageError继承LifecycleFailure，保留read/write及cause，不自动恢复备份或伪默认。原History/Profile key不变。
 
-主会话设置服务归既有SessionManager；通过公开接口在Runtime所属循环内无await完成索引准入、读取、修订比较和保存，不建立缓存/Loop字段/新System。GET归档只读，Colloquy固定compress/0且不可修改；活动普通会话可修改，每次成功PUT包括同值写均递增revision。新会话不复制设置，同sid重启/模式替换保留；已有clear_session内部接口删除全目录，不作为新增的保设置清空功能。传输与默认行为见[gateway](../gateway/DEV-README.md)。
+主会话设置服务归既有SessionManager；通过公开接口在Runtime所属循环内无await完成索引准入、读取、修订比较和保存，不建立缓存/Loop字段/新System。GET归档只读，`fixed_builtin` 固定compress/0且不可修改；活动普通会话可修改，每次成功PUT包括同值写均递增revision。新会话不复制设置，同sid重启保留；`loaded_toolsets` 随会话索引记录管理（无独立文件），`loaded_toolsets_locked` 会话拒绝修改。已有clear_session内部接口删除全目录，不作为新增的保设置清空功能。传输与默认行为见[gateway](../gateway/DEV-README.md)。
+
+`SessionGoalStore` 的读取入口（`load`、`load_transfer`、`list_transfers`）使用 `retry_persistence_read`，启动恢复时目标状态与转移文件的 I/O 错误同样有限重试后异常退出；会话索引构造在 SessionManager 启动时同样有限重试。非 I/O 结构与版本错误立即失败。
 
 SessionStore 管理 token_usage.json v2（JSON，非easysave）：根字段version/revision/token_usage/agents必须完整，角色值为最近请求的prompt_tokens/max_context_tokens/model或null。计数严格为非负JavaScript安全整数，拒绝bool/字符串/浮点，保存前重验嵌套模型；未知版本、坏文件、缺字段与混合格式为TokenUsageStorageError。缺文件只返回空记录，不创建文件；合法无版本旧格式只在内存保留累计，不猜旧占用归属，下一正式提交才写新版。写入继续原子替换并保留null，不自动恢复备份或降级为空。计数候选保存后才发布，History与用量并非跨文件事务。
 
-`SessionStore.read_history` 先做共享的版本化读取及内存迁移，再清理未配对的 `ReplyToolCallPart`。读取依次选择 `A1V1`、`v3`、`v2`、`v1`，选中旧开发或其他不合约结构不回退。写入核对正式消息部件、上下文扩展、媒体 ID 和工具配对，直接保存当前 A1V1 模型。
+`SessionStore.read_history` 先做共享的版本化读取及内存迁移，再清理未配对的 `ReplyToolCallPart`。读取依次选择 `A1V2`、`A1V1`、`v3`、`v2`、`v1`；所选结构不合约即失败，不回退。保存直接写当前 A1V2 模型，核对消息、媒体身份与策略及工具配对。已存在的旧 key 只读保留，不同步更新。
 
 `SessionStore.write_session_profile_name`只原子写会话名称；write_active_profile_name继续同时更新全局最近名称。Gateway创建/继承用前者固定本次缺省选择，无配置写空字符串；显式选择在初始化完成后更新全局。指针JSON结构、审批模式存储、History及Profile key均不变；这些分步写入无跨文件回滚保证。
 
+### History 懒持久化与 I/O 恢复
+
+`HistoryPersistenceSystem` 是唯一全局持久化协调者（`IHistoryPersistenceSystem` 槽位，依赖 Runtime）。主会话 Loop 创建时登记待保存 History 引用、目标 `session_id`、`SessionStore` 与保存回调，换 `session_id`（旋转/交接）时换绑，真正退役且不再持有 History 时注销；注销时仍有未刷脏数据属于生命周期错误。子会话 History 默认不登记，仅显式 `history_path` 保存走 `persist_explicit`。
+
+生产者对普通内存修改调用 `mark_history_dirty`（记录版本，只登记脏，不写盘）。唯一计时器按 `HISTORY_PERSISTENCE_INTERVAL_SECONDS`（30 秒）运行，每轮只保存有脏版本的登记项，无脏项跳过；保存成功后仅在版本未前进时清脏，保存期间的新修改不会丢失。立即刷盘边界通过 `flush_history`（本次 History）、`flush_history_snapshot`（严格验证后的压缩候选，成功后调用方才在内存发布）与 `persist_explicit`（新建/旋转新会话 History、子会话显式保存等显式写入）执行，只处理本次涉及的 History。`token_usage`、metrics、`loaded_toolsets`、context limit、目标与索引保持各自写入策略，不纳入周期。
+
+`system.persistence_io` 集中 I/O 错误分类与启动读重试：`contains_persistence_os_error` 沿 `BaseExceptionGroup`、`__cause__` 与 `__context__` 判断异常链是否含 `OSError`；序列化/校验/未知格式等非 I/O 错误立即快速失败，不触发暂停。`retry_persistence_read` 对会话持久化层启动期读取（主 History、会话索引、目标状态/转移）按 `HISTORY_PERSISTENCE_MAX_ATTEMPTS`（合计 4 次）与 `HISTORY_PERSISTENCE_RETRY_DELAY_SECONDS`（2 秒）有限重试，耗尽后保留原异常使启动失败退出。常量集中定义在 `entity/constant/persistence.py`。
+
+刷盘时任一登记项失败且属于 I/O 分类：立即进入全局暂停（所有 Loop 在 `wait_if_paused` 处等待新模型请求、新工具批次、新级联、新子会话启动与输入消费；在途流/工具自然完成并提交内存，未消费输入保留在内存队列），随后按固定间隔逐轮重试保存当前全部脏登记项（含暂停期间在途完成的新脏项）。任一轮全部成功即解除暂停并恢复；耗尽后记录 Runtime 失败、保留异常并以非零退出码异常退出，交由 run.py 回退。暂停状态不是关闭；关闭流程会在 `_stop_business` 停止业务后调用 `flush_all_for_shutdown` 逐个尝试所有脏项并聚合报告失败，且 `virtual_prepare_shutdown` 停止计时器与解除暂停。Sandbox 工具自身文件操作错误不经过此门禁。
+
 `SessionMetadataService` 的标题、标签、摘要、重生成摘要与确保摘要五个入口登记完整请求，覆盖读取到必要写盘；内部调用不嵌套请求包装。共享 Profile 锁与局部客户端 Scope，不另建锁/客户端池。停止后不新建模型；普通元数据失败由业务边界处理，生命周期与取消传播。首条标题任务按会话防重，明确辅助失败可用 30 字符截取回退，关闭竞态不再写标题。
 
-`SessionGoalService` 由 SessionManager 持有，主循环负责 TODO、目标、自动继续、取消与延续。prepared 转移存在时先严格只读主索引恢复证据，再允许随意聊聊初始化；不做父子关系修复。关闭逐会话严格保存 interrupted，失败封闭该会话并继续其他必要尝试，错误并组。详见 [session_goals](session_goals/DEV-README.md)。
+`SessionGoalService` 由 SessionManager 持有，主循环负责 TODO、目标、自动继续、取消与延续。prepared 转移存在时先严格只读主索引恢复证据，再允许固定内置会话初始化；不做父子关系修复。关闭逐会话严格保存 interrupted，失败封闭该会话并继续其他必要尝试，错误并组。详见 [session_goals](session_goals/DEV-README.md)。
 
 `ApprovalSystem` 持有模式 Store、白名单和审批后端，完整约定见 [approval](approval/DEV-README.md)。FrontendSink、ToolRegistry、Cron、动态端点与 Gateway 的具体协议分别在 entry、abstract、component、gateway 文档维护，Application 只协调其生命周期。
 

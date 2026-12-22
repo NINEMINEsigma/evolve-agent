@@ -7,6 +7,9 @@ import type {
 } from "../types";
 
 import { isJsonObject, isStringMap } from "../utils/jsonValue";
+import { isSoulFileName } from "../constants/llmProfile";
+import { TIMING } from "../constants/timing";
+import { fetchJsonWithTimeout } from "../services/fetchJsonWithTimeout";
 import { decodeHttpErrorBody, HttpResponseError, isPreExecutionRejection } from "../services/httpErrors";
 
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
@@ -238,6 +241,9 @@ export function useLlmProfiles(sessionId: string) {
   const [clientsStatus, setClientsStatus] = useState<LlmLoadStatus>("loading");
   const [clientsError, setClientsError] = useState<string | null>(null);
   const clientsGeneration = useRef(0);
+  const [soulFiles, setSoulFiles] = useState<string[] | null>(null);
+  const [soulFilesError, setSoulFilesError] = useState<string | null>(null);
+  const soulFilesRequest = useRef<AbortController | null>(null);
   const approval = useGlobalProfileReference("/api/approval/profile");
   const metadata = useGlobalProfileReference("/api/metadata/profile");
   const toolchainSummary = useGlobalProfileReference("/api/toolchain-summary/profile");
@@ -304,10 +310,38 @@ export function useLlmProfiles(sessionId: string) {
       throw cause;
     }
   }, []);
+  const refreshSoulFiles = useCallback(async (): Promise<void> => {
+    soulFilesRequest.current?.abort();
+    const controller = new AbortController();
+    soulFilesRequest.current = controller;
+    setSoulFiles(null);
+    setSoulFilesError(null);
+    try {
+      const files = await fetchJsonWithTimeout("/api/llm/soul-files", { signal: controller.signal }, {
+        timeoutMs: TIMING.CRITICAL_REQUEST_TIMEOUT, phase: "soul-files",
+      }, (value) => {
+        const entries = value && typeof value === "object" && "files" in value ? value.files : null;
+        if (!isStringList(entries) || !entries.every(isSoulFileName) || new Set(entries).size !== entries.length) {
+          throw new Error("Invalid SOUL file list response");
+        }
+        return entries;
+      });
+      if (soulFilesRequest.current === controller) setSoulFiles(files);
+    } catch (cause) {
+      if (soulFilesRequest.current === controller) setSoulFilesError(errorText(cause));
+    } finally {
+      if (soulFilesRequest.current === controller) soulFilesRequest.current = null;
+    }
+  }, []);
   useEffect(() => {
     void refreshProfiles().catch(() => {});
     void refreshClients().catch(() => {});
-    return () => { requestGeneration.current++; clientsGeneration.current++; };
+    return () => {
+      requestGeneration.current++;
+      clientsGeneration.current++;
+      soulFilesRequest.current?.abort();
+      soulFilesRequest.current = null;
+    };
   }, [refreshProfiles, refreshClients]);
 
   const refreshReferences = useCallback(() => {
@@ -438,6 +472,7 @@ export function useLlmProfiles(sessionId: string) {
   return {
     ...selection, profiles, profilesStatus, profilesError, profilesWarning, activeProfile,
     availableClients, clientsStatus, clientsError, error,
+    soulFiles, soulFilesError, refreshSoulFiles,
     refreshProfiles, refreshClients, createProfile, updateProfile, deleteProfile, handleProfileChanged,
     dismissProfilesWarning: () => { notificationWarningRef.current = null; setProfilesWarning(null); },
     approvalProfileState: approval.state, approvalProfileName: approval.state.profile_name,

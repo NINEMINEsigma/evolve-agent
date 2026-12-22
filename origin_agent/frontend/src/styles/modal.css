@@ -21,6 +21,12 @@
   flex-direction: column;
 }
 
+.project-dialog:not([open]) { display: none; }
+.project-dialog { position: fixed; inset: 0; margin: auto; box-sizing: border-box; color: var(--text-primary); }
+.project-dialog::backdrop { background: rgba(var(--black-rgb), 0.6); }
+.project-dialog .modal-actions { flex-wrap: wrap; }
+.project-dialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
 .modal-title {
   font-weight: 600;
   font-size: 16px;

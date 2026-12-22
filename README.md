@@ -8,7 +8,7 @@ Evolve Agent 是一个具备代码进化能力的 AI Agent 运行时。项目 Ag
 
 - **代码进化与故障修复**：通过 `fork:` 修改进化目标，验证后执行 fast → fallback 备份和 slow → fast 提升；运行异常时由 fallback 修复 fast。
 - **工具与沙盒**：提供文件、Shell、LSP、浏览器、定时任务等工具，并通过逻辑命名空间限制项目 Agent 的文件访问范围。
-- **多 Agent 协作**：支持普通主会话、多 Agent 主会话、独立子 Agent 和一次性临时 Agent。
+- **多 Agent 协作**：统一主会话运行时加载主 Agent 与全部有效角色档案，按路由标签与显式名单串行级联；支持独立子 Agent 和一次性临时 Agent。
 - **会话与多模态**：保存正式 History，支持图片、音频、视频、上下文压缩、会话旋转、分支、合并与离线导出。
 - **审批与目标模式**：提供手动、脱手和 YOLO 三种审批模式；目标模式可关联 TODO，并在会话空闲时继续执行。
 - **可扩展架构**：支持自定义工具、上下文钩子、功能指导、技能、MCP 和多种 LLM 客户端。
@@ -160,7 +160,7 @@ python run.py --load my-config --force_init
 ```python
 from abstract.tools.tool import BaseToolSet, TypedTool, TypedToolExecution, ToolHandlerResult
 from entity.messages import TextBlock
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 from entity.puretype_after import ToolOutput
 
 
@@ -188,7 +188,6 @@ class TranslateTool(TypedTool[None]):
                 },
             },
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
         )
 
     def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
@@ -203,7 +202,7 @@ class TranslateTool(TypedTool[None]):
 TOOLSET = BaseToolSet(name="custom", tools=(TranslateTool(),))
 ```
 
-该示例仅演示接口，不代表已安装的扩展。危险等级、可用范围、有状态工具和结果类型等完整约定见[工具扩展说明](custom_tools/README.md)。
+该示例仅演示接口，不代表已安装的扩展。危险等级、工具集加载约束、有状态工具和结果类型等完整约定见[工具扩展说明](custom_tools/README.md)。
 
 </details>
 

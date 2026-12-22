@@ -11,19 +11,22 @@ from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
+from threading import Lock
 from typing import TYPE_CHECKING, Iterator
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from entity.constant import (
-    ALL_AGENTS_CHARACTER_REF_NAME, ApplicationState,
+    ApplicationState,
     DREAM_MEMORY_DIRECTORY, DREAM_MEMORY_MESSAGE_LIMIT, DREAM_MEMORY_MOD_PATH,
     DREAM_MEMORY_NOTE_LIMIT, DREAM_MEMORY_REGIONS, DREAM_MEMORY_REPLACE_LIMIT, DREAM_MEMORY_REVIEW_TIMEOUT,
     DREAM_MEMORY_SUMMARY_FILE, DREAM_MEMORY_SUMMARY_MAX_BYTES, DREAM_MEMORY_TRANSCRIPT_LIMIT,
 )
 from entity.history_type import AssistantReplyMessage, History, SystemPromptMessage, UserMessage
-from entity.puretype import AgentspaceFileSnapshot, MainSessionActivityPhase
+from entity.puretype import AgentspaceFileSnapshot, MainSessionActivityPhase, SystemMessageOutput
+from entity.puretype_after import LLMResponse
 from interface.agentspace_service import IAgentspaceService
+from interface.history_persistence import IHistoryPersistenceSystem
 from interface.runtime_system import IRuntimeSystem
 from system.lifecycle import requires_lifecycle_propagation
 from system.llm_clients import LLMClientScope
@@ -31,7 +34,7 @@ from system.templates import read_template
 from util.message_content import message_to_plain_text, text_content_blocks
 
 if TYPE_CHECKING:
-    from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
+    from entry.agent_loop import AgentLoop
 
 logger = logging.getLogger(__name__)
 
@@ -67,45 +70,106 @@ class _Decision(BaseModel):
 
 
 class DreamMemoryRound:
-    """Hold only the evidence-selection boundary and touch flag for one reply."""
+    """Hold one reply's evidence boundary and synchronized review eligibility."""
 
-    def __init__(self, session_id: str) -> None:
+    def __init__(
+        self, session_id: str, initial_users: tuple[UserMessage, ...], *,
+        primary_character: str, participant_names: frozenset[str],
+    ) -> None:
         self.session_id = session_id
-        self.first_user: UserMessage | None = None
+        self.initial_users = initial_users
+        self.primary_character = primary_character
+        self.participant_names = participant_names
         self.saw_tool_call = False
         self.touched_memory = False
         self.incomplete = False
+        self.active = True
+        self._sealed = False
+        self._lock = Lock()
 
-    def transcript(self, loop: IMainSessionLoop) -> str | None:
-        if self.incomplete or not self.saw_tool_call or self.touched_memory or self.first_user is None:
+    def _can_review_locked(self) -> bool:
+        return (
+            self.active and not self._sealed and self.saw_tool_call
+            and not self.touched_memory and not self.incomplete and bool(self.initial_users)
+        )
+
+    def can_review(self) -> bool:
+        with self._lock:
+            return self._can_review_locked()
+
+    def try_seal(self) -> bool:
+        """Set the observation cutoff before the first possible write or recap."""
+        with self._lock:
+            if not self._can_review_locked():
+                return False
+            self._sealed = True
+            return True
+
+    def close(self) -> None:
+        with self._lock:
+            self.active = False
+
+    def _mark_tool_call(self) -> None:
+        with self._lock:
+            if self.active and not self._sealed:
+                self.saw_tool_call = True
+
+    def _mark_memory_touched(self) -> None:
+        with self._lock:
+            if self.active and not self._sealed:
+                self.touched_memory = True
+
+    def _replace_user(self, original: UserMessage, replacement: UserMessage) -> None:
+        with self._lock:
+            if self.active and not self._sealed:
+                self.initial_users = tuple(
+                    replacement if message is original else message for message in self.initial_users
+                )
+
+    def _mark_incomplete(self) -> None:
+        with self._lock:
+            if self.active and not self._sealed:
+                self.incomplete = True
+
+    def transcript(self, loop: AgentLoop) -> str | None:
+        with self._lock:
+            if not self._can_review_locked():
+                return None
+            initial_users = self.initial_users
+        character = self.primary_character
+        participants = self.participant_names
+        if (not loop.is_main_session or loop.primary_agent_name != character
+                or frozenset(loop.get_agents()) != participants):
             return None
-        history = loop.loop.history
-        character = loop.primary_agent_name
-        participants = {name for name, _ in loop.iter_context_profiles()}
+
+        messages = tuple(loop.history.iter_messages())
+        positions = {id(message): index for index, message in enumerate(messages)}
+        initial_positions = [positions.get(id(message), -1) for message in initial_users]
+        if (initial_positions[0] < 0
+                or any(left >= right for left, right in zip(initial_positions, initial_positions[1:]))):
+            return None
+        if any(
+            message.visible_characters == [] or not all(message.is_visible_to(name) for name in participants)
+            for message in initial_users
+        ):
+            return None
+
         lines: deque[str] = deque()
         used = 0
-        found = False
-        anchor = self.first_user
+        anchor = initial_users[0]
+        initial_ids = {id(message) for message in initial_users}
         first_line = ""
-        for message in history.iter_messages():
-            if not found:
-                if message is not anchor:
+        for message in messages[initial_positions[0]:]:
+            if isinstance(message, UserMessage):
+                if id(message) not in initial_ids:
                     continue
-                found = True
-            if not isinstance(message, (UserMessage, AssistantReplyMessage)):
+            elif not isinstance(message, AssistantReplyMessage):
                 continue
-            audience = message.visible_characters
-            shared = (
-                not audience or ALL_AGENTS_CHARACTER_REF_NAME in audience
-                or not participants - {message.character_name, *audience}
-            )
-            if not shared or not message.is_visible_to(character):
-                if message is anchor:
-                    return None
+            if message.visible_characters == [] or not all(message.is_visible_to(name) for name in participants):
                 continue
             text = message_to_plain_text(message)[:DREAM_MEMORY_MESSAGE_LIMIT]
-            if isinstance(message, AssistantReplyMessage):
-                # 仅交付调用名称，不交付工具参数、结果正文、推理或媒体载荷。
+            if isinstance(message, AssistantReplyMessage) and message.character_name == character:
+                # 其他角色的工具调用属于其私有上下文，即使回复正文共享。
                 names = ", ".join(call.name for call in message.get_tool_calls())[:DREAM_MEMORY_MESSAGE_LIMIT]
                 if names:
                     text += f"\nTools requested: {names}"
@@ -120,34 +184,43 @@ class DreamMemoryRound:
             used += len(line)
             while used > DREAM_MEMORY_TRANSCRIPT_LIMIT and lines:
                 used -= len(lines.popleft())
-        return first_line + "".join(lines) if found and (first_line or lines) else None
+        return first_line + "".join(lines) if first_line or lines else None
 
 
 _CURRENT_ROUND: ContextVar[DreamMemoryRound | None] = ContextVar("dream_memory_round", default=None)
 
 
 @contextmanager
-def observe_dream_memory_round(session_id: str, *, enabled: bool) -> Iterator[DreamMemoryRound | None]:
+def observe_dream_memory_round(
+    session_id: str, *, enabled: bool, initial_users: tuple[UserMessage, ...] = (),
+    primary_character: str, participant_names: frozenset[str],
+) -> Iterator[DreamMemoryRound | None]:
     """Bind the observer only for a round admitted by the input source."""
-    review = DreamMemoryRound(session_id) if enabled else None
+    review = (
+        DreamMemoryRound(
+            session_id, initial_users,
+            primary_character=primary_character, participant_names=participant_names,
+        )
+        if enabled and initial_users and primary_character in participant_names else None
+    )
     token = _CURRENT_ROUND.set(review)
     try:
         yield review
     finally:
+        if review is not None:
+            review.close()
         _CURRENT_ROUND.reset(token)
 
 
-def observe_tool_call(loop: BaseAgentLoop, session_id: str) -> None:
+def observe_tool_call(loop: AgentLoop, session_id: str) -> None:
     review = _CURRENT_ROUND.get()
-    if review is None or review.session_id != session_id or review.saw_tool_call:
-        return
-    review.saw_tool_call = True
-    review.first_user = loop.history.find_last_user_message()
+    if review is not None and review.session_id == session_id and loop.is_main_session:
+        review._mark_tool_call()
 
 
 def observe_agentspace_access(session_id: str, paths: list[tuple[str, bool]]) -> None:
     review = _CURRENT_ROUND.get()
-    if review is None or review.session_id != session_id or review.touched_memory:
+    if review is None or review.session_id != session_id:
         return
     for path, recursive in paths:
         namespace, separator, relpath = path.strip().casefold().partition(":")
@@ -155,8 +228,27 @@ def observe_agentspace_access(session_id: str, paths: list[tuple[str, bool]]) ->
             continue
         relative = relpath.lstrip("/")
         if relative == DREAM_MEMORY_DIRECTORY or relative.startswith(f"{DREAM_MEMORY_DIRECTORY}/") or (recursive and not relative):
-            review.touched_memory = True
+            review._mark_memory_touched()
             return
+
+
+def observe_user_replacement(session_id: str, original: UserMessage, replacement: UserMessage) -> None:
+    review = _CURRENT_ROUND.get()
+    if review is not None and review.session_id == session_id:
+        review._replace_user(original, replacement)
+
+
+def observe_incomplete_round(session_id: str) -> None:
+    review = _CURRENT_ROUND.get()
+    if review is not None and review.session_id == session_id:
+        review._mark_incomplete()
+
+
+def is_dream_memory_response_complete(response: LLMResponse, *, allow_tools: bool) -> bool:
+    """Accept only known normal reply endings for automatic review."""
+    if response.tool_calls:
+        return allow_tools and response.finish_reason in {"tool_calls", "function_call", "stop"}
+    return response.finish_reason in {"stop", "stop_sequence"} and bool(response.content.strip())
 
 
 def _check_memory_path(
@@ -305,38 +397,58 @@ def _read_review_prompt() -> str:
 
 
 async def review_dream_memory(
-    loop: IMainSessionLoop,
+    loop: AgentLoop,
     review: DreamMemoryRound,
     activity_id: str,
 ) -> None:
-    base = loop.loop
     sid = review.session_id
-    runtime = base.app.get_system(IRuntimeSystem)
+    runtime = loop.app.get_system(IRuntimeSystem)
 
     def still_current() -> bool:
-        return (base.session_id == sid and runtime.state is ApplicationState.RUNNING
-                and not base.is_interrupted() and not base.is_disgusted() and loop.is_current_session_loop())
+        activity = loop.get_main_session_activity()
+        return (
+            loop.is_main_session and loop.session_id == sid and runtime.state is ApplicationState.RUNNING
+            and not loop.is_interrupted() and not loop.is_disgusted() and loop.is_current_session_loop()
+            and activity is not None and activity.activity_id == activity_id
+            and loop.primary_agent_name == review.primary_character
+            and frozenset(loop.get_agents()) == review.participant_names
+        )
 
-    if runtime.context.mode != "fast" or not still_current():
+    if runtime.context.mode != "fast" or not still_current() or not review.can_review():
         return
-    activity = base.get_main_session_activity()
-    if activity is None or activity.activity_id != activity_id:
+    if review.transcript(loop) is None:
         return
-    transcript = review.transcript(loop)
-    if transcript is None:
-        return
-    service = base.app.get_system(IAgentspaceService)
+    service = loop.app.get_system(IAgentspaceService)
     try:
         service.sandbox.stat(DREAM_MEMORY_MOD_PATH)
     except FileNotFoundError:
         return
-    profile = base.capture_active_llm_profile()
+
+    await loop.app.get_system(IHistoryPersistenceSystem).wait_if_paused()
+    if not still_current() or not review.can_review():
+        return
+    transcript = review.transcript(loop)
+    if transcript is None:
+        return
+    profile = loop.capture_active_llm_profile()
     if profile is None:
         return
+    activity = loop.get_main_session_activity()
+    if activity is None or activity.activity_id != activity_id:
+        return
 
-    guard = base.get_session_export_guard()
-    base.set_main_session_activity_phase(activity_id, MainSessionActivityPhase.reviewing_memory)
+    guard = loop.get_session_export_guard()
+    loop.set_main_session_activity_phase(activity_id, MainSessionActivityPhase.reviewing_memory)
     recap = "Dream Memory recap: Nothing new to remember."
+    pending_write: tuple[_Decision, AgentspaceFileSnapshot | None] | None = None
+    cleanup_failed = False
+    sealed = False
+
+    def failure_recap(error: Exception) -> str:
+        # 模型内容、用户材料及异常正文不进入日志或失败回顾。
+        logger.warning("Dream Memory review failed | session=%s error_type=%s", sid, type(error).__name__)
+        return "Dream Memory recap: The review could not confirm a saved update."
+
     try:
         try:
             summaries = _read_summaries(service)
@@ -353,41 +465,62 @@ async def review_dream_memory(
                 },
             }, ensure_ascii=False)
             prompt = _read_review_prompt()
+            if not still_current() or loop.get_session_export_guard() != guard or not review.can_review():
+                return
             async with asyncio.timeout(DREAM_MEMORY_REVIEW_TIMEOUT):
                 scope = LLMClientScope(runtime, owner=f"dream-memory:{sid}")
                 try:
                     response = await scope.get_client(profile).chat(History(messages=[
                         SystemPromptMessage(content=text_content_blocks(prompt)),
                         UserMessage(content=text_content_blocks(evidence)),
-                    ]), character=loop.primary_agent_name)
+                    ]), character=review.primary_character)
                 except BaseException as error:
                     try:
                         scope.close()
                     except BaseException as cleanup_error:
+                        cleanup_failed = True
                         raise BaseExceptionGroup("Dream Memory review and cleanup failed", [error, cleanup_error]) from None
                     raise
                 else:
-                    scope.close()
-            if not still_current() or base.get_session_export_guard() != guard or review.touched_memory:
-                return
-            if response.tool_calls or response.finish_reason in {"error", "cancelled", "length", "max_tokens", "incomplete"}:
+                    try:
+                        scope.close()
+                    except BaseException:
+                        cleanup_failed = True
+                        raise
+            if not is_dream_memory_response_complete(response, allow_tools=False):
                 raise ValueError("Dream Memory review did not finish with a text decision")
             content = response.content.strip()
             if content != "null":
                 decision = _Decision.model_validate_json(content)
-                saved_note = _save_note(service, decision, summaries[decision.region], sid)
+                pending_write = (decision, summaries[decision.region])
+        except Exception as error:
+            if cleanup_failed or requires_lifecycle_propagation(error):
+                raise
+            recap = failure_recap(error)
+
+        if not still_current() or loop.get_session_export_guard() != guard:
+            return
+        sealed = review.try_seal()
+        if not sealed:
+            return
+        if pending_write is not None:
+            decision, snapshot = pending_write
+            try:
+                saved_note = _save_note(service, decision, snapshot, sid)
                 if saved_note is not None:
                     recap = f"Dream Memory recap: {saved_note}"
-        except Exception as error:
-            if requires_lifecycle_propagation(error):
-                raise
-            # 模型内容、用户材料及异常正文不进入日志或失败回顾。
-            logger.warning("Dream Memory review failed | session=%s error_type=%s", sid, type(error).__name__)
-            recap = "Dream Memory recap: The review could not confirm a saved update."
+            except Exception as error:
+                if requires_lifecycle_propagation(error):
+                    raise
+                recap = failure_recap(error)
 
-        if not still_current() or base.get_session_export_guard() != guard:
+        if not sealed or not still_current() or loop.get_session_export_guard() != guard:
             return
-        index = base.append_system_status(recap, session_id=sid)
-        await base.get_sink().emit_system_message(sid, recap, history_index=index, is_system_status=True)
+        index = loop.append_system_status(recap, session_id=sid)
+        await loop.publish_output(SystemMessageOutput(
+            session_id=sid, content=recap, history_index=index, is_system_status=True,
+        ))
     finally:
-        base.set_main_session_activity_phase(activity_id, activity.phase, character_name=activity.character_name)
+        loop.set_main_session_activity_phase(
+            activity_id, activity.phase, stream_id=activity.stream_id, character_name=activity.character_name,
+        )

@@ -41,7 +41,7 @@ export interface UseSessionGoalsState {
   loadOlderJournal: () => Promise<void>;
   loadNewJournal: () => Promise<void>;
   refresh: () => Promise<void>;
-  cancelActiveGoal: () => Promise<void>;
+  cancelActiveGoal: (goalId: string) => Promise<void>;
 }
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "cancelled";

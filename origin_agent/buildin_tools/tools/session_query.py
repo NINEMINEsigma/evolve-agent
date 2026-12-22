@@ -5,7 +5,7 @@ from typing import Any
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult
 from util.tool_results import output_from_data
 from entity.constant import SESSION_QUERY_DEFAULT_LIMIT, SESSION_QUERY_MAX_LIMIT, TOOL_INTERNAL_ARG_KEYS
-from entity.puretype import SessionQueryRequest, ToolAvailability, ToolDangerLevel
+from entity.puretype import SessionQueryRequest, ToolDangerLevel
 from interface.session_manager import ISessionManager
 from util.time_format import format_unix_timestamp
 
@@ -26,12 +26,11 @@ class ListSessionsTool(TypedTool[None]):
             toolset="core",
             is_async=True,
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.MAIN | ToolAvailability.MULTI_AGENT,
             schema={
                 "description": (
-                    "List main sessions accessible from the navigation sidebar, including "
-                    "ordinary, multi-Agent, and built-in Colloquy sessions. Does not list "
-                    "sub-agents, temporary Agents, individual multi-Agent participants, or retired Loops.\n\n"
+                    "List indexed main sessions accessible from the navigation sidebar, including "
+                    "ordinary sessions and the fixed built-in session. Does not list "
+                    "sub-agents, temporary Agents, or retired Loops.\n\n"
                     "Set loaded_only=true to list only sessions with an existing registered main-session "
                     "Loop, including idle Loops. Loaded, unarchived, processing, and browser-connected "
                     "are different states. This read-only query never creates or loads a Loop and "
@@ -51,12 +50,12 @@ class ListSessionsTool(TypedTool[None]):
                     "Zero still sorts as zero and never falls back to creation time.\n\n"
                     "Returns sessions, total after filtering, offset, limit, and next_offset. Each "
                     "session has id, title, parents, continuations, last_activity_at, status, "
-                    "loop_type, loaded, processing, and phase. parents and continuations are "
-                    "lists of related session IDs. For loaded sessions, loop_type is the actual runtime type; otherwise "
-                    "it is the indexed type. processing includes registered activity such as queued "
-                    "work, and phase is the current activity phase or null when no snapshot exists. "
-                    "Unloaded sessions have processing=false and phase=null. Archived sessions may "
-                    "still have loaded Loops. The calling session is included.\n\n"
+                    "loaded, processing, and phase. parents and continuations are "
+                    "lists of related session IDs. loaded reflects whether a main-session Loop is "
+                    "currently registered (including idle Loops); processing includes registered "
+                    "activity such as queued work, and phase is the current activity phase or null "
+                    "when no snapshot exists. Unloaded sessions have processing=false and phase=null. "
+                    "Archived sessions may still have loaded Loops. The calling session is included.\n\n"
                     "Use next_offset with the same filters to request the next page; null means "
                     "there is no next page. Zero matches or an out-of-range offset produce an empty "
                     "sessions array with the actual total and requested offset and limit. Each call "

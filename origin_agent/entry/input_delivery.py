@@ -1,4 +1,4 @@
-"""会话级非持久化输入记录；接收成功先于唤醒，保存成功后才释放。"""
+"""会话级非持久化输入记录；接收成功先于唤醒，内存提交后释放。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from entity.constant import InputDeliveryState
 from entity.puretype import InputDelivery, QueuedMessage, ShutdownInputReport
 from entity.messages import EmbeddedUserMessage, ToolResultMessage
-from entity.puretype_after import ReservedToolInputs
+from entity.puretype_after import QueuedMessageInput, ReservedToolInputs
 from entity.error import ApplicationStoppingError, LifecycleFailure
 from interface.runtime_system import IRuntimeSystem
 from util.message_content import parse_content_blocks
@@ -143,6 +143,7 @@ class InputDeliveryBuffer(Generic[PayloadT]):
             self._appended += 1
 
     def mark_persisted(self, sequences: Sequence[int]) -> None:
+        """Release appended records after their in-memory History commit is registered."""
         with self._lock:
             records = self._validate_appended(sequences)
             for record in records:
@@ -221,7 +222,7 @@ class ToolInputReservation:
 
     def __init__(
         self,
-        buffer: InputDeliveryBuffer[QueuedMessage],
+        buffer: InputDeliveryBuffer[QueuedMessageInput],
         reservation_id: str,
         *,
         character_name: str,
@@ -229,7 +230,7 @@ class ToolInputReservation:
         self._buffer = buffer
         self.reservation_id = reservation_id
         self._character_name = character_name
-        self._items: list[InputDelivery[QueuedMessage]] = []
+        self._items: list[InputDelivery[QueuedMessageInput]] = []
         self._message: ToolResultMessage | None = None
         self._called = False
         self._released = False
@@ -240,12 +241,12 @@ class ToolInputReservation:
         self._called = True
         self._items = self._buffer.reserve_pending(
             reservation_id=self.reservation_id,
-            stop_before=blocks_tool_input,
-            include=lambda item: dynamic_endpoint_target(item) in (None, self._character_name),
+            stop_before=lambda event: blocks_tool_input(event.message),
+            include=lambda event: dynamic_endpoint_target(event.message) in (None, self._character_name),
         )
         messages: list[EmbeddedUserMessage] = []
         for delivery in self._items:
-            item = delivery.payload
+            item = delivery.payload.message
             messages.append(EmbeddedUserMessage(
                 character_name=item.character_name, source=item.source, timestamp=item.timestamp,
                 content=parse_content_blocks(item.content),
@@ -255,8 +256,8 @@ class ToolInputReservation:
         return ReservedToolInputs(
             messages=tuple(messages),
             consumed_client_message_ids=tuple(
-                delivery.payload.client_message_id for delivery in self._items
-                if delivery.payload.client_message_id
+                delivery.payload.message.client_message_id for delivery in self._items
+                if delivery.payload.message.client_message_id
             ),
         )
 

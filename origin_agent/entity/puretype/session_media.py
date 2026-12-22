@@ -1,9 +1,14 @@
-"""主会话 History 媒体实例的轻量清单与开关协议。"""
+"""主会话 History 媒体实例的轻量清单与策略协议。"""
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._base import Role
 from .modality import ModalityType
+
+
+MediaPolicy = Literal["auto", "no_forward", "fixed_forward"]
 
 
 class SessionMediaItem(BaseModel):
@@ -15,11 +20,17 @@ class SessionMediaItem(BaseModel):
     character_name: str | None
     source_path: str | None
     tool_call_id: str | None
-    send_multimodal: bool
+    media_policy: MediaPolicy
     has_forward_description: bool
     mime_type: str | None
     inline_payload_chars: int | None
     preview_available: bool
+
+
+class SessionMediaPolicyTotals(BaseModel):
+    count: int = 0
+    inline_payload_chars: int = 0
+    unknown_payload_count: int = 0
 
 
 class SessionMediaListResponse(BaseModel):
@@ -30,22 +41,14 @@ class SessionMediaListResponse(BaseModel):
     limit: int
     editable: bool
     items: list[SessionMediaItem] = Field(default_factory=list)
-    # 全 History 媒体聚合（不随分页变化）：开启/关闭直接发送的实例数量。
-    enabled_count: int = 0
-    disabled_count: int = 0
-    # 开启/关闭实例中 inline_payload_chars 非空值之和；字符数，非字节数。
-    enabled_inline_payload_chars: int = 0
-    disabled_inline_payload_chars: int = 0
-    # 开启/关闭实例中 inline_payload_chars 为 None（远程/非内联）的数量。
-    enabled_unknown_payload_count: int = 0
-    disabled_unknown_payload_count: int = 0
+    policy_totals: dict[MediaPolicy, SessionMediaPolicyTotals]
 
 
 class SessionMediaUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    send_multimodal: StrictBool
-    expected_send_multimodal: StrictBool
+    media_policy: MediaPolicy
+    expected_media_policy: MediaPolicy
 
 
 class SessionMediaUpdateResponse(BaseModel):

@@ -1,14 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { ReactElement } from "react";
 import { createPortal } from "react-dom";
 import ModalWindow from "../../components/primitives/ModalWindow";
 import { formatMediaLabel, mediaInputLabels as labels } from "./labels";
 import MediaPreview from "./MediaPreview";
-import type { MediaDetailsWindowProps } from "./types";
+import { MEDIA_POLICIES, type MediaDetailsWindowProps } from "./types";
 
 export default function MediaDetailsWindow({
-  item, sessionId, disabled, pending, error, onSetEnabled, onClose,
+  item, sessionId, disabled, pending, error, onSetPolicy, onClose,
 }: MediaDetailsWindowProps): ReactElement {
+  const policyLabelId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const closeButton = useRef<HTMLButtonElement | null>(null);
 
@@ -18,13 +19,15 @@ export default function MediaDetailsWindow({
       if (event.key !== "Tab") return;
       const container = containerRef.current;
       if (container === null) return;
-      const controls = Array.from(container.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], audio[controls], video[controls], [tabindex]:not([tabindex="-1"])',
-      )).filter((element) => !element.hasAttribute("disabled") && element.getClientRects().length > 0);
+      const fullscreen = document.fullscreenElement;
+      const focusScope = fullscreen && container.contains(fullscreen) ? fullscreen : container;
+      const controls = Array.from(focusScope.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
       const first = controls[0];
       const last = controls[controls.length - 1];
       if (!first || !last) return;
-      if (!container.contains(document.activeElement)
+      if (!focusScope.contains(document.activeElement)
         || (event.shiftKey && document.activeElement === first)
         || (!event.shiftKey && document.activeElement === last)) {
         event.preventDefault();
@@ -37,8 +40,11 @@ export default function MediaDetailsWindow({
 
   const actions = <button ref={closeButton} type="button" className="modal-btn modal-btn--secondary"
     onClick={onClose}>{labels.close}</button>;
+  const dismiss = () => {
+    if (!containerRef.current?.contains(document.fullscreenElement)) onClose();
+  };
   return createPortal(<div ref={containerRef} className="session-media-modal-root">
-    <ModalWindow title={labels.detailsTitle} actions={actions} onClose={onClose}
+    <ModalWindow title={labels.detailsTitle} actions={actions} onClose={dismiss}
       closeOnOverlayClick closeOnEsc className="session-media-details-window">
       <div className="session-media-details-layout">
         <section className="session-media-details-preview">
@@ -46,22 +52,27 @@ export default function MediaDetailsWindow({
         </section>
         <section className="session-media-details-info">
           <div className="session-media-settings">
-            <label className="session-media-switch">
-              <input type="checkbox" checked={item.send_multimodal} disabled={disabled || pending}
-                onChange={(event) => onSetEnabled(event.target.checked)} />
+            <div className="session-media-policy-label" id={policyLabelId}>
               <span className="session-media-label-hint"
                 data-tooltip={[labels.sendDescription, labels.forwardingNote, labels.timingNote].join("\n")}>
                 {labels.sendLabel}
               </span>
-            </label>
+            </div>
+            <div className="session-media-policy-options" role="group" aria-labelledby={policyLabelId} aria-busy={pending}>
+              {MEDIA_POLICIES.map((policy) => <button key={policy} type="button" className="session-media-control"
+                aria-pressed={item.media_policy === policy} disabled={disabled} aria-disabled={pending || undefined}
+                onClick={() => {
+                  if (!pending && !disabled && item.media_policy !== policy) onSetPolicy(policy);
+                }}>{labels.policies[policy]}</button>)}
+            </div>
             <div className="session-media-setting-state" role="status">
-              {pending ? labels.saving : item.send_multimodal ? labels.enabled : labels.disabled}
+              {pending ? labels.saving : labels.policies[item.media_policy]}
             </div>
           </div>
           {disabled && <p className="session-media-warning" role="status">{labels.settingsDisabled}</p>}
           {error && <div className="session-media-warning" role="alert">
             <p>{error.startsWith(labels.unknownSave) ? labels.unknownSave : labels.saveFailed}</p>
-            <details className="session-media-error-details"><summary>{labels.errorDetails}</summary><pre>{error}</pre></details>
+            <details className="session-media-error-details"><summary tabIndex={0}>{labels.errorDetails}</summary><pre>{error}</pre></details>
           </div>}
           <dl className="session-media-details-fields">
             <dt>{labels.source}</dt><dd>{item.source_path ?? labels.unknownSource}</dd>

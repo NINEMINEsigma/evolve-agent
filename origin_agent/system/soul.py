@@ -26,7 +26,7 @@ def resolve_soul_files(
     agentspace: Path,
     profile: LLMProfile | None,
 ) -> SoulFileSelection:
-    """Keep the existing SOUL path rules and append the metadata suffix."""
+    """Resolve the saved filename or legacy path without silently changing identity."""
     soul_file = profile.soul_file if profile is not None and profile.soul_file else DEFAULT_SOUL_FILE
     soul_path = Path(agentspace) / soul_file
     meta_path = Path(f"{soul_path}{META_FILE_SUFFIX}")

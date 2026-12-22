@@ -23,7 +23,8 @@ class InterruptSessionAPI(APIComponent):
         """
         logger.info("HTTP interrupt | session=%s", session_id)
         loop = require_session_loop(self.get_system(ISessionManager), session_id)
-        result = await loop.request_interrupt(reason="user")
+        from entity.puretype_after import InterruptInput
+        result = await loop.loop.input_terminal.dispatch(InterruptInput(reason="user"))
         logger.info("HTTP interrupt result | session=%s status=%s", session_id, result.status)
         payload = result.model_dump()
         payload["interrupted"] = result.status in ("idle", "cancelled")

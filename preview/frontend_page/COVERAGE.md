@@ -2,6 +2,16 @@
 
 状态：源码已编写；以下运行验收全部**待用户执行**。开发助手AI未运行安装、启动、类型检查、构建、测试或截图命令。
 
+## 统一 Agent Loop 协议与路由人工验收（2026-12-21，待用户执行）
+
+- 会话记录字段：`/api/sessions` 与新建/合并会话记录不含 `loop_type` 与持久化 `agents`；包含 `fixed_builtin`、`loaded_toolsets_locked`、`loaded_toolsets`。所有主会话（showcase、empty、multi、approval、question、archived、随意聊聊及各目标页种子）记录同一语义；随意聊聊 `fixed_builtin=true`、`loaded_toolsets_locked=true` 且 `loaded_toolsets` 为白名单，其他种子为 `false` 与默认工具集；随意聊聊不出现在普通会话列表。
+- 只读运行时名单：WS `history_sync.agents` 对每个主会话返回 `main-agent`、`Research`、`Design`、`Editor`；新建/合并会话同样返回该名单；该字段不作为会话记录持久化字段；子会话仅展示自身单一 Agent。
+- 路由标签：在 `multi` 场景输入 `@response(Design) 请评审发布方案`（或按 `@` 选择 `@response(...)` 后在展开的 Agent 列表中多选 Design 并插入），依次观察 Design 首轮回复、Research 回复与 Design 自动回调一次；Design 回复正文保留 `@visible(all-agents)` 与 `@response(Research)`，Research 正文保留 `@response(none)`；消息行标出可见与响应角色，History 重载后仍可见且只出现一次。
+- 默认与边界：发送无标签消息时默认全体可见、仅 `main-agent` 回复；`@response(all)` 触发全体已加载 Agent 按序响应，`@response(none)` 不产生回复；`@visible(all)` / `@visible(all-agents)` / `@visible(Research)` 保留正文标签并更新可见角色；未知角色被忽略且不回退主 Agent；级联步数有界，不无限循环。
+- 字段驱动的保护：随意聊聊 `DELETE /api/sessions/{id}`、`terminate`、`regenerate-summary` 以及 `PUT /api/sessions/{id}/context-limit` 返回 403 `colloquy_operation_forbidden`；`GET context-limit` 固定返回 `compress`、修订号 0、`editable=false`；归档会话写入返回 403 `session_archived`；其他非固定会话可按修订号正常读写。窗口内写入相同 revision 后旧 revision 返回 409。
+- 共享组件集成：正式前端与预览共享组件已按同一协议同步，按本清单复核 `@` 路由标签两级菜单、`/` 技能与文件引用、只读运行时名单、默认路由、固定会话只读状态与消息角色标签在 `/?scene=...` 各场景的可用性；预览不提供 `loop_type`，输入框无角色按钮，未使用路由标签时默认全体可见、仅主 Agent 响应。
+- 预览辅助面板：`controls=1` 的场景选择为项目样式菜单，支持点击、方向键、Home/End、Escape 与焦点可见，无原生下拉弹层；临时会话导航提示为项目样式通知，无系统弹窗。320/390px 与桌面检查面板滚动、菜单溢出、焦点和关闭恢复。所有操作仅改变页面内存，不调用模型、不读写磁盘。
+
 ## 子会话聊天展示人工验收（待用户执行）
 
 - 在 `/?scene=showcase&tab=subagents` 打开 Research，验证正文不含后缀、默认收起的详情可分别查看固定和动态扩展；Design 已完成且不能发送，不显示等待。
@@ -10,7 +20,7 @@
 
 ## 会话超限处理方式人工验收（待用户执行）
 
-- 普通/空会话命令菜单读取后显示旋转；multi种子显示原地压缩；随意聊聊固定原地压缩且禁用，归档会话只读。
+- 普通/空会话命令菜单读取后显示旋转；multi种子显示原地压缩；随意聊聊由 `fixed_builtin` 固定原地压缩且禁用，归档会话只读。
 - 菜单打开读取权威设置，模拟回复期间仍可切换，成功回执后再更新显示；快速连点只产生一次PUT。
 - 同一页面切换会话再返回保留选择，新建/继续/合并一律rotate/0；刷新预览重置为种子，不声称正式持久化通过。
 - 同revision连续写仅第一次成功、后续409；非法枚举、缺字段、bool/小数revision、额外字段标准422；固定/归档写入403，缺失会话404。
@@ -74,7 +84,7 @@
 | 顶部栏/左侧导航栏/右侧Tab | showcase | 原UI、会话标题/模型/上下文/心跳、搜索/标签/新建/切会话 | 待执行 |
 | 主聊天/轮次导航条 | showcase | 全历史骨架/内容页来自同一内存消息表；工具结果配对 | 待执行 |
 | 输入栏/流式回复 | showcase或empty | 输入回显、固定回答；中断/重新生成/强制调用工具 | 待执行 |
-| 多Agent | multi | 固定参与者、角色可见性、子会话反馈 | 待执行 |
+| 多Agent路由协作 | multi | 全体可用 Agent、默认路由与 `@` 标签级联/回调、角色可见性、子会话反馈 | 待执行 |
 | 手动/脱手/YOLO | 输入栏右侧 | 内存状态与权威模拟回执，无真实审批模型 | 待执行 |
 | 审批/提问 | approval/question | 原输入栏变形、允许/拒绝/选择/分页/提交 | 待执行 |
 | 空/归档会话 | empty/archived | 原空态和只读状态、归档可分支 | 待执行 |
@@ -107,7 +117,7 @@
 | confirm、ask | useSessionStore | 固定待办幂等消费，不执行模型/工具 |
 | tool-resources、subagents、shells、cron-tasks | useWebSocket、ResourcesTab | 原资源DTO、配对所属会话 |
 | tab-capabilities、file-changes | useSessionTabCapabilities/useSessionFileChanges | 原严格解码器，不添加非约定字段 |
-| history/media、variables | useSessionMedia/useSessionVariables | 原媒体/变量DTO；媒体content改为本地资源URL |
+| history/media、variables | useSessionMedia/useSessionVariables | 原媒体/变量 DTO；媒体页模拟三态策略和全 History 聚合，媒体资源改为本地预览 URL，不模拟请求字节预算 |
 | llm/profiles、llm/clients | useLlmProfiles | 原Profile目录与CRUD回执，密钥不写存储 |
 | approval/metadata/toolchain-summary/modality profile | useLlmProfiles | 原用途状态、模拟广播，不连模型 |
 | agent-loop/settings | features/agentLoopSettings/api | 原三字段AgentLoopSettingsState |
@@ -164,7 +174,7 @@
 | 同sid迟到或重复快照 | 低revision拒绝、同revision幂等；真切sid独立接收 |
 | 320/390/1440px与长角色名 | 所有模式28px原Header长条，顶部无角色列；Multi浮层每行仅名称/条、五行限高内部纵向滚动，低视口不溢出 |
 | context浮层交互 | 鼠标跨间隙进入后可内部滚动，ArrowDown进列表、Escape关闭还焦不重开，触摸点外关闭，隐藏后不拦截点击或保留Tab项 |
-| 多Agent保留原卡片信息（UI10） | 标题/主百分比/主占用与上限/主剩余/会话累计始终保留；新增角色行仅名称/条，6/20角色时仅列表滚动、统计固定，坏列表不抹掉可用统计 |
-| 会话/身份/模式/名单变化 | 旧宿主退役即关闭浮层并清timer/Observer；主条只取已应用主角色，不猜第一项 |
+| 多Agent保留原卡片信息（UI10） | 标题/主百分比/主占用与上限/主剩余/会话累计始终保留；新增角色行仅名称/条，无记录角色不显示，有记录角色按占用比例从大到小排序，6/20角色时仅列表滚动、统计固定，坏列表不抹掉可用统计 |
+| 会话/身份/审批模式/名单变化 | 旧宿主退役即关闭浮层并清timer/Observer；主条只取已应用主角色，不猜第一项 |
 | null / 有效零 / 上限0 | 分别显示未知、0%、token数与未知比例，无NaN/Infinity |
 

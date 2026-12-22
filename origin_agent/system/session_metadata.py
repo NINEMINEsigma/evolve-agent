@@ -30,7 +30,6 @@ from entity.error import (
     SessionMetadataError,
 )
 from system.lifecycle import TaskOwner, contains_lifecycle_failure
-from interface.frontend_sink import IFrontendSink
 from interface.filesystem import IFileSystem
 from interface.llm_profile_store import ILLMProfileStore
 from interface.session_manager import ISessionManager
@@ -682,13 +681,16 @@ class SessionMetadataService(ISessionMetadataService):
                 "First title persistence failed | session=%s", session_id, exc_info=True
             )
         try:
-            await application.get_system(IFrontendSink).emit_system_message(
-                session_id,
-                json.dumps(
-                    {"action": SESSION_TITLE_UPDATED_ACTION, "title": title},
-                    ensure_ascii=False,
-                ),
-            )
+            from entity.puretype import SystemMessageOutput
+            loop = application.get_system(ISessionManager).get_loop(session_id)
+            if loop is not None:
+                await loop.loop.publish_output(SystemMessageOutput(
+                    session_id=session_id,
+                    content=json.dumps(
+                        {"action": SESSION_TITLE_UPDATED_ACTION, "title": title},
+                        ensure_ascii=False,
+                    ),
+                ))
         except Exception:
             logger.warning(
                 "First title push failed | session=%s", session_id, exc_info=True

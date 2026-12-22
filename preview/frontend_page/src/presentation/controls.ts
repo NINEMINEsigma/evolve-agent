@@ -37,13 +37,32 @@ export function installPreviewControls(runtime: PreviewRuntime, ready: Promise<v
   const status = document.createElement("p"); status.className = "preview-controls-status";
   status.setAttribute("role", "status"); status.textContent = labels.ui.preparing;
   const scope = document.createElement("p"); scope.className = "preview-controls-scope"; scope.textContent = labels.ui.freezeScope;
-  const selectLabel = document.createElement("label"); selectLabel.textContent = labels.ui.scene;
-  const select = document.createElement("select"); select.setAttribute("aria-label", labels.ui.scene);
-  for (const scene of SCENES) {
-    const option = document.createElement("option"); option.value = scene.id; option.textContent = scene.label;
-    option.selected = scene.id === runtime.options.scene; select.append(option);
-  }
-  selectLabel.append(select);
+  const sceneField = document.createElement("div"); sceneField.className = "preview-controls-field";
+  const sceneLabel = document.createElement("span"); sceneLabel.id = "preview-scene-label";
+  sceneLabel.className = "preview-controls-label"; sceneLabel.textContent = labels.ui.scene;
+  const sceneButton = document.createElement("button"); sceneButton.type = "button";
+  sceneButton.className = "preview-scene-trigger";
+  sceneButton.setAttribute("aria-haspopup", "listbox"); sceneButton.setAttribute("aria-expanded", "false");
+  sceneButton.setAttribute("aria-controls", "preview-scene-list");
+  sceneButton.setAttribute("aria-labelledby", "preview-scene-label preview-scene-value");
+  const sceneValue = document.createElement("span"); sceneValue.id = "preview-scene-value";
+  sceneValue.textContent = SCENES.find((scene) => scene.id === runtime.options.scene)?.label ?? "";
+  const sceneChevron = document.createElement("span"); sceneChevron.className = "preview-scene-chevron";
+  sceneChevron.setAttribute("aria-hidden", "true");
+  sceneButton.append(sceneValue, sceneChevron);
+  const sceneList = document.createElement("div"); sceneList.id = "preview-scene-list";
+  sceneList.className = "preview-scene-list"; sceneList.setAttribute("role", "listbox");
+  sceneList.setAttribute("aria-labelledby", "preview-scene-label"); sceneList.hidden = true;
+  const sceneOptions = SCENES.map((scene) => {
+    const option = document.createElement("button"); option.type = "button";
+    option.className = "preview-scene-option"; option.setAttribute("role", "option");
+    option.dataset.sceneId = scene.id;
+    option.setAttribute("aria-selected", String(scene.id === runtime.options.scene));
+    option.textContent = scene.label;
+    sceneList.append(option);
+    return option;
+  });
+  sceneField.append(sceneLabel, sceneButton);
   const actions = document.createElement("div"); actions.className = "preview-controls-actions";
   const notify = (message: string) => { status.textContent = message; };
   const resume = () => {
@@ -120,15 +139,77 @@ export function installPreviewControls(runtime: PreviewRuntime, ready: Promise<v
   };
   action(labels.ui.freeze, freeze); action(labels.ui.resume, resume); action(labels.ui.reset, reset);
   action(labels.ui.hide, () => { panel.hidden = true; });
-  panel.append(title, status, selectLabel, actions, scope);
+  panel.append(title, status, sceneField, actions, scope);
   if (runtime.options.controls) document.body.append(panel);
-  select.addEventListener("change", () => {
+  let sceneMenuOpen = false;
+  const closeSceneMenu = (restoreFocus: boolean): void => {
+    if (!sceneMenuOpen) return;
+    sceneMenuOpen = false;
+    sceneList.hidden = true;
+    sceneList.remove();
+    sceneButton.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", handleSceneOutside, true);
+    window.removeEventListener("resize", handleSceneResize);
+    if (restoreFocus && !disposed) sceneButton.focus();
+  };
+  const handleSceneOutside = (event: Event): void => {
+    if (event.target instanceof Node && (sceneList.contains(event.target) || sceneButton.contains(event.target))) return;
+    closeSceneMenu(false);
+  };
+  const handleSceneResize = (): void => closeSceneMenu(false);
+  const chooseScene = (sceneId: string): void => {
+    if (sceneId === runtime.options.scene) { closeSceneMenu(true); return; }
+    closeSceneMenu(false);
     resume();
     const url = new URL(window.location.href);
-    url.searchParams.set("scene", select.value);
+    url.searchParams.set("scene", sceneId);
     url.searchParams.delete("session"); url.searchParams.set("tab", "chat");
     window.location.assign(url.href);
+  };
+  const openSceneMenu = (): void => {
+    if (sceneMenuOpen || disposed) return;
+    sceneMenuOpen = true;
+    const rect = sceneButton.getBoundingClientRect();
+    const width = Math.max(160, rect.width);
+    sceneList.style.width = `${width}px`;
+    sceneList.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+    sceneList.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+    document.body.append(sceneList);
+    sceneList.hidden = false;
+    sceneButton.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", handleSceneOutside, true);
+    window.addEventListener("resize", handleSceneResize);
+    const selected = sceneOptions.find((option) => option.dataset.sceneId === runtime.options.scene) ?? sceneOptions[0];
+    selected?.focus();
+  };
+  sceneButton.addEventListener("click", () => {
+    if (sceneMenuOpen) closeSceneMenu(false); else openSceneMenu();
   });
+  sceneButton.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); openSceneMenu(); }
+  });
+  for (const [index, option] of sceneOptions.entries()) {
+    option.addEventListener("click", () => {
+      const id = option.dataset.sceneId;
+      if (id !== undefined) chooseScene(id);
+    });
+    option.addEventListener("keydown", (event) => {
+      const count = sceneOptions.length;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        sceneOptions[(index + step + count) % count].focus();
+      } else if (event.key === "Home") {
+        event.preventDefault(); sceneOptions[0].focus();
+      } else if (event.key === "End") {
+        event.preventDefault(); sceneOptions[count - 1].focus();
+      } else if (event.key === "Escape") {
+        event.preventDefault(); closeSceneMenu(true);
+      } else if (event.key === "Tab") {
+        closeSceneMenu(false);
+      }
+    });
+  }
   const invalidated = () => { resume(); notify(labels.ui.frameInvalidated); };
   const resumeBlocked = () => notify(labels.ui.mediaResumeBlocked);
   window.addEventListener("preview:frame-invalidated", invalidated);
@@ -162,7 +243,7 @@ export function installPreviewControls(runtime: PreviewRuntime, ready: Promise<v
   }).catch(() => { if (!disposed) { state = "failed"; notify(labels.ui.failed); } });
   return { dispose() {
     if (disposed) return;
-    disposed = true; resume(); cancelAnimationFrame(watcher);
+    disposed = true; closeSceneMenu(false); resume(); cancelAnimationFrame(watcher);
     window.removeEventListener("preview:frame-invalidated", invalidated);
     window.removeEventListener("preview:media-resume-blocked", resumeBlocked);
     for (const name of guardedEvents) document.removeEventListener(name, guard, true);

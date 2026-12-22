@@ -7,10 +7,11 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from abstract.llm.history_context import MediaWireObserver
 from entity.error import UnsupportedModalityError
 from entity.history_type import (
-    AssistantReplyMessage, FormalBlock, HistoryMessage, ImageBlock, ModelMessage,
-    StructuredDataBlock, SystemPromptMessage, TextBlock, ToolResultMessage, UserMessage,
+    AssistantReplyMessage, AudioBlock, FormalBlock, HistoryMessage, ImageBlock, ModelMessage,
+    StructuredDataBlock, SystemPromptMessage, TextBlock, ToolResultMessage, UserMessage, VideoBlock,
 )
 from llm_clients.anthropic_codec import encode_blocks
 from llm_clients.chat_reasoning import encode_reasoning_details
@@ -25,6 +26,7 @@ def to_openai_message(
     is_last_user_message: bool = False,
     *,
     template_reader: Callable[[str], str] | None = None,
+    observe_media: MediaWireObserver | None = None,
     **kwargs: Any,
 ) -> dict[str, Any] | None:
     content = render_message(
@@ -33,10 +35,17 @@ def to_openai_message(
     )
     if content is None:
         return None
-    raw: dict[str, Any] = {
-        "role": message.role.value,
-        "content": [block_as_object(block) for block in content] if isinstance(content, list) else content,
-    }
+    encoded: str | list[dict[str, Any]]
+    if isinstance(content, list):
+        encoded = []
+        for block in content:
+            node = block_as_object(block)
+            if observe_media is not None and isinstance(block, (ImageBlock, AudioBlock, VideoBlock)):
+                observe_media(block, node)
+            encoded.append(node)
+    else:
+        encoded = content
+    raw: dict[str, Any] = {"role": message.role.value, "content": encoded}
     if isinstance(message, ToolResultMessage):
         raw["tool_call_id"] = message.tool_call_id
     elif isinstance(message, AssistantReplyMessage):
@@ -66,6 +75,7 @@ def messages_to_openai_list(
     last_user_message: UserMessage | None = None,
     source: str = "",
     template_reader: Callable[[str], str] | None = None,
+    observe_media: MediaWireObserver | None = None,
     **kwargs: Any,
 ) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
@@ -73,7 +83,7 @@ def messages_to_openai_list(
     for message in messages:
         raw = to_openai_message(
             message, current_character_agent, is_last_user_message=message is last_user_message,
-            template_reader=reader, **kwargs,
+            template_reader=reader, observe_media=observe_media, **kwargs,
         )
         if raw is None:
             continue
@@ -103,7 +113,9 @@ def _image_url_to_anthropic_image(url: str) -> dict[str, Any] | None:
     return {"type": "image", "source": {"type": "url", "url": url}}
 
 
-def _content_to_anthropic_blocks(content: str | list[FormalBlock]) -> list[dict[str, Any]]:
+def _content_to_anthropic_blocks(
+    content: str | list[FormalBlock], *, observe_media: MediaWireObserver | None = None,
+) -> list[dict[str, Any]]:
     if isinstance(content, str):
         return [{"type": "text", "text": content}] if content else []
     result: list[dict[str, Any]] = []
@@ -114,6 +126,8 @@ def _content_to_anthropic_blocks(content: str | list[FormalBlock]) -> list[dict[
             image = _image_url_to_anthropic_image(block.image_url)
             if image is None:
                 raise UnsupportedModalityError("Invalid Anthropic image source")
+            if observe_media is not None:
+                observe_media(block, image)
             result.append(image)
         else:
             raise UnsupportedModalityError(f"Anthropic input cannot represent {type(block).__name__}")
@@ -127,6 +141,7 @@ def messages_to_anthropic_list(
     last_user_message: UserMessage | None = None,
     source: str = "",
     template_reader: Callable[[str], str] | None = None,
+    observe_media: MediaWireObserver | None = None,
     **kwargs: Any,
 ) -> tuple[list[dict[str, Any]], str]:
     system_parts: list[str] = []
@@ -167,12 +182,12 @@ def messages_to_anthropic_list(
         elif isinstance(message, ToolResultMessage):
             pending_tool_results.append({
                 "type": "tool_result", "tool_use_id": message.tool_call_id,
-                "content": _content_to_anthropic_blocks(content) or [{"type": "text", "text": ""}],
+                "content": _content_to_anthropic_blocks(content, observe_media=observe_media) or [{"type": "text", "text": ""}],
                 "is_error": message.is_error,
             })
         else:
             flush_tool_results()
-            blocks = _content_to_anthropic_blocks(content)
+            blocks = _content_to_anthropic_blocks(content, observe_media=observe_media)
             if own_reply:
                 blocks.extend(encode_blocks(message.get_tool_calls()))
             if blocks:

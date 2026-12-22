@@ -36,33 +36,33 @@ Gateway 显式使用 `websocket_protocol.SerializedDrainWebSocketProtocol`，在
 
 ## 输入登记与回执
 
-MessageRouter.route 同步验证会话可写、字段、Profile及全部显式子目标，保序去重；可同步识别的非法目标整条拒绝，不能先登记主输入。主目标通过 message_queue.accept(ready=False) 登记 sequence，再由 Gateway.spawn_work 执行配置准备、首条自动标题、客户端信息、子会话转发与回调安装。
+MessageRouter.route 同步验证会话可写、字段、Profile及全部显式子目标，保序去重；可同步识别的非法目标整条拒绝，不能先登记主输入。主目标通过 `input_terminal.publish(event, ready=False)` 登记 sequence，再由 Gateway.spawn_work 执行配置准备、首条自动标题、客户端信息、子会话转发与回调安装。
 
-含子目标的输入在登记前用 `parse_content_blocks` 解码为有序正式块；不合法的传输块沿原投递回执拒绝，不回显原载荷。后台将正式块转发给子会话，主目标的队列仍使用原传输正文。后台逐目标检查 SubAgentChatResult 与目标ID。子目标正常拒绝不撤销已登记主输入；内部错误/取消走原失败边界，登记记录在关闭时只落History。主队列 mark_ready 后发严格 user_message_delivery，关联 session_id/client_message_id和全部目标 accepted/rejected。归档、Profile/字段/目标、关闭拒绝同样关联原ID；无ID旧客户端仍收到ERROR。
+含子目标的输入在登记前用 `parse_content_blocks` 解码为有序正式块；不合法的传输块沿原投递回执拒绝，不回显原载荷。后台将正式块转发给子会话，主目标的队列仍使用原传输正文。后台逐目标检查 SubAgentChatResult 与目标ID。子目标正常拒绝不撤销已登记主输入；内部错误/取消走原失败边界，登记记录在关闭时只落History。主输入终端 mark_ready 后发严格 user_message_delivery，关联 session_id/client_message_id和全部目标 accepted/rejected。归档、Profile/字段/目标、关闭拒绝同样关联原ID；无ID旧客户端仍收到ERROR。
 
 主 accepted 表示队列登记，子 accepted 表示Inbox注入，不表示模型回应或持久化。专用回执序列化错误真实失败；明确断线只结束发送，不撤销ready或误触发Runtime失败。输入消费与投递回执是独立事实，不能由一个推断另一个。
 
-require_tool_call 为单次 StrictBool，省略false，忙碌时固定false，只传主目标。强制要求只作用初始逻辑请求，Multi初始响应者各一次；不写History/Profile，不用于resume/续轮。活动复检不构成所有编辑操作的强事务锁。
+require_tool_call 为单次 StrictBool，省略false，忙碌时固定false，只传主目标。强制要求只作用初始逻辑请求，主会话初始响应者各一次；不写History/Profile，不用于resume/续轮。活动复检不构成所有编辑操作的强事务锁。
 
 ## 聊天 WebSocket
 
-用量统一为usage正式快照（version=2、revision、token_usage、agents映射），HISTORY_SYNC直接携带，实时SYSTEM.content携带含usage的对象；不再发送旧token_usage/context_tokens标量。握手、轮次、恢复、重新生成、旋转及历史编辑/删除成功响应复用Loop.get_usage_snapshot，角色null必须保留。agents顶层数组仍只表示当前模式名单，与usage.agents不同。前端依sid/revision拒绝迟到快照；后端/前端/预览必须成组升级。query_sessions不增加用量字段或磁盘扫描；互联MCP的GetSessionUsage单独按需加载，返回正式快照与当前配置投影。
+用量统一为usage正式快照（version=2、revision、token_usage、agents映射），HISTORY_SYNC直接携带，实时SYSTEM.content携带含usage的对象；不再发送旧token_usage/context_tokens标量。握手、轮次、恢复、重新生成、旋转及历史编辑/删除成功响应复用Loop.get_usage_snapshot，角色null必须保留。agents顶层数组是当前已加载运行时 Agent 名单投影，与usage.agents不同。前端依sid/revision拒绝迟到快照；后端/前端/预览必须成组升级。query_sessions不增加用量字段或磁盘扫描；互联MCP的GetSessionUsage单独按需加载，返回正式快照与当前配置投影。
 
 `/ws/chat?resume=<sid>` 无resume创建新会话，有resume恢复已有会话；不存在/删除中拒绝，不创建随机替代。该resume不同于REST恢复工具链。握手本身不应用浏览器尚未提交的Profile选择。WS连接准入允许STARTING/RUNNING，STOPPING以1001拒绝；每条新输入复检。
 
 连接登记后全部初始化包在统一try/finally：失败不继续不完整握手；订阅清理失败也释放交互Future与连接登记，旧连接不能清理已接管的新连接。明确断线正常收尾，通用RuntimeError不能当断线。
 
-握手发送 build_hash、server_info、权威审批模式、已应用主身份及 history_sync，并附Agentspace初始resync/locks与必要watcher_error。占用检查在WS接受前执行，已确认的resume会话可在接受后立即发History REST请求。history_sync仍报告活动、计数、名单和用量。MessageRouter在receive前bind_round_done_callback，重连无需发新消息即可收到模式接续完成通知。
+握手发送 build_hash、server_info、权威审批模式、已应用主身份及 history_sync，并附Agentspace初始resync/locks与必要watcher_error。占用检查在WS接受前执行，已确认的resume会话可在接受后立即发History REST请求。history_sync仍报告活动、计数、名单和用量。MessageRouter在receive前bind_round_done_callback，重连无需发新消息即可收到 Loop 接续完成通知。
 
 身份使用 SYSTEM.content.main_agent_identity，带owner/revision、角色及SOUL来源；头像REST必需session_id，只读已加载Loop，归档可读，不隐式恢复。响应含session_id/identity/main/characters，no-store。线程只接收同步捕获的身份、Sandbox和ID，不回查Loop。
 
-普通/随意聊聊明确 agents=[]，Multi为真实名单，无当前Loop则省略。身份发送await后重新查询当前Loop，同步捕获名单、processing、History数和用量再序列化。轮次同步的模式/processing也取当前注册Loop，History/用量材料仍归来源轮次；身份通知省略agents不清旧名单。
+`agents` 是当前已加载 Loop 的只读运行时 Agent 名单投影（主会话为主 Agent + 全部有效角色档案，不含持久化名单字段），无当前Loop则省略。身份发送await后重新查询当前Loop，同步捕获名单、processing、History数和用量再序列化。轮次同步的 processing 也取当前注册Loop，History/用量材料仍归来源轮次；身份通知省略agents不清旧名单。
 
 | 上行类型 | 处理 |
 |---|---|
 | user_message | 登记与后台准备 |
 | confirm_response、ask_response | 解析到FrontendSink交互Future |
-| interrupt | 兼容入口，使用受Owner观察的request_interrupt；前端权威交互为HTTP |
+| interrupt | 兼容入口，使用受Owner观察的输入终端 `InterruptInput` 派发；前端权威交互为HTTP |
 | file_upload | 硬链接优先、copy2回退或Base64保存 |
 | handsfree_mode、ping | 审批模式切换、心跳 |
 | client_diagnostic | 脱敏传输诊断，只记warning，不调Loop或写History |
@@ -90,17 +90,21 @@ Agentspace聊天订阅复用唯一WS。订阅后先发送初始事件，再经Ga
 
 ## 主会话索引与 Loop 交接
 
-chat.SessionManager 保存 SessionInfo 和 parents唯一关系事实。load先构造完整局部表再替换；普通路径可备份恢复/目录重建，prepared目标恢复使用 strict_startup，仅读原主索引，恢复完成后才创建随意聊聊。严格索引检查ID唯一、status、parents和类型，未知失败不伪空。
+chat.SessionManager 保存 SessionInfo 和 parents唯一关系事实。load先构造完整局部表再替换；普通路径可备份恢复/目录重建，prepared目标恢复使用 strict_startup，仅读原主索引，恢复完成后才执行索引迁移写出并创建固定内置会话。严格索引检查ID唯一、status、parents、策略字段和类型，未知失败不伪空。
 
-旧parent可在内存转parents，旧continuation忽略；写出剔除parent/continuation/continuations。project_session_views纯投影去重关系，延续按created_at/ID排序，顶层保留输入顺序。缺失父ID不补写，删除目标不抹除其他会话历史父ID。GET /api/sessions必含continuations数组，普通列表隐藏随意聊聊。
+索引文件是版本化对象根（`SESSION_INDEX_VERSION=2`，`{version, sessions}`）。旧版裸数组索引在内存迁移：旧 `parent`/`multi` 映射为 `fixed_builtin=false`、`loaded_toolsets_locked=false`，`loaded_toolsets` 合并读取旧会话级 `loaded_toolsets.json`（缺失或空时默认 `core`），旧 `multi` 丢弃名单字段；旧 `colloquy` 映射为 `fixed_builtin=true`、`loaded_toolsets_locked=true`、固定初始工具集。迁移后重写 v2 索引并清理已迁移的旧 `loaded_toolsets.json`（strict_startup 下延迟到恢复完成后写出）。v2 条目缺策略字段或仍含 `loop_type`/`agents` 等退役字段时严格拒绝，不伪造默认。旧 `parent`/`continuation`/`continuations` 冗余键在写出时剔除。`loaded_toolsets` 字段随索引读写，不再有独立工具集状态文件。
 
-System SessionManager持有当前/退役Loop和队列。关闭分freeze_inputs、stop_rounds、flush_inputs，不并发保存共享History。replace_loop(continue_reply=True)要求活跃来源、共享History、空闲目标，拒绝随意聊聊；发布前同步交接当前Profile、刷新意图OR和回调，目标队列封闭消费。真实协调task等旧回复/consumer/工具结果/用量结算，按原sequence交接输入，再release_handoff；不等待新LLM整段完成。取消保留真实输入，失败/关闭abort并明确拒绝，旧回调不能覆盖重连回调。详见 [entry](../entry/DEV-README.md)。
+project_session_views纯投影去重关系，延续按created_at/ID排序，顶层保留输入顺序。缺失父ID不补写，删除目标不抹除其他会话历史父ID。GET /api/sessions 投影必含 `continuations`、`fixed_builtin`、`loaded_toolsets_locked`、`loaded_toolsets`，包含固定内置会话（侧栏普通列表由前端按 `fixed_builtin` 字段过滤），不复用旧 `loop_type`/`agents` 字段。
 
-query_sessions 只读主索引投影和当前Loop映射，运行循环内无await捕获，排除删除中/孤立退役Loop与独立子Agent。按last_activity_at降序、ID升序，置顶不参与；默认20、最多100，total先于分页。未加载processing=false/phase=null，已加载用公开loop_type/is_active。无固定跨页快照，不隐式加载、不读History/写索引；分页不限制全索引扫描成本。
+System SessionManager持有当前/退役Loop和队列，并为每个已注册主 Loop 订阅 FrontendSink 输出订阅者；交接时先订阅新 Loop，旧 Loop 完成收尾后再解除订阅并关闭终端，轮次用量/审批模式/身份与聊天输出均经 Loop 输出事件送达 WS。关闭分freeze_inputs、stop_rounds、flush_inputs，不并发保存共享History。`replace_loop(continue_reply=True)` 仅作为内部 Loop 交接基础设施保留（无工具或 API 入口），要求活跃来源、共享History、空闲目标，拒绝 `fixed_builtin` 会话；发布前同步交接当前Profile、刷新意图OR和回调，目标队列封闭消费。真实协调task等旧回复/consumer/工具结果/用量结算，按原sequence交接输入，再release_handoff；不等待新LLM整段完成。取消保留真实输入，失败/关闭abort并明确拒绝，旧回调不能覆盖重连回调。详见 [entry](../entry/DEV-README.md)。
 
-`ensure_session_loop` 在 Runtime 所属循环内同步恢复已索引主会话，统一使用正式会话目录和 FrontendSink。WS连接、历史骨架/正文/资源索引及互联读取/端点工具显式加载；WS输入、动态投递、Cron、终结与运行期子Agent反馈要求可写。归档的冷加载不绑定Cron和goal、不写回Multi名单，拒绝新输入；状态观察与其他既有已加载检查使用 `get_loop`。会话查询的 parents 和 continuations 来自同一索引投影。
+History 持久化边界：普通聊天输入、模型回复与编辑只进入内存 History 并登记脏，由 HistoryPersistenceSystem 每 30 秒周期刷盘，`PERSISTED`/回执不表示已落盘。会话生命周期立即边界通过 `IHistoryPersistenceSystem` 执行：新建带上下文会话与旋转后新会话 History 首次写入走 `persist_explicit`；合并/分支/旋转/终结前先刷盘已加载来源 Loop，再展开摘要/归档；删除先停止运行时并刷盘再移除索引/目录；内部 Loop 交接在旧 Loop 完全收尾后刷盘再注销。归档/终结始终按 guard 拒绝跨等待变化，不借立即刷盘放宽并发复核。详见 [system](../system/DEV-README.md)。
 
-HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务请求由Gateway TaskOwner管理，无需浏览器先加载Loop。终结先进入goal termination_scope，第一个业务await停止捕获父轮次，再复核Loop、停止子Agent、摘要/归档。Parent/Multi在元数据等待前捕获公开History/活动guard，每次等待后及标签保存/归档前复核同一guard和队列空闲；新回复即使已结束、输入尚未ready或模式交接未完也拒绝归档。仅辅助元数据失败可warnings，必要保存/生命周期失败传播。已归档终结直接确认，随意聊聊拒绝。
+query_sessions 只读主索引投影和当前Loop映射，运行循环内无await捕获，排除删除中/孤立退役Loop与独立子Agent。按last_activity_at降序、ID升序，置顶不参与；默认20、最多100，total先于分页。未加载processing=false/phase=null，已加载用 is_active 与活动快照。无固定跨页快照，不隐式加载、不读History/写索引；分页不限制全索引扫描成本。
+
+`ensure_session_loop` 在 Runtime 所属循环内同步恢复已索引主会话，统一使用正式会话目录、FrontendSink 与会话记录字段构造统一 `AgentLoop`，注入 FrontendSink 交互后台并登记输出订阅。WS连接、历史骨架/正文/资源索引及互联读取/端点工具显式加载；WS输入、动态投递、Cron、终结与运行期子Agent反馈要求可写。归档的冷加载不绑定Cron和goal，拒绝新输入；状态观察与其他既有已加载检查使用 `get_loop`。会话查询的 parents 和 continuations 来自同一索引投影。
+
+HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务请求由Gateway TaskOwner管理，无需浏览器先加载Loop。终结先进入goal termination_scope，第一个业务await停止捕获父轮次，再复核Loop、停止子Agent、摘要/归档。主会话 Loop 在元数据等待前捕获公开History/活动guard，每次等待后及标签保存/归档前复核同一guard和队列空闲；新回复即使已结束、输入尚未ready或内部 Loop 交接未完也拒绝归档。仅辅助元数据失败可warnings，必要保存/生命周期失败传播。已归档终结直接确认，`fixed_builtin` 会话拒绝。
 
 终结不是普通输入排他事务。拒绝时摘要可能已经写入，已有ensure_summary会复用缓存；需要最新摘要时须显式重生成后再终结，不保证普通重试自动刷新。分支/合并备齐全部摘要、最近10轮文本和变量后，严格初始化新会话、按目标主身份限定摘要受众，再归档来源；不借用任意已加载Loop。人工合并/分支默认手动并取首来源配置，MCP创建固定YOLO且缺省统一取全局最近配置。自动旋转的严格目标转移见目标包。
 
@@ -115,7 +119,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | `/api/sessions`、`/api/tags` | 列表、标签、标题、自动元数据、置顶、终结、分支、合并、永久删除 |
 | `/api/sessions/{id}/status` | exists/occupied/processing/activity；不创建Loop，删除中exists=false。默认包含视觉资源，include_visual_resources=false跳过视觉读取 |
 | `/api/sessions/{id}/history/{skeleton,page,resources}` | 全历史骨架/追加后缀、索引页、资源索引 |
-| `/api/sessions/{id}/history/media...` | 媒体实例页、严格开关保存、按需原媒体 |
+| `/api/sessions/{id}/history/media...` | 媒体实例页、严格策略保存、按需原媒体 |
 | `/api/sessions/{id}/messages...`、`/regenerate`、`/resume`、`/regenerate-summary` | 编辑/删除、重生成、从现有History续工具链、摘要 |
 | `/api/sessions/{id}/variables`、`/tab-capabilities` | 变量池与轻量Tab能力 |
 | `/api/sessions/{id}/file-changes...` | 文件修改摘要与分页 |
@@ -123,7 +127,7 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 | `/api/sessions/{id}/shells...`、`/cron-tasks...` | 长期Shell/Cron列表、停止/触发/取消 |
 | `/api/confirm/{request_id}`、`/api/ask/{request_id}`、`/api/interrupt/{session_id}` | 审批、按题回答、中断权威结果 |
 | `/api/characters/{avatars,profiles}` | 会话头像与动态角色档案，无密钥 |
-| `/api/llm/{profiles,clients}`、`/api/sessions/{id}/llm-profile` | Profile CRUD、客户端、持久化选择指针 |
+| `/api/llm/{profiles,clients,soul-files}`、`/api/sessions/{id}/llm-profile` | Profile CRUD、客户端、可选SOUL文件、持久化选择指针 |
 | `/api/approval/profile`、`/api/metadata/profile`、`/api/modality/profiles` | 全局用途引用 |
 | `/api/agent-loop/settings` | 全局max_tool_turns，null默认90，严格正安全整数 |
 | `/api/mcp/config-location` | 定位工作空间内的 MCP 配置文件；返回相对路径，不读取正文或触发连接 |
@@ -139,19 +143,19 @@ HTTP与互联MCP通过 `session_lifecycle` 共用终结和继承函数，业务�
 
 History REST是整体History的读取投影。完整骨架和追加后缀都带live_history_links，仅包含本次骨架中身份明确的行。assistant流身份随正式消息存在于进程内，重启后旧消息仍按History行ID读取。tool_call_id配对本地请求/结果，结果可从下一页更新上一页的锚点卡，正文页仅声明本页覆盖范围。assistant 行的 `reply_parts` 按顺序投影正文和思考。修改在活动时返回 409，保存后发送 `history_updated`，前端取消旧页并重取。媒体位置按正式正文、回复正文部件及嵌入正文依序编号，嵌入显示发送者，承载工具保留 Role 和调用 ID。
 
-媒体页默认100、最多500，不带Base64/描述正文；六个enabled/disabled数量、inline字符及未知载荷数量是全History聚合。PUT必须真实bool的send_multimodal与expected_send_multimodal，严格保存候选后返回权威状态；处理中允许修改，仅影响下一请求。已加载归档GET可补旧身份，用户PUT403；无Loop/旋转409，缺失404。补身份可能严格写盘并传播失败，不能声称所有GET纯读。
+媒体页默认 100、最多 500，不带 Base64 或描述正文。每项含 `media_policy`，`policy_totals` 对全部 History 返回 `auto`、`no_forward`、`fixed_forward` 的数量、内联字符数与未知载荷数。PUT 严格接受 `media_policy` 和 `expected_media_policy`，先比较期望策略再保存，提交后返回权威值；处理中允许改下一逻辑请求的策略。归档 PUT 403，无 Loop/旋转 409，缺失 404；GET 补旧身份可能写盘并传播失败。
 
-媒体content仅解码一个块，HTTP(S)307由浏览器读取，服务端不抓URL；无临时文件/Range，nosniff，SVG加sandbox CSP。关闭不减少磁盘体积。超时须GET确认，不自动重试PUT。清单不含独立子会话、Markdown或未提交上传。
+媒体content仅解码一个块，HTTP(S)307由浏览器读取，服务端不抓URL；无临时文件/Range，nosniff，SVG加sandbox CSP。修改发送策略不减少磁盘体积。超时须GET确认，不自动重试PUT。清单不含独立子会话、Markdown或未提交上传。
 
-变量REST复用AgentspaceService.session_variables，值/meta/issues与工具一致；无需Loop，归档/随意聊聊可读。tab-capabilities因媒体依赖已加载Loop，未就绪/旋转409，仅返回数量和可展示内容标志。变量有界线程读取，scan_complete=false明确不完整，错误保留path，不伪空。变量在ws:sessions资源目录，聊天永久删除不自动清理这些文件。
+变量REST复用AgentspaceService.session_variables，值/meta/issues与工具一致；无需Loop，归档/固定内置会话可读。tab-capabilities因媒体依赖已加载Loop，未就绪/旋转409，仅返回数量和可展示内容标志。变量有界线程读取，scan_complete=false明确不完整，错误保留path，不伪空。变量在ws:sessions资源目录，聊天永久删除不自动清理这些文件。
 
 文件修改统计在聊天存储目录file_changes.es，非ws资源目录；缺文件空，损坏/缺key/残留备份失败。新增后删除隐藏、原有删除红色、删除重建modified，operation_count包含隐藏操作；前端合成父目录不计摘要。分页默认100、最多200，返回前再查存在性，归档/无Loop可读。
 
 ## Profile、审批与目标
 
-会话超限设置独立于Profile和审批：GET/PUT context-limit返回SessionContextLimitState四字段session_id/mode/revision/editable，mode仅rotate/compress；PUT必须提交mode及严格非负安全整数expected_revision，禁止额外字段。两接口no-store，不恢复Loop。缺失/删除中404；归档写入和固定Colloquy写入403；修订冲突409；参数422；未知存储/生命周期错误传播。每次成功写入（含同值）revision递增。会话服务的同步准入/比较/写入无await，不因正在回复而拒绝，不改变History或活动guard。
+会话超限设置独立于Profile和审批：GET/PUT context-limit返回SessionContextLimitState四字段session_id/mode/revision/editable，mode仅rotate/compress；PUT必须提交mode及严格非负安全整数expected_revision，禁止额外字段。两接口no-store，不恢复Loop。缺失/删除中404；归档写入和 `fixed_builtin` 写入403；修订冲突409；参数422；未知存储/生命周期错误传播。每次成功写入（含同值）revision递增。会话服务的同步准入/比较/写入无await，不因正在回复而拒绝，不改变History或活动guard。
 
-缺文件默认rotate，随意聊聊固定compress；新建、继续/合并、MCP创建和自动后继不继承，同sid模式切换保留。动作在超限处理开始前固定，终结期间对来源保存新选择不能撤销本次旋转或带到后继。设置无WS广播，前端菜单打开/重连读取最新值，未知写入不自动重试，重读后依revision防止迟到写覆盖。持久化细则见[system](../system/DEV-README.md)。
+缺文件默认rotate，`fixed_builtin` 固定compress且不可编辑；新建、继续/合并、MCP创建和自动后继不继承设置。动作在超限处理开始前固定，终结期间对来源保存新选择不能撤销本次旋转或带到后继。设置无WS广播，前端菜单打开/重连读取最新值，未知写入不自动重试，重读后依revision防止迟到写覆盖。持久化细则见[system](../system/DEV-README.md)。
 
 Profile写v2.2。HTTP扁平DTO必含真实bool force_read_media_as_user、default_headers字符串字典和client_kwargs JSON对象。POST/PUT在Store写入前复核 JSON 结构及有限数字。ProfileConfigurationRoute 的 422 仅投影字段位置、类型和错误说明。Profile完整图、旧版本和客户端作用域见 [system](../system/DEV-README.md)。
 
@@ -175,9 +179,9 @@ SessionExportService为Gateway叶服务，无History缓存，只读已恢复空�
 
 ## 持久化与维护
 
-默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json、history.es（A1V1）、summary.txt、token_usage.json、context_limit.es及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。context_limit.es使用独立v1 key，缺文件默认rotate/0，坏key/字段/备份失败，不复制到新会话。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略。
+默认聊天存储为workspace/sessions，与ws:sessions资源目录不同。主索引_index.json、history.es（A1V2）、summary.txt、token_usage.json、context_limit.es及工具/指针文件由SessionStore管理；approval_mode.es的v1由审批服务持有Store。context_limit.es使用独立v1 key，缺文件默认rotate/0，坏key/字段/备份失败，不复制到新会话。History含坏新key不得回退旧key，审批模式有自己明确的回退手动策略。
 
-固定随意聊聊 ID 或实际/索引类型为 colloquy 的会话不能归档、参与自动旋转。SessionManager.archive 在目标、索引与端点效果前拒绝；rotate_session 在移除来源 Loop、改 ID 和资源交接前同时检查来源/目的；chat.SessionManager.archive 在 strict/non-strict 的任何写入前再次保护。使用既有 COLLOQUY_OPERATION_FORBIDDEN/SessionAccessError，不新增协议。ensure_colloquy_session 不自动解归档、拼接历史或迁回资源；已错误归档的固定会话与随机后继须在另行核实后恢复，源码升级本身不代表已解锁。
+`fixed_builtin` 固定内置会话（索引字段或当前 Loop 状态）不能删除、归档、终结或参与自动旋转，`loaded_toolsets_locked` 拒绝修改会话工具集。SessionManager.archive/rotate_session 与 chat.SessionManager.archive/remove 在写入前拒绝；使用既有 COLLOQUY_OPERATION_FORBIDDEN/SessionAccessError，不新增协议。`ensure_colloquy_session` 以固定 ID 创建并写入 `fixed_builtin=true`、`loaded_toolsets_locked=true`、固定初始 `loaded_toolsets`、标题与置顶，不自动解归档、拼接历史或迁回资源；已错误归档的固定会话与随机后继须在另行核实后恢复，源码升级本身不代表已解锁。
 
 自动延续继承审批模式，手工分支/合并默认手动；Shell断线不停止，旋转迁移，终结/删除/应用退出停止。全局循环配置保存后各Loop下一检查生效，不中断当前批次，不广播；超时不能证明PUT未提交。
 

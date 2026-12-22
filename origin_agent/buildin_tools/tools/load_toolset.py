@@ -1,7 +1,7 @@
 """LoadToolset — 按需加载工具集到当前会话。
 
 通过模块级 ``TOOLSET`` 对象声明工具。
-属于 core 工具集，始终对当前 Loop 可见（availability=EVERY）。
+属于 core 工具集，始终对当前 Loop 可见。
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from abstract.tools.tool import TypedTool, BaseToolSet, TypedToolExecution, ToolHandlerResult, tool_error, tool_result
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -37,6 +37,11 @@ def _handle_load_toolset(args: dict[str, Any], context: ToolContext | None = Non
     loop = context.loop if context is not None else None
     if loop is None:
         return tool_error("No loop context available")
+    if loop.loaded_toolsets_locked:
+        return tool_error(
+            "This session's loaded toolsets are locked and cannot be modified.",
+            code="loaded_toolsets_locked",
+        )
 
     tool_registry = _get_registry()
     results: dict[str, Any] = {}
@@ -75,7 +80,7 @@ def _build_load_toolset_description(registry: IToolRegistry | None = None) -> st
 None. This tool is always available.
 
 ## Effect
-Adds the named toolsets to the session's loaded set. Loading a toolset does not grant permission by itself: tools appear in the next LLM request only if they also pass the current Loop's availability, danger-level, runtime-availability, and other authorization filters. Already-loaded toolsets are idempotent (no error).
+Adds the named toolsets to the session's loaded set. Loading a toolset does not grant permission by itself: tools appear in the next LLM request only if they also pass the current role's danger-level limit, runtime-availability check, and other authorization filters. Already-loaded toolsets are idempotent (no error). Sessions whose loaded toolsets are locked reject this tool.
 
 ## Returns
 ```json
@@ -136,7 +141,6 @@ class LoadToolsetTool(TypedTool[None]):
             state_type=type(None), name="LoadToolset", toolset="core",
             schema={**_LOAD_TOOLSET_SCHEMA_BASE, "description": _build_load_toolset_description()},
             danger_level=ToolDangerLevel.safe,
-            availability=ToolAvailability.EVERY,
             dynamic_schema_overrides=self._schema_description,
         )
 

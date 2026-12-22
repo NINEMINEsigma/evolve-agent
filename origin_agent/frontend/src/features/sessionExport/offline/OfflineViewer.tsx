@@ -238,16 +238,16 @@ export default function OfflineViewer({ data }: { data: OfflineExportData }) {
           </div>
           <div className="offline-controls">
             <label className="offline-toggle">
-              <input type="checkbox" checked={stageEnabled} onChange={(e) => setStageEnabled(e.target.checked)} />
+              <input className="ui-checkbox" type="checkbox" checked={stageEnabled} onChange={(e) => setStageEnabled(e.target.checked)} />
               {exportLabels.stage}
             </label>
             <label className="offline-toggle">
-              <input type="checkbox" checked={chatStyleEnabled} onChange={(e) => setChatStyleEnabled(e.target.checked)} />
+              <input className="ui-checkbox" type="checkbox" checked={chatStyleEnabled} onChange={(e) => setChatStyleEnabled(e.target.checked)} />
               {exportLabels.chatStyle}
             </label>
           </div>
           <p>{exportLabels.limitations}</p>
-          {stageHtml && <details><summary>{exportLabels.stage} · {exportLabels.source}</summary><pre>{stageHtml}</pre></details>}
+          {stageHtml && <details className="ui-disclosure"><summary>{exportLabels.stage} · {exportLabels.source}</summary><pre>{stageHtml}</pre></details>}
           <IssueList issues={issues} />
         </header>
         <main className="chat-area offline-chat-area">

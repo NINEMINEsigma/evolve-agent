@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Sidebar from "./Sidebar";
 import Header from "./Header";
 import Lightbox from "./Lightbox";
@@ -11,7 +11,6 @@ import SessionExportDialog from "../features/sessionExport/SessionExportDialog";
 import { useSessionExport } from "../features/sessionExport/useSessionExport";
 import type { WebSocketState } from "../hooks/useWebSocket";
 import { STORAGE_KEYS } from "../constants/storage";
-import { COLLOQUY_SID } from "../constants/session";
 import { DIMENSIONS } from "../constants/dimensions";
 import { usePersistentState } from "../hooks/usePersistentState";
 import { usePersistentSessionState } from "../hooks/usePersistentSessionState";
@@ -105,42 +104,12 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  const handleToggleMessageVisibility = useCallback((messageId: string, agentName: string) => {
-    const msg = useChatRuntimeStore.getState().contentByRowId[messageId];
-    if (msg == null || typeof msg.messageIndex !== "number") return;
-    let curVisible = [...(msg.visibleCharacters || ["all-agents"])] as string[];
-    let curResponse = [...(msg.responseCharacters || [])];
-    if (curVisible.includes("all-agents")) {
-      curVisible = ws.agents.length > 0 ? [...ws.agents] : curVisible.filter((a) => a !== "all-agents");
-    }
-    const vis = curVisible.includes(agentName);
-    const res = curResponse.includes(agentName);
-    if (!vis && !res) {
-      curVisible.push(agentName);
-      curResponse = curResponse.filter((a) => a !== agentName);
-    } else if (vis && !res) {
-      if (!curResponse.includes(agentName)) curResponse.push(agentName);
-    } else {
-      curVisible = curVisible.filter((a) => a !== agentName);
-      curResponse = curResponse.filter((a) => a !== agentName);
-    }
-    const allVisible = ws.agents.length > 0 && ws.agents.every((a) => curVisible.includes(a));
-    const newVisible = allVisible ? ["all-agents"] : curVisible;
-    ws.updateMessageVisibility(messageId, newVisible);
-    useChatRuntimeStore.setState((state) => ({
-      contentByRowId: {
-        ...state.contentByRowId,
-        [messageId]: { ...msg, visibleCharacters: newVisible, responseCharacters: curResponse },
-      },
-    }));
-  }, [ws.agents, ws.updateMessageVisibility]);
-
   const currentSession = ws.sessions.find((session) => session.id === ws.sessionId);
   const currentSessionArchived = currentSession?.status === "archived";
   const contextLimit = useSessionContextLimit({
     sessionId: ws.sessionId, ready: ws.isReady, menuOpen: commandMenuOpen, archived: currentSessionArchived,
   });
-  const sessionTitle = ws.sessionId === COLLOQUY_SID
+  const sessionTitle = currentSession?.fixed_builtin
     ? "随意聊聊"
     : currentSession?.title || "未命名会话";
 
@@ -170,7 +139,6 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     fileChanges: tabSystem.fileChanges,
     goals: tabSystem.goals,
     sessionId: ws.sessionId,
-    onToggleMessageVisibility: handleToggleMessageVisibility,
     setLightboxSrc,
     currentSessionArchived,
     stageState,
@@ -198,7 +166,7 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
       onToggleChatStylePaused={() => setChatStylePaused((v) => !v)}
       chatStyleStatusText={chatStyleStatusText}
       contextLimit={contextLimit}
-      contextLimitFixed={ws.sessionId === COLLOQUY_SID || currentSession?.loop_type === "colloquy"}
+      contextLimitFixed={currentSession?.fixed_builtin === true}
     />
   );
   const tabRailFooter = (
@@ -218,11 +186,10 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
         sessionTitle={sessionTitle}
         tokenUsage={ws.usage?.token_usage ?? null}
         agentUsage={ws.agentUsage}
-        isMultiAgent={ws.isMultiAgent}
+        hasMultipleAgents={ws.hasMultipleAgents}
         primaryAgentName={ws.primaryAgentName}
         sidebarCollapsed={effectiveSidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-        agents={ws.agents}
         isMobile={isMobile}
         llmProfiles={ws.llmProfiles}
         modelMenuBlocked={performanceTelemetryOpen || !!lightboxSrc || onboardingRun || sessionExport.isOpen || commandMenuOpen}

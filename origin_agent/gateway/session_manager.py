@@ -1,4 +1,4 @@
-"""SessionManager — 管理 session 生命周期与 ParentAgentLoop 映射。
+"""SessionManager — 管理 session 生命周期与主会话 AgentLoop 映射。
 
 从 gateway/server.py 的全局变量和 HTTP 端点逻辑中抽出。
 通过 Application.current() 访问单例，替代模块级 sessions 全局变量。
@@ -27,7 +27,7 @@ from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
 from interface.tool_registry import IToolRegistry
 from entity.puretype import (
-    Loop, LoopMeta, Role, SessionInfo, SessionView, ClientInfo, ShutdownInputReport,
+    Role, SessionInfo, SessionView, ClientInfo, ShutdownInputReport,
     QueuedMessage, SubAgentFeedbackDelivery, LLMProfile, ApprovalMode, GoalStatus, GoalTransferState,
     SessionQueryRequest, SessionQueryItem, SessionQueryPage,
     LoopContinuationState, MainSessionActivitySource, SessionStatus,
@@ -37,7 +37,10 @@ from entity.error import (
     ApplicationStoppingError, LifecycleFailure, SessionAccessError, SessionArchiveEffectsError,
     SessionContextLimitStorageError,
 )
+from entity.puretype_after import CancelInput, InterruptInput
+from interface.agent_output import IAgentOutputSubscription
 from system.lifecycle import close_resources
+from system.persistence_io import retry_persistence_read
 from system.session_goals.service import SessionGoalService
 from system.session_goals.store import SessionGoalStore
 from system.session_store import SessionStore
@@ -45,29 +48,28 @@ from gateway.chat import SessionManager as ChatSessionManager
 from entity.constant import (
     SESSIONS_DIR_NAME, SYSTEM_QUIESCE_TIMEOUT_SECONDS, SYSTEM_CHARACTER_NAME,
     ApplicationState, GatewayErrorCode,
-    COLLOQUY_SESSION_ID,
+    COLLOQUY_INITIAL_LOADED_TOOLSETS, COLLOQUY_SESSION_ID,
     MAX_CONTEXT_LIMIT_REVISION,
 )
 
 if TYPE_CHECKING:
-    from entry.base_agent_loop import BaseAgentLoop, IMainSessionLoop
-    from entry.multi_agent_loop import MultiAgentLoop
+    from entry.agent_loop import AgentLoop
+    from entry.base_agent_loop import IMainSessionLoop
 
 logger = logging.getLogger(__name__)
 
 
 class SessionManager(ISessionManager):
-    """Session 生命周期管理 + ParentAgentLoop 映射。
+    """Session 生命周期管理 + 主会话 Loop 映射。
 
     持有：
     - _chat_sm: 底层的 chat.SessionManager（持久化、TTL、标签）
-    - _loops: session_id → ParentAgentLoop 映射
+    - _loops: session_id → 主会话 AgentLoop 的 IMainSessionLoop 视图
 
     方法：
     - ensure_session_loop(session_id, writable=False) → IMainSessionLoop
-    - get_loop(session_id) → ParentAgentLoop | None
-    - terminate_session(session_id)
-    - archive_session(session_id)
+    - get_loop(session_id) → IMainSessionLoop | None
+    - archive(session_id)
     - rotate_session(old_sid, new_sid)
     """
 
@@ -89,6 +91,7 @@ class SessionManager(ISessionManager):
         self._retirement_tasks: set[asyncio.Task[None]] = set()
         self._stop_task: asyncio.Task[None] | None = None
         self._discarded_loops: set[IMainSessionLoop] = set()
+        self._frontend_subscriptions: dict[IMainSessionLoop, IAgentOutputSubscription] = {}
         self._endpoint_archiver: Callable[[str, str | None], None] | None = None
 
     async def virtual_awake(self) -> None:
@@ -98,18 +101,21 @@ class SessionManager(ISessionManager):
         store = SessionGoalStore(Path(self._store_path))
         transfers = store.list_transfers()
         strict_startup = any(item.state is GoalTransferState.prepared for item in transfers)
-        self._chat_sm = ChatSessionManager(self._store_path, strict_startup=strict_startup)
+        self._chat_sm = retry_persistence_read(
+            lambda: ChatSessionManager(self._store_path, strict_startup=strict_startup),
+            description="session index startup load",
+        )
         if not strict_startup:
             self.ensure_colloquy_session()
         self._goals = SessionGoalService(
             self, self.runtime, self.get_system(ICronRouter), self.get_system(IApprovalSystem), store,
         )
-        from entity.constant import COLLOQUY_SESSION_ID
         session_ids = [info.id for info in self._chat_sm.get_all()]
         if self._chat_sm.exists(COLLOQUY_SESSION_ID):
             session_ids.append(COLLOQUY_SESSION_ID)
         self._goals.initialize(session_ids, recovery_index=self._chat_sm.get_goal_recovery_index())
         if strict_startup:
+            self._chat_sm.flush_pending_index_migration()
             self.ensure_colloquy_session()
         self.get_system(ICronRouter).bind_main_session_loader(
             self._load_main_session_for_cron, is_main_session=self._is_indexed_main_session,
@@ -130,13 +136,36 @@ class SessionManager(ISessionManager):
                for loop in self._owned_loops() if loop not in self._discarded_loops):
             raise LifecycleFailure("Session inputs were not committed before system removal")
         self.get_system(ICronRouter).unbind_main_session_loader()
+        release_failures: list[BaseException] = []
+        for loop in self._owned_loops():
+            try:
+                loop.loop.release_history_persistence()
+            except BaseException as error:
+                release_failures.append(error)
+            self._detach_frontend_output(loop)
         self._loops.clear()
         self._retiring_loops.clear()
         self._discarded_loops.clear()
         self._client_infos.clear()
+        if release_failures:
+            raise BaseExceptionGroup("Session Loop persistence retirement failed", release_failures)
 
     def _owned_loops(self) -> tuple[IMainSessionLoop, ...]:
         return tuple(dict.fromkeys((*self._loops.values(), *self._retiring_loops)))
+
+    def _attach_frontend_output(self, loop: IMainSessionLoop) -> None:
+        if loop in self._frontend_subscriptions:
+            return
+        sink = self.get_system(IFrontendSink)
+        self._frontend_subscriptions[loop] = loop.output_terminal.subscribe(sink)
+
+    def _detach_frontend_output(self, loop: IMainSessionLoop | None) -> None:
+        if loop is None:
+            return
+        subscription = self._frontend_subscriptions.pop(loop, None)
+        if subscription is not None:
+            subscription.unsubscribe()
+        loop.loop.output_terminal.close()
 
     # -- 委托给底层 ChatSessionManager 的方法 --
 
@@ -173,8 +202,8 @@ class SessionManager(ISessionManager):
     def get_all(self) -> list[SessionInfo]:
         return self._chat_sm.get_all()
 
-    def get_session_views(self, *, include_colloquy: bool = False) -> list[SessionView]:
-        return self._chat_sm.get_session_views(include_colloquy=include_colloquy)
+    def get_session_views(self, *, include_fixed_builtin: bool = True) -> list[SessionView]:
+        return self._chat_sm.get_session_views(include_fixed_builtin=include_fixed_builtin)
 
     def query_sessions(self, request: SessionQueryRequest) -> SessionQueryPage:
         """Capture indexed main-session metadata and existing Loop state without yielding."""
@@ -187,7 +216,7 @@ class SessionManager(ISessionManager):
         if current_loop is not runtime.loop:
             raise LifecycleFailure("Session queries cannot run on a foreign loop")
 
-        metadata = self.get_session_views(include_colloquy=True)
+        metadata = self.get_session_views(include_fixed_builtin=True)
         loops = self.get_all_loops()
         with self._deleting_sessions_lock:
             deleting = frozenset(self._deleting_sessions)
@@ -210,7 +239,6 @@ class SessionManager(ISessionManager):
                 continuations=list(info.continuations),
                 last_activity_at=info.last_activity_at,
                 status=info.status,
-                loop_type=managed_loop.loop_type if managed_loop is not None else info.loop_type,
                 loaded=managed_loop is not None,
                 processing=managed_loop.is_active() if managed_loop is not None else False,
                 phase=activity.phase if activity is not None else None,
@@ -239,12 +267,7 @@ class SessionManager(ISessionManager):
         return info
 
     def _is_fixed_context_limit_session(self, session_id: str, info: SessionInfo) -> bool:
-        current = self.get_loop(session_id)
-        return (
-            session_id == COLLOQUY_SESSION_ID
-            or info.loop_type == Loop.colloquy
-            or (current is not None and current.loop_type == Loop.colloquy)
-        )
+        return info.fixed_builtin
 
     def get_context_limit_state(self, session_id: str) -> SessionContextLimitState:
         """Read a persisted setting without creating a Loop or default file."""
@@ -272,7 +295,7 @@ class SessionManager(ISessionManager):
         if self._is_fixed_context_limit_session(session_id, info):
             raise SessionAccessError(
                 GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
-                "Colloquy context-limit mode is fixed",
+                "Fixed built-in context-limit mode is locked",
             )
         if info.status == SessionStatus.archived:
             raise SessionAccessError(
@@ -305,14 +328,13 @@ class SessionManager(ISessionManager):
         parent_sid: str | None = None,
         parents: list[str] | None = None,
         role: Role = Role.USER,
-        loop_meta: LoopMeta | None = None,
         *, strict: bool = False, approval_mode: ApprovalMode = ApprovalMode.MANUAL,
         ) -> str:
         if not isinstance(approval_mode, ApprovalMode):
             raise TypeError("Initial approval mode must be an ApprovalMode")
         session_id = self._chat_sm.create_with_context(
             context, parent_sid=parent_sid, parents=parents,
-            role=role, loop_meta=loop_meta, strict=strict,
+            role=role, strict=strict,
         )
         self._initialize_session_approval(session_id, strict=strict, approval_mode=approval_mode)
         return session_id
@@ -359,12 +381,10 @@ class SessionManager(ISessionManager):
         info = self.get(session_id)
         if info is None or self.is_session_deleting(session_id):
             raise SessionAccessError(GatewayErrorCode.SESSION_NOT_FOUND, session_id, "Session not found")
-        current_loop = self.get_loop(session_id)
-        if (session_id == COLLOQUY_SESSION_ID or info.loop_type == Loop.colloquy
-                or (current_loop is not None and current_loop.loop_type == Loop.colloquy)):
+        if info.fixed_builtin:
             raise SessionAccessError(
                 GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
-                "Colloquy sessions cannot be archived",
+                "Fixed built-in sessions cannot be archived",
             )
         if successor_session_id is not None:
             successor = self.get(successor_session_id)
@@ -500,7 +520,7 @@ class SessionManager(ISessionManager):
     async def _stop_rounds(self) -> None:
         loops = self._owned_loops()
         for managed in loops:
-            managed.loop.interrupt()
+            managed.loop.input_terminal.signal(CancelInput(reason="shutdown"))
 
         async def stop_one(managed: IMainSessionLoop) -> None:
             actions = [managed.stop_reply_tasks]
@@ -561,11 +581,12 @@ class SessionManager(ISessionManager):
         queue = managed.loop.message_queue
         if queue is None:
             raise LifecycleFailure("Shutdown feedback requires a main input queue")
+        from entry.input_terminal import build_queued_input
         for item in items:
             if item.delivered:
                 continue
-            queue.accept_shutdown_transfer(item.sequence, QueuedMessage(
-                content=item.text, character_name=SYSTEM_CHARACTER_NAME, source="subagent",
+            queue.accept_shutdown_transfer(item.sequence, build_queued_input(
+                item.text, character_name=SYSTEM_CHARACTER_NAME, source="subagent",
             ))
             item.delivered = True
 
@@ -618,12 +639,12 @@ class SessionManager(ISessionManager):
                     switched.append(session_id)
         return switched, busy
 
-    # -- ParentAgentLoop 管理 --
+    # -- 主会话 Loop 管理 --
 
     def _is_indexed_main_session(self, session_id: str) -> bool:
         return self.get(session_id) is not None
 
-    def _load_main_session_for_cron(self, session_id: str) -> BaseAgentLoop | None:
+    def _load_main_session_for_cron(self, session_id: str) -> AgentLoop | None:
         try:
             return self.ensure_session_loop(session_id, writable=True).loop
         except SessionAccessError:
@@ -665,13 +686,7 @@ class SessionManager(ISessionManager):
         candidate = self._restore_session_loop(session_id, read_only=read_only)
         cron = self.get_system(ICronRouter)
         try:
-            if not read_only:
-                from entry.multi_agent_loop import MultiAgentLoop
-
-                if isinstance(candidate, MultiAgentLoop):
-                    self._chat_sm.update_loop_type(
-                        session_id, Loop.multi, list(candidate.get_agents()), strict=True,
-                    )
+            self._attach_frontend_output(candidate)
             self._loops[session_id] = candidate
             if not read_only:
                 cron.register(session_id, candidate.loop)
@@ -681,6 +696,8 @@ class SessionManager(ISessionManager):
             for cleanup in (
                 lambda: self.goals.unbind_loop(session_id, expected_loop=candidate),
                 lambda: cron.unregister(session_id),
+                lambda: self._detach_frontend_output(candidate),
+                lambda: candidate.loop.release_history_persistence(),
             ):
                 try:
                     cleanup()
@@ -704,172 +721,40 @@ class SessionManager(ISessionManager):
     def _restore_session_loop(
         self, session_id: str, *, read_only: bool,
     ) -> IMainSessionLoop:
-        """Construct an unpublished candidate using canonical services and storage."""
+        """Construct an unpublished unified AgentLoop using canonical services and storage."""
+        from entry.agent_loop import AgentLoop
+
         info = self._chat_sm.get(session_id)
         if info is None:
             raise LifecycleFailure("Session disappeared before Loop construction")
         frontend_sink = self.get_system(IFrontendSink)
         history_store_dir = self.runtime.context.workspace / SESSIONS_DIR_NAME
-        if info.loop_type == Loop.multi:
-            loop = self._create_multi_loop(session_id, frontend_sink, history_store_dir)
-        elif info.loop_type == Loop.colloquy:
-            loop = self._create_colloquy_loop(session_id, frontend_sink, history_store_dir)
-        else:
-            from entry.parent_agent_loop import ParentAgentLoop
-
-            loop = ParentAgentLoop(
-                app=self._app,
-                session_id=session_id,
-                frontend_sink=frontend_sink,
-                history_store_dir=history_store_dir,
-            )
+        loop = AgentLoop.create_main_session(
+            self._app,
+            session_id,
+            history_store_dir=history_store_dir,
+            fixed_builtin=info.fixed_builtin,
+            loaded_toolsets_locked=info.loaded_toolsets_locked,
+            loaded_toolsets=list(info.loaded_toolsets),
+            session_manager=self,
+        )
+        loop.loop.set_interaction(frontend_sink)
         loop.set_session_manager(self)
         if read_only:
-            loop.loop.freeze_inputs()
-        return loop
-
-    def _create_multi_loop(
-        self,
-        session_id: str,
-        frontend_sink: IFrontendSink,
-        history_store_dir: Path | None = None
-        ) -> IMainSessionLoop:
-        """根据索引中的 LoopMeta 重建 MultiAgentLoop。"""
-        from entry.multi_agent_loop import MultiAgentLoop
-        from subagent.profile import CharacterProfileResolver
-        from system.paths import get_templates_dir
-        from system.session_store import SessionStore
-        from buildin_tools.multiagenttools.profile_builder import build_agent_profiles
-
-        info = self._chat_sm.get(session_id)
-        agents_names: list[str] = (info.agents or []) if info else []
-
-        sandbox = self._app.get_system(ISandbox)
-        profile_store = self._app.get_system(ILLMProfileStore)
-        resolver = CharacterProfileResolver(sandbox, profile_store)
-        profiles: dict[str, Any] = {}
-        for character_profile in resolver.discover():
-            if character_profile.error is not None or character_profile.name in profiles:
-                logger.warning(
-                    "Skipping unavailable or duplicate character profile '%s' during session restore: %s",
-                    character_profile.name,
-                    character_profile.error or "duplicate name",
-                )
-                continue
-            profiles[character_profile.name] = character_profile
-
-        # 从会话级/全局名称指针恢复主 Agent 的根 Profile 实例。
-        from system.session_profile_selection import resolve_saved_session_profile
-
-        main_profile = None
-        if history_store_dir is not None:
-            main_profile = resolve_saved_session_profile(
-                SessionStore(history_store_dir), session_id, profile_store,
-            )
-
-        from system.soul import read_main_agent_identity
-        from entity.error import MainAgentIdentityConflictError
-
-        source_identity = read_main_agent_identity(
-            self.runtime.context.agentspace, main_profile, owner_id=session_id, revision=0,
-        )
-        main_agent_name = source_identity.character_name
-        if main_agent_name in agents_names and main_agent_name in profiles:
-            raise MainAgentIdentityConflictError("The restored main participant also has an independent role profile")
-        if main_agent_name not in agents_names:
-            agents_names = [main_agent_name, *agents_names]
-
-        # 加载多 Agent 系统提示词模板
-        template_path = get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt"
-        with self.get_system(IFileSystem).open_text(template_path, "r", encoding="utf-8") as f:
-            system_prompt_template = f.read()
-
-        agent_profiles = build_agent_profiles(
-            agents=agents_names,
-            main_agent_name=main_agent_name,
-            system_prompt_template=system_prompt_template,
-            profiles=profiles,
-            profile_store=profile_store,
-            session_id=session_id,
-            skip_missing_subagent=True,
-        )
-
-        if not agent_profiles:
-            logger.error(
-                "No valid agent profiles found for multi session=%s; falling back to ParentAgentLoop",
-                session_id,
-            )
-            from entry.parent_agent_loop import ParentAgentLoop
-            loop = ParentAgentLoop(
-                app=self._app,
-                session_id=session_id,
-                frontend_sink=frontend_sink,
-                history_store_dir=history_store_dir,
-            )
-            return loop
-
-        # 读取 history.es
-        ss = SessionStore(history_store_dir) if history_store_dir else None
-        history = None
-        if ss is not None:
-            history = ss.read_history(session_id)
-
-        from entity.history_type import History
-        if history is None:
-            history = History()
-
-        multi_loop: MultiAgentLoop = MultiAgentLoop(
-            app=self._app,
-            session_id=session_id,
-            history=history,
-            agents=agent_profiles,
-            sink=frontend_sink,
-            main_agent_name=main_agent_name,
-            main_profile=main_profile,
-            history_store_dir=history_store_dir,
-            main_identity=source_identity,
-        )
-        return multi_loop
-
-    def _create_colloquy_loop(
-        self,
-        session_id: str,
-        frontend_sink: IFrontendSink,
-        history_store_dir: Path | None = None
-        ) -> IMainSessionLoop:
-        """创建 ColloquyLoop 实例。"""
-        from entry.colloquy_loop import ColloquyLoop
-
-        loop = ColloquyLoop(
-            app=self._app,
-            session_id=session_id,
-            frontend_sink=frontend_sink,
-            history_store_dir=history_store_dir,
-        )
+            loop.freeze_inputs()
         return loop
 
     def get_loop(self, session_id: str) -> IMainSessionLoop | None:
         """返回指定 session 的 IMainSessionLoop。"""
         return self._loops.get(session_id)
 
-    def update_multi_agent_participants(
-        self, session_id: str, *, expected_loop: IMainSessionLoop, agents: list[str],
+    def update_loaded_toolsets(
+        self, session_id: str, toolsets: list[str], *, strict: bool = False,
     ) -> None:
-        if self.get_loop(session_id) is not expected_loop:
-            raise LifecycleFailure("Session Loop changed before participant commit")
-        self._chat_sm.update_loop_type(session_id, Loop.multi, agents, strict=True)
+        self._chat_sm.update_loaded_toolsets(session_id, toolsets, strict=strict)
 
-    def terminate_session(self, session_id: str) -> None:
-        """终止 session：中断 loop 并清理。"""
-        loop = self._loops.pop(session_id, None)
-        self._client_infos.pop(session_id, None)
-        if loop is not None:
-            self.track_retiring_loop(loop)
-            self._discarded_loops.add(loop)
-            loop.loop.interrupt()
-            loop.loop.stop_message_queue()
-            self._app.get_system(ICronRouter).unregister(session_id)
-            logger.info("Session terminated: %s", session_id)
+    def copy_loaded_toolsets(self, source_session_id: str, target_session_id: str) -> None:
+        self._chat_sm.copy_loaded_toolsets(source_session_id, target_session_id)
 
     async def delete_session_runtime(self, session_id: str) -> None:
         """回收永久删除会话的运行时 Loop、队列、客户端信息与 Cron 注册。"""
@@ -883,7 +768,7 @@ class SessionManager(ISessionManager):
                 if queue is not None:
                     await queue.stop_processing()
                 try:
-                    result = await loop.request_interrupt(reason="delete")
+                    result = await loop.loop.input_terminal.dispatch(InterruptInput(reason="delete"))
                     logger.info(
                         "Session delete interrupt result | session=%s status=%s",
                         session_id,
@@ -895,6 +780,9 @@ class SessionManager(ISessionManager):
                         session_id,
                         exc_info=True,
                     )
+                await loop.loop.flush_history_now()
+                loop.loop.release_history_persistence()
+                self._detach_frontend_output(loop)
         finally:
             if loop is not None:
                 loop.loop.stop_message_queue()
@@ -908,20 +796,19 @@ class SessionManager(ISessionManager):
         *,
         continue_reply: bool = False,
         ) -> None:
-        """将 session 的当前 loop 替换为 new_loop。
+        """将 session 的当前 loop 替换为 new_loop（内部交接基础设施，非模式切换入口）。
 
         旧loop停止接收新输入并完整收尾；新loop继承session_id
-        并重新注册到 CronRouter（如有需要）。同时更新索引中的 LoopMeta。
+        并重新注册到 CronRouter（如有需要）。
 
         若 session_id 不在当前映射中，则直接注册新 loop。
-        colloquy session 不允许替换 loop 类型。
+        固定内置会话不允许替换 loop。
         """
-        # colloquy session 保护：不允许替换 loop
         info = self._chat_sm.get(session_id)
-        if info and info.loop_type == Loop.colloquy:
+        if info is not None and info.fixed_builtin:
             if continue_reply:
-                raise LifecycleFailure("Colloquy sessions cannot replace their Loop")
-            logger.warning("Loop replace rejected for colloquy session | id=%s", session_id)
+                raise LifecycleFailure("Fixed built-in sessions cannot replace their Loop")
+            logger.warning("Loop replace rejected for fixed built-in session | id=%s", session_id)
             return
 
         self.runtime.require_running()
@@ -983,6 +870,8 @@ class SessionManager(ISessionManager):
                                 raise error
                     if state is not None and state.phase == "failed":
                         raise LifecycleFailure("Source reply failed before continuation handoff")
+                    await old_loop.loop.flush_history_now()
+                    old_loop.loop.release_history_persistence()
                     new_loop.loop.adopt_token_usage(
                         old_loop.get_usage_snapshot(),
                     )
@@ -1014,13 +903,15 @@ class SessionManager(ISessionManager):
                                     [primary_error, notification_error],
                                 ) from None
                             raise
+                    self._detach_frontend_output(old_loop)
 
+            self._attach_frontend_output(new_loop)
             handoff = asyncio.create_task(complete_handoff(), name=f"loop-handoff-{session_id}")
             self._retirement_tasks.add(handoff)
             handoff.add_done_callback(partial(
                 self._retirement_done, on_failure=self.runtime.record_failure,
             ))
-            # 标记旧队列停止但不取消 consumer task——让当前 run_pending_round
+            # 标记旧队列停止但不取消 consumer task——让当前 consume_pending_round
             # 自然完成工具结果、媒体和资源收尾后再退出；接续由新队列执行。
             old_loop.loop.mark_queue_stopped()
             self._app.get_system(ICronRouter).unregister(session_id)
@@ -1036,6 +927,7 @@ class SessionManager(ISessionManager):
                 session_id,
                 type(new_loop).__name__,
             )
+            self._attach_frontend_output(new_loop)
 
         new_loop.loop.set_session_id(session_id)
         self._loops[session_id] = new_loop
@@ -1044,40 +936,6 @@ class SessionManager(ISessionManager):
         self.goals.bind_loop(session_id, new_loop)
 
         await new_loop.publish_main_agent_identity()
-
-        # 更新索引中的 LoopMeta
-        from entry.multi_agent_loop import MultiAgentLoop
-        if isinstance(new_loop, MultiAgentLoop):
-            agents = list(new_loop.get_agents().keys())
-            self._chat_sm.update_loop_type(session_id, Loop.multi, agents)
-            # 通知前端 agents 列表已变更
-            try:
-                sink = self._app.get_system(IFrontendSink)
-                import json as _json
-                ws = sink.get_ws(session_id)
-                if ws is not None:
-                    await ws.send_text(_json.dumps({
-                        "type": "system",
-                        "session_id": session_id,
-                        "content": _json.dumps({"agents": agents}),
-                    }, ensure_ascii=False))
-            except Exception:
-                logger.warning("Failed to push agents for session=%s", session_id, exc_info=True)
-        else:
-            self._chat_sm.update_loop_type(session_id, Loop.parent)
-            # 通知前端 agents 列表已清空（退出多 Agent 模式）
-            try:
-                sink = self._app.get_system(IFrontendSink)
-                import json as _json
-                ws = sink.get_ws(session_id)
-                if ws is not None:
-                    await ws.send_text(_json.dumps({
-                        "type": "system",
-                        "session_id": session_id,
-                        "content": _json.dumps({"agents": []}),
-                    }, ensure_ascii=False))
-            except Exception:
-                logger.warning("Failed to push agents clear for session=%s", session_id, exc_info=True)
 
     def _retirement_done(
         self, task: asyncio.Task[None], *, on_failure: Callable[[BaseException], None],
@@ -1099,12 +957,11 @@ class SessionManager(ISessionManager):
         for session_id in (old_sid, new_sid):
             info = self.get(session_id)
             current_loop = self.get_loop(session_id)
-            if (session_id == COLLOQUY_SESSION_ID
-                    or (info is not None and info.loop_type == Loop.colloquy)
-                    or (current_loop is not None and current_loop.loop_type == Loop.colloquy)):
+            if ((info is not None and info.fixed_builtin)
+                    or (current_loop is not None and current_loop.loop.fixed_builtin)):
                 raise SessionAccessError(
                     GatewayErrorCode.COLLOQUY_OPERATION_FORBIDDEN, session_id,
-                    "Colloquy sessions cannot participate in rotation",
+                    "Fixed built-in sessions cannot participate in rotation",
                 )
         loop = self._loops.pop(old_sid, None)
         if loop is not None:
@@ -1124,35 +981,19 @@ class SessionManager(ISessionManager):
             logger.info("Session rotated: %s → %s", old_sid, new_sid)
 
     def ensure_colloquy_session(self) -> None:
-        """确保 colloquy session 存在，不存在则创建。
+        """确保固定内置会话存在，不存在则创建。
 
-        使用固定 ID 创建，设置 loop_type=colloquy、pinned=True、title="随意聊聊"。
+        使用固定 ID 创建，显式设置 fixed_builtin / loaded_toolsets_locked、
+        pinned=True、title="随意聊聊" 与初始 loaded_toolsets。
         """
-        from entity.constant import COLLOQUY_SESSION_ID
-
         if self._chat_sm.exists(COLLOQUY_SESSION_ID):
-            logger.debug("Colloquy session already exists | id=%s", COLLOQUY_SESSION_ID)
+            logger.debug("Fixed built-in session already exists | id=%s", COLLOQUY_SESSION_ID)
             return
 
-        # 使用固定 ID 创建 session，并经统一入口初始化手动审批模式。
         self.create(session_id=COLLOQUY_SESSION_ID)
-
-        # 设置元数据
-        info = self._chat_sm.get(COLLOQUY_SESSION_ID)
-        if info is not None:
-            info.loop_type = Loop.colloquy
-            info.pinned = True
-            info.title = "随意聊聊"
-            # 持久化到磁盘索引
-            if self._chat_sm._store_dir:
-                with self._chat_sm._index_lock:
-                    entries = self._chat_sm._read_index()
-                    for e in entries:
-                        if e.get("id") == COLLOQUY_SESSION_ID:
-                            e["loop_type"] = Loop.colloquy.value
-                            e["pinned"] = True
-                            e["title"] = "随意聊聊"
-                            break
-                    self._chat_sm._write_index(entries)
-
-        logger.info("Colloquy session created | id=%s", COLLOQUY_SESSION_ID)
+        self._chat_sm.configure_fixed_builtin_session(
+            COLLOQUY_SESSION_ID,
+            title="随意聊聊",
+            loaded_toolsets=list(COLLOQUY_INITIAL_LOADED_TOOLSETS),
+        )
+        logger.info("Fixed built-in session created | id=%s", COLLOQUY_SESSION_ID)

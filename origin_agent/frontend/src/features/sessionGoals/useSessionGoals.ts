@@ -354,11 +354,11 @@ export function useSessionGoals(sessionId: string, active: boolean, enabled: boo
     invalidate("journal"); setStatus("journal", { stale: true }); journalCursor.current = cursor();
     publish({ journalMode: mode, journal: [], journalBefore: null, journalHasMore: false, journalHasUnread: false });
   }, [invalidate, ownScope, publish, setStatus]);
-  const cancelActiveGoal = useCallback(async () => {
+  const cancelActiveGoal = useCallback(async (id: string) => {
     const summary = values.current.summary;
     if (!ownScope(scope.current) || !current.current.active || !current.current.canCancel || current.current.archived
-      || cancelFlight.current || !summary?.active_goal || summary.readonly || !window.confirm(goalLabels.cancelConfirm)) return;
-    const owner = { ...scope.current }, id = summary.active_goal.id, token = {}, controller = new AbortController();
+      || cancelFlight.current || !summary || summary.readonly || summary.active_goal?.id !== id) return;
+    const owner = { ...scope.current }, token = {}, controller = new AbortController();
     cancelFlight.current = { token, controller };
     publish({ cancelling: true, cancelNotice: null });
     try {

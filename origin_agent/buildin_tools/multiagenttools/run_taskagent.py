@@ -21,7 +21,7 @@ from abstract.tools.tool import (
     tool_result,
 )
 from util.tool_results import output_from_data
-from entity.puretype import ToolAvailability, ToolDangerLevel
+from entity.puretype import ToolDangerLevel
 
 if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
@@ -69,15 +69,15 @@ class RunTaskAgentTool(TypedTool[None]):
         schema={
             # 启动一个一次性临时Agent。
             # 临时Agent继承调用发生时父主会话的活动 LLM Profile快照，只携带一次任务消息。
-            # 它只能调用已加载工具集中同时标记为 TASKAGENT 且危险等级为 safe 的工具。
-            # 符合相同权限约束的 LoadToolset 可加载更多工具集，但不会扩大授权范围。
+            # 它只能调用已加载工具集中的工具，且训练/执行授权上限为 safe 危险等级（无法审批越权调用）。
+            # LoadToolset 可加载更多工具集，但不会扩大 safe 等级上限。
             # 结果通过 [subagent-result] 消息异步推送；不要轮询或尝试与临时Agent交互。
             # 如需提前终止，使用 StopTaskAgent 并传入返回的 session_id。
             "description": """Launch a one-shot task agent with a single prompt.
 
 The task agent runs asynchronously and inherits a snapshot of the parent main session's active LLM Profile at call time. The caller cannot select a separate model or sampling temperature.
 
-The task agent can only use tools from its loaded toolsets whose availability includes TASKAGENT and whose danger level is safe. It may use LoadToolset when that tool is available to load additional toolsets, but newly loaded tools remain subject to the same TASKAGENT-and-safe intersection.
+The task agent can only use tools from its loaded toolsets and its execution authorization is capped at the `safe` danger level (write/dangerous/critical calls are rejected without approval). It may use LoadToolset when that tool is available to load additional toolsets, but loading never raises the danger-level cap.
 
 The result is delivered as a [subagent-result] message when the task completes. Do not poll or interact with task agents. To terminate one early, use StopTaskAgent with the returned session_id.
 
@@ -100,7 +100,7 @@ On failure:
 
 ## Side Effects / Notes
 - Put all required context in `prompt`; this is the task agent's only task message.
-- Loading a toolset does not authorize tools outside the TASKAGENT-and-safe intersection.
+- Loading a toolset does not authorize tools above the `safe` danger-level cap.
 - The task agent does not save history and cannot be resumed.""",
             "parameters": {
                 "type": "object",
@@ -116,7 +116,6 @@ On failure:
         },
         is_async=True,
         danger_level=ToolDangerLevel.safe,
-        availability=ToolAvailability.MAIN,
         )
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
