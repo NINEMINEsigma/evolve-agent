@@ -17,6 +17,10 @@ class MCPServerSpec(BaseModel):
     config: dict[str, Any]
 
     @property
+    def display_name(self) -> str:
+        return self.name if self.agent_name is None else f"{self.name} [agent={self.agent_name}]"
+
+    @property
     def key(self) -> str:
         # 角色键同时用作 OAuth 文件名，不能按截断或清洗后的角色名合并。
         prefix = "ea-role-"
