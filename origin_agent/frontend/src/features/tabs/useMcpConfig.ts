@@ -12,17 +12,42 @@ import labels from "./mcpConfigLabels.json";
 type Baseline = Pick<FileSnapshot, "path" | "content"> & { version: string | null };
 type Phase = "read" | "write";
 
+// JSON.parse 确认语法后只检查对象键；按解码后的键比较，跳过字符串内的括号和转义。
+function hasDuplicateKeys(text: string): boolean {
+  const objects: Set<string>[] = [];
+  for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}]/g)) {
+    if (match[0] === "{") objects.push(new Set());
+    else if (match[0] === "}") objects.pop();
+    else if (match[1]) {
+      const key: string = JSON.parse(match[0].slice(0, -match[1].length));
+      const keys = objects[objects.length - 1];
+      if (keys.has(key)) return true;
+      keys.add(key);
+    }
+  }
+  return false;
+}
+
 function parseConfig(text: string): { config: JsonObject } | { error: string } {
   try {
     const value: unknown = JSON.parse(text);
+    if (hasDuplicateKeys(text)) return { error: labels.duplicateKey };
     return isJsonObject(value) ? { config: value } : { error: labels.invalidRoot };
   } catch {
     return { error: labels.invalidJson };
   }
 }
 
+function serverAgent(server: JsonValue): string | null | undefined {
+  if (!isJsonObject(server)) return undefined;
+  if (!("agent_name" in server)) return null;
+  const name = server.agent_name;
+  return typeof name === "string" && name.length > 0 && name.trim() === name ? name : undefined;
+}
+
 function serverState(name: string, server: JsonValue): "enabled" | "disabled" | "invalid" {
-  if (!name.trim() || !isJsonObject(server)
+  if (!name.trim() || name !== name.trim() || !isJsonObject(server) || serverAgent(server) === undefined
+    || (serverAgent(server) === null && /^[^\p{L}\p{N}-]*ea-role-/iu.test(name))
     || ("enabled" in server && typeof server.enabled !== "boolean")) return "invalid";
   if (server.enabled === false) return "disabled";
   if ("url" in server) {
@@ -51,11 +76,28 @@ function serverTransport(server: JsonValue): string | null {
   return typeof server.command === "string" && server.command.trim() ? "stdio" : null;
 }
 
+function configRows(config: JsonObject) {
+  return Object.entries(config).flatMap(([name, value]) => {
+    const grouped = Array.isArray(value);
+    const entries: JsonValue[] = grouped ? value : [value];
+    const owners = entries.map(serverAgent);
+    const ambiguous = grouped && (!entries.length || owners.some((owner) => !owner)
+      || new Set(owners).size !== entries.length);
+    return (entries.length ? entries : [null]).map((server, index) => ({
+      key: JSON.stringify([name, index]), name, agent: owners[index],
+      state: ambiguous ? "invalid" as const : serverState(name, server),
+      transport: serverTransport(server), ambiguous,
+    }));
+  });
+}
+
 function validateConfig(text: string): string | null {
   const parsed = parseConfig(text);
   if ("error" in parsed) return parsed.error;
-  return Object.entries(parsed.config).some(([name, server]) => serverState(name, server) === "invalid")
-    ? labels.invalidServer : null;
+  const rows = configRows(parsed.config);
+  const conflict = rows.find((row) => row.ambiguous);
+  if (conflict) return `${conflict.name || labels.unnamed} · ${labels.invalidGroup}`;
+  return rows.some((row) => row.state === "invalid") ? labels.invalidServer : null;
 }
 
 function locateConfig(signal: AbortSignal): Promise<string> {
@@ -202,10 +244,22 @@ export function useMcpConfig(active: boolean) {
 
   const content = baseline?.content;
   const parsed = useMemo(() => content === undefined ? null : parseConfig(content), [content]);
-  const servers = useMemo(() => parsed && "config" in parsed
-    ? Object.entries(parsed.config).map(([name, server]) => ({
-      name, state: serverState(name, server), transport: serverTransport(server),
-    })) : [], [parsed]);
+  const servers = useMemo(() => parsed && "config" in parsed ? configRows(parsed.config) : [], [parsed]);
+  const groups = useMemo(() => {
+    const buckets = new Map<string | null | undefined, typeof servers>();
+    for (const server of servers) {
+      const owner = server.ambiguous && !server.agent ? undefined : server.agent;
+      const bucket = buckets.get(owner);
+      if (bucket) bucket.push(server);
+      else buckets.set(owner, [server]);
+    }
+    return Array.from(buckets, ([agent, rows]) => ({ agent, rows })).sort((a, b) => {
+      if (a.agent === b.agent) return 0;
+      if (a.agent === null || b.agent === undefined) return -1;
+      if (b.agent === null || a.agent === undefined) return 1;
+      return a.agent.localeCompare(b.agent);
+    });
+  }, [servers]);
   const parseError = parsed && "error" in parsed ? parsed.error : null;
   const status = phase === "write" ? labels.saving : phase === "read" ? labels.loading : saved ? labels.saved : "";
   const banner = error ?? (!editing ? parseError : null);
@@ -244,7 +298,7 @@ export function useMcpConfig(active: boolean) {
     hasBaseline: baseline !== null,
     emptyMessage: baseline?.version === null ? labels.missing : labels.empty,
     canSave: baseline !== null && !mustReload && phase === null && (dirty || baseline.version === null),
-    draft, editing, dirty, phase, servers, status, banner, preview, discardAction,
+    draft, editing, dirty, phase, groups, status, banner, preview, discardAction,
     requestDiscard, save,
     startEditing: () => { setSaved(false); setEditing(true); },
     changeDraft: (value: string) => { setDraft(value); if (!mustReload) setError(null); },

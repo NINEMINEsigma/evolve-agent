@@ -205,7 +205,7 @@ easysave 直接保存正式模型与引用。业务代码从 `entity.history_typ
 
 模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断。失败占位消息（`[character 响应失败: ...]`）作为 assistant 消息进入 History，可能再送入模型，因此只显示 HTTP 状态；详细 Provider 诊断只保留在运行日志。详见[流与输出订阅](origin_agent/entry/DEV-README.md#流与输出订阅)。
 
-浏览器右侧的 MCP 配置Tab 使用工作空间的版本化文件接口展示服务器列表并编辑 MCP 客户端 JSON；其右侧Tab预览小窗只展示已确认的配置计数和读取状态，不触发读取。保存不连接服务器，与对外 `/mcp` 互联服务无关。详见[前端文档](origin_agent/frontend/DEV-README.md#mcp-配置tab)。
+浏览器右侧的 MCP 配置Tab 使用工作空间的版本化文件接口展示服务器和适用范围并编辑 MCP 客户端 JSON；其右侧Tab预览小窗只展示已确认的配置计数和读取状态，不触发读取。省略 `agent_name` 保持全局 MCP；服务器项设置 `"agent_name": "researcher"` 即为 Agent 级 MCP，仅实际角色名完全匹配的 Agent 在各会话中可发现、加载与调用。同名 MCP 配置在同一个服务器名下以非空数组分别列出不同角色的配置，不混入全局项；前端按全局、角色归属分组。连接仍在启动后后台建立，`LoadToolset` 按公开名加载当前角色的实例，其他角色需独立加载。升级后已有 Agent 级 MCP 需重新加载，OAuth 可能需重新授权。保存不刷新连接，调用 `MCPRefresh` 或重启后才应用新配置；归属变化时刷新会替换原连接。该限制只针对工具接口，不隔离工作空间配置文件、历史或凭据，与对外 `/mcp` 互联服务无关。详见[客户端范围](origin_agent/abstract/DEV-README.md#agent-级-mcp)及[前端文档](origin_agent/frontend/DEV-README.md#mcp-配置tab)。
 
 工具模块导出固定 TOOLSET 对象，AST 发现后显式注册/preheat。API 组件按类型发现并绑定。内置 LLM 客户端由 llm_clients.factory 注册，Profile 的 default_headers 与 client_kwargs 在 SDK 初始化时传递。模型配置 Tab 使用 JSON 文本框编辑，Header 与额外参数可能含凭据。未知客户端名在工厂边界报错。
 

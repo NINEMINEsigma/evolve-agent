@@ -17,6 +17,7 @@ from framework import AsyncSystem
 from abstract.mcp.client import (
     MCPCore, _MCP_AVAILABLE, _failure_summary, _is_expected_mcp_error, _validate_remote_mcp_url,
 )
+from abstract.mcp.server_spec import MCPServerSpec
 from abstract.mcp.work import MCPThreadWork
 from interface.mcp_system import IMCPSystem
 from interface.filesystem import IFileSystem
@@ -109,31 +110,40 @@ def _validate_server(name: str, config: Any) -> None:
         raise TypeError(f"MCP sampling.model must be a string: {name}")
 
 
-def _validate_servers(raw: Any) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    """Validate every entry independently; only unusable entries are skipped.
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate MCP JSON key; use an array for same-name servers")
+    return result
 
-    Returns ``(valid, invalid)`` where ``invalid`` maps a server name to the
-    logged failure summary. A malformed document root still raises because no
-    per-server context exists at that level.
-    """
-    if not isinstance(raw, dict):
-        raise TypeError("MCP configuration must be an object")
-    valid: dict[str, dict[str, Any]] = {}
+
+def _validate_servers(
+    raw: dict[str, Any], character_name: str | None,
+) -> tuple[dict[str, MCPServerSpec], dict[str, str], dict[str, str]]:
+    """Validate ownership per group, then connection options per instance."""
+    valid: dict[str, MCPServerSpec] = {}
     invalid: dict[str, str] = {}
-    for name, config in raw.items():
-        if not isinstance(name, str) or not name.strip():
-            raise TypeError("MCP server entries require a nonempty name")
+    visible: dict[str, str] = {}
+    for name, value in raw.items():
         try:
-            _validate_server(name, config)
+            specs = MCPServerSpec.expand(name, value)
+            keys = [spec.key for spec in specs]
         except (TypeError, ValueError) as error:
-            invalid[name] = _failure_summary(error)
-            logger.error(
-                "MCP server '%s' configuration is unusable and will be skipped: %s",
-                name, invalid[name],
-            )
+            # 归属不明确的错误只写本地诊断，不当成全局项报告。
+            logger.error("Invalid MCP ownership for %r: %s", name, error)
             continue
-        valid[name] = config
-    return valid, invalid
+        for key, spec in zip(keys, specs, strict=True):
+            if spec.visible_to(character_name):
+                visible[key] = name
+            try:
+                _validate_server(name, spec.config)
+            except (TypeError, ValueError) as error:
+                invalid[key] = _failure_summary(error)
+                logger.error("Invalid MCP server %r for %r: %s", name, spec.agent_name, invalid[key])
+                continue
+            if spec.config.get("enabled", True):
+                valid[key] = spec
+    return valid, invalid, visible
 
 
 class MCPSystem(IMCPSystem):
@@ -143,8 +153,9 @@ class MCPSystem(IMCPSystem):
         self._work: MCPThreadWork | None = None
         self._requests: TaskOwner | None = None
         self._frozen = False
-        self._startup_servers: dict[str, dict[str, Any]] | None = None
+        self._startup_servers: dict[str, MCPServerSpec] | None = None
         self._initial_connection_task: asyncio.Task[None] | None = None
+        self._refresh_lock = asyncio.Lock()
         # 校验或连接失败的 server 名称→摘要；跳过而非中止启动。
         self._rejected: dict[str, str] = {}
         self._stop_task: asyncio.Task[None] | None = None
@@ -179,10 +190,7 @@ class MCPSystem(IMCPSystem):
                 "mcp-core-work", runtime.record_failure, expected_error=_is_expected_mcp_error,
             )
             self._work.start()
-            config, self._rejected = await self.work.run(self._load_config)
-            self._startup_servers = {
-                name: value for name, value in config.items() if value.get("enabled", True)
-            }
+            self._startup_servers, self._rejected, _ = await self.work.run(self._load_config)
         except BaseException as original:
             # 失败 awake 的真实清理由公共准备任务持有，重复等待不重新释放。
             try:
@@ -215,8 +223,10 @@ class MCPSystem(IMCPSystem):
 
         await close_resources((stop_requests, close_core, close_work))
 
-    def _load_config(self) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-        """Read the config file; unusable entries never abort application startup.
+    def _load_config(
+        self, character_name: str | None = None,
+    ) -> tuple[dict[str, MCPServerSpec], dict[str, str], dict[str, str]]:
+        """Read the enabled instances, failures and caller-visible names.
 
         Document-level problems (unreadable file, broken JSON) and single-entry
         problems are logged and skipped. Only a missing MCP SDK still raises,
@@ -225,7 +235,7 @@ class MCPSystem(IMCPSystem):
         """
         path_string = self.runtime.context.mcp_config_path
         if not path_string:
-            return {}, {}
+            return {}, {}, {}
         path = Path(path_string)
         filesystem = self.get_system(IFileSystem)
         try:
@@ -240,24 +250,24 @@ class MCPSystem(IMCPSystem):
                 "MCP configuration '%s' is unreadable and MCP stays disabled: %s",
                 path, _failure_summary(error),
             )
-            return {}, {}
+            return {}, {}, {}
         try:
-            document = json.loads(text)
+            document = json.loads(text, object_pairs_hook=_unique_object)
         except ValueError as error:
             logger.error(
                 "MCP configuration '%s' is not valid JSON and MCP stays disabled: %s",
                 path, _failure_summary(error),
             )
-            return {}, {}
+            return {}, {}, {}
         if not isinstance(document, dict):
             logger.error(
                 "MCP configuration '%s' must contain a JSON object; MCP stays disabled", path,
             )
-            return {}, {}
-        config, rejected = _validate_servers(document)
-        if any(value.get("enabled", True) for value in config.values()) and not _MCP_AVAILABLE:
+            return {}, {}, {}
+        config, rejected, visible = _validate_servers(document, character_name)
+        if config and not _MCP_AVAILABLE:
             raise ImportError("MCP SDK is required by enabled MCP servers")
-        return config, rejected
+        return config, rejected, visible
 
     @contextmanager
     def _admission(self) -> Iterator[None]:
@@ -277,42 +287,55 @@ class MCPSystem(IMCPSystem):
                     self._connect_initial_servers(servers), name="mcp-initial-connections",
                 )
 
-    async def _connect_initial_servers(self, servers: dict[str, dict[str, Any]]) -> None:
+    async def _connect_initial_servers(self, servers: dict[str, MCPServerSpec]) -> None:
         with self._admission():
             pass
         await self.work.run(lambda: self.core.register(servers))
 
-    async def refresh(self) -> dict[str, Any]:
-        return await self.requests.run_request(
-            self._refresh, name="mcp-refresh", admission=self._admission,
-        )
+    async def refresh(self, *, character_name: str) -> dict[str, Any]:
+        async def run() -> dict[str, Any]:
+            async with self._refresh_lock:
+                return await self._refresh(character_name)
 
-    async def _refresh(self) -> dict[str, Any]:
+        return await self.requests.run_request(run, name="mcp-refresh", admission=self._admission)
+
+    async def _refresh(self, character_name: str) -> dict[str, Any]:
         initial = self._initial_connection_task
         if initial is not None:
             # 先结算启动配置；取消刷新不能取消首次连接，也不能让旧配置覆盖刷新。
             await asyncio.shield(initial)
-        config, self._rejected = await self.work.run(self._load_config)
+        config, self._rejected, visible = await self.work.run(partial(self._load_config, character_name))
         with self._admission():
             pass
-        if not any(value.get("enabled", True) for value in config.values()) and self.core.mcp_loop is None:
-            return {
-                "refreshed": True, "added": [], "removed": [],
-                "failed": list(self._rejected), "status": self.status(),
-                "errors": dict(self._rejected),
+        with self.core.lock:
+            previous = {
+                key: server.toolset.server_name for key, server in self.core.servers.items()
+                if server.toolset.is_visible_to(character_name)
             }
-        result = await self.work.run(lambda: self.core.refresh(config))
-        result["cleanup_pending"] = result.get("cleanup_pending", [])
-        status = self.status()
-        reported = result.get("failed")
-        failed: list[str] = list(reported) if isinstance(reported, list) else []
-        failed.extend(name for name in self._rejected if name not in failed)
-        result["failed"] = failed
-        result["status"] = status
-        result["errors"] = {
-            entry["name"]: entry["error"] for entry in status if entry.get("error")
+        if self.core.mcp_loop is not None or config:
+            result = await self.work.run(lambda: self.core.refresh(config))
+        else:
+            result = {"refreshed": True, "added": [], "removed": [], "failed": []}
+        # 先按实例过滤，再还原公开名；同名的其他角色不会贡献状态或错误。
+        # 对外错误沿用配置名，不把内部连接键当作可加载的服务器名。
+        status = []
+        for entry in self.status():
+            key = entry["name"]
+            if key not in visible:
+                continue
+            public_entry = {**entry, "name": visible[key]}
+            if entry.get("error") and key != visible[key]:
+                public_entry["error"] = entry["error"].replace(key, visible[key])
+            status.append(public_entry)
+        return {
+            "refreshed": result["refreshed"],
+            "added": [visible[key] for key in result["added"] if key in visible],
+            "removed": [previous[key] for key in result["removed"] if key in previous],
+            "failed": [visible[key] for key in (*result["failed"], *self._rejected) if key in visible],
+            "cleanup_pending": [previous[key] for key in result.get("cleanup_pending", []) if key in previous],
+            "status": status,
+            "errors": {entry["name"]: entry["error"] for entry in status if entry.get("error")},
         }
-        return result
 
     def status(self) -> list[dict[str, Any]]:
         """Report connected servers plus the ones skipped at config/connect time."""

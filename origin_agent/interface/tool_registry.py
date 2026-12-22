@@ -41,6 +41,11 @@ class IToolRegistry(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def get_tool_for_actor(self, name: str, character_name: str) -> BaseTool | None:
+        """Resolve a registered tool only within the caller's toolset scope."""
+        ...
+
+    @abstractmethod
     def plan_tool_batch(self, tool_calls: list[ToolCallRequest]) -> ToolBatchDecision:
         """Apply accepts-following-calls rules to one model tool batch."""
         ...
@@ -143,26 +148,29 @@ class IToolRegistry(IDPRuntimeSystem, ABC):
     def get_definitions(
         self,
         tool_names: set[str],
-        quiet: bool = False
+        quiet: bool = False,
+        *, character_name: str | None = None,
         ) -> list[ToolPayload]:
-        """Build schemas for the requested tool names."""
+        """Build requested schemas within the actor's scope."""
         ...
 
     @abstractmethod
     def get_definitions_for_loaded_toolsets(
         self,
         loaded_toolsets: set[str],
-        quiet: bool = False
+        quiet: bool = False,
+        *, character_name: str | None = None,
         ) -> list[ToolPayload]:
-        """Build schemas filtered by loaded toolsets and runtime checks."""
+        """Build schemas filtered by actor, loaded toolsets and runtime checks."""
         ...
 
     @abstractmethod
     def get_toolset_catalog(
         self,
-        loaded_toolsets: set[str]
+        loaded_toolsets: set[str],
+        *, character_name: str | None = None, available_only: bool = True,
         ) -> list[ToolsetCatalogEntry]:
-        """Build the visible toolset catalog for the session's loaded toolsets."""
+        """Keep actor scoping even when enumerating unavailable members."""
         ...
 
     @abstractmethod

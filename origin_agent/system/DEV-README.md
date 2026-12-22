@@ -100,7 +100,7 @@ Store在投影、创建和候选/最终提交前隔离可变选项；update在�
 
 头像服务接收已应用 `MainAgentIdentity` 和必需 session_id，线程不回查 Loop；通过 Sandbox 绑定读取并执行 5 MiB 上限。身份在请求准备边界更新，头像按会话 owner/revision 发布。详细交接规则见 entry。
 
-`prompt.py` 组装主会话系统提示，包含 GENE、所选 SOUL、运行时基础说明、命名空间、模态信息和本地工具目录。fallback 模式保留修复任务指令。History 的角色可见性、媒体准备和实际可执行的工具由原有执行路径控制。
+`prompt.py` 组装主会话系统提示，包含 GENE、所选 SOUL、运行时基础说明、命名空间、模态信息和本地工具目录。本地工具目录使用本次主身份的角色名过滤 Agent 级 MCP，缺身份时不展示限定角色的服务器。fallback 模式保留修复任务指令。History 的角色可见性、媒体准备和实际可执行的工具由原有执行路径控制。
 
 ## History、元数据与目标
 

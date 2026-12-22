@@ -833,11 +833,11 @@ class AgentLoop(IMainSessionLoop):
     def _get_effective_tool_definitions(self, character_name: str | None = None) -> list[dict]:
         actor = character_name or self.current_character_agent
         registry = self.app.get_system(IToolRegistry)
-        definitions = registry.get_definitions_for_loaded_toolsets(self._loaded_toolsets)
+        definitions = registry.get_definitions_for_loaded_toolsets(self._loaded_toolsets, character_name=actor)
         result: list[dict] = []
         for definition in definitions:
             name = (definition.get("function") or {}).get("name", "")
-            entry = registry.get_tool(name)
+            entry = registry.get_tool_for_actor(name, actor)
             if entry is None or not self._tool_allowed_for_actor(entry, actor):
                 continue
             result.append(definition)
@@ -858,21 +858,21 @@ class AgentLoop(IMainSessionLoop):
         result: list[dict] = []
         for definition in definitions:
             name = (definition.get("function") or {}).get("name", "")
-            entry = registry.get_tool(name)
-            if entry is None or self._tool_allowed_for_actor(entry, character_name):
+            entry = registry.get_tool_for_actor(name, character_name)
+            if entry is not None and self._tool_allowed_for_actor(entry, character_name):
                 result.append(definition)
         return result
 
     def _is_tool_authorized(self, name: str, character_name: str) -> bool:
         registry = self.app.get_system(IToolRegistry)
-        entry = registry.get_tool(name)
+        entry = registry.get_tool_for_actor(name, character_name)
         if entry is None:
             return False
         if entry.toolset not in self._loaded_toolsets:
             return False
         if not self._tool_allowed_for_actor(entry, character_name):
             return False
-        return registry.is_tool_available(name)
+        return registry.is_tool_available(entry.name)
 
     def is_tool_turn_limit_reached(self, turn_count: int) -> bool:
         if self._main_agent_name is not None:
@@ -3222,7 +3222,7 @@ class AgentLoop(IMainSessionLoop):
         if get_approval_mode(self._parent_session_id) == ApprovalMode.YOLO:
             return True
         registry = self.app.get_system(IToolRegistry)
-        entry = registry.get_tool(name)
+        entry = registry.get_tool_for_actor(name, self.current_character_agent)
         if entry is None:
             return False
         from system.approval.policy import SUB_SESSION_POLICY, needs_approval
@@ -3417,18 +3417,18 @@ class AgentLoop(IMainSessionLoop):
         execution: ToolExecution | None = None
         try:
             tool_registry = self.app.get_system(IToolRegistry)
-            entry = tool_registry.get_tool(tc.name)
+            entry = tool_registry.get_tool_for_actor(tc.name, self.current_character_agent)
             if entry is None:
                 return self._make_tool_msg(tc.id, {"error": f"Tool '{tc.name}' not found in registry"})
             if not self.is_toolset_loaded(entry.toolset):
                 return self._make_tool_msg(tc.id, {
                     "success": False,
                     "error": (
-                        f"Tool '{tc.name}' belongs to toolset '{entry.toolset}' which is not loaded. "
+                        f"Tool '{tc.name}' belongs to toolset '{entry.public_toolset}' which is not loaded. "
                         "Call LoadToolset with the toolset name first."
                     ),
                     "_toolset_not_loaded": True,
-                    "_toolset": entry.toolset,
+                    "_toolset": entry.public_toolset,
                 })
             args: dict[str, Any] = dict(tc.arguments) if tc.arguments else {}
             args["_session_id"] = self.session_id
@@ -3441,11 +3441,8 @@ class AgentLoop(IMainSessionLoop):
                 character_name=self._name,
                 llm_profile=self._ctx.llm_profile if self._ctx is not None else None,
             )
-            tool = tool_registry.get_tool(tc.name)
-            if tool is None:
-                raise RuntimeError(f"Tool {tc.name!r} disappeared before dispatch")
-            normalized_args = tool.ensure_arguments(args)
-            execution = tool.create_execution(
+            normalized_args = entry.ensure_arguments(args)
+            execution = entry.create_execution(
                 arguments=normalized_args, context=tool_ctx, tool_call_id=tc.id,
             )
             coro = tool_registry.async_dispatch(execution)

@@ -135,7 +135,7 @@ classDiagram
 | SessionManager System | _loops、_retiring_loops、_retirement_tasks、_discarded_loops、_stop_task | 当前/退役及失败清理对象，交接后才释放 |
 | HistoryPersistenceSystem | _entries、_pending_explicit、_flush_lock、_resumed、_paused、_fatal_error、_shutting_down、_timer_task | 脏History登记表、唯一30秒计时器、立即边界刷盘与全局I/O暂停/重试状态 |
 | SessionManager System | _goals、_client_infos、_deleting_sessions、_deleting_sessions_lock、_inputs_frozen | 目标叶服务、客户端信息、删除准入和关闭冻结 |
-| ToolRegistry | _tools、_toolsets、_tool_names_by_toolset、_preheated_toolsets | BaseTool/BaseToolSet本体，无ToolsetEntry镜像 |
+| ToolRegistry | _tools、_public_tools、_toolsets、_tool_names_by_toolset、_preheated_toolsets | BaseTool/BaseToolSet 本体、公开工具名及角色到注册键的索引、成员索引与预热弱引用 |
 | ToolRegistry | _executor、_sync_calls、_task_owner、_executor_shutdown_task、_dispatch_closed | 真实同步Future/异步task/线程池，不因等待取消删登记 |
 | TaskOwner | _records、_failures、_expected_error | 真实任务与结果交接；按Owner明确声明的预期类型逐叶分类，不豁免LifecycleFailure |
 | ToolContext | _evolution_requested | 仅本次调用意图，结果保存后消费一次 |
@@ -167,7 +167,8 @@ classDiagram
 | Frontend交互/连接 | IFrontendSink公开确认/提问/注册/关闭接口 | Sink持连接和Future，不读其内部映射 |
 | History/媒体/导出API | ensure_session_loop、Loop公开投影、媒体候选提交、export guard/capture | 骨架/页/资源索引可恢复已有主Loop；媒体与导出继续使用现有Loop契约 |
 | 浏览器 MCP 配置Tab | MCP 配置位置API、Agentspace版本化文件接口 | MCPSystem不增加配置缓存或管理端点；保存文件不刷新连接 |
-| MCPCore刷新 | MCPServerTask.connection_finished、shutdown | 先确认旧连接任务真实结束并完成资源关闭，才替换失败服务 |
+| 工具目录、Loop、LoadToolset、ShowTool 与分发 | IToolRegistry.get_toolset_catalog、get_definitions_for_loaded_toolsets、get_tool_for_actor | Registry 在锁内按 BaseToolSet.is_visible_to 与实际角色筛选，预热登记弱引用退役声明；动态说明按请求传角色。公开名按角色映射到唯一内部键，ToolsetCatalogEntry.load_key 用于会话加载 |
+| MCPRefresh 与 MCPCore 刷新 | IMCPSystem.refresh(character_name=...)、MCPServerTask.toolset、is_current、connection_finished、shutdown | MCPSystem 的 _refresh_lock 串行协调读取、应用与报告。每个服务器任务持本次 MCPToolSet，归属改变先清理旧连接，操作及重试不改投同名新连接 |
 | HTTP/MCP/同实例通信会话变更 | gateway.session_lifecycle.create_main_session/merge_main_sessions/terminate_main_session | 无状态函数共用继承和终结，网络请求归Gateway TaskOwner，内置调用归ToolRegistry；不新增System/叶对象或反向依赖 |
 | 同实例通信与互联 MCP | gateway.session_queries.get_session_usage/list_llm_profiles、entry.session_conversation.read_session_conversation | 共用正式查询结果，无运行时缓存；原 core ReadSession 参数与投影保持不变 |
 | 同实例通信与动态端点 | entry.input_terminal.publish_directed_input、entry.input_routing.directed_input_target | 定向入队共用可用性检查、队列和消费屏障；本地身份取实际 ToolContext，不注册动态端点 |

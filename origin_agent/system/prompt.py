@@ -303,7 +303,9 @@ def build_system_prompt(
 
     if loaded_toolsets is not None:
         from entry.agent_support.messages import build_toolset_catalog_block
-        catalog_block = build_toolset_catalog_block(loaded_toolsets)
+        catalog_block = build_toolset_catalog_block(
+            loaded_toolsets, main_identity.character_name if main_identity else None,
+        )
         if catalog_block:
             blocks.append(catalog_block)
 

@@ -18,6 +18,8 @@ connected servers:
   explicitly ``enabled: false``) are shut down and their tools deregistered.
 - **Added**: servers newly present in the config (including servers that
   failed to connect at startup) are connected and their tools registered.
+- **Agent scope**: changing agent_name replaces the server. The refresh is
+  shared, but all returned lists and errors are limited to your role.
 - **Circuit breaker**: error counts are reset for all affected servers.
 
 No parameters. Returns a JSON object with keys:
@@ -47,7 +49,9 @@ class MCPRefreshTool(TypedTool[None]):
 
     async def handle(self, execution: TypedToolExecution[None]) -> ToolHandlerResult[None]:
         return ToolHandlerResult[None](
-            output=output_from_data(await execution.context.app.get_system(IMCPSystem).refresh())
+            output=output_from_data(await execution.context.app.get_system(IMCPSystem).refresh(
+                character_name=execution.context.character_name,
+            ))
         )
 
 

@@ -152,6 +152,9 @@ class BaseTool(ABC):
         ) -> None:
         self.name = name
         self.toolset = toolset
+        # 公开名称供模型和 History 使用，默认与内部注册键一致。
+        self.public_name = name
+        self.public_toolset = toolset
         self.schema = schema
         self.is_async = is_async
         self.description = description or str(schema.get("description", ""))
@@ -164,6 +167,10 @@ class BaseTool(ABC):
         self.main_agent_only = main_agent_only
         self.check_fn = check_fn
         self.requires_env = tuple(requires_env)
+
+    def schema_overrides_for_actor(self, character_name: str | None) -> dict[str, Any]:
+        """Keep existing context-free schema callbacks compatible."""
+        return self.dynamic_schema_overrides() if self.dynamic_schema_overrides else {}
 
     def ensure_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """Copy arguments; concrete tools may perform pure validation here."""
@@ -308,6 +315,8 @@ class BaseToolSet:
         requires_env: tuple[str, ...] = ()
         ) -> None:
         self.name = name
+        self.public_name = name
+        self.agent_name: str | None = None
         self.tools = tuple(tools)
         self.description = description
         self.usage_guide = usage_guide
@@ -317,6 +326,10 @@ class BaseToolSet:
         for tool in self.tools:
             if tool.toolset != name:
                 raise ValueError(f"Tool {tool.name!r} belongs to {tool.toolset!r}, not {name!r}")
+
+    def is_visible_to(self, character_name: str | None) -> bool:
+        """Limit discovery and invocation independently of session loading."""
+        return self.agent_name is None or self.agent_name == character_name
 
     def preheat(self) -> bool:
         """Check registration availability without starting heavyweight resources."""

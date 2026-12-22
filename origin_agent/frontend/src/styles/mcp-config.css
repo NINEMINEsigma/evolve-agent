@@ -45,6 +45,54 @@
   padding-bottom: 18px;
 }
 
+.mcp-config-groups {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+
+.mcp-config-group {
+  --scope-color: var(--accent);
+  --scope-fill: var(--accent-soft);
+  min-width: 0;
+}
+
+.mcp-config-group[data-scope="global"] {
+  --scope-color: #85baff;
+  --scope-fill: rgba(var(--status-info-rgb), .15);
+}
+
+.mcp-config-group[data-scope="invalid"] {
+  --scope-color: var(--status-warning);
+  --scope-fill: rgba(var(--status-warning-rgb), .12);
+}
+
+.mcp-config-group h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.mcp-config-scope-icon,
+.mcp-config-scope-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scope-fill);
+  color: var(--scope-color);
+  border-radius: var(--radius-sm);
+}
+
+.mcp-config-scope-icon { width: 28px; height: 28px; }
+.mcp-config-scope-icon svg { width: 18px; height: 18px; }
+.mcp-config-owner { min-width: 0; overflow-wrap: anywhere; }
+.mcp-config-scope-label { padding: 3px 7px; font-size: 11px; font-weight: 550; }
+.mcp-config-count { margin-left: auto; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+
 .mcp-config-servers {
   display: grid;
   gap: 8px;
@@ -75,6 +123,9 @@
 
 .mcp-config-server-meta {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 10px;
   font-size: 12px;
@@ -121,6 +172,20 @@
   flex-direction: column;
   gap: 12px;
 }
+
+.mcp-config-example {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.mcp-config-example code { color: var(--text-indigo); }
 
 .mcp-config-edit .mcp-config-editor {
   flex: 1;

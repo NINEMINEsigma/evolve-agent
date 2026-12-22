@@ -84,7 +84,9 @@ create/create_with_context新增keyword-only `approval_mode: ApprovalMode=Approv
 
 ## MCP 客户端生命周期
 
-`IMCPSystem.activate()` 在网关就绪且 Runtime 进入 RUNNING 后由 Application 调用一次。它调度配置中的首次连接，不等待传输或工具发现。`refresh()` 等待首次连接结算后再读取最新配置；取消刷新不取消首次连接。`close_admission()` / `stop_calls()` 封闭并等待相关任务与真实工作交接。
+`IMCPSystem.activate()` 在网关就绪且 Runtime 进入 RUNNING 后由 Application 调用一次。它调度配置中的首次连接，不等待传输或工具发现。`refresh(character_name=...)` 等待首次连接结算，串行应用共享配置并只返回调用角色范围内的报告；取消刷新不取消首次连接。内部 `status()` 保留完整状态。`close_admission()` / `stop_calls()` 封闭并等待相关任务与真实工作交接。
+
+`IToolRegistry.get_tool_for_actor` 按公开工具名和实际角色解析到唯一注册对象，未知或范围外均返回 None。目录 `ToolsetCatalogEntry.name` 和 `tools` 为公开名称，`load_key` 仅用于会话加载；裸 `get_tool`、`is_tool_available` 按内部注册键查询。`get_definitions`、`get_definitions_for_loaded_toolsets`、`get_toolset_catalog` 以 `character_name` 限制范围，缺身份不包含 Agent 级 MCP。目录 `available_only=False` 只跳过运行时可用性检查，仍过滤角色。裸查询供内部注册与管理，不作为角色授权。
 
 ## APIComponent 与 Gateway 装配
 

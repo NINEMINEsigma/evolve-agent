@@ -14,8 +14,8 @@ class IMCPSystem(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
-    async def refresh(self) -> dict[str, dict[str, str | int | float | bool | None]]:
-        """Reload configured MCP servers and return refresh details."""
+    async def refresh(self, *, character_name: str) -> dict[str, object]:
+        """Reload the shared configuration and report only servers visible to the caller."""
         ...
 
     @abstractmethod

@@ -61,7 +61,7 @@ class AgentHistoryContext:
             if spaces:
                 prompts.append(spaces)
             if mode == "child":
-                catalog = build_toolset_catalog_block(loaded)
+                catalog = build_toolset_catalog_block(loaded, actor.character_name)
                 if catalog:
                     prompts.append(catalog)
             if mode == "multi":

@@ -223,6 +223,8 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 内置 LLM 客户端 | origin 仓库的 History 客户端、协议编解码器及固定工厂目录 | built-in LLM client |
 | 自定义模型 | custom_models保留gguf目录，无自动运行接入 | custom model |
 | MCP桥接 | 正式MCP客户端、工具适配与component/mcp_tools管理入口 | MCP bridge |
+| Agent 级 MCP | MCP 客户端服务器项用 `agent_name` 指定唯一可见、可加载和可调用的角色名，跨会话精确匹配；省略即全局 MCP，仍遵循工具集加载与审批规则 | Agent-scoped MCP / agent_name |
+| 同名 MCP 配置 | 同一服务器名称下使用数组分别声明不同角色的连接。公开名称一致，连接、工具注册及加载意图按服务器名和角色名区分 | same-name MCP configurations / MCPServerSpec |
 | 同实例通信 | `interagent` 内置工具集直接向另一主会话的主 Agent 定向入队，并复用会话生命周期和读取投影；不需要 MCP 客户端或动态端点，来源取自真实工具上下文 | local interagent communication / SendSessionMessage |
 | 互联MCP | 同一可信内网的对外MCP服务，动态发现查询、沟通端点取得、固定YOLO主会话创建/归档继承及终结工具；查询可读已保存系统状态 | interagent MCP |
 | 发送方角色名 | 动态端点调用者自述的角色名，由接收端追加观察到的IP及声明服务端口；不改变协议Role | sender_character_name |
@@ -273,7 +275,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 角色档案Tab | 全部角色只读配置，包含错误/提示词 | CharactersTab |
 | 会话网页Tab | 首次激活挂site iframe，底部四操作按钮 | SiteTab |
 | 模型配置Tab / 分页按钮 | 去模态配置面板 / 模型、全局引用、全局运行三页 | LlmTab / profile tabs |
-| MCP 配置Tab | 查看 MCP 服务器列表并编辑客户端配置文件；右侧Tab预览小窗仅显示已确认的配置计数和读取状态；保存不刷新连接 | McpConfigTab |
+| MCP 配置Tab | 查看 MCP 服务器列表及全局或指定角色的范围并编辑客户端配置文件；右侧Tab预览小窗仅显示已确认的配置计数和读取状态；保存不刷新连接 | McpConfigTab |
 | 全局运行配置页 | 全局工具循环值读取/保存/默认 | global runtime settings page |
 | 动态沙盒空间Tab | 全局映射用户管理，删除配置不删目录 | SandboxTab |
 | 命令菜单 | Tab栏底部，遥测/显示/视觉开关/导出/引导等 | CommandMenu |

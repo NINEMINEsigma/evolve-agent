@@ -415,14 +415,14 @@ class MCPOAuthManager:
         session picks them up without a restart.
         """
         self.require_open()
-        from .oauth import _safe_filename
+        from .oauth import token_filename_stem
 
         entry = self._entries.get(server_name)
         if entry is None or entry.provider is None:
             return False
 
         async with entry.lock:
-            tokens_path = self._token_dir / f"{_safe_filename(server_name)}.json"
+            tokens_path = self._token_dir / f"{token_filename_stem(server_name)}.json"
             from system.application import Application
             filesystem = Application.current().get_system(IFileSystem)
             try:

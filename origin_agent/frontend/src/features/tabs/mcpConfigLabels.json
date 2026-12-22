@@ -27,6 +27,14 @@
   "saveRejected": "未能保存配置，请重试。",
   "uncertain": "保存结果未确认，请先保留草稿，再重新读取。",
   "invalidJson": "JSON 格式有误。",
+  "duplicateKey": "同一个 JSON 对象中有重复的键。不同角色使用同名服务器时，请将配置合并为一个数组。",
   "invalidRoot": "配置必须是以服务器名称为键的 JSON 对象。",
-  "invalidServer": "服务器配置有误，请检查名称、启用状态及连接配置。"
+  "global": "全局共享",
+  "agent": "Agent 专属",
+  "unassigned": "归属有误",
+  "total": "项配置",
+  "scopeHint": "省略 agent_name 即全局共享。主 Agent 使用当前 SOUL 的 .meta 文件中 [character_name] 的值，main-agent 只是默认角色名。保存后需调用 MCPRefresh 或重启。",
+  "groupHint": "不同角色共用一个服务器名时，将配置放进同一个数组，每项填写不同的 agent_name。",
+  "invalidGroup": "同名配置须使用非空数组，每项必须指定不同的 agent_name，不能混入全局配置。",
+  "invalidServer": "请检查服务器名称、启用状态和连接配置。服务器名和角色名不能为空或带首尾空白。全局服务器不能使用 ea-role- 保留前缀。"
 }

@@ -237,7 +237,7 @@ def collect_skill_prompts(skills_dir: Path | None = None) -> list[str]:
 
 
 def build_toolset_catalog_block(
-    loaded_toolsets: set[str],
+    loaded_toolsets: set[str], character_name: str | None,
 ) -> str:
     """构建工具集目录提示词块。
 
@@ -246,7 +246,7 @@ def build_toolset_catalog_block(
     """
     from system.application import Application
     tool_registry = Application.current().get_system(IToolRegistry)
-    catalog = tool_registry.get_toolset_catalog(loaded_toolsets)
+    catalog = tool_registry.get_toolset_catalog(loaded_toolsets, character_name=character_name)
     if not catalog:
         return ""
     lines: list[str] = [

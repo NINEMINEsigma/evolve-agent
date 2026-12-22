@@ -238,7 +238,7 @@ class ToolExecutor:
 
         args["_session_id"] = session_id
         goal_guard = None
-        initial_tool = tool_registry.get_tool(tc.name)
+        initial_tool = tool_registry.get_tool_for_actor(tc.name, char_name)
         if initial_tool is not None and initial_tool.main_agent_only:
             if not self._loop.loop.is_primary_agent(char_name):
                 return prepare_early({"error": "Only the main Agent can invoke this tool", "code": "goal_actor_forbidden"})
@@ -301,39 +301,34 @@ class ToolExecutor:
         ))
 
         # 工具集加载检查：未加载工具在审批前拦截
-        _entry = tool_registry.get_tool(tc.name)
-        if _entry is not None:
-            _toolset = _entry.toolset
-            if not self._loop.loop.is_toolset_loaded(_toolset):
-                logger.info(
-                    "Tool %s blocked (toolset '%s' not loaded)",
-                    tc.name, _toolset,
-                )
-                _not_loaded_result: JSONObject = {
-                    "error": f"Tool '{tc.name}' belongs to toolset '{_toolset}' which is not loaded. Call LoadToolset with the toolset name first.",
-                    "_toolset_not_loaded": True,
-                    "_toolset": _toolset,
-                }
-                self._tool_stats[tc.name]["errors"] += 1
-                return prepare_early(_not_loaded_result)
+        declared_tool = tool_registry.get_tool_for_actor(tc.name, char_name)
+        if declared_tool is None:
+            self._tool_stats[tc.name]["errors"] += 1
+            return prepare_early({"error": f"Unknown tool: {tc.name}"})
+        toolset = declared_tool.public_toolset
+        if not self._loop.loop.is_toolset_loaded(declared_tool.toolset):
+            logger.info("Tool %s blocked (toolset '%s' not loaded)", tc.name, toolset)
+            self._tool_stats[tc.name]["errors"] += 1
+            return prepare_early({
+                "error": f"Tool '{tc.name}' belongs to toolset '{toolset}' which is not loaded. Call LoadToolset with the toolset name first.",
+                "_toolset_not_loaded": True,
+                "_toolset": toolset,
+            })
 
         # 参数规范化为纯操作；审批仍查看原始模型参数。
-        declared_tool = tool_registry.get_tool(tc.name)
-        normalized_args = dict(args)
-        if declared_tool is not None:
-            try:
-                normalized_args = declared_tool.ensure_arguments(args)
-            except (ValueError, TypeError) as exc:
-                return prepare_early({"error": str(exc)})
-            if declared_tool.toolset == "filesystem":
-                paths = [
-                    (value, False) for key in ("path", "source", "destination")
-                    if isinstance(value := normalized_args.get(key), str)
-                ]
-                multiple = normalized_args.get("paths")
-                if isinstance(multiple, list):
-                    paths.extend((value, False) for value in multiple if isinstance(value, str))
-                observe_agentspace_access(session_id, paths)
+        try:
+            normalized_args = declared_tool.ensure_arguments(args)
+        except (ValueError, TypeError) as exc:
+            return prepare_early({"error": str(exc)})
+        if toolset == "filesystem":
+            paths = [
+                (value, False) for key in ("path", "source", "destination")
+                if isinstance(value := normalized_args.get(key), str)
+            ]
+            multiple = normalized_args.get("paths")
+            if isinstance(multiple, list):
+                paths.extend((value, False) for value in multiple if isinstance(value, str))
+            observe_agentspace_access(session_id, paths)
 
         # 审批流程
         if activity_id is not None:
@@ -348,7 +343,7 @@ class ToolExecutor:
         try:
             outcome = await self._await_or_cancel(
                 execute_with_approval(
-                    tool_name=tc.name,
+                    tool_name=declared_tool.name,
                     args=args,
                     session_id=session_id,
                     interaction=self._loop.loop.interaction,
@@ -389,8 +384,8 @@ class ToolExecutor:
             if self._loop.loop.is_interrupted():
                 return PreparedToolResult(message=_interrupted_result(tc, char_name, "pending"))
 
-            if declared_tool is None:
-                logger.warning("Tool %s not registered, blocking dispatch", tc.name)
+            if tool_registry.get_tool_for_actor(tc.name, char_name) is not declared_tool:
+                logger.warning("Tool %s unavailable after approval, blocking dispatch", tc.name)
                 self._tool_stats[tc.name]["errors"] += 1
                 result = error_output(f"Unknown tool: {tc.name}")
                 end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
@@ -481,7 +476,7 @@ class ToolExecutor:
         # 工具成功执行后，检查是否需要重置循环计数器
         # 仅在实际分发（非审批拒绝）时触发，denied 路径不重置
         if self._turn_counter is not None and not _skip_dispatch:
-            _entry = tool_registry.get_tool(tc.name)
+            _entry = tool_registry.get_tool_for_actor(tc.name, char_name)
             if _entry is not None and _entry.resets_turn_counter:
                 self._turn_counter.value = 0
 

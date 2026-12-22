@@ -25,7 +25,7 @@
 
 主会话实例通过 `AgentLoop.create_main_session` 创建：参与者为主 Agent 与 `CharacterProfileResolver.discover()` 返回的全部有效角色档案（不可用或重名条目记录告警后跳过；主身份与角色档案同名时主身份优先，记录告警并跳过同名角色档案），不持久化名单；`get_agents()` 只是只读运行时投影。子会话与临时子会话只加载构造时指定的一个 Agent（`participants` 为空、`name` 为该角色）。标题/标签/摘要模型调用归 SessionMetadataService，Loop 不自行选择另一套元数据客户端。
 
-生命周期差异由显式构造字段与协作者表达：`fixed_builtin` 禁止删除/归档/终结/旋转与替换 Loop，并把上下文超限锁定为原地压缩且设置不可编辑；`loaded_toolsets_locked` 拒绝修改会话工具集；子会话使用 `subagent_context`、`name`、`parent_session_id`、`parent_character_agent`、`prompt_mode`（`child`/`task`）、`max_tool_danger_level`（临时 Agent 为 safe）、`wait_for_input`、`persist_history_on_stop`、`interactive`、`approval_required` 等字段，由 `SubAgentOrchestrator` 持有真实运行任务。会话级 `loaded_toolsets` 由会话记录字段保存，同一会话所有已加载 Agent 共享一份投影。
+生命周期差异由显式构造字段与协作者表达：`fixed_builtin` 禁止删除/归档/终结/旋转与替换 Loop，并把上下文超限锁定为原地压缩且设置不可编辑；`loaded_toolsets_locked` 拒绝修改会话工具集；子会话使用 `subagent_context`、`name`、`parent_session_id`、`parent_character_agent`、`prompt_mode`（`child`/`task`）、`max_tool_danger_level`（临时 Agent 为 safe）、`wait_for_input`、`persist_history_on_stop`、`interactive`、`approval_required` 等字段，由 `SubAgentOrchestrator` 持有真实运行任务。会话级 `loaded_toolsets` 由会话记录字段保存，同一会话所有已加载 Agent 共享一份投影。Agent 级 MCP 使用按配置名与角色派生的加载键；同名配置分别加载，模型和 History 的公开调用名不变。ToolExecutor 按本次实际角色解析公开名，审批使用解析后的注册键，分发前核对对象身份。
 
 ## 输入终端、事件与 History 提交
 
@@ -97,7 +97,7 @@ ToolCallMeta 绝对毫秒在主审批前采一次，本地文本从同值派生�
 
 Read user_blocks 是批次末尾独立顶层 user follow-up，和嵌入输入不同。工具结构更新在立即刷盘成功后（压缩工具在自身提交边界完成）才标 history_updated；前端据此整体失效，不自行按工具 ID 拼历史。
 
-工具可见性只由会话级 `loaded_toolsets` 与通用规则决定：`LoadedToolsets ∩ check_fn`，再叠加 `_tool_allowed_for_actor` 的角色约束（`main_agent_only` 只对主 Agent；动态沙盒管理工具不对非主角色开放；`_max_tool_danger_level` 显式上限，临时 Agent 构造为 safe）。`LoadToolset` 经 Loop 统一写入路径修改会话 `loaded_toolsets` 并持久化到会话记录；`loaded_toolsets_locked` 的会话提前拒绝并返回明确错误码。普通子 Agent 的越权调用按父主会话审批策略处理，临时 Agent 不进入审批、越权调用返回失败结果。
+工具可见性先按请求或实例的实际 `character_name` 限制工具集范围（Agent 级 MCP 跨会话精确匹配），再取会话级 `loaded_toolsets` 与 `check_fn` 的交集，再叠加 `_tool_allowed_for_actor` 的角色约束（`main_agent_only` 只对主 Agent；动态沙盒管理工具不对非主角色开放；`_max_tool_danger_level` 显式上限，临时 Agent 构造为 safe）。`LoadToolset` 经 Loop 统一写入路径修改会话 `loaded_toolsets` 并持久化到会话记录；`loaded_toolsets_locked` 的会话提前拒绝并返回明确错误码。普通子 Agent 的越权调用按父主会话审批策略处理，临时 Agent 不进入审批、越权调用返回失败结果。
 
 ## 内部 Loop 交接基础设施
 

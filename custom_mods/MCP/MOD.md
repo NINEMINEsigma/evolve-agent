@@ -47,11 +47,32 @@ CreateSession is not idempotent: each call creates a new session. Initialization
 
 ## Configuration document
 
-Use a UTF-8 JSON object whose top-level keys are server names. Each value is that server's configuration object. Use valid JSON with double quotes, no comments, and no trailing commas.
+Use a UTF-8 JSON object whose top-level keys are server names. Each value is a single configuration object or a nonempty array of configurations for distinct named Agents. Never repeat a JSON key. Use valid JSON with double quotes, no comments, and no trailing commas.
 
 This runtime does not unwrap `mcpServers`, `mcp_servers`, or `servers`. When adapting configuration from another client, extract that client's server entries and merge them directly into this document. Do not copy a YAML example or an entire foreign configuration wrapper unchanged.
 
 The examples below are independent configuration documents. Merge the selected server entry into the existing document instead of replacing all servers. Package names, endpoints, and credentials are illustrative; obtain the real values from the server's documentation and the user's authorized configuration.
+
+## Agent-scoped MCP
+
+Omit `agent_name` for a global server. To restrict one server to one Agent across sessions, set `agent_name` inside that server entry, for example `"agent_name": "researcher"`. Use the exact case-sensitive character name, not a Profile, file name or session ID. `agent_name` must be a single string, not an array, null, a blank name or a name with surrounding whitespace. Other roles cannot discover, load or invoke that server through the tool interface. A role change does not transfer access. Do not remove or change a restriction unless explicitly requested.
+
+For different Agents using the same server name, put their connection objects in one array under that name. Each item must have a distinct `agent_name`; do not include a global entry in the array. Server names must be trimmed. The `ea-role-` prefix is reserved for internal keys. Never infer ownership from a server name.
+
+```json
+{
+  "mc": [
+    {"agent_name": "Eve", "command": "server-a"},
+    {"agent_name": "Fantuan", "command": "server-b"}
+  ]
+}
+```
+
+Both Agents use `LoadToolset` with `mcp-mc`. Each loads only its own connection, even in a shared session. Preserve other roles' entries when editing. After upgrading from older scoped settings, reload the toolset; OAuth may require fresh authorization.
+
+For a main Agent, match the character name applied for the current request from the selected SOUL file's metadata (for example, `[character_name]` in `SOUL_research.md.meta`). `main-agent` is the default character name, not a selector for all main Agents. Different SOUL files with the same character name share the same scope. After switching SOUL files or refreshing identity, use the newly applied name on the next request.
+
+Enabled servers still connect at startup. The role restriction applies in every session; use `LoadToolset` with `mcp-<server>` in each session that needs it. Session loading alone never grants access to another role. `MCPRefresh` applies the shared configuration, but its report includes only servers in your scope. An omitted entry is not evidence of removal or connection failure. This is a tool restriction, not file or credential isolation.
 
 ## Choose a transport and authentication method
 
@@ -219,7 +240,7 @@ Keep connection and tool-call timeout values as JSON numbers, and booleans as JS
 
 ### Changes to an already connected server
 
-The current refresh path rereads the file, removes missing or disabled servers, and starts newly enabled ones. It keeps an existing same-name server instance without comparing and reapplying changed configuration. Therefore, saving a new URL, header, environment value, or OAuth setting and calling `MCPRefresh` once is not proof that the existing connection uses it.
+The current refresh path rereads the file, removes missing or disabled servers, and starts newly enabled ones. A change to `agent_name` (including adding or removing it) replaces the existing connection on refresh. If the scope is unchanged, an existing same-name server is normally retained without reapplying other configuration changes. Therefore, saving a new URL, header, environment value, or OAuth setting and calling `MCPRefresh` once is not proof that the existing connection uses it.
 
 For an authorized live replacement, set that entry's `enabled` to false, save, and refresh to remove the old instance. Confirm removal and resolve any pending cleanup before restoring `enabled` to true, saving, and refreshing again. Explain that this temporarily interrupts that server's tools. A user-controlled application restart is another way to rebuild connections; do not start or restart the application without authorization.
 

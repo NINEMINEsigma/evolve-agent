@@ -22,12 +22,14 @@ class ToolsetCatalogEntry(BaseModel):
 
     description carries the short description before the toolset is loaded and
     the usage guide after it is loaded; tools lists only the members visible in
-    the requested availability scope.
+    the requested availability scope. Only load_key is used to record loading;
+    name and tools are the public names shown to the caller.
     """
 
     model_config = ConfigDict(frozen=True)
 
     name: str
+    load_key: str
     description: str = ""
     loaded: bool = False
     tools: list[str] = Field(default_factory=list)

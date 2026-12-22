@@ -12,7 +12,7 @@ CompressHistory/CompressToolChains在压缩提交时通过 `flush_history_now` �
 
 before_handle→handle→正式结果提交→after_handle 为统一顺序。handle 返回 `ToolHandlerResult[S]`，无状态固定 None，有状态使用明确模型；错误无 state。ToolOutput 使用有序正式 blocks、is_error 及 Read 专用 user_blocks，不使用正文暗字段。调用状态、History 引用、进化意图和取消事实不写共享工具实例。
 
-accepts_following_calls 在审批/执行前决定批次前缀；after 不能回头改边界。加载只改变会话加载集合，不扩大危险等级上限、角色约束、main_agent_only、check_fn 或 Sandbox 权限。完整执行器/发现规范见 [abstract](../abstract/DEV-README.md)。
+accepts_following_calls 在审批/执行前决定批次前缀；after 不能回头改边界。`LoadToolset` 的动态说明、批量加载结果和 `ShowTool` 使用调用角色范围内的目录。同名 MCP 配置沿用相同的公开工具集和工具名，`LoadToolset` 只将调用角色对应的 `load_key` 写入会话，`ShowTool` 按公开名返回其实际加载状态。其他角色的 Agent 级 MCP 按未知名称处理，不写入加载意图；已加载也不会对其他角色公开。加载只改变会话加载集合，不扩大危险等级上限、角色约束、main_agent_only、check_fn 或 Sandbox 权限。完整执行器/发现规范见 [abstract](../abstract/DEV-README.md)。
 
 ## 工具地图
 

@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from contextvars import copy_context
 from functools import partial
 from typing import Any, Callable
+from weakref import WeakSet
 
 from framework import AsyncSystem
 
@@ -68,11 +69,14 @@ class ToolRegistry(IToolRegistry):
     def __init__(self) -> None:
         super().__init__()
         self._tools: dict[str, BaseTool] = {}
+        # 公开名 -> 角色名 -> 注册键；全局项与限定角色项不能在同一角色下重名。
+        self._public_tools: dict[str, dict[str | None, str]] = {}
         self._toolset_checks: dict[str, Callable] = {}
         self._toolset_aliases: dict[str, str] = {}
         self._toolsets: dict[str, BaseToolSet] = {}
         self._tool_names_by_toolset: dict[str, set[str]] = {}
-        self._preheated_toolsets: set[BaseToolSet] = set()
+        # 活跃声明由注册表持有，已退役的动态声明不因预热去重常驻。
+        self._preheated_toolsets: WeakSet[BaseToolSet] = WeakSet()
         # 序列化变更并为读取者提供稳定快照。
         self._lock: threading.RLock = threading.RLock()
         # 单调递增的 generation 计数器；每次变更时递增，外部缓存据此失效。
@@ -162,6 +166,17 @@ class ToolRegistry(IToolRegistry):
         with self._lock:
             return self._tools.get(name)
 
+    def get_tool_for_actor(self, name: str, character_name: str) -> BaseTool | None:
+        with self._lock:
+            bindings = self._public_tools.get(name)
+            if not bindings:
+                return None
+            key = bindings.get(character_name, bindings.get(None))
+            if key is None:
+                return None
+            tool = self._tools[key]
+            return tool if self._toolsets[tool.toolset].is_visible_to(character_name) else None
+
     def plan_tool_batch(self, tool_calls: list[ToolCallRequest]) -> ToolBatchDecision:
         """Accept calls through the first tool that rejects following calls."""
         accepted = []
@@ -200,6 +215,16 @@ class ToolRegistry(IToolRegistry):
                 raise ValueError(f"Tool {tool.name!r} conflicts with {existing.toolset!r}")
             if tool.toolset not in self._toolsets:
                 raise ValueError(f"Toolset must be registered before its tools: {tool.toolset}")
+            if existing is not None and existing.public_name != tool.public_name:
+                raise ValueError(f"Cannot change a registered tool's public name: {tool.name}")
+            owner = self._toolsets[tool.toolset].agent_name
+            bindings = self._public_tools.setdefault(tool.public_name, {})
+            if any(
+                key != tool.name and (scope is None or owner is None or scope == owner)
+                for scope, key in bindings.items()
+            ):
+                raise ValueError(f"Overlapping tool name: {tool.public_name}")
+            bindings[owner] = tool.name
             self._tools[tool.name] = tool
             self._tool_names_by_toolset[tool.toolset].add(tool.name)
             if tool.check_fn is not None and tool.toolset not in self._toolset_checks:
@@ -292,6 +317,11 @@ class ToolRegistry(IToolRegistry):
             existing = self._toolsets.get(toolset.name)
             if existing is not None and not merge:
                 raise ValueError(f"Toolset already registered: {toolset.name}")
+            for group in self._toolsets.values():
+                if group is existing or group.public_name != toolset.public_name:
+                    continue
+                if group.agent_name is None or toolset.agent_name is None or group.agent_name == toolset.agent_name:
+                    raise ValueError(f"Overlapping toolset name: {toolset.public_name}")
             # 同名模块可以显式合并，但每个声明对象只能预热一次；异常直接传播。
             self._preheated_toolsets.add(toolset)
             if not toolset.preheat():
@@ -343,6 +373,10 @@ class ToolRegistry(IToolRegistry):
             entry: BaseTool | None = self._tools.pop(name, None)
             if entry is None:
                 return
+            bindings = self._public_tools[entry.public_name]
+            del bindings[self._toolsets[entry.toolset].agent_name]
+            if not bindings:
+                del self._public_tools[entry.public_name]
             members = self._tool_names_by_toolset[entry.toolset]
             members.remove(name)
             if not members:
@@ -357,59 +391,38 @@ class ToolRegistry(IToolRegistry):
 
     # -- schema 检索 --------------------------------------------------
 
+    def _actor_snapshot(self, character_name: str | None) -> tuple[dict[str, BaseToolSet], list[BaseTool]]:
+        # 在同一把锁内匹配工具与所属声明，不跨刷新拼接两代目录。
+        with self._lock:
+            toolsets = {
+                name: group for name, group in self._toolsets.items()
+                if group.is_visible_to(character_name)
+            }
+            return toolsets, [tool for tool in self._tools.values() if tool.toolset in toolsets]
+
     def get_definitions(
         self,
         tool_names: set[str],
-        quiet: bool = False
+        quiet: bool = False,
+        *, character_name: str | None = None,
         ) -> list[dict]:
-        """返回请求工具名称的 OpenAI 格式 tool schema。"""
-        result: list[dict] = []
-        check_results: dict[Callable, bool] = {}
-        entries_by_name: dict[str, BaseTool] = {entry.name: entry for entry in self._snapshot_entries()}
-        for name in sorted(tool_names):
-            entry: BaseTool | None = entries_by_name.get(name)
-            if not entry:
-                continue
-            if entry.check_fn:
-                if entry.check_fn not in check_results:
-                    check_results[entry.check_fn] = self._check_fn_cached(entry.check_fn)
-                if not check_results[entry.check_fn]:
-                    if not quiet:
-                        logger.debug("Tool %s unavailable (check failed)", name)
-                    continue
-            schema_with_name: dict = {**entry.schema, "name": entry.name}
-            if entry.dynamic_schema_overrides is not None:
-                try:
-                    overrides: dict = entry.dynamic_schema_overrides()
-                    if isinstance(overrides, dict):
-                        schema_with_name.update(overrides)
-                except Exception as exc:
-                    if requires_lifecycle_propagation(exc):
-                        raise
-                    logger.warning(
-                        "dynamic_schema_overrides for tool %s raised %s; "
-                        "using static schema",
-                        name, exc,
-                    )
-            result.append({"type": "function", "function": schema_with_name})
-        return result
-
-    # -- 已加载工具集 schema 检索 ---------------------------------------------
+        _, entries = self._actor_snapshot(character_name)
+        return self._definitions([tool for tool in entries if tool.public_name in tool_names], character_name, quiet)
 
     def get_definitions_for_loaded_toolsets(
         self,
         loaded_toolsets: set[str],
-        quiet: bool = False
+        quiet: bool = False,
+        *, character_name: str | None = None,
         ) -> list[dict]:
-        """返回已加载工具集中通过 check_fn 的工具 schema。"""
+        _, entries = self._actor_snapshot(character_name)
+        return self._definitions([tool for tool in entries if tool.toolset in loaded_toolsets], character_name, quiet)
+
+    def _definitions(self, entries: list[BaseTool], character_name: str | None, quiet: bool) -> list[dict]:
         result: list[dict] = []
         check_results: dict[Callable, bool] = {}
-        entries_by_name: dict[str, BaseTool] = {
-            entry.name: entry for entry in self._snapshot_entries()
-        }
-        for name, entry in sorted(entries_by_name.items()):
-            if entry.toolset not in loaded_toolsets:
-                continue
+        for entry in sorted(entries, key=lambda tool: tool.public_name):
+            name = entry.name
             if entry.check_fn:
                 if entry.check_fn not in check_results:
                     check_results[entry.check_fn] = self._check_fn_cached(entry.check_fn)
@@ -417,20 +430,15 @@ class ToolRegistry(IToolRegistry):
                     if not quiet:
                         logger.debug("Tool %s unavailable (check failed)", name)
                     continue
-            schema_with_name: dict = {**entry.schema, "name": entry.name}
-            if entry.dynamic_schema_overrides is not None:
-                try:
-                    overrides: dict = entry.dynamic_schema_overrides()
-                    if isinstance(overrides, dict):
-                        schema_with_name.update(overrides)
-                except Exception as exc:
-                    if requires_lifecycle_propagation(exc):
-                        raise
-                    logger.warning(
-                        "dynamic_schema_overrides for tool %s raised %s; "
-                        "using static schema",
-                        name, exc,
-                    )
+            schema_with_name: dict = {**entry.schema, "name": entry.public_name}
+            try:
+                overrides = entry.schema_overrides_for_actor(character_name)
+                if isinstance(overrides, dict):
+                    schema_with_name.update(overrides)
+            except Exception as exc:
+                if requires_lifecycle_propagation(exc):
+                    raise
+                logger.warning("Schema overrides for %s failed; using static schema: %s", name, exc)
             result.append({"type": "function", "function": schema_with_name})
         return result
 
@@ -438,16 +446,17 @@ class ToolRegistry(IToolRegistry):
 
     def get_toolset_catalog(
         self,
-        loaded_toolsets: set[str]
+        loaded_toolsets: set[str],
+        *, character_name: str | None = None, available_only: bool = True,
         ) -> list[ToolsetCatalogEntry]:
-        """返回按 loaded_toolsets 与 check_fn 过滤后的工具集目录。"""
-        entries: list[BaseTool] = self._snapshot_entries()
+        """按角色筛选，加载入口可包含暂不可用成员，但不能跨角色。"""
+        toolsets, entries = self._actor_snapshot(character_name)
         check_results: dict[Callable, bool] = {}
         meta: dict[str, tuple[str, bool]] = {}
         tools_by_toolset: dict[str, list[str]] = {}
 
         for entry in entries:
-            if entry.check_fn:
+            if available_only and entry.check_fn:
                 if entry.check_fn not in check_results:
                     check_results[entry.check_fn] = self._check_fn_cached(entry.check_fn)
                 if not check_results[entry.check_fn]:
@@ -455,24 +464,22 @@ class ToolRegistry(IToolRegistry):
 
             ts: str = entry.toolset
             if ts not in meta:
-                ts_entry: BaseToolSet | None = self._toolsets.get(ts)
+                ts_entry = toolsets[ts]
                 is_loaded = ts in loaded_toolsets
-                if is_loaded and ts_entry and ts_entry.usage_guide:
-                    display_desc: str = ts_entry.usage_guide
-                else:
-                    display_desc = ts_entry.description if ts_entry else ""
+                display_desc = ts_entry.usage_guide if is_loaded and ts_entry.usage_guide else ts_entry.description
                 meta[ts] = (display_desc, is_loaded)
                 tools_by_toolset[ts] = []
-            tools_by_toolset[ts].append(entry.name)
+            tools_by_toolset[ts].append(entry.public_name)
 
         return [
             ToolsetCatalogEntry(
-                name=ts,
+                name=toolsets[ts].public_name,
+                load_key=ts,
                 description=meta[ts][0],
                 loaded=meta[ts][1],
                 tools=tools_by_toolset[ts],
             )
-            for ts in sorted(meta)
+            for ts in sorted(meta, key=lambda key: toolsets[key].public_name)
         ]
 
     # -- 关闭接收与在途任务管理 ---------------------------------------------
@@ -624,6 +631,10 @@ class ToolRegistry(IToolRegistry):
 
     def _assert_execution_allowed(self, execution: ToolExecution) -> bool:
         tool = execution.tool
+        if self.get_tool_for_actor(tool.public_name, execution.context.character_name) is not tool:
+            execution.clear_body_result()
+            execution.result = error_output(f"Unknown tool: {tool.public_name}")
+            return False
         if tool.main_agent_only and not execution.context.loop.is_primary_agent(execution.context.character_name):
             execution.clear_body_result()
             execution.result = error_output("Only the main Agent can invoke this tool", code="goal_actor_forbidden")
@@ -631,8 +642,8 @@ class ToolRegistry(IToolRegistry):
         if not execution.context.loop.is_toolset_loaded(tool.toolset):
             execution.clear_body_result()
             execution.result = error_output(
-                f"Tool '{tool.name}' belongs to toolset '{tool.toolset}' which is not loaded. Call LoadToolset with the toolset name first.",
-                _toolset_not_loaded=True, _toolset=tool.toolset,
+                f"Tool '{tool.public_name}' belongs to toolset '{tool.public_toolset}' which is not loaded. Call LoadToolset with the toolset name first.",
+                _toolset_not_loaded=True, _toolset=tool.public_toolset,
             )
             return False
         if execution.context.is_interrupted:

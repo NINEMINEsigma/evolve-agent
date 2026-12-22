@@ -91,6 +91,16 @@ skills 解析 SKILL.md YAML frontmatter，加载/编辑技能和 references/temp
 
 mod 使用独立严格协议，不复用技能的宽松路径、脚本展开或未知变量置空；正文通过 `StructuredDataBlock` 或带模式的用户上下文扩展传递。目录不是工具权限，读取不会自动 LoadToolset。规范见 [mods](mods/DEV-README.md) 和 [custom_mods](../../custom_mods/DEV-README.md)。
 
+## Agent 级 MCP
+
+客户端配置为以服务器名为键的 JSON 对象。值既可以是单项对象，也可以是同名 MCP 配置，例如 `{"mc":[{"agent_name":"Eve","command":"server-a"},{"agent_name":"Fantuan","command":"server-b"}]}`。单项对象省略 `agent_name` 为全局；数组必须非空，每项均指定不同角色，不混入全局项。重复 JSON 键按文档错误处理，归属冲突拒绝该名称整组；传输配置或连接失败只跳过对应实例。角色名必须是无首尾空白的非空字符串，不能降为全局。按实际 `character_name` 区分大小写精确匹配，不解析 Profile、会话 ID、主槽位、通配符或历史别名；角色未出现不阻塞连接。主 Agent 按本次请求已应用的 SOUL 身份快照匹配，`main-agent` 只匹配该名称，不代表所有主 Agent。切换 SOUL 或刷新身份后，下一请求按新角色名重新筛选；即使旧工具集仍在会话加载集合中，也不沿用旧角色权限。同名角色跨会话享有相同范围，但每个会话的 `LoadToolset` 意图仍独立。工作空间文件、历史和凭据权限不因此改变。
+
+`MCPServerSpec` 按服务器名与角色名生成稳定实例键，不使用数组下标。全局保留原键，角色实例用 `ea-role-` 前缀加两者的摘要。服务器名不允许首尾空白；全局名称清洗为 OAuth 文件名后不能以该内部前缀开头。连接、OAuth、断路器、注册与 `loaded_toolsets` 依实例分开。模型和 History 仍用 `mcp-mc`、`mcp_mc_<tool>` 等公开名；在同一主会话加载某个角色的 `mc` 不加载另一角色的 `mc`。旧版 Agent 级 MCP 的裸加载记录不授予角色实例，升级后重新加载，OAuth 可能需重新授权；不猜测或移动旧凭据。
+
+每个 `MCPServerTask` 持有本次 `MCPToolSet` 声明，普通工具和资源/提示词辅助操作共用范围。`BaseToolSet.is_visible_to` 是无 I/O 的角色判定，普通工具集默认通过；无身份只能取得全局 MCP。Registry 在同一锁内按角色捕获声明和成员，模型定义、系统目录、LoadToolset 动态说明和查询共享此限制，角色判断不走 `check_fn` 缓存。动态说明通过 `schema_overrides_for_actor` 取得角色，默认兼容无参回调。执行前按角色和工具对象身份复检。
+
+归属变更按移除旧服务、再建立新连接处理；重新连接失败不恢复旧范围。关闭只注销自身声明，工具列表更新仍使用当前声明；旧执行及重试绑定原连接实例，不按名称改投。归属不变时，修改其他连接参数仍需先停用并刷新、再启用并刷新或重启。`MCPRefresh` 串行应用共享配置，按调用角色投影报告，删除按旧范围，新增、失败与状态按新范围。内部 `status()` 保留完整诊断。
+
 ## MCP 内容、schema 与生命周期
 
 MCP 支持 stdio、HTTP/StreamableHTTP、SSE、OAuth 2.1 PKCE、server sampling、工具列表变化和可配置并发。MCPTool 为无状态类型化工具，工具调用及四类资源/提示词辅助操作返回 ToolOutput，按原序映射 content 后附结构化数据和独立顶层元信息。外部 annotations/_meta 只是 JSON，不改变权限。

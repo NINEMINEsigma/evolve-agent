@@ -121,6 +121,7 @@ from entity.constant import (
     TOOL_INTERNAL_ARG_KEYS,
 )
 from entity.puretype import MCPBridgeCall, Role
+from .server_spec import MCPServerSpec
 from .work import MCPThreadWork
 from .schema import normalize_mcp_input_schema as _normalize_schema
 from entity.error import InvalidMcpUrlError, OAuthNonInteractiveError
@@ -404,11 +405,11 @@ class MCPCore:
             if unexpected is not None:
                 self.runtime.record_failure(unexpected)
 
-    def register(self, servers: dict[str, dict]) -> list[str]:
+    def register(self, servers: dict[str, MCPServerSpec]) -> list[str]:
         self.ensure_loop()
         return self.call(lambda: self._register(servers), timeout=MCP_BRIDGE_TIMEOUT_SECONDS)
 
-    async def _register(self, servers: dict[str, dict]) -> list[str]:
+    async def _register(self, servers: dict[str, MCPServerSpec]) -> list[str]:
         lock = self._management_lock
         if lock is None:
             raise LifecycleFailure("MCP management lock is unavailable")
@@ -417,7 +418,7 @@ class MCPCore:
                 pass
             pending = {
                 name: config for name, config in servers.items()
-                if config.get("enabled", True) and name not in self.servers
+                if name not in self.servers
             }
             async with asyncio.TaskGroup() as group:
                 for name, config in pending.items():
@@ -427,18 +428,21 @@ class MCPCore:
                     )
             return _existing_tool_names(self)
 
-    def refresh(self, servers: dict[str, dict]) -> dict[str, Any]:
+    def refresh(self, servers: dict[str, MCPServerSpec]) -> dict[str, Any]:
         self.ensure_loop()
         return self.call(lambda: self._refresh(servers), timeout=MCP_BRIDGE_TIMEOUT_SECONDS)
 
-    async def _refresh(self, config: dict[str, dict]) -> dict[str, Any]:
+    async def _refresh(self, enabled: dict[str, MCPServerSpec]) -> dict[str, Any]:
         lock = self._management_lock
         if lock is None:
             raise LifecycleFailure("MCP management lock is unavailable")
         async with lock:
             with self.admission():
                 pass
-            enabled = {name: value for name, value in config.items() if value.get("enabled", True)}
+            # 没有存活连接的失败记录也要随本次配置失效，避免同名换归属后泄露旧错误。
+            with self.lock:
+                for name in self.server_failures.keys() - self.servers.keys():
+                    del self.server_failures[name]
             removed: list[str] = []
             added: list[str] = []
             failed: list[str] = []
@@ -1440,7 +1444,7 @@ class MCPServerTask:
     """
 
     __slots__ = (
-        "name", "core", "session", "tool_timeout",
+        "name", "core", "toolset", "session", "tool_timeout",
         "_task", "_ready", "_shutdown_event", "_reconnect_event",
         "_tools", "_error", "_config",
         "_sampling", "_registered_tool_names", "_auth_type", "_refresh_lock",
@@ -1452,10 +1456,12 @@ class MCPServerTask:
     def __init__(
         self,
         name: str,
-        core: MCPCore
+        core: MCPCore,
+        spec: MCPServerSpec,
         ):
         self.name = name
         self.core = core
+        self.toolset = MCPToolSet(name, spec)
         self.session: ClientSession | None = None
         self.tool_timeout: float = _DEFAULT_TOOL_TIMEOUT
         self._task: asyncio.Task | None = None
@@ -2013,6 +2019,11 @@ class MCPServerTask:
             lambda: self._background.cancel_and_wait(timeout=SYSTEM_QUIESCE_TIMEOUT_SECONDS),
         ))
 
+    def is_current(self) -> bool:
+        """An old execution must never resolve a new connection by name."""
+        with self.core.lock:
+            return self.core.servers.get(self.name) is self
+
     async def shutdown(self) -> None:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._shutdown(), name=f"mcp-close-{self.name}")
@@ -2045,6 +2056,8 @@ class MCPServerTask:
             for name in tuple(self._registered_tool_names):
                 self.core.registry.deregister(name)
             self._registered_tool_names.clear()
+            if self.core.registry.get_toolset(self.toolset.name) is self.toolset:
+                self.core.registry.deregister_toolset(self.toolset.name)
             self.session = None
         else:
             errors.append(LifecycleFailure(f"MCP server '{self.name}' is still active"))
@@ -2204,8 +2217,7 @@ def _is_auth_error(exc: BaseException) -> bool:
 
 
 def _handle_auth_error_and_retry(
-    core: MCPCore,
-    server_name: str,
+    server: MCPServerTask,
     exc: BaseException,
     retry_call: Callable[[], ToolOutput],
     op_description: str
@@ -2228,7 +2240,7 @@ def _handle_auth_error_and_retry(
          caller to use the generic error path.
 
     Args:
-        server_name: Name of the MCP server that raised.
+        server: Original MCP server instance that raised.
         exc: The exception from the failed tool call.
         retry_call: Zero-arg callable that re-runs the tool call, returning
             the same ToolOutput format as the handler.
@@ -2241,11 +2253,9 @@ def _handle_auth_error_and_retry(
     if not _is_auth_error(exc):
         return None
 
+    core, server_name = server.core, server.name
     manager = core.oauth_manager
-
-    with core.lock:
-        server = core.servers.get(server_name)
-    if server is None:
+    if not server.is_current():
         return None
 
     async def _recover() -> bool:
@@ -2287,11 +2297,11 @@ def _handle_auth_error_and_retry(
     # retrying the tool.
     _bump_server_error(core, server_name)
     return error_output(
-        f"MCP server '{server_name}' requires re-authentication. "
+        f"MCP server '{server.toolset.server_name}' requires re-authentication. "
         f"Delete the tokens file under agentspace/mcp-tokens/ and "
         f"restart the agent. Do NOT retry this tool — ask the user "
         f"to re-authenticate.",
-        needs_reauth=True, server=server_name,
+        needs_reauth=True, server=server.toolset.server_name,
     )
 
 
@@ -2342,8 +2352,7 @@ def _is_session_expired_error(exc: BaseException) -> bool:
 
 
 def _handle_session_expired_and_retry(
-    core: MCPCore,
-    server_name: str,
+    server: MCPServerTask,
     exc: BaseException,
     retry_call: Callable[[], ToolOutput],
     op_description: str
@@ -2359,7 +2368,7 @@ def _handle_session_expired_and_retry(
     See #13383.
 
     Args:
-        server_name: Name of the MCP server that raised.
+        server: Original MCP server instance that raised.
         exc: The exception from the failed call.
         retry_call: Zero-arg callable that re-runs the operation,
             returning the same ToolOutput format as the handler.
@@ -2374,12 +2383,11 @@ def _handle_session_expired_and_retry(
     if not _is_session_expired_error(exc):
         return None
 
-    with core.lock:
-        srv = core.servers.get(server_name)
-    if srv is None:
+    core, server_name = server.core, server.name
+    if not server.is_current():
         return None
     try:
-        ready = _run_on_mcp_loop(core, srv.reconnect, timeout=15, server=srv)
+        ready = _run_on_mcp_loop(core, server.reconnect, timeout=15, server=server)
     except Exception as reconnect_error:
         _require_rpc_error(reconnect_error)
         return None
@@ -2454,8 +2462,11 @@ def _interpolate_env_vars(value):
 class MCPToolSet(BaseToolSet):
     """Declare server metadata without owning or starting its connection."""
 
-    def __init__(self, server_name: str) -> None:
-        super().__init__(name=f"mcp-{server_name}", description=f"MCP server: {server_name}")
+    def __init__(self, key: str, spec: MCPServerSpec) -> None:
+        super().__init__(name=f"mcp-{key}", description=f"MCP server: {spec.name}")
+        self.server_name = spec.name
+        self.public_name = f"mcp-{spec.name}"
+        self.agent_name = spec.agent_name
 
 
 class MCPTool(TypedTool[None]):
@@ -2464,17 +2475,20 @@ class MCPTool(TypedTool[None]):
     def __init__(
         self,
         *,
-        name: str,
-        toolset: str,
+        group: MCPToolSet,
         schema: dict[str, Any],
         operation: Callable[[dict[str, Any]], ToolOutput],
         check_fn: Callable[[], bool]
         ) -> None:
+        public_name = schema["name"]
+        key = public_name if group.agent_name is None else f"{group.name}:{public_name}"
         super().__init__(
             state_type=type(None),
-            name=name, toolset=toolset, schema=schema,
+            name=key, toolset=group.name, schema=schema,
             description=schema["description"], check_fn=check_fn,
         )
+        self.public_name = public_name
+        self.public_toolset = group.public_name
         # 远端操作由动态发现构造；连接、重连、超时和原生资源仍由 MCPCore 持有。
         self._operation = operation
 
@@ -2483,15 +2497,15 @@ class MCPTool(TypedTool[None]):
 
 
 def _make_tool_handler(
-    core: MCPCore,
-    server_name: str,
+    server: MCPServerTask,
     tool_name: str,
-    tool_timeout: float
     ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync MCP operation used by MCPTool on the Registry's executor."""
 
     # 仅在启用 MCP 操作时加载 SDK 内容边界；缺少必需类型时明确兼容失败。
     from .content import mcp_tool_output
+
+    core, server_name, tool_timeout = server.core, server.name, server.tool_timeout
 
     def _handler(args: dict[str, Any]) -> ToolOutput:
         # Strip framework-internal keys (injected upstream by the tool
@@ -2522,7 +2536,7 @@ def _make_tool_handler(
             if age < MCP_CIRCUIT_BREAKER_COOLDOWN_SECONDS:
                 remaining = max(1, int(MCP_CIRCUIT_BREAKER_COOLDOWN_SECONDS - age))
                 return error_output(
-                    f"MCP server '{server_name}' is unreachable after "
+                    f"MCP server '{server.toolset.server_name}' is unreachable after "
                     f"{error_count} consecutive "
                     f"failures. Auto-retry available in ~{remaining}s. "
                     f"Do NOT retry this tool yet — use alternative "
@@ -2530,11 +2544,9 @@ def _make_tool_handler(
                 )
             # Cooldown elapsed → fall through as a half-open probe.
 
-        with core.lock:
-            server = core.servers.get(server_name)
-        if not server or not server.session:
+        if not server.is_current() or not server.session:
             _bump_server_error(core, server_name)
-            return error_output(f"MCP server '{server_name}' is not connected")
+            return error_output(f"MCP server '{server.toolset.server_name}' is not connected")
 
         async def _call() -> ToolOutput:
             async with server._rpc_lock:
@@ -2543,7 +2555,7 @@ def _make_tool_handler(
                 return mcp_tool_output(result)
             except (TypeError, ValueError) as exc:
                 raise ValueError(
-                    f"MCP {server_name}/tools/call {tool_name}: {exc}"
+                    f"MCP {server.toolset.server_name}/tools/call {tool_name}: {exc}"
                 ) from None
 
         def _call_once() -> ToolOutput:
@@ -2565,7 +2577,7 @@ def _make_tool_handler(
             # reconnect if viable, retry once. Returns None to fall
             # through for non-auth exceptions.
             recovered = _handle_auth_error_and_retry(
-                core, server_name, exc, _call_once,
+                server, exc, _call_once,
                 f"tools/call {tool_name}",
             )
             if recovered is not None:
@@ -2575,7 +2587,7 @@ def _make_tool_handler(
             # but skips OAuth recovery because the access token is
             # still valid — only the server-side session is stale.
             recovered = _handle_session_expired_and_retry(
-                core, server_name, exc, _call_once,
+                server, exc, _call_once,
                 f"tools/call {tool_name}",
             )
             if recovered is not None:
@@ -2596,19 +2608,17 @@ def _make_tool_handler(
 
 
 def _make_list_resources_handler(
-    core: MCPCore,
-    server_name: str,
-    tool_timeout: float
+    server: MCPServerTask,
     ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that lists resources from an MCP server."""
+
+    core, server_name, tool_timeout = server.core, server.name, server.tool_timeout
 
     def _handler(_args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
-        with core.lock:
-            server = core.servers.get(server_name)
-        if not server or not server.session:
-            return error_output(f"MCP server '{server_name}' is not connected")
+        if not server.is_current() or not server.session:
+            return error_output(f"MCP server '{server.toolset.server_name}' is not connected")
 
         async def _call() -> ToolOutput:
             async with server._rpc_lock:
@@ -2633,12 +2643,12 @@ def _make_list_resources_handler(
         except Exception as exc:
             _require_rpc_error(exc)
             recovered = _handle_auth_error_and_retry(
-                core, server_name, exc, _call_once, "resources/list",
+                server, exc, _call_once, "resources/list",
             )
             if recovered is not None:
                 return recovered
             recovered = _handle_session_expired_and_retry(
-                core, server_name, exc, _call_once, "resources/list",
+                server, exc, _call_once, "resources/list",
             )
             if recovered is not None:
                 return recovered
@@ -2655,21 +2665,19 @@ def _make_list_resources_handler(
 
 
 def _make_read_resource_handler(
-    core: MCPCore,
-    server_name: str,
-    tool_timeout: float
+    server: MCPServerTask,
     ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that reads a resource by URI from an MCP server."""
 
     from .content import mcp_resource_to_blocks, mcp_result_meta_blocks
 
+    core, server_name, tool_timeout = server.core, server.name, server.tool_timeout
+
     def _handler(args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
-        with core.lock:
-            server = core.servers.get(server_name)
-        if not server or not server.session:
-            return error_output(f"MCP server '{server_name}' is not connected")
+        if not server.is_current() or not server.session:
+            return error_output(f"MCP server '{server.toolset.server_name}' is not connected")
 
         uri = args.get("uri")
         if not uri:
@@ -2685,7 +2693,7 @@ def _make_read_resource_handler(
                 blocks.extend(mcp_result_meta_blocks(result.meta))
             except (TypeError, ValueError) as exc:
                 raise ValueError(
-                    f"MCP {server_name}/resources/read: {exc}"
+                    f"MCP {server.toolset.server_name}/resources/read: {exc}"
                 ) from None
             return ToolOutput(blocks=tuple(blocks))
 
@@ -2699,12 +2707,12 @@ def _make_read_resource_handler(
         except Exception as exc:
             _require_rpc_error(exc)
             recovered = _handle_auth_error_and_retry(
-                core, server_name, exc, _call_once, "resources/read",
+                server, exc, _call_once, "resources/read",
             )
             if recovered is not None:
                 return recovered
             recovered = _handle_session_expired_and_retry(
-                core, server_name, exc, _call_once, "resources/read",
+                server, exc, _call_once, "resources/read",
             )
             if recovered is not None:
                 return recovered
@@ -2721,19 +2729,17 @@ def _make_read_resource_handler(
 
 
 def _make_list_prompts_handler(
-    core: MCPCore,
-    server_name: str,
-    tool_timeout: float
+    server: MCPServerTask,
     ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that lists prompts from an MCP server."""
+
+    core, server_name, tool_timeout = server.core, server.name, server.tool_timeout
 
     def _handler(_args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
-        with core.lock:
-            server = core.servers.get(server_name)
-        if not server or not server.session:
-            return error_output(f"MCP server '{server_name}' is not connected")
+        if not server.is_current() or not server.session:
+            return error_output(f"MCP server '{server.toolset.server_name}' is not connected")
 
         async def _call() -> ToolOutput:
             async with server._rpc_lock:
@@ -2766,12 +2772,12 @@ def _make_list_prompts_handler(
         except Exception as exc:
             _require_rpc_error(exc)
             recovered = _handle_auth_error_and_retry(
-                core, server_name, exc, _call_once, "prompts/list",
+                server, exc, _call_once, "prompts/list",
             )
             if recovered is not None:
                 return recovered
             recovered = _handle_session_expired_and_retry(
-                core, server_name, exc, _call_once, "prompts/list",
+                server, exc, _call_once, "prompts/list",
             )
             if recovered is not None:
                 return recovered
@@ -2788,21 +2794,19 @@ def _make_list_prompts_handler(
 
 
 def _make_get_prompt_handler(
-    core: MCPCore,
-    server_name: str,
-    tool_timeout: float
+    server: MCPServerTask,
     ) -> Callable[[dict[str, Any]], ToolOutput]:
     """Return a sync handler that gets a prompt by name from an MCP server."""
 
     from .content import mcp_content_to_blocks, mcp_result_meta_blocks
 
+    core, server_name, tool_timeout = server.core, server.name, server.tool_timeout
+
     def _handler(args: dict[str, Any]) -> ToolOutput:
         with core.admission():
             pass
-        with core.lock:
-            server = core.servers.get(server_name)
-        if not server or not server.session:
-            return error_output(f"MCP server '{server_name}' is not connected")
+        if not server.is_current() or not server.session:
+            return error_output(f"MCP server '{server.toolset.server_name}' is not connected")
 
         name = args.get("name")
         if not name:
@@ -2822,7 +2826,7 @@ def _make_get_prompt_handler(
                 blocks.extend(mcp_result_meta_blocks(result.meta))
             except (TypeError, ValueError) as exc:
                 raise ValueError(
-                    f"MCP {server_name}/prompts/get: {exc}"
+                    f"MCP {server.toolset.server_name}/prompts/get: {exc}"
                 ) from None
             return ToolOutput(blocks=tuple(blocks))
 
@@ -2836,12 +2840,12 @@ def _make_get_prompt_handler(
         except Exception as exc:
             _require_rpc_error(exc)
             recovered = _handle_auth_error_and_retry(
-                core, server_name, exc, _call_once, "prompts/get",
+                server, exc, _call_once, "prompts/get",
             )
             if recovered is not None:
                 return recovered
             recovered = _handle_session_expired_and_retry(
-                core, server_name, exc, _call_once, "prompts/get",
+                server, exc, _call_once, "prompts/get",
             )
             if recovered is not None:
                 return recovered
@@ -3083,9 +3087,9 @@ def _register_server_tools(
     ) -> list[str]:
     """Register tools from an already-connected server into the registry.
 
-    Handles include/exclude filtering and utility tools. Toolset resolution
-    for ``mcp-{server}`` and raw server-name aliases is derived from the live
-    registry, rather than mutating ``toolsets.TOOLSETS`` at runtime.
+    Handles include/exclude filtering and utility tools. The server owns one
+    registration key; only global servers publish unscoped aliases. The
+    public names in the model's catalog never contain registration keys.
 
     Used by both initial discovery and dynamic refresh (list_changed).
 
@@ -3096,9 +3100,12 @@ def _register_server_tools(
     core = server.core
 
     registered_names: list[str] = []
-    toolset_name = f"mcp-{name}"
-    if registry.get_toolset(toolset_name) is None:
-        registry.register_toolset(MCPToolSet(name))
+    toolset_name = server.toolset.name
+    current = registry.get_toolset(toolset_name)
+    if current is None:
+        registry.register_toolset(server.toolset)
+    elif current is not server.toolset:
+        raise ValueError(f"MCP toolset collision: {toolset_name}")
 
     # Selective tool loading: honour include/exclude lists from config.
     # Rules (matching issue #690 spec):
@@ -3117,71 +3124,38 @@ def _register_server_tools(
             return tool_name not in exclude_set
         return True
 
+    def register(schema: dict[str, Any], operation: Callable[[dict[str, Any]], ToolOutput]) -> None:
+        tool = MCPTool(
+            group=server.toolset, schema=schema, operation=operation,
+            check_fn=check_fn,
+        )
+        if tool.name in registered_names:
+            raise ValueError(f"Duplicate MCP tool name: {tool.public_name}")
+        registry.register_tool(tool, replace=True)
+        registered_names.append(tool.name)
+        if tool.name not in server._registered_tool_names:
+            server._registered_tool_names.append(tool.name)
+
+    check_fn = _make_check_fn(core, name)
+    public_name = server.toolset.server_name
     for mcp_tool in server._tools:
         if not _should_register(mcp_tool.name):
-            logger.debug("MCP server '%s': skipping tool '%s' (filtered by config)", name, mcp_tool.name)
             continue
-
-        # Scan tool description for prompt injection patterns
-        _scan_mcp_description(name, mcp_tool.name, mcp_tool.description or "")
-
-        schema = _convert_mcp_schema(name, mcp_tool)
-        tool_name_prefixed = schema["name"]
-
-        # Guard against collisions with built-in (non-MCP) tools.
-        existing_toolset = registry.get_toolset_for_tool(tool_name_prefixed)
-        if existing_toolset is not None and existing_toolset != toolset_name:
-            raise ValueError(f"MCP tool name collision: {tool_name_prefixed} belongs to {existing_toolset}")
-
-        registry.register_tool(
-            MCPTool(
-                name=tool_name_prefixed,
-                toolset=toolset_name,
-                schema=schema,
-                operation=_make_tool_handler(core, name, mcp_tool.name, server.tool_timeout),
-                check_fn=_make_check_fn(core, name),
-            ),
-            replace=True,
-        )
-        registered_names.append(tool_name_prefixed)
-        if tool_name_prefixed not in server._registered_tool_names:
-            server._registered_tool_names.append(tool_name_prefixed)
+        _scan_mcp_description(public_name, mcp_tool.name, mcp_tool.description or "")
+        register(_convert_mcp_schema(public_name, mcp_tool), _make_tool_handler(server, mcp_tool.name))
 
     # Register MCP Resources & Prompts utility tools, filtered by config and
     # only when the server actually supports the corresponding capability.
     _handler_factories = {
-        "list_resources": lambda server_name, timeout: _make_list_resources_handler(core, server_name, timeout),
-        "read_resource": lambda server_name, timeout: _make_read_resource_handler(core, server_name, timeout),
-        "list_prompts": lambda server_name, timeout: _make_list_prompts_handler(core, server_name, timeout),
-        "get_prompt": lambda server_name, timeout: _make_get_prompt_handler(core, server_name, timeout),
+        "list_resources": _make_list_resources_handler,
+        "read_resource": _make_read_resource_handler,
+        "list_prompts": _make_list_prompts_handler,
+        "get_prompt": _make_get_prompt_handler,
     }
-    check_fn = _make_check_fn(core, name)
-    for entry in _select_utility_schemas(name, server, config):
-        schema = entry["schema"]
-        handler_key = entry["handler_key"]
-        handler = _handler_factories[handler_key](name, server.tool_timeout)
-        util_name = schema["name"]
+    for entry in _select_utility_schemas(public_name, server, config):
+        register(entry["schema"], _handler_factories[entry["handler_key"]](server))
 
-        # Same collision guard for utility tools.
-        existing_toolset = registry.get_toolset_for_tool(util_name)
-        if existing_toolset is not None and existing_toolset != toolset_name:
-            raise ValueError(f"MCP utility name collision: {util_name} belongs to {existing_toolset}")
-
-        registry.register_tool(
-            MCPTool(
-                name=util_name,
-                toolset=toolset_name,
-                schema=schema,
-                operation=handler,
-                check_fn=check_fn,
-            ),
-            replace=True,
-        )
-        registered_names.append(util_name)
-        if util_name not in server._registered_tool_names:
-            server._registered_tool_names.append(util_name)
-
-    if registered_names:
+    if registered_names and server.toolset.agent_name is None:
         registry.register_toolset_alias(name, toolset_name)
 
     return registered_names
@@ -3189,14 +3163,15 @@ def _register_server_tools(
 
 async def _discover_and_register_server(
     name: str,
-    config: dict,
+    spec: MCPServerSpec,
     core: MCPCore
     ) -> list[str]:
     """Connect to a single MCP server, discover tools, and register them.
 
     Returns list of registered tool names.
     """
-    server = MCPServerTask(name, core)
+    server = MCPServerTask(name, core, spec)
+    config = spec.config
     with core.setup_admission():
         if name in core.servers:
             raise LifecycleFailure(f"MCP server already exists: {name}")
@@ -3228,7 +3203,7 @@ async def _discover_and_register_server(
 
 async def _start_server_isolated(
     name: str,
-    config: dict,
+    spec: MCPServerSpec,
     core: MCPCore
     ) -> bool:
     """Connect one server; only its own failure is contained.
@@ -3239,7 +3214,7 @@ async def _start_server_isolated(
     work; every other failure is logged, recorded, and skipped.
     """
     try:
-        await _discover_and_register_server(name, config, core)
+        await _discover_and_register_server(name, spec, core)
     except (KeyboardInterrupt, SystemExit):
         raise
     except BaseException as error:

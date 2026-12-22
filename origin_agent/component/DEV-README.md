@@ -17,7 +17,7 @@
 
 `MCPRefreshTool(TypedTool[None])` 是 safe 异步工具，以 `TOOLSET = BaseToolSet(name="mcp", tools=(MCPRefreshTool(),))` 独立注册。handle 将刷新数据包装为 ToolOutput，调用状态固定 None；导入不连接、不安装回调、不持有 MCP 状态。
 
-连接、OAuth、stdio 进程、请求与清理归 MCPSystem/MCPCore。远端工具和资源/提示词辅助操作使用同一 Registry 和正式内容映射，保留 isError、媒体及独立元信息，不把二进制降为文字，不在本模块重复清理。配置位于 RuntimeContext 指定 MCP 路径，默认在工作空间内；详细协议见 [abstract](../abstract/DEV-README.md)。
+连接、OAuth、stdio 进程、请求与清理归 MCPSystem/MCPCore。刷新仍应用整份配置，工具从实际 `ToolContext.character_name` 传入角色名，报告只显示该角色可见的服务器；不接受模型指定身份。远端工具和资源/提示词辅助操作使用同一 Registry 和正式内容映射，保留 isError、媒体及独立元信息，不把二进制降为文字，不在本模块重复清理。当前 MCP 客户端的 JSON 配置以服务器名称为键，值为单个配置对象或按 Agent 归属区分的同名配置数组。配置位于 RuntimeContext 指定的 MCP 路径，默认在工作空间内。保存不会连接服务器；同名配置分别按角色刷新状态，刷新不改会话加载意图。详细协议见 [abstract](../abstract/DEV-README.md)。
 
 ## Cron 生命周期
 

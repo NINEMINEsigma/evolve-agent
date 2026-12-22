@@ -57,34 +57,36 @@ def _handle_show_tool(args: dict[str, Any], context: ToolContext | None = None) 
     if not isinstance(names, list) or not names:
         return tool_error("'names' must be a non-empty list of tool or toolset names")
 
-    visible: set[str] = _visible_tool_names(context)
+    if context is None:
+        return tool_error("No loop context available")
+    visible = _visible_tool_names(context)
     tool_registry = _get_registry()
+    catalog = {
+        item.name: item for item in tool_registry.get_toolset_catalog(
+            context.loop.get_loaded_toolsets(), character_name=context.character_name,
+        )
+    }
     results: dict[str, Any] = {}
 
     for raw in names:
         name: str = str(raw).strip()
         # 先按工具匹配
-        entry = tool_registry.get_tool(name)
+        entry = tool_registry.get_tool_for_actor(name, context.character_name)
         if entry is not None and name in visible:
             results[name] = {
                 "no_timeout": entry.no_timeout,
                 "is_async": entry.is_async,
                 "danger_level": entry.danger_level.value,
-                "toolset": entry.toolset,
+                "toolset": entry.public_toolset,
             }
             continue
 
         # 回落按工具集匹配（仅当该 toolset 下有可见工具时才返回，避免泄露存在性）
-        if name in tool_registry.get_registered_toolset_names():
-            tools: list[str] = [
-                n for n in tool_registry.get_tool_names_for_toolset(name) if n in visible
-            ]
+        group = catalog.get(name)
+        if group is not None:
+            tools = sorted(n for n in group.tools if n in visible)
             if tools:
-                results[name] = {
-                    "toolset": name,
-                    "tools": tools,
-                    "loaded": context.loop.is_toolset_loaded(name) if context and context.loop else False,
-                }
+                results[name] = {"toolset": name, "tools": tools, "loaded": group.loaded}
                 continue
 
         # 未命中或不可见

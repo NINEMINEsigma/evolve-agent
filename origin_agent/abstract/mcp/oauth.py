@@ -98,7 +98,7 @@ from entity.error import OAuthNonInteractiveError
 # ---------------------------------------------------------------------------
 
 
-def _safe_filename(name: str) -> str:
+def token_filename_stem(name: str) -> str:
     """Sanitize a server name for use as a filename (no path separators)."""
     return re.sub(r"[^\w\-]", "_", name).strip("_")[:128] or "default"
 
@@ -209,7 +209,7 @@ class McpTokenStorage:
         server_name: str,
         token_dir: Path
         ):
-        self._server_name = _safe_filename(server_name)
+        self._server_name = token_filename_stem(server_name)
         self._token_dir = token_dir
 
     @property
