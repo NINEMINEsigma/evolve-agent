@@ -100,6 +100,7 @@ export function useTabPreview(tab: TabDefinition | null, ctx: TabRenderContext):
       indexUrl: ctx.siteStatus.urls?.indexUrl ?? "",
     },
     llm: llmInput(ctx),
+    mcp: tabData.mcp.preview,
     media: {
       aggregate: tabData.media.aggregate,
       loading: tabData.media.loading,

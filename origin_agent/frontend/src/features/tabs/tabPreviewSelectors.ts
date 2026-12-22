@@ -5,6 +5,7 @@
  */
 import type { CronTask, SubagentSession } from "../../types";
 import { goalLabels } from "../sessionGoals/labels";
+import mcpLabels from "./mcpConfigLabels.json";
 import { TAB_PREVIEW, TAB_PREVIEW_LABELS as L } from "../../constants/tabPreview";
 import type {
   TabPreviewInput, TabPreviewModel, TabPreviewNextEvent, TabPreviewRow, TabPreviewSection,
@@ -204,6 +205,32 @@ export function selectLlmPreview(input: TabPreviewInput): TabPreviewModel {
   rows.push(row("metadata", L.metadataProfile, referenceText(llm.metadataStatus, llm.metadataProfileName, llm.metadataAvailable)));
   const notice = llm.profilesStatus === "ready" && llm.profilesWarning !== null ? L.cachedSnapshot : null;
   return { sections: [section("llm", rows, null, notice)], nextEvent: null, footnote: L.openTabHint };
+}
+
+export function selectMcpPreview(input: TabPreviewInput): TabPreviewModel {
+  const { snapshot, loading, stale } = input.mcp;
+  if (snapshot === null) {
+    const notice = loading ? L.loading : stale ? L.readFailed : L.notLoaded;
+    return { sections: [noticeSection("mcp", notice)], nextEvent: null, footnote: L.openTabHint };
+  }
+  const freshness = loading ? L.loading : stale ? L.cachedSnapshot : null;
+  if (snapshot.kind !== "ready") {
+    const sections = [noticeSection("mcp", snapshot.kind === "missing" ? mcpLabels.missing : mcpLabels.invalid)];
+    if (freshness !== null) sections.push(noticeSection("mcp-freshness", freshness));
+    return { sections, nextEvent: null, footnote: L.openTabHint };
+  }
+  const total = snapshot.enabled + snapshot.disabled + snapshot.invalid;
+  const rows = [
+    row("total", mcpLabels.servers, String(total)),
+    row("enabled", mcpLabels.enabled, String(snapshot.enabled)),
+    row("disabled", mcpLabels.disabled, String(snapshot.disabled)),
+    row("invalid", mcpLabels.invalid, String(snapshot.invalid), snapshot.invalid > 0 ? "warning" : "normal"),
+  ];
+  return {
+    sections: [section("mcp", rows, null, freshness ?? (total === 0 ? mcpLabels.empty : null))],
+    nextEvent: null,
+    footnote: mcpLabels.previewHint,
+  };
 }
 
 export function selectSandboxPreview(input: TabPreviewInput): TabPreviewModel {

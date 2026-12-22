@@ -273,7 +273,7 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | 角色档案Tab | 全部角色只读配置，包含错误/提示词 | CharactersTab |
 | 会话网页Tab | 首次激活挂site iframe，底部四操作按钮 | SiteTab |
 | 模型配置Tab / 分页按钮 | 去模态配置面板 / 模型、全局引用、全局运行三页 | LlmTab / profile tabs |
-| MCP 配置Tab | 查看 MCP 服务器列表并编辑客户端配置文件；保存不刷新连接 | McpConfigTab |
+| MCP 配置Tab | 查看 MCP 服务器列表并编辑客户端配置文件；右侧Tab预览小窗仅显示已确认的配置计数和读取状态；保存不刷新连接 | McpConfigTab |
 | 全局运行配置页 | 全局工具循环值读取/保存/默认 | global runtime settings page |
 | 动态沙盒空间Tab | 全局映射用户管理，删除配置不删目录 | SandboxTab |
 | 命令菜单 | Tab栏底部，遥测/显示/视觉开关/导出/引导等 | CommandMenu |

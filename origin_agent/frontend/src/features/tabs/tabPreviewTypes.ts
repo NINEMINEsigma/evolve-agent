@@ -104,6 +104,18 @@ export interface TabPreviewSiteInput {
   indexUrl: string;
 }
 
+/** 只包含已读取或确认保存的配置计数，不包含服务器内容、草稿或连接状态。 */
+export interface TabPreviewMcpInput {
+  snapshot: { kind: "missing" | "invalid" } | {
+    kind: "ready";
+    enabled: number;
+    disabled: number;
+    invalid: number;
+  } | null;
+  loading: boolean;
+  stale: boolean;
+}
+
 export interface TabPreviewLlmInput {
   profilesCount: number | null;
   profilesStatus: LlmLoadStatus;
@@ -137,6 +149,7 @@ export interface TabPreviewInput {
   sandbox: TabPreviewSandboxInput;
   site: TabPreviewSiteInput;
   llm: TabPreviewLlmInput;
+  mcp: TabPreviewMcpInput;
   media: TabPreviewMediaStats;
   variables: TabPreviewVariableStats;
   fileChanges: TabPreviewFileChangesInput;

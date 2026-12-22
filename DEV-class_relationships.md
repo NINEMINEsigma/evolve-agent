@@ -279,13 +279,13 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | useSubagentManager | 有序子反馈、正式用户行合并、等待确认与运行确认 | epoch/requestSequence/wsRevision 与发布序号共同隔离；旧等待不显示，启动状态不入气泡 |
 | SubagentInput | 子会话输入栏的草稿和待发送媒体 | 按所属主会话和子会话隔离；只从可见输入栏发起，提交前由 WebSocket 层复核 |
 | useTabSystem | Tab、site、能力、目标和文件记录Hook | 切sid同步屏蔽，正式页与预览共用 |
-| TabDataProvider | 角色/动态空间/媒体/变量Hook | 每种唯一，预览不请求 |
+| TabDataProvider | 角色/动态空间/媒体/变量/MCP配置Hook | 每种唯一，预览不请求；MCP配置草稿与版本归useMcpConfig，预览只接收计数和状态 |
 | useSessionGoals | summary与五个页面通道 | 各自Owner/revision/cursor，摘要不擦页面错误 |
 | characterAvatarStore/Sync | 实际会话身份与映射 | sid/generation/owner/revision，待用Profile不驱动 |
 | useGlobalTooltip | 唯一DOM浮层、隐藏timer、活动/抑制宿主和临时MutationObserver | 多Agent用量仅名称/条行，限高内部滚动；仅可见context浮层命中，按会话、主身份、审批模式与名单退役宿主；context与消息角色提示观察宿主卸载，后者还跟随宿主提示文本变化，关闭移除焦点项/活动引用并断开观察 |
 | useSessionVisualResource/ChatStyle | HEAD链、CSS请求、timer/controller | entry与目录独立，旧finally不改新代际 |
 | useAgentspace/MediaFilePreview | 文本/媒体标签、SSE、HEAD/player来源租约 | kind/id/path/epoch，播放器按effect释放 |
-| McpConfigTab | 全局配置 JSON 草稿、版本与唯一读写请求 | 激活才读取；不持久化草稿；冲突和结果不明重新读取，不自动重发 |
+| useMcpConfig（由TabDataProvider持有） | 全局配置 JSON 草稿、版本与唯一读写请求 | 激活才读取；不持久化草稿；冲突和结果不明重新读取，不自动重发；预览仅投影已确认配置 |
 | useLlmProfileEditor / useAgentLoopSettings | 内存草稿与写入不确定状态 | 不由读取覆盖脏值，不重放未知写入 |
 | useLlmProfiles | 可选SOUL文件列表及读取请求 | 读取结果不改草稿，未知/缺失禁保存，过期请求不能覆盖新目录 |
 | useSessionContextLimit | 当前会话权威选择、读取/保存/不确定状态及唯一请求 | Layout唯一持有，sid/generation隔离；不乐观翻转或重发未知写入，重读后以revision比较写入 |

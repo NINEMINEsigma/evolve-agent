@@ -1,6 +1,7 @@
 {
   "title": "MCP 配置",
   "servers": "MCP 服务器",
+  "previewHint": "仅显示配置状态，不代表连接状态。",
   "enabled": "已启用",
   "disabled": "已停用",
   "invalid": "配置有误",

@@ -23,7 +23,7 @@ import { fileChangesLabels } from "../sessionFileChanges/labels";
 import type { UseSessionFileChangesState } from "../sessionFileChanges/types";
 import type { TabPreviewInput, TabPreviewModel } from "./tabPreviewTypes";
 import {
-  selectChatPreview, selectCharactersPreview, selectFileChangesPreview, selectLlmPreview,
+  selectChatPreview, selectCharactersPreview, selectFileChangesPreview, selectLlmPreview, selectMcpPreview,
   selectMediaPreview, selectResourcesPreview, selectSandboxPreview, selectSitePreview,
   selectSubagentsPreview, selectVariablesPreview, selectGoalsPreview,
 } from "./tabPreviewSelectors";
@@ -172,6 +172,6 @@ export const TAB_REGISTRY: readonly TabDefinition[] = [
   { id: "characters", title: "角色档案", icon: charactersIcon, render: (ctx) => <CharactersTab ctx={ctx} />, preview: selectCharactersPreview },
   { id: "site", title: "会话网页", icon: siteIcon, render: (ctx) => <SiteTab key={ctx.sessionId} ctx={ctx} />, preview: selectSitePreview },
   { id: "llm", title: "模型配置", icon: llmIcon, render: (ctx) => <LlmTab ctx={ctx} />, preview: selectLlmPreview },
-  { id: "mcp", title: mcpConfigLabels.title, icon: mcpIcon, render: (ctx) => <McpConfigTab active={ctx.activeTab === "mcp"} /> },
+  { id: "mcp", title: mcpConfigLabels.title, icon: mcpIcon, render: (ctx) => <McpConfigTab active={ctx.activeTab === "mcp"} />, preview: selectMcpPreview },
   { id: "sandbox", title: "动态沙盒空间", icon: sandboxIcon, render: (ctx) => <SandboxTab ctx={ctx} />, preview: selectSandboxPreview },
 ];
