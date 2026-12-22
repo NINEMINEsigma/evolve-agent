@@ -2142,11 +2142,27 @@ def _is_retryable_transport_error(error: BaseException) -> bool:
     ))
 
 
+def _is_unknown_response_id_error(error: BaseException) -> bool:
+    """Identify the SDK error for a JSON-RPC response with no pending request.
+
+    The MCP SDK turns a late or unmatched response into a plain RuntimeError and
+    delivers it through the session message handler. It reflects peer/connection
+    desync (for example after a timeout or reconnect), not an internal invariant
+    failure, so it belongs to the external protocol error boundary.
+    """
+    return (
+        isinstance(error, RuntimeError)
+        and str(error).startswith("Received response with an unknown request ID:")
+    )
+
+
 def _is_expected_mcp_error(error: BaseException) -> bool:
     """External RPC failures remain local even after cancellation or retries."""
     if isinstance(error, (ApplicationStoppingError, concurrent.futures.CancelledError)):
         return True
     if _is_retryable_transport_error(error) or _is_auth_error(error):
+        return True
+    if _is_unknown_response_id_error(error):
         return True
     if not _MCP_AVAILABLE:
         return False
