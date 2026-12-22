@@ -213,6 +213,7 @@ export default function Layout({ ws, onContextMenu, contextMenuOpen, onboardingR
     <div className="app-layout">
       <Header
         status={ws.status}
+        sessionReady={ws.isReady}
         sessionId={ws.sessionId}
         sessionTitle={sessionTitle}
         tokenUsage={ws.usage?.token_usage ?? null}

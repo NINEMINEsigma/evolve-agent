@@ -218,7 +218,8 @@ export type MainSessionActivityPhase =
   | "waiting_first_token"
   | "streaming"
   | "waiting_approval"
-  | "waiting_tool";
+  | "waiting_tool"
+  | "reviewing_memory";
 
 export interface MainSessionActivitySnapshot {
   activity_id: string;

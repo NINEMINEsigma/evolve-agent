@@ -94,6 +94,7 @@ class MainSessionActivityPhase(str, Enum):
     streaming = "streaming"
     waiting_approval = "waiting_approval"
     waiting_tool = "waiting_tool"
+    reviewing_memory = "reviewing_memory"
 
 
 class MainSessionActivitySnapshot(BaseModel):

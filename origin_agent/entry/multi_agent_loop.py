@@ -69,6 +69,7 @@ from entry.stream_history_link import emit_stream_history_link
 from entry.agent_support.multimodal import blocks_from_dicts, message_body_text, summarize_message_for_log
 from entry.context_budget import is_session_context_over_limit
 from entry.context_compression import compress_main_session_history
+from entry.dream_memory import DreamMemoryRound, observe_dream_memory_round, review_dream_memory
 
 if TYPE_CHECKING:
     from system.application import Application
@@ -587,9 +588,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 if require_tool_call and len(items) != 1:
                     raise LifecycleFailure("An input with an explicit tool mode must occupy a single-message batch")
                 target = dynamic_endpoint_target(items[0].payload)
-                activity_id = self.ensure_main_session_activity(
-                    activity_source_for_items([item.payload for item in items]),
-                )
+                input_source = activity_source_for_items([item.payload for item in items])
+                activity_id = self.ensure_main_session_activity(input_source)
                 self.register_round_task(current_task)
                 registered = True
                 self._processing = True
@@ -672,6 +672,7 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                             require_tool_call=require_tool_call,
                             required_initial_character=target,
                             initial_main_request=initial_main_request,
+                            review_memory=input_source is MainSessionActivitySource.user_message,
                             report_unavailable_initial=(target is None and (
                                 response_item.source == "ws" if response_item is not None
                                 else items[-1].payload.source == "ws"
@@ -837,6 +838,29 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
         initial_main_request: MainAgentRequestSnapshot | None = None,
         report_unavailable_initial: bool = False,
         regenerating: bool = False,
+        review_memory: bool = False,
+    ) -> ContextLimitAction:
+        with observe_dream_memory_round(self.session_id, enabled=review_memory) as review:
+            action = await self._cascade_impl(
+                response_characters, activity_id=activity_id, require_tool_call=require_tool_call,
+                required_initial_character=required_initial_character, initial_main_request=initial_main_request,
+                report_unavailable_initial=report_unavailable_initial, regenerating=regenerating, review=review,
+            )
+        if review is not None and action is ContextLimitAction.CONTINUE:
+            await review_dream_memory(self, review, activity_id)
+        return action
+
+    async def _cascade_impl(
+        self,
+        response_characters: list[str],
+        *,
+        activity_id: str,
+        review: DreamMemoryRound | None,
+        require_tool_call: bool = False,
+        required_initial_character: str | None = None,
+        initial_main_request: MainAgentRequestSnapshot | None = None,
+        report_unavailable_initial: bool = False,
+        regenerating: bool = False,
         ) -> ContextLimitAction:
         """串行动态队列级联调度。
 
@@ -975,6 +999,8 @@ class MultiAgentLoop(BaseAgentLoop, IMainSessionLoop):
                 )
                 raise
 
+            if review is not None and result.error:
+                review.incomplete = True
             if regenerating and result.error and not self.is_interrupted():
                 if not result.stop_cascade:
                     self.append_system_status(result.error, session_id=self.session_id)

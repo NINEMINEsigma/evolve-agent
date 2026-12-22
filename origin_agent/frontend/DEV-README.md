@@ -72,6 +72,8 @@ StreamFrameBuffer按帧提交已验证增量，done先flush；content缺失保�
 
 主活动每1秒查询，连接/恢复可见立即查，断线/隐藏停止。乐观空行被activity_id收编，再由stream_id原子换键；一活动可有多流，工具等待不重复造空气泡，终态清语义空占位。请求scope和活动代际拒绝迟到结果。
 
+梦境记忆自动审查沿同一主活动快照接收 `reviewing_memory`，不新增连接或轮询。当前会话确认该阶段时，顶部栏右上侧在模型徽章旁显示独立记忆图标；断线、切会话或审查结束后撤下，不创建等待气泡。审查回顾正常走已保存的系统状态消息路径，刷新后仍可读取。
+
 httpErrors统一business结构化detail、validation标准422、其他http；不兼容旧顶层error/字符串业务detail，不展示错误HTML。422显示loc/msg，不泄露input/ctx。JSON请求截止覆盖响应体/解析/DTO，检查同步解析前后耗时但不能中断JSON.parse。多数关键请求15秒，Abort/Timeout独立。只有request_accepted=false或明确专项拒绝能排除提交；未知503/超时/坏成功可能已写，保留草稿/旧快照并按专项规则核对，不自动重放。
 
 Confirm/Ask按kind+request_id同步登记首次payload/scope，在途去重；不确定只能用户重试同payload。清理已提交项只detached，不再发相反deny/跳过或假装abort撤回；终态核对身份/代际。过期404结束待办不宣称本次回答接受。资源结果/通知绑定Scope，TagEditor明确成功才关闭，提及失败不缓存空列表。

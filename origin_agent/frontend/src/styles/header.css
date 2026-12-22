@@ -115,6 +115,19 @@
   width: var(--header-trapezoid-width);
 }
 
+.dream-memory-status {
+  position: absolute;
+  top: 50%;
+  right: calc((var(--tab-rail-width) + 12px) / 2);
+  display: grid;
+  width: 13px;
+  height: 20px;
+  place-items: center;
+  transform: translateY(-50%);
+  color: var(--accent);
+  cursor: help;
+}
+
 .context-progress-badge {
   position: absolute;
   top: 50%;

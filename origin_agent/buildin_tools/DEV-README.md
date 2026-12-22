@@ -25,7 +25,7 @@ accepts_following_calls 在审批/执行前决定批次前缀；after 不能回�
 | `tools/skills.py` / `mods.py` | RecallSkill/CreateSkill、RecallMod；core 工具集 |
 | `tools/ask_question.py` / `progress_tools.py` | Ask 多问题表单、进度更新与清空 |
 | `tools/compress_history.py` / `compress_tool_chains.py` | 会话摘要压缩与独立工具链压缩 |
-| `tools/session_search.py` / `session_query.py` | ReadSession/RecallSession、ListSessions |
+| `tools/session_search.py` / `session_query.py` | ReadSession（指定会话区间读取）、ListSessions（会话列表） |
 | `tools/session_goals.py` | 七项主Agent专用 TODO/目标工具 |
 | `tools/sandbox_spaces.py` / `refresh_identity.py` / `lsp.py` | 动态空间、会话身份刷新、LSP |
 | `extools/` | Cron、动态端点、归档和 diff |
@@ -105,9 +105,9 @@ discarded_tool_call_ids 只用于内部移除事实与 suppress 校验，不让�
 
 ## 会话、目标与模式
 
-ListSessions 为 core/safe/MAIN|MULTI_AGENT，在主 loop 同步捕获，普通子/临时不可用。status 省略/null为全部，active/archived 区分归档，loaded_only 严格 bool，offset/limit 严格整数（0起，默认20/最多100）；不夹取/忽略未知字段。按原 last_activity_at 降序、ID升序，0不改用创建时间而展示 null，置顶不影响。只返概况，不读 History/创建 Loop，跨页非快照；正文用 ReadSession。RecallSession 在线程池检索。
+ListSessions 为 core/safe/MAIN|MULTI_AGENT，在主 Loop 同步捕获，普通子/临时不可用。status 省略/null为全部，active/archived 区分归档，loaded_only 严格 bool，offset/limit 严格整数（0起，默认20/最多100）；不夹取/忽略未知字段。按原 last_activity_at 降序、ID升序，0不改用创建时间而展示 null，置顶不影响。只返概况，不读 History/创建 Loop，跨页非快照；正文用 ReadSession。内置工具不提供跨会话正文搜索。
 
-内置 ReadSession 要求显式提供 0 起的 `start_index`（包含）和 `end_index`（不包含），替代原 `index`/`length` 请求参数。请求跨度超过 100 时自动缩短至 100 个消息位置，并在成功结果中附 `_note`；会话末尾之后的位置不返回条目。先按原有用户/助手消息序号选区间，再省略最终投影 `content` 为空字符串的条目，不返回工具调用或工具结果。响应的消息 `index` 与 `total_conversation_messages` 仍按省略前的序列计算，与 RecallSession 的命中序号兼容。响应的 `end_index` 是应用跨度上限后的右边界，不随会话实际长度变动；若小于 `total_conversation_messages`，可将其用作下一次的 `start_index`。互联MCP的同名工具维持原参数和序号口径。
+内置 ReadSession 按会话 ID 读取单个会话，要求显式提供 0 起的 `start_index`（包含）和 `end_index`（不包含）。请求跨度超过 100 时自动缩短至 100 个消息位置，并在成功结果中附 `_note`；会话末尾之后的位置不返回条目。先按用户/助手消息序号选区间，再省略最终投影 `content` 为空字符串的条目，不返回工具调用或工具结果。响应的消息 `index` 与 `total_conversation_messages` 仍按省略前的序列计算。响应的 `end_index` 是应用跨度上限后的右边界，不随会话实际长度变动；若小于 `total_conversation_messages`，可将其用作下一次的 `start_index`。互联MCP的同名工具使用独立参数和序号口径。
 
 七项目标工具的权限、guard、after 提交和模式转换见 [session_goals](../system/session_goals/DEV-README.md)。ReadSessionVariables 用 resource_session_id 读完整池及 meta/issues，safe/EVERY，逐明确文件登记接触，不锁整树，不提供原子增减或聊天回滚。
 
@@ -138,5 +138,7 @@ FileChangeRecorder 在调用开始固定资源主会话、实际会话和角色�
 ## 部署与开发边界
 
 工具新目录与消费者须配套，合并复制不会清除旧模块。旧 component 五工具包、旧单文件 filesystem 入口、旧独立 ReadForward、WebFetch 文件残留可引起发现/导入冲突，应由用户定向处理；正式对应表见 [FileSystem](../system/filesystem/DEV-README.md)。不保留别名，旧加载记录不自动改写。
+
+`tools/session_search.py` 保留原路径，现只声明 ReadSession。覆盖部署时与 `entity/constant/session_search.py`、`entity/constant/__init__.py` 一并同步并重启，以替换现有运行副本的工具声明。
 
 工具中的验证/进化能力是项目 Agent 的功能，不授权开发助手AI运行校验或应用。新增工具同步 schema、权限、声明、结果、后处理与文档，不在 origin仓库放测试代码。

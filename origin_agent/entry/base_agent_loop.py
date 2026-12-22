@@ -279,6 +279,9 @@ class ToolContext(BaseModel):
         """登记本轮明确接触的 ws: 路径；失败时由工具 fail-closed。"""
         from entity.puretype import AgentspaceLockOwner
 
+        from entry.dream_memory import observe_agentspace_access
+
+        observe_agentspace_access(self.resource_session_id, paths)
         owner = AgentspaceLockOwner(
             owner_id=self.round_id,
             session_id=self.session_id,

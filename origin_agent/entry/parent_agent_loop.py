@@ -75,6 +75,7 @@ from entry.session_message_queue import SessionMessageQueue, activity_source_for
 from entry.input_routing import dynamic_endpoint_target
 from entry.context_budget import is_session_context_over_limit
 from entry.context_compression import compress_main_session_history
+from entry.dream_memory import DreamMemoryRound, observe_dream_memory_round, review_dream_memory
 from util.message_content import text_content_blocks
 
 if TYPE_CHECKING:
@@ -460,6 +461,23 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
         require_tool_call: bool = False,
         initial_request: MainAgentRequestSnapshot | None = None,
         regenerating: bool = False,
+        review_memory: bool = False,
+    ) -> str:
+        with observe_dream_memory_round(sid, enabled=review_memory) as review:
+            return await self._run_tool_loop_impl(
+                sid, activity_id=activity_id, require_tool_call=require_tool_call,
+                initial_request=initial_request, regenerating=regenerating, review=review,
+            )
+
+    async def _run_tool_loop_impl(
+        self,
+        sid: str,
+        *,
+        activity_id: str,
+        review: DreamMemoryRound | None,
+        require_tool_call: bool = False,
+        initial_request: MainAgentRequestSnapshot | None = None,
+        regenerating: bool = False,
         ) -> str:
         """执行 LLM 工具调用循环。"""
         limit_template = read_template("messages/tool_turn_limit.txt")
@@ -682,6 +700,8 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                     if resp.metrics and self._session_store is not None:
                         self._session_store.merge_message_metrics([(sid, msg_index, resp.metrics)])
                     await emit_stream_history_link(self._frontend_sink, sid, stream_id, msg_index)
+                    if review is not None and resp.finish_reason not in {"cancelled", "error", "incomplete", "length", "max_tokens"}:
+                        await review_dream_memory(self, review, activity_id)
                     await self._check_over_limit_after_response(sid, request=(request_character_name, request_profile))
                     return assistant_text
 
@@ -931,8 +951,9 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                 if require_tool_call and len(items) != 1:
                     raise LifecycleFailure("An input with an explicit tool mode must occupy a single-message batch")
                 target = dynamic_endpoint_target(items[0].payload)
+                input_source = activity_source_for_items([item.payload for item in items])
                 activity_id = self.ensure_main_session_activity(
-                    activity_source_for_items([item.payload for item in items]),
+                    input_source,
                     character_name=self.current_character_agent,
                 )
                 self.register_round_task(current_task)
@@ -1025,6 +1046,7 @@ class ParentAgentLoop(BasePrivateChatAgentLoop, IMainSessionLoop):
                             activity_id=activity_id,
                             require_tool_call=require_tool_call,
                             initial_request=initial_request,
+                            review_memory=input_source is MainSessionActivitySource.user_message,
                         )
                     if reply:
                         reply_character = self.current_character_agent

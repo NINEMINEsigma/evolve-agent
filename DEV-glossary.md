@@ -184,6 +184,8 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
+| 自动记忆审查 | 仅前端用户消息发起且有工具调用、未明确接触梦境记忆的主会话回复收尾；用局部模型请求决定是否新增、更新或合并工作空间记忆 | Dream Memory review / reviewing_memory |
+| 记忆回顾 | 自动审查结算后写入原主会话的系统状态，报告本次记忆更新结果；不进入模型上下文 | Dream Memory recap |
 | 钩子 | custom_hooks 声明 message/fixator 回调，可选独立 system 说明 | hook |
 | 上下文扩展块 | 带标签与正文的正式钩子结果；指定输入及新建摘要收集，请求与展示按边界渲染 | ContextExtensionBlock |
 | 固着器 | `hook_fixator` 的返回值转为 `ExtensionMode.Fixator`，随用户消息持久化 | fixator |

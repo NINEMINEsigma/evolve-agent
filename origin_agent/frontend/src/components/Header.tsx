@@ -5,9 +5,12 @@ import ContextProgressBadge from "./ContextProgressBadge";
 import type { AgentUsageItem } from "../features/usage/usageSnapshot";
 import ConnectionStatusLight from "./ConnectionStatusLight";
 import type { LlmProfileManager } from "../hooks/useLlmProfiles";
+import { useChatRuntimeStore } from "../features/chat/chatRuntimeStore";
+import dreamMemoryMessages from "../constants/dreamMemoryMessages.json";
 
 interface HeaderProps {
   status: string;
+  sessionReady: boolean;
   sessionId: string;
   sessionTitle: string;
   tokenUsage: number | null;
@@ -24,6 +27,7 @@ interface HeaderProps {
 
 export default function Header({
   status,
+  sessionReady,
   sessionId,
   sessionTitle,
   tokenUsage,
@@ -36,6 +40,8 @@ export default function Header({
   llmProfiles,
   modelMenuBlocked = false,
 }: HeaderProps) {
+  const reviewingMemory = useChatRuntimeStore((state) => sessionReady && state.sessionId === sessionId
+    && state.mainSessionActivity?.phase === "reviewing_memory");
   const primaryUsage = agentUsage.find((item) => item.characterName === primaryAgentName);
   const usageKey = JSON.stringify([sessionId, primaryAgentName, isMultiAgent, agentUsage.map((item) => item.characterName)]);
   return (
@@ -69,6 +75,16 @@ export default function Header({
           tokenUsage={tokenUsage}
           tooltipItems={isMultiAgent ? agentUsage : undefined}
         />}
+        {reviewingMemory && (
+          <span className="dream-memory-status" role="status" aria-label={dreamMemoryMessages.reviewing}
+            data-tooltip={dreamMemoryMessages.reviewing}>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 4v16M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0-2 5.2A3 3 0 0 0 6 18a3 3 0 0 0 6 1 3 3 0 0 0 6-1 3 3 0 0 0 2-4.8A3 3 0 0 0 18 8V7a3 3 0 0 0-6-1 3 3 0 0 0-3-2Z" />
+              <path d="M6 8v2m12-2v2M6 18v-2m12 2v-2" />
+            </svg>
+          </span>
+        )}
         <HeaderPill
           status={status}
           llmModelName={llmProfiles?.activeProfile?.model ?? ""}

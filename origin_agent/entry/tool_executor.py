@@ -176,6 +176,7 @@ class ToolExecutor:
                 不在工具执行期间重新读取主会话选择。
         """
         from entity.constant import LOG_PREVIEW_CHARS, TOOL_RESULT_LOG_ARGUMENT_CHARS
+        from entry.dream_memory import observe_agentspace_access, observe_tool_call
         from system.approval import execute_with_approval
         from system.application import Application
 
@@ -203,6 +204,7 @@ class ToolExecutor:
         if self._loop.loop.is_interrupted() or self._runtime.state is not ApplicationState.RUNNING:
             return PreparedToolResult(message=_interrupted_result(tc, char_name, "pending"))
 
+        observe_tool_call(self._loop.loop, session_id)
         if tc.dispatch_error is not None:
             await self._loop.loop.get_sink().emit_tool_call(
                 session_id, tc.name, tc.id, args, character_name=char_name,
@@ -298,6 +300,15 @@ class ToolExecutor:
                 normalized_args = declared_tool.ensure_arguments(args)
             except (ValueError, TypeError) as exc:
                 return prepare_early({"error": str(exc)})
+            if declared_tool.toolset == "filesystem":
+                paths = [
+                    (value, False) for key in ("path", "source", "destination")
+                    if isinstance(value := normalized_args.get(key), str)
+                ]
+                multiple = normalized_args.get("paths")
+                if isinstance(multiple, list):
+                    paths.extend((value, False) for value in multiple if isinstance(value, str))
+                observe_agentspace_access(session_id, paths)
 
         # 审批流程
         if activity_id is not None:

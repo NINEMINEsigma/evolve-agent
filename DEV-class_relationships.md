@@ -177,6 +177,7 @@ MultiAgentWorker通过单次实例回调on_context_limit(character_name, profile
 | 配置恢复/摘要后缀 | resolve_saved_session_profile、agent_support.messages.extend_summary_message_context | 恢复只容忍失效名称，不吞坏文件；Loop与Gateway共用一次后缀采集，目标身份决定继承受众 |
 | 主Loop/设置API | ISessionManager.get_context_limit_state/set_context_limit_mode | Runtime循环同步读写独立会话设置，比较revision后保存；固定Colloquy不可修改，不恢复Loop |
 | 自动压缩共享函数 | BaseAgentLoop.commit_prefix_compression、history/session_store/get_session_export_guard/get_sink/get_usage_snapshot | 候选局部准备，严格保存、原容器发布、计时重映射与用量失效；无外部protected访问 |
+| 活动轮次 | observe_dream_memory_round / review_dream_memory | 仅前端用户输入批次绑定轮次局部观察器，跟踪工具调用和记忆文件接触；复用已选 Profile、工作空间版本检查与正式系统状态提交；仅维护指定摘要条目，不新增 System 或后台任务 |
 | 标题/标签/摘要 | ISessionMetadataService | 专属Profile选择、Scope、真实请求及持久提交 |
 | 目标工具/API/队列 | ISessionManager.goals | 唯一目标缓存、严格Store与自动续行准入 |
 | 视觉/变量/文件记录 | IAgentspaceService所属叶服务 | 共享业务预算/事件/版本，非新全局System |

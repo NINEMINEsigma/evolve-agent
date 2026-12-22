@@ -4,7 +4,7 @@
 
 Maintain shared long-term memory at `ws:dream-memory`. This root is shared across conversations; do not create a separate memory root for each session or person. Use it to retain workspace conventions, user background and preferences, knowledge, methods, and commitments through explicit file operations.
 
-This mod provides guidance for active reading, writing, and organization. Neither this mod nor its loading hook starts background dreaming, selects a dreaming model, or creates a dedicated Tab. Loading this guidance does not execute writes, load a toolset, or expand tool permissions or approval authority.
+This mod provides guidance for active reading, writing, and organization. Loading it does not execute writes, load a toolset, or expand tool permissions or approval authority. The first-load hook only reads existing notes; the runtime may separately perform the bounded post-reply review described below.
 
 ## Five regions
 
@@ -59,6 +59,12 @@ Create files only when there is useful information to retain. Initialize only th
 
 When reorganizing several files, save the detail material first, update the fixed summary and its references next, and remove superseded content only after confirming its references. Report actual outcomes; a failed operation does not mean the entire reorganization succeeded.
 
+### Dates and source sessions for Topics and Events
+
+Record both the recording time and the exact main session ID next to each new or updated fact. Use `(Recorded at: <ISO 8601 time with time zone>; Source session ID: <id>)` on the same line for a standalone summary entry, or next to the relevant fact in its detail file. A summary pointing to a detail file need not repeat this information. A recording time says when the note was written; keep the actual event date, effective date, or deadline in the note itself when known. Never guess those dates.
+
+The current main session ID is `{{resource_session_id}}`. Use it only when the current conversation is the source, not just because you are writing the memory here. When merging related entries or recording a later decision or status change, preserve the earlier source IDs and any known dates. Leave missing historical times unknown; do not substitute the time of the merge. If the original session cannot be established, record `Source session ID: unknown`. When you need the original conversation and `ReadSession` is available, pass the recorded ID as `session_id`.
+
 ## Shared writes and privacy
 
 Other main sessions can read this shared memory. Respect the user's explicit requests to remember or delete information, and retain existing approval requirements. Avoid storing secrets or sensitive source text without confirmation that it belongs in shared memory.
@@ -80,6 +86,10 @@ Missing files and empty files are identified explicitly. Even when all five file
 The fixed suffix follows the containing message's existing visibility. The marker belongs to the session, not to each participating Agent separately. This extension adds no ordinary hook entry point to independent sub-sessions or temporary sub-sessions; their Agents may read the shared files according to their existing tool permissions.
 
 The marker and History are saved separately, not in one transaction. A prepared snapshot and saved marker do not prove that a model has received them. Hook errors are reported through the existing collector, which can log the error and skip that hook. Absence of an injected block is not evidence that the memory directory is empty.
+
+## Automatic review after a reply
+
+Automatic review requires a main-session round started entirely by user messages sent through the frontend. Dynamic endpoints, scheduled or other automated delivery, mixed-source batches, regeneration, and continuation do not trigger it. When an eligible reply completes after calling tools without explicitly accessing Dream Memory through the standard filesystem tools, the runtime can use the main session's selected model to review that turn. It considers bounded visible text and the current fixed summaries, without access to tools or to other sessions. It compares entries by meaning, updates a related entry in place, or consolidates several related entries within one summary. It appends only genuinely new, independent information; unchanged facts are left alone. For Topics and Events, the runtime records the time and source main session ID and preserves existing provenance on consolidation. The recap is a system status in the original session, not a user instruction. Use the explicit file workflow above for detail files or entries that cannot be edited safely by automatic review.
 
 ## Deletion limits
 
