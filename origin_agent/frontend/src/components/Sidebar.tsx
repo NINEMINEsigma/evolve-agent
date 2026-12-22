@@ -1,4 +1,5 @@
-import { useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { SessionInfo, SessionCluster, SidebarItem } from "../types";
 import { formatTime } from "../utils";
 import { useEdgeDrawer } from "../hooks/useEdgeDrawer";
@@ -248,8 +249,38 @@ function ClusterItem({
   renameSession: (sid: string, title: string) => void;
 }) {
   const hasActive = cluster.members.some((m) => m.id === sessionId);
+  const activeIndex = cluster.members.findIndex((m) => m.id === sessionId);
   const currentSession = sessions.find((s) => s.id === sessionId);
   const { parents: parentSessions, continuations: continuationSessions } = getRelatedSessions(currentSession, sessions);
+  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const maxListHeight = DIMENSIONS.CLUSTER_MAX_VISIBLE_ITEMS * DIMENSIONS.CLUSTER_MEMBER_HEIGHT;
+  const [measuredListHeight, setMeasuredListHeight] = useState<number | null>(null);
+  const [atTop, setAtTop] = useState(true);
+  const [atBottom, setAtBottom] = useState(false);
+  const totalListHeight = measuredListHeight ?? cluster.members.length * DIMENSIONS.CLUSTER_MEMBER_HEIGHT;
+  const listHeight = Math.min(maxListHeight, totalListHeight);
+  const isScrollable = totalListHeight > maxListHeight;
+
+  useEffect(() => {
+    setMeasuredListHeight(null);
+  }, [cluster.members.length]);
+
+  useEffect(() => {
+    if (expanded) return;
+    setAtTop(true);
+    setAtBottom(false);
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!expanded || activeIndex < 0) return;
+    virtuosoRef.current?.scrollIntoView({ index: activeIndex, align: "center", behavior: "auto" });
+  }, [activeIndex, cluster.id, expanded]);
+
+  const handleListHeightChanged = useCallback((height: number) => {
+    if (!Number.isFinite(height) || height <= 0) return;
+    setMeasuredListHeight((previous) => (previous === height ? previous : height));
+  }, []);
+
   return (
     <div className={`cluster ${hasActive ? "cluster-active" : ""}`}>
       <div
@@ -265,44 +296,68 @@ function ClusterItem({
       </div>
       {expanded && (
         <div className="cluster-members">
-          {cluster.members.map((s) => (
-            <div key={s.id}>
-              <SessionListItem
-                session={s}
-                sessionId={sessionId}
-                sessions={sessions}
-                mergeMode={mergeMode}
-                selectedForMerge={selectedForMerge}
-                onToggleMergeSelect={onToggleMergeSelect}
-                onSwitchSession={onSwitchSession}
-                onContextMenu={onContextMenu}
-                renamingSessionId={renamingSessionId}
-                setRenamingSessionId={setRenamingSessionId}
-                renameSession={renameSession}
-                indent={4}
-              />
-              {s.id === sessionId && (parentSessions.length > 0 || continuationSessions.length > 0) && (
-                <div className="relation-shortcuts">
-                  {parentSessions.map((parent) => (
-                    <RelatedSessionShortcut
-                      key={`parent:${parent.id}`}
-                      session={parent}
-                      kind="parent"
-                      onSwitchSession={onSwitchSession}
-                    />
-                  ))}
-                  {continuationSessions.map((continuation) => (
-                    <RelatedSessionShortcut
-                      key={`continuation:${continuation.id}`}
-                      session={continuation}
-                      kind="continuation"
-                      onSwitchSession={onSwitchSession}
-                    />
-                  ))}
-                </div>
-              )}
+          <Virtuoso
+            ref={virtuosoRef}
+            className="cluster-members-list"
+            style={{ height: listHeight }}
+            data={cluster.members}
+            computeItemKey={(_index, member) => member.id}
+            initialTopMostItemIndex={activeIndex >= 0 ? { index: activeIndex, align: "center" } : 0}
+            itemContent={(_index, s) => (
+              <div>
+                <SessionListItem
+                  session={s}
+                  sessionId={sessionId}
+                  sessions={sessions}
+                  mergeMode={mergeMode}
+                  selectedForMerge={selectedForMerge}
+                  onToggleMergeSelect={onToggleMergeSelect}
+                  onSwitchSession={onSwitchSession}
+                  onContextMenu={onContextMenu}
+                  renamingSessionId={renamingSessionId}
+                  setRenamingSessionId={setRenamingSessionId}
+                  renameSession={renameSession}
+                  indent={4}
+                />
+                {s.id === sessionId && (parentSessions.length > 0 || continuationSessions.length > 0) && (
+                  <div className="relation-shortcuts">
+                    {parentSessions.map((parent) => (
+                      <RelatedSessionShortcut
+                        key={`parent:${parent.id}`}
+                        session={parent}
+                        kind="parent"
+                        onSwitchSession={onSwitchSession}
+                      />
+                    ))}
+                    {continuationSessions.map((continuation) => (
+                      <RelatedSessionShortcut
+                        key={`continuation:${continuation.id}`}
+                        session={continuation}
+                        kind="continuation"
+                        onSwitchSession={onSwitchSession}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            totalListHeightChanged={handleListHeightChanged}
+            atTopStateChange={(value) => setAtTop(value)}
+            atBottomStateChange={(value) => setAtBottom(value)}
+          />
+          {isScrollable && !atTop && (
+            <div className="cluster-scroll-fade cluster-scroll-fade-top" aria-hidden="true" />
+          )}
+          {isScrollable && !atBottom && (
+            <div className="cluster-scroll-fade cluster-scroll-fade-bottom" aria-hidden="true">
+              <span className="cluster-scroll-hint">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+                还有更多
+              </span>
             </div>
-          ))}
+          )}
         </div>
       )}
     </div>

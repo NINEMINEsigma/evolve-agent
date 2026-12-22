@@ -1,5 +1,7 @@
 /** 尺寸/断点常量 */
 export const DIMENSIONS = {
+  CLUSTER_MAX_VISIBLE_ITEMS: 6,     // 会话簇展开时同时显示的成员条目上限，超出后在簇内虚拟滚动
+  CLUSTER_MEMBER_HEIGHT:  40,       // 会话簇成员单条估算高度 (px)，与 .session-item min-height 一致
   SIDEBAR_DEFAULT:        320,   // 侧边栏默认宽度
   SIDEBAR_MIN:            200,   // 侧边栏最小宽度
   SIDEBAR_MAX:            560,   // 侧边栏最大宽度
