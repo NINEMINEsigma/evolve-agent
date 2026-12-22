@@ -84,6 +84,76 @@ function decodeSessionTerminationResult(value: unknown, expectedSessionId: strin
 interface SessionRefreshOptions {
   noticeScope?: SessionResourceScope;
   failureMessage?: string;
+  background?: boolean;
+}
+
+function decodeSessions(data: Record<string, unknown>): SessionInfo[] {
+  return decodeSessionInfoList(data.sessions);
+}
+
+function decodeTags(data: Record<string, unknown>): string[] {
+  if (!stringList(data.tags)) throw new Error(errorLabels.invalidResponse);
+  return data.tags;
+}
+
+// 全局索引资源不随当前主会话切换清空。主动查询优先于后台同步，本地确认写入使旧查询失效。
+function useSessionIndexResource<T>(
+  path: string,
+  decode: (data: Record<string, unknown>) => T[],
+  scopeRef: React.MutableRefObject<SessionResourceScope>,
+  showNotice: (notice: OperationNotice) => void,
+) {
+  const [data, setDataState] = useState<T[]>([]);
+  const requestRef = useRef<{ controller: AbortController; background: boolean } | null>(null);
+  const backgroundFailedRef = useRef(false);
+
+  const cancel = useCallback(() => {
+    const request = requestRef.current;
+    requestRef.current = null;
+    request?.controller.abort();
+  }, []);
+  const cancelBackground = useCallback(() => {
+    if (requestRef.current?.background) cancel();
+  }, [cancel]);
+  useEffect(() => cancel, [cancel]);
+
+  const setData = useCallback<React.Dispatch<React.SetStateAction<T[]>>>((update) => {
+    cancel();
+    setDataState(update);
+  }, [cancel]);
+
+  const refresh = useCallback(async (options: SessionRefreshOptions = {}): Promise<void> => {
+    const background = options.background === true;
+    if (background && requestRef.current) return;
+    cancel();
+    const request = { controller: new AbortController(), background };
+    requestRef.current = request;
+    const noticeScope = { ...(options.noticeScope ?? scopeRef.current) };
+    try {
+      const next = await fetchJsonWithTimeout(path, { signal: request.controller.signal },
+        { timeoutMs: TIMING.CRITICAL_REQUEST_TIMEOUT, phase: "session-index" },
+        (value) => decode(responseRecord(value)));
+      if (requestRef.current !== request) return;
+      backgroundFailedRef.current = false;
+      // 已解码的 JSON 快照内容不变时保留原引用，避免轮询重复触发侧栏关系计算。
+      setDataState((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+    } catch (error) {
+      if (requestRef.current !== request) return;
+      if (background) {
+        if (!backgroundFailedRef.current) console.warn("Session index background refresh failed", path);
+        backgroundFailedRef.current = true;
+        return;
+      }
+      const current = scopeRef.current;
+      if (current.sessionId !== noticeScope.sessionId || current.generation !== noticeScope.generation) return;
+      const detail = error instanceof Error ? error.message : errorLabels.requestFailed;
+      showNotice({ kind: "error", message: options.failureMessage ? `${options.failureMessage}\n${detail}` : detail });
+    } finally {
+      if (requestRef.current === request) requestRef.current = null;
+    }
+  }, [cancel, decode, path, scopeRef, showNotice]);
+
+  return { data, setData, refresh, cancelBackground };
 }
 
 export interface SessionStoreCallbacks {
@@ -169,7 +239,6 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   const [sessionId, setSessionIdState] = useState(() => new URLSearchParams(window.location.search).get("session") ?? "");
   const [sessionUsage, setSessionUsage] = useState<{ sessionId: string; snapshot: TokenUsageRecord } | null>(null);
   const sessionUsageRef = useRef(sessionUsage);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>("manual");
   const [approvalModeSyncStatus, setApprovalModeSyncStatus] = useState<ApprovalModeSyncStatus>("loading");
@@ -199,7 +268,6 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   const [operationNotice, setOperationNotice] = useState<OperationNotice | null>(null);
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [interruptStatus, setInterruptStatus] = useState<InterruptStatus>("idle");
-  const [allTags, setAllTags] = useState<string[]>([]);
   const [, setServerInfo] = useState<Record<string, unknown>>({});
   const [expandedClusters, setExpandedClusters] = usePersistentState<Set<string>>(
     STORAGE_KEYS.EXPANDED_CLUSTERS,
@@ -212,14 +280,19 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
 
   const interactionSubmissionsRef = useRef(new Map<string, InteractionSubmission>());
   const terminationRequestsRef = useRef(new Map<string, AbortController>());
-  const sessionsRequestGenerationRef = useRef(0);
-  const tagsRequestGenerationRef = useRef(0);
   const pendingAsksRef = useRef<AskRequest[]>([]);
   const pendingConfirmsRef = useRef<ConfirmRequest[]>([]);
   const callbacksRef = useRef(callbacks);
   const ignoreStaleRef = useRef(false);
   // 会话资源归属：sid 与单调代际；effect 同步 ref，用 sidRef 在 render 期判定真实变化。
   const resourceScopeRef = useRef<SessionResourceScope>({ sessionId, generation: 0 });
+  const {
+    data: sessions, setData: setSessions, refresh: refreshSessions,
+    cancelBackground: cancelBackgroundSessions,
+  } = useSessionIndexResource("/api/sessions", decodeSessions, resourceScopeRef, setOperationNotice);
+  const {
+    data: allTags, refresh: refreshAllTags, cancelBackground: cancelBackgroundTags,
+  } = useSessionIndexResource("/api/tags", decodeTags, resourceScopeRef, setOperationNotice);
   const sidRef = useRef(sessionId);
   const applyUsageSnapshot = useCallback((sid: string, snapshot: TokenUsageRecord): void => {
     if (!sid || sidRef.current !== sid) return;
@@ -234,8 +307,6 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
   const dynamicEndpointResource = useSessionResourceSnapshot<DynamicEndpoint[]>(resourceScopeRef);
 
   useEffect(() => () => {
-    sessionsRequestGenerationRef.current += 1;
-    tagsRequestGenerationRef.current += 1;
     const controllers = [...terminationRequestsRef.current.values()];
     terminationRequestsRef.current.clear();
     for (const controller of controllers) controller.abort();
@@ -359,40 +430,61 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
     setPendingConfirms([]);
   }, [submitInteraction]);
 
-  const refreshSessions = useCallback((options: SessionRefreshOptions = {}): void => {
-    const generation = ++sessionsRequestGenerationRef.current;
-    const noticeScope = { ...(options.noticeScope ?? resourceScopeRef.current) };
-    const failureMessage = options.failureMessage;
-    void requestSessionJson("/api/sessions").then((data) => {
-      if (sessionsRequestGenerationRef.current !== generation) return;
-      const sessions = decodeSessionInfoList(data.sessions);
-      setSessions(sessions);
-    }).catch((error: unknown) => {
-      if (sessionsRequestGenerationRef.current !== generation || !isResourceScopeCurrent(noticeScope)) return;
-      const detail = error instanceof Error ? error.message : errorLabels.requestFailed;
-      setOperationNotice({ kind: "error", message: failureMessage ? `${failureMessage}\n${detail}` : detail });
-    });
-  }, [isResourceScopeCurrent]);
   const fetchSessions = useCallback((): void => {
-    refreshSessions();
+    void refreshSessions();
   }, [refreshSessions]);
-  const refreshAllTags = useCallback((options: SessionRefreshOptions = {}): void => {
-    const generation = ++tagsRequestGenerationRef.current;
-    const noticeScope = { ...(options.noticeScope ?? resourceScopeRef.current) };
-    const failureMessage = options.failureMessage;
-    void requestSessionJson("/api/tags").then((data) => {
-      if (tagsRequestGenerationRef.current !== generation) return;
-      if (!stringList(data.tags)) throw new Error(errorLabels.invalidResponse);
-      setAllTags(data.tags);
-    }).catch((error: unknown) => {
-      if (tagsRequestGenerationRef.current !== generation || !isResourceScopeCurrent(noticeScope)) return;
-      const detail = error instanceof Error ? error.message : errorLabels.requestFailed;
-      setOperationNotice({ kind: "error", message: failureMessage ? `${failureMessage}\n${detail}` : detail });
-    });
-  }, [isResourceScopeCurrent]);
   const fetchAllTags = useCallback((): void => {
-    refreshAllTags();
+    void refreshAllTags();
   }, [refreshAllTags]);
+
+  // 与聊天连接和当前 sid 无关：其他入口修改主索引后，全局列表也要收敛到服务端快照。
+  useEffect(() => {
+    let disposed = false;
+    let generation = 0;
+    let timer: number | null = null;
+    const stopTimer = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+    };
+    const poll = async (): Promise<void> => {
+      if (disposed || document.visibilityState !== "visible") return;
+      const current = ++generation;
+      try {
+        await Promise.all([
+          refreshSessions({ background: true }),
+          refreshAllTags({ background: true }),
+        ]);
+      } finally {
+        if (current === generation) schedule();
+      }
+    };
+    const schedule = () => {
+      stopTimer();
+      if (!disposed && document.visibilityState === "visible") {
+        timer = window.setTimeout(() => { void poll(); }, TIMING.SESSION_INDEX_POLL_INTERVAL);
+      }
+    };
+    const onVisibilityChange = () => {
+      generation += 1;
+      stopTimer();
+      if (document.visibilityState === "visible") {
+        void poll();
+      } else {
+        cancelBackgroundSessions();
+        cancelBackgroundTags();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    // 握手/占用检查及页面初始加载保留原有主动查询；后续由这里统一同步。
+    schedule();
+    return () => {
+      disposed = true;
+      stopTimer();
+      cancelBackgroundSessions();
+      cancelBackgroundTags();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [refreshSessions, refreshAllTags, cancelBackgroundSessions, cancelBackgroundTags]);
 
   const handleMessage = useCallback((message: WSMessage) => {
     if (message.type === WS_IN.SYSTEM) {
@@ -603,11 +695,10 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
       if (terminationRequestsRef.current.get(sid) !== controller) return;
       const data = decodeSessionTerminationResult(response, sid);
       if (!data.terminated) throw new Error(data.error || errorLabels.terminationFailed);
-      sessionsRequestGenerationRef.current += 1;
       setSessions((previous) => previous.map((item): SessionInfo =>
         item.id === sid ? { ...item, status: "archived" } : item));
-      refreshSessions({ noticeScope, failureMessage: errorLabels.terminationArchivedListRefreshFailed });
-      refreshAllTags({ noticeScope, failureMessage: errorLabels.terminationArchivedTagsRefreshFailed });
+      void refreshSessions({ noticeScope, failureMessage: errorLabels.terminationArchivedListRefreshFailed });
+      void refreshAllTags({ noticeScope, failureMessage: errorLabels.terminationArchivedTagsRefreshFailed });
       const warnings = data.metadata_warnings;
       if (warnings.length && isResourceScopeCurrent(noticeScope)) {
         setOperationNotice({ kind: "warning", message: `${errorLabels.terminationArchivedWithWarnings}\n${warnings.join("\n")}` });
@@ -618,7 +709,7 @@ export function useSessionStore(callbacks: SessionStoreCallbacks = {}): SessionS
         const detail = cause instanceof Error ? cause.message : errorLabels.terminationFailed;
         setOperationNotice({ kind: "error", message: `${detail}\n${errorLabels.terminationUnconfirmed}` });
       }
-      refreshSessions({ noticeScope, failureMessage: errorLabels.terminationUnconfirmedListRefreshFailed });
+      void refreshSessions({ noticeScope, failureMessage: errorLabels.terminationUnconfirmedListRefreshFailed });
     } finally {
       if (terminationRequestsRef.current.get(sid) === controller) {
         terminationRequestsRef.current.delete(sid);

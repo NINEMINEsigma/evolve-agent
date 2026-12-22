@@ -8,6 +8,7 @@ export const TIMING = {
   WS_MAX_RECONNECT_TRIES: 10,     // WebSocket 最大重连次数
   CRITICAL_REQUEST_TIMEOUT: 15_000, // 会话预检与 History 关键请求硬截止
   TASK_POLL_INTERVAL:    3_000,   // 后台任务轮询
+  SESSION_INDEX_POLL_INTERVAL: 3_000, // 全局主会话列表和标签同步间隔（请求结算后）
   MAIN_SESSION_ACTIVITY_POLL_INTERVAL: 1_000, // 主会话活动快照轮询
   SESSION_FILE_CHANGES_POLL_INTERVAL: 3_000, // 文件修改摘要串行轮询间隔
   LOCK_POLL_INTERVAL:    3_000,   // agentspace 旧锁轮询（兼容常量，编辑器已改用 SSE）

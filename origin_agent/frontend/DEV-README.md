@@ -18,7 +18,7 @@ React、Vite、TypeScript实现聊天、审批、主/子会话管理、资源视
 | hooks/useWebSocket.ts | 连接与业务桥接，组合输入目标Controller，分流已验证事件 |
 | features/chat/chatRuntimeStore.ts | 高频骨架/正文/live统一行、草稿、pending、活动、折叠/滚动/资源 |
 | features/chat/chatRuntimeController.ts | REST页/骨架、请求去重/取消/代际、重载与正典交接 |
-| hooks/useSessionStore.ts | 会话列表、低频元数据、交互队列、审批权威状态、资源Scope |
+| hooks/useSessionStore.ts | 全局会话列表与标签的主动/周期同步、低频元数据、交互队列、审批权威状态、资源Scope |
 | hooks/useSubagentManager.ts | 子快照/反馈、当前epoch逐ID运行确认 |
 | features/inputTargets/ | 子会话直投资格与共享投递状态（投递通知、投递材料、子会话快照与直投阻断） |
 | utils/sessionInfo.ts | 会话记录严格解码（fixed_builtin/loaded_toolsets_locked/loaded_toolsets）与固定内置会话 ID 定位 |
@@ -177,9 +177,11 @@ MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式�
 
 PUT携显式目标mode及expected_revision，成功回执校验sid/mode/基线revision+1后才更新显示，快速连点只发一个请求，读取不跨写覆盖。专属403/404/409或明确校验拒绝保留旧值并允许重读；超时、断连、坏成功或未知5xx标记uncertain、禁写、通过NoticeBanner通知，用户可显式重读。GET只证明当前事实，不证明旧PUT结束；下一次写入使用新读revision，服务端比较保证迟到旧写和新写不能同时覆盖同一版本。取消/切会话不宣称撤销已提交写入，不自动重发；新会话默认旋转，同会话其他更新保留既有值。读取失败和未读状态不伪装默认选择。
 
+useSessionStore 统一查询 `/api/sessions` 和 `/api/tags`：保留握手、轮次同步、占用检查和用户操作后的主动查询；页面可见期间额外在上一轮读取结算后间隔3秒自动同步，不依赖当前主会话的 WebSocket 或活动状态。互联MCP、同实例通信、其他页面等入口创建、终结、删除或修改主会话后，导航栏从权威列表更新，会话关系、标签及当前会话归档状态随同更新，不切换当前会话或重载 History。页面隐藏时停止自动同步并取消后台读，恢复可见立即补读，卸载释放请求、计时器和监听。两种资源分别仅保留一个有效读请求；主动查询取代旧读，后台同步跳过已有读，本地已确认的列表修改取消并失效旧读。旧响应和finally不得覆盖新读或本地提交。严格解码失败及网络错误保留已有快照，后台失败每段连续故障仅记一次诊断，不用重复操作提示打扰用户；主动查询仍显示原有错误提示。内容不变时保留原引用。此同步只读，不重试任何写操作。
+
 SessionInfo严格解码必含continuations:string[]、fixed_builtin、loaded_toolsets_locked、loaded_toolsets及既有字段，拒绝缺失/非法或已退役 loop_type/agents 字段，不填假默认。loaded_toolsets_locked 当前没有工具集管理界面，仅作为会话字段保留供后续受限入口使用。会话簇仅按parents建边，getRelatedSessions按响应顺序解析/去重/过滤缺失，展示全部延续；不额外存反向权威图。固定内置会话不进入普通会话列表和关系簇。置顶/活跃排序与关系顺序独立。展开的簇内成员使用虚拟列表，同时只显示有限条目并在簇内滚动；当前会话所在的簇保持展开，当前会话条目自动滚动到可见区域；存在隐藏条目的一侧显示渐隐遮罩，未到底部时在底部显示“还有更多”提示。
 
-手动终结独享timeoutMs=null，保留Abort/HTTP/解码错误；同步按sid登记唯一请求和terminating状态。有效成功先失效旧列表并本地归档已有条目，再独立刷新列表/标签，读取失败不撤销成功。切会话不取消已提交终结或跳回，通知有页面代际；失败只补一次列表、不重发/轮询。固定内置会话不提供终结、归档、继续此会话或删除入口，菜单仅保留非破坏操作。没有有效成功回执不等于后端已停。永久删除先经项目确认窗口；仅HTTP明确成功才移除，删当前转固定内置会话。
+手动终结独享timeoutMs=null，保留Abort/HTTP/解码错误；同步按sid登记唯一请求和terminating状态。有效成功先失效旧列表并本地归档已有条目，再独立刷新列表/标签，读取失败不撤销成功。切会话不取消已提交终结或跳回，通知有页面代际；失败只额外补一次列表，不重发终结或建立终结专属轮询。固定内置会话不提供终结、归档、继续此会话或删除入口，菜单仅保留非破坏操作。没有有效成功回执不等于后端已停。永久删除先经项目确认窗口；仅HTTP明确成功才移除，删当前转固定内置会话。
 
 模型配置三页为模型配置、全局配置引用、全局运行配置，保持挂载与草稿；选择字段复用 `ChoiceField`，选项按需要分组，方向键移动焦点，Enter/Space 确认，Escape 关闭并归还焦点。选择前不修改草稿或发起保存。模型按客户端/端点/Profile分组，单详情展开，连接/生成/多模态/人格常显分区。推理深度值原样提交，Provider拒绝沿错误链；不由前端按客户端猜过滤。密钥不进只读详情或浏览器存储。
 

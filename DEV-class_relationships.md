@@ -275,7 +275,7 @@ TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步
 | RichInput / RouteAgentMenu | 路由标签两级菜单（标签选择与 Agent 多选）与不可编辑 route chip | 输入框不持久保存受众/响应选择；无标签时默认全体可见、主Agent响应，发送不带结构化名单；只读运行时名单来自 WS 投影 |
 | mention 引用菜单 | `/` 技能与工作空间文件引用 | 目录下钻与文件/技能 chip 保持输入框内草稿状态，不持久化跨会话 |
 | pendingMessages | 每目标接收与独立主消费事实 | 乱序合并、未知不重发，deadline不持正文 |
-| useSessionStore | 列表/交互/资源Scope | 请求代际、sid、已提交交互detached不反答 |
+| useSessionStore | 全局会话列表/标签的快照与读请求、周期同步、交互/资源Scope | 全局列表不随sid重置，页面可见期间结算后3秒补读；主动查询和已确认本地修改使旧读失效，隐藏取消后台读；交互与单会话资源按请求归属、sid/代际隔离，已提交交互detached不反答 |
 | useSubagentManager | 有序子反馈、正式用户行合并、等待确认与运行确认 | epoch/requestSequence/wsRevision 与发布序号共同隔离；旧等待不显示，启动状态不入气泡 |
 | SubagentInput | 子会话输入栏的草稿和待发送媒体 | 按所属主会话和子会话隔离；只从可见输入栏发起，提交前由 WebSocket 层复核 |
 | useTabSystem | Tab、site、能力、目标和文件记录Hook | 切sid同步屏蔽，正式页与预览共用 |
