@@ -223,7 +223,7 @@ sessionVisualApi无状态HEAD，entry成功立即发布最终URL；site/chat_sty
 
 文件树目录优先自然排序，单击永久标签，同名显示最短父路径；唯一useAgentspace持文本/媒体联合。文本保草稿/SHA256/冲突，媒体固定isDirty=false/conflict=null，无文本read/write/DiffEditor，保存禁用。锁按权威具体路径，只限制命中项。
 
-文本保存expected_version；HTTPS/localhost优先WebCrypto，普通HTTP用纯TS SHA256。干净外改重载、脏保草稿进DiffEditor。关闭脏项保存/不保存/取消，离页原生确认，无跨刷新草稿恢复。用户删除进ws:.trash，恢复冲突.restored-N，永久清理确认，不改变工具Delete语义。唯一SSE不可用提示降级并保手动刷新。
+文本保存expected_version；HTTPS/localhost优先WebCrypto，普通HTTP用纯TS SHA256。干净外改重载、脏保草稿进DiffEditor。关闭脏项保存/不保存/取消，离页原生确认，无跨刷新草稿恢复。用户删除进ws:.trash，恢复冲突.restored-N，永久清理确认，不改变工具Delete语义。唯一SSE不可用提示降级并保手动刷新。目录与文本读取只按自身请求代次和路径代次失效；锁、垃圾桶、其他路径等无关全局事件只更新各自状态，不得静默丢弃在途读取使目录停在加载态；resync或命中路径的事件另行触发重读。
 
 媒体扩展名集中agentspaceMedia：图片png/jpg/jpeg/gif/webp/avif/bmp/ico/svg，音频mp3/wav/ogg/oga/flac/aac/m4a/opus/weba，视频mp4/m4v/webm/ogv/mov。ogg按音频/webm按视频，浏览器决定解码；其他沿文本/415，不嗅探转码或Office/PDF/HTML预览。仅活跃媒体HEAD15秒，再浏览器GET同源逐段编码/files/ws，visual_raw=1及revision；HEAD不是下载总预算/快照。失败明确、用户重试，无模型/缓存/自动重试。
 

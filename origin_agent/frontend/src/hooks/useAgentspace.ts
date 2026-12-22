@@ -495,14 +495,12 @@ export function useAgentspace(): UseAgentspaceResult {
     if (!force && stateRef.current.directories[path]?.loading) return;
     const epoch = nextEpoch(key);
     const generationAtStart = generation(path);
-    const sequenceAtStart = lastSequenceRef.current;
     dispatch({ type: "DIR_LOADING", path });
     try {
       const entries = await api.listDirectory(path);
       if (
         requestEpochRef.current[key] !== epoch
         || generation(path) !== generationAtStart
-        || lastSequenceRef.current > sequenceAtStart
       ) return;
       dispatch({ type: "DIR_LOADED", path, entries: sortEntries(entries) });
     } catch (error) {
@@ -567,7 +565,6 @@ export function useAgentspace(): UseAgentspaceResult {
     const key = `file:${path}`;
     const epoch = nextEpoch(key);
     const generationAtStart = generation(path);
-    const sequenceAtStart = lastSequenceRef.current;
     try {
       const mediaType = getAgentspaceMediaType(path);
       if (mediaType) {
@@ -587,7 +584,6 @@ export function useAgentspace(): UseAgentspaceResult {
       if (
         requestEpochRef.current[key] !== epoch
         || generation(path) !== generationAtStart
-        || lastSequenceRef.current > sequenceAtStart
       ) return;
       const matchingLocks = lockForPath(stateRef.current.locks, path);
       dispatch({
@@ -612,7 +608,6 @@ export function useAgentspace(): UseAgentspaceResult {
       if (
         requestEpochRef.current[key] !== epoch
         || generation(path) !== generationAtStart
-        || lastSequenceRef.current > sequenceAtStart
       ) return;
       setError(error instanceof Error ? error.message : "文件打开失败", () => openFile(path));
     }
@@ -924,12 +919,10 @@ export function useAgentspace(): UseAgentspaceResult {
           const key = `file:${tab.path}`;
           const epoch = nextEpoch(key);
           const generationAtStart = generation(tab.path);
-          const sequenceAtStart = lastSequenceRef.current;
           void api.readFile(tab.path).then((snapshot) => {
             if (
               requestEpochRef.current[key] !== epoch
               || generation(tab.path) !== generationAtStart
-              || lastSequenceRef.current > sequenceAtStart
             ) return;
             const current = stateRef.current.openTabs.find((item) => item.id === tab.id);
             if (!current || current.kind !== "text" || current.path !== tab.path
@@ -953,7 +946,6 @@ export function useAgentspace(): UseAgentspaceResult {
             if (
               requestEpochRef.current[key] !== epoch
               || generation(tab.path) !== generationAtStart
-              || lastSequenceRef.current > sequenceAtStart
             ) return;
             const current = stateRef.current.openTabs.find((item) => item.id === tab.id);
             if (!current || current.kind !== "text" || current.path !== tab.path) return;
@@ -1026,12 +1018,10 @@ export function useAgentspace(): UseAgentspaceResult {
         const key = `file:${tab.path}`;
         const epoch = nextEpoch(key);
         const generationAtStart = generation(tab.path);
-        const sequenceAtStart = lastSequenceRef.current;
         void api.readFile(tab.path).then((snapshot) => {
           if (
             requestEpochRef.current[key] !== epoch
             || generation(tab.path) !== generationAtStart
-            || lastSequenceRef.current > sequenceAtStart
           ) return;
           const current = stateRef.current.openTabs.find((item) => item.id === tab.id);
           if (!current || current.kind !== "text" || current.path !== tab.path
