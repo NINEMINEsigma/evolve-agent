@@ -6,7 +6,7 @@
 
 Responses 输出项（Responses output item）是 Provider 按生成顺序返回的消息、推理或函数调用。项目本地工具通过 function_call / function_call_output 关联到现有工具循环。
 
-回复展示片段（`ReplyDisplayPart`）是附带位置的公开正文或思考，供实时聊天、History 与离线阅读器使用。
+回复展示片段（`ReplyDisplayPart`）是附带位置的公开正文或思考，供实时聊天、History 与离线阅读器使用。摘要思考链是 Responses API 推理摘要按同一输出项内的摘要段落顺序组成的可见思考展示；有摘要时不展示同项的原始 reasoning。
 
 
 | 规范称谓 | 定义 | 英文/代码锚点 |

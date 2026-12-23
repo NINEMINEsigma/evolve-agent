@@ -235,6 +235,7 @@ const isSemanticallyEmptyActivityRow = (row: LiveChatRow): boolean => {
     || Object.values(message.toolArgsRawMap).every((value) => !value);
   return contentEmpty
     && !message.reasoningContent?.trim()
+    && !message.reasoningSummaryParts?.some((part) => part.trim())
     && !message.toolName
     && !message.toolArgs
     && rawArgsEmpty
@@ -1183,14 +1184,18 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
     const replyParts = batch.replyPartUpdates
       ? applyReplyPartUpdates(batch.replyParts ?? base.replyParts, batch.replyPartUpdates)
       : batch.replyParts ?? base.replyParts;
+    const hasStructuredReplyParts = Boolean(batch.replyParts || batch.replyPartUpdates);
     const nextMessage: ChatMessage = {
       ...base,
-      content: batch.replyParts
-        ? replyParts?.map((part) => part.kind === "answer" ? part.text : "").join("") ?? ""
+      content: hasStructuredReplyParts
+        ? replyParts?.filter((part) => part.kind === "answer").map((part) => part.text).join("") ?? ""
         : content + batch.delta,
-      reasoningContent: (batch.replyParts
-        ? replyParts?.map((part) => part.kind === "reasoning" || part.kind === "summary" ? part.text : "").join("")
-        : (base.reasoningContent || "") + batch.reasoningDelta) || undefined,
+      reasoningContent: hasStructuredReplyParts
+        ? replyParts?.filter((part) => part.kind === "reasoning").map((part) => part.text).join("")
+        : (base.reasoningContent || "") + batch.reasoningDelta,
+      reasoningSummaryParts: hasStructuredReplyParts
+        ? replyParts?.filter((part) => part.kind === "summary").map((part) => part.text)
+        : base.reasoningSummaryParts,
       replyParts,
       characterName: batch.characterName ?? base.characterName,
       toolName: batch.toolName ?? base.toolName,
@@ -1266,6 +1271,7 @@ export const useChatRuntimeStore = create<ChatRuntimeState>((set, get) => ({
         const removeInvisibleToolStream = message.role === "assistant"
           && !text
           && !message.reasoningContent?.trim()
+          && !message.reasoningSummaryParts?.some((part) => part.trim())
           && !message.isSystemStatus
           && hasToolParameterStream;
         if (removeInvisibleToolStream) {

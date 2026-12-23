@@ -18,7 +18,7 @@ History A1V2 的普通消息以正式块列表保存。`message_view` 将空列�
 
 来源标识由协议和 Profile 名称、端点、模型的摘要组成。普通回复直接从各部件投影正文；当前版本可用 `presentation` 覆盖展示正文，而同来源原生回放仍读取原始部件。重新编辑正文会使旧签名回放失效，仍可显示原有的可读推理。
 
-Responses 编解码器重建有序 output/input 项及 encrypted_content。Profile 显式启用推理深度时，流式与非流式请求都发送 `reasoning.summary="auto"`。流式摘要增量进入前端思考区，完成回复中的摘要保存到 `ReasoningPart.summary`，重新打开会话时由该字段恢复展示。Anthropic 编解码器按顺序回传 thinking/signature、redacted_thinking/data 及工具使用块。Chat Completions 端点提供 reasoning_details 时，客户端保存 text、summary、encrypted 的顺序、索引和凭据；只返回普通 reasoning_content 的端点沿纯文本路径。凭据只按端点实际提供的内容保存。部分签名不用于伪续传。
+Responses 编解码器重建有序 output/input 项及 encrypted_content。Profile 显式启用推理深度时，流式与非流式请求都发送 `reasoning.summary="auto"`。流式摘要增量进入前端思考区，按输出项内的摘要段落保留顺序并以摘要思考链展示；完成回复中的摘要保存到 `ReasoningPart.summary`，重新打开会话时由 `reply_parts` 恢复各摘要段落。Anthropic 编解码器按顺序回传 thinking/signature、redacted_thinking/data 及工具使用块。Chat Completions 端点提供 reasoning_details 时，客户端保存 text、summary、encrypted 的顺序、索引和凭据；只返回普通 reasoning_content 的端点沿纯文本路径。凭据只按端点实际提供的内容保存。部分签名不用于伪续传。
 
 Chat Completions 与 LMStudio 仍用 SDK 参数片段组装完整调用；前端展示从取得调用 ID 时开始，不补发先到的片段。这两个客户端及 Responses 在调用 ID 尚未确定时，通过内部 `StreamChunk.unbound_tool_delta` 传递先到的工具名或参数片段，仅用于输出速度计时，不用于展示、绑定或执行。流式请求中的 SDK HTTP 状态错误由客户端直接抛出 `LLMAPIStatusError`，保留原始 SDK 异常链。从已解包或带 `error` 包装的结构化响应中提取短标识符（请求 ID、错误类型和错误码），并保留非空字符串 `message` 和 `param`。`param` 可以是字段名，也可以是完整的参数拒绝原因。Chat Completions 和 Anthropic 的流式路径不把最终失败转换成文本块，不改变重试次数和退避；非重试 HTTP 错误（如 400）立即抛出，其他最终失败保留原异常。Anthropic 的非流式入口回退到流式收集时，原样传递流抛出的异常。
 

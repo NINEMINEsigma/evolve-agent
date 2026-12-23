@@ -171,7 +171,7 @@ MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式�
 
 ## 会话列表、终结与Profile
 
-`stream_delta.reply_part` 按位置追加文字，`reply_parts` 交付完整终态。History、子会话和离线阅读器用同一展示组件按顺序排列正文与思考。
+`stream_delta.reply_part` 按 `(index, kind, part_index)` 追加文字，`reply_parts` 交付完整终态；同一回复中思考在前、正文在后的片段归入同一消息气泡，正文之后再次出现的思考片段另起分段。摘要段落按输出项内的 `part_index` 组成摘要思考链，普通 reasoning 仅作为无摘要时的回退展示。History、子会话和离线阅读器用同一展示组件按顺序排列正文与思考。
 
 命令菜单提供“超限处理：旋转/原地压缩”，fixed_builtin 会话显示固定原地压缩且禁用，归档只读；显示与禁用状态以 GET 返回的 mode/editable 为权威，前端不按会话 ID 推断保护。活动回复期间可切换。useSessionContextLimit只在Layout持有一份，首次ready、重连ready上升沿和菜单打开读取GET /api/sessions/{id}/context-limit；不轮询、不落浏览器存储、不依赖聊天高频store。切sid当次render隐藏旧状态，异步成功/失败/finally按sid/generation/token复核；StrictMode清理成对，菜单关闭不取消在途保存，写入中重开在结算后补一次读取。
 

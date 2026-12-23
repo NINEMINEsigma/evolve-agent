@@ -288,6 +288,7 @@ class ResponsesClient(BaseLLMClient):
                         summary.deltas.setdefault(key, []).append(event.delta)
                         yield StreamChunk(reasoning_delta=event.delta, reply_part=ReplyTextPart(
                             index=event.output_index, kind="summary", text=event.delta,
+                            part_index=event.summary_index,
                         ))
                     elif event.type in ("response.reasoning_summary_text.done", "response.reasoning_summary_part.done"):
                         key = (event.output_index, event.item_id, event.summary_index)
