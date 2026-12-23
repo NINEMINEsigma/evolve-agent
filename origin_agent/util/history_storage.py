@@ -1,17 +1,14 @@
 """Select and load a stored History using the same decoder as the offline reader."""
 
 import json
-import math
 from collections.abc import Collection
-from enum import Enum
 from pathlib import Path
-from typing import Never
 
-from easysave import raw_load, ref_token, root_token, type_token, value_token
-from pydantic import BaseModel, JsonValue
+from easysave import raw_load, ref_token, type_token, value_token
+from pydantic import JsonValue
 
 from entity.constant import (
-    HISTORY_A1V1_KEY, HISTORY_A1V2_KEY, HISTORY_READ_KEYS, HISTORY_TEXT_STORAGE_PREFIX, LEGACY_HISTORY_VERSION,
+    HISTORY_A1V1_KEY, HISTORY_READ_KEYS, HISTORY_TEXT_STORAGE_PREFIX, LEGACY_HISTORY_VERSION,
 )
 from entity.history_type import History, check_history_links, normalize_history
 from entity.history_type.A1V1 import message_models as models
@@ -45,100 +42,29 @@ def load_history_file(path: Path, *, resource_session_id: str | None = None) -> 
     return history
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate key in History storage")
-        result[key] = value
-    return result
+_A1V1_MEDIA_TYPES = frozenset({
+    f"{HISTORY_A1V1_KEY}::{models.ImageBlock.__name__}",
+    f"{HISTORY_A1V1_KEY}::{models.AudioBlock.__name__}",
+    f"{HISTORY_A1V1_KEY}::{models.VideoBlock.__name__}",
+})
 
 
-def _invalid_constant(value: str) -> Never:
-    raise ValueError(f"Non-finite JSON number in History storage: {value}")
-
-
-_A1V1_MEDIA_FIELDS: dict[type, frozenset[str]] = {
-    models.ImageBlock: frozenset({"kind", "image_url", "media_id", "send_multimodal", "source_path",
-                                  "source_tool_call_id", "forward_result_content", "forward_result_verified"}),
-    models.AudioBlock: frozenset({"kind", "data", "format", "media_id", "send_multimodal", "source_path",
-                                  "source_tool_call_id", "forward_result_content", "forward_result_verified"}),
-    models.VideoBlock: frozenset({"kind", "video_url", "media_id", "send_multimodal", "source_path",
-                                  "source_tool_call_id", "forward_result_content", "forward_result_verified"}),
-}
-
-
-def _check_storage_graph(graph: dict[str, object], names: dict[str, type], expected: type, *, key: str) -> None:
-    strict = key in (HISTORY_A1V1_KEY, HISTORY_A1V2_KEY)
-    legacy_media_fields: list[dict[str, object]] = []
-    root = graph.get(root_token)
-    if not isinstance(root, dict) or not isinstance(token := root.get(type_token), str) or names.get(token) is not expected:
-        raise TypeError("History root does not match its storage key")
-    ref_prefix = f"{ref_token}::"
-    for entry in graph:
-        if entry != root_token and not (entry.startswith(ref_prefix) and entry[len(ref_prefix):].isascii()
-                                       and entry[len(ref_prefix):].isdecimal()):
-            raise ValueError("Invalid History object graph entry")
-        if not isinstance(graph[entry], dict):
-            raise TypeError("Invalid History stored object")
-
-    visited: set[str] = set()
-    active: set[str] = set()
-    stack: list[tuple[bool, object]] = [(False, f"{ref_prefix}{root_token}")]
-    while stack:
-        exit_ref, node = stack.pop()
-        if exit_ref:
-            if not isinstance(node, str):
-                raise TypeError("Invalid History reference state")
-            active.remove(node)
-            visited.add(node)
-        elif isinstance(node, str):
-            if not node.startswith(ref_token):
-                continue
-            key = root_token if node == f"{ref_prefix}{root_token}" else node
-            if key not in graph:
-                raise ValueError("Missing or invalid History object reference")
-            if key in active:
-                raise ValueError("Cyclic History object graph")
-            if key not in visited:
-                active.add(key)
-                stack.append((True, key))
-                stack.append((False, graph[key]))
-        elif isinstance(node, dict):
-            token, value = node.get(type_token), node.get(value_token)
-            if set(node) != {type_token, value_token} or not isinstance(token, str) or token not in names:
-                raise TypeError("Unsupported type token in History storage")
-            cls = names[token]
-            if cls is list or cls is tuple:
-                if not isinstance(value, list):
-                    raise TypeError("Invalid History sequence node")
-                stack.extend((False, child) for child in value)
-            elif cls is dict or issubclass(cls, BaseModel):
-                if not isinstance(value, dict):
-                    raise TypeError("Invalid History mapping node")
-                # 在对象恢复前比较框架声明字段，避免默认值掩盖缺失字段。
-                old_fields = _A1V1_MEDIA_FIELDS.get(cls) if key == HISTORY_A1V1_KEY else None
-                if old_fields is not None:
-                    if set(value) != old_fields or type(value["send_multimodal"]) is not bool:
-                        raise ValueError("Invalid A1V1 stored media fields")
-                    legacy_media_fields.append(value)
-                elif strict and cls is not dict and set(value) != cls.model_fields.keys():
-                    raise ValueError(f"Missing or unknown fields in {key} stored model")
-                stack.extend((False, child) for child in value.values())
-            elif issubclass(cls, Enum):
-                if not isinstance(value, str) or value.startswith(ref_token):
-                    raise TypeError("Invalid History enum value")
-            else:
-                raise TypeError("Unsupported History object type")
-        elif node is not None and (type(node) not in (int, float, bool) or isinstance(node, float) and not math.isfinite(node)):
-            raise TypeError("Invalid History storage scalar")
-
-    # raw_load also visits reference table entries that are not used by the root.
-    if set(graph) != visited:
-        raise ValueError("Unreachable objects in History storage")
-
-    for fields in legacy_media_fields:
-        fields["media_policy"] = "auto" if fields.pop("send_multimodal") else "fixed_forward"
+def _migrate_a1v1_media_fields(node: object) -> None:
+    if isinstance(node, list):
+        for child in node:
+            _migrate_a1v1_media_fields(child)
+        return
+    if not isinstance(node, dict):
+        return
+    if node.get(type_token) in _A1V1_MEDIA_TYPES:
+        value = node.get(value_token)
+        if isinstance(value, dict) and "send_multimodal" in value:
+            send_multimodal = value.pop("send_multimodal")
+            if type(send_multimodal) is not bool:
+                raise TypeError("Legacy History media switch must be boolean")
+            value["media_policy"] = "auto" if send_multimodal else "fixed_forward"
+    for child in node.values():
+        _migrate_a1v1_media_fields(child)
 
 
 def decode_history_bytes(
@@ -150,7 +76,7 @@ def decode_history_bytes(
 def decode_history_snapshot(
     raw: bytes, path: Path, *, key: str | None = None, resource_session_id: str | None = None,
 ) -> tuple[History, str]:
-    document = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+    document = json.loads(raw)
     if not isinstance(document, dict):
         raise TypeError("Expected an easysave key mapping")
     selected = select_history_key(document.keys()) if key is None else key
@@ -161,10 +87,8 @@ def decode_history_snapshot(
         raise TypeError("Expected an easysave History object graph")
     config = make_history_read_config(path, selected)
     expected = history_root(selected)
-    names = config.namespace
-    if names is None:
-        raise ValueError("History type table is missing")
-    _check_storage_graph(graph, names, expected, key=selected)
+    if selected == HISTORY_A1V1_KEY:
+        _migrate_a1v1_media_fields(graph)
     loaded = raw_load(graph, config=config, ignore_missing_fields=selected == LEGACY_HISTORY_VERSION)
     if type(loaded) is not expected:
         raise TypeError("Restored History root does not match its storage key")

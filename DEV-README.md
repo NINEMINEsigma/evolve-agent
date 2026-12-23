@@ -201,9 +201,9 @@ History 以内存为权威，普通消息、工具结果、mod/媒体描述与�
 
 纯字段模型按依赖放entity/puretype或puretype_after，后者可依赖正式messages，前者禁止反向依赖（含TYPE_CHECKING）；带方法/validator放业务模块。异常仅entity/error，公共显式导出；常量按职责entity/constant，附中文用途/单位。已知字段显式访问，不以反射/字典化绕过类型。
 
-easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。普通消息以 `TextBlock`、`StructuredDataBlock` 和其他正式块承载正文；`AssistantReplyMessage.parts` 按顺序保存正文、推理和工具调用。用户上下文扩展带模式，与原始输入分开存储。模型请求按完整历史推导末用户，不另存末用户引用。读取依次选择 `A1V2`、`A1V1`、`v3`、`v2`、`v1`，所选格式不合约即失败，不回退。`v1`～`v3` 只在读取时转换为当前模型；旧工具结果沿用独立解析规则，非空旧后缀整体转为扩展块。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
+easysave 直接保存正式模型与引用。业务代码从 `entity.history_type` 导入当前 History。普通消息以 `TextBlock`、`StructuredDataBlock` 和其他正式块承载正文；`AssistantReplyMessage.parts` 按顺序保存正文、推理和工具调用。用户上下文扩展带模式，与原始输入分开存储。模型请求按完整历史推导末用户，不另存末用户引用。读取依次选择 `A1V2`、`A1V1`、`v3`、`v2`、`v1`，交由 easysave 恢复并核对根类型；`A1V1` 的旧媒体字段只在读取时转换为当前格式。`v1`～`v3` 只在读取时转换为当前模型；旧工具结果沿用独立解析规则，非空旧后缀整体转为扩展块。详见 [History 读取流程](origin_agent/util/DEV-README.md#正式内容与-history)。
 
-主会话和普通子会话仅写 `A1V2`。有效的 `A1V1` 严格检查旧字段后在内存中迁移：旧 `true` 转自动，旧 `false` 转固定转发；未完成的旧开发结构仍拒绝。部署前备份存档并同时部署后端与正式前端，独立预览也需配套更新。已存在的旧 key 不再更新，回滚时不能把它当作最新历史。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
+主会话和普通子会话仅写 `A1V2`。读取 `A1V1` 时只在内存中把旧媒体字段转换为 `auto` 或 `fixed_forward`，不改磁盘原件。部署前备份存档并同时部署后端与正式前端，独立预览也需配套更新。已存在的旧 key 不再更新，回滚时不能把它当作最新历史。Profile 优先读取 v2.2，再依次兼容 v2.1、v2。
 
 模型配置Tab选择 `responses_client` 即使用 Responses API。History 保留有序回复部件供后续客户端翻译，本地函数调用进入项目审批与执行。请求、终态、落盘与异常的详细时序见[客户端契约](origin_agent/llm_clients/DEV-README.md#responses-协议)。主会话流式请求的 HTTP 错误保留原始异常链，并在运行日志记录 Provider 的错误说明与参数诊断。失败占位消息（`[character 响应失败: ...]`）作为 assistant 消息进入 History，可能再送入模型，因此只显示 HTTP 状态；详细 Provider 诊断只保留在运行日志。详见[流与输出订阅](origin_agent/entry/DEV-README.md#流与输出订阅)。
 

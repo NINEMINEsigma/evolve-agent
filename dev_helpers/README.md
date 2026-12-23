@@ -47,7 +47,7 @@ python dev_helpers/read_history.py --path "D:\__TEMP__\evolve-agent\workspace\se
 
 ### 安全与失败行为
 
-脚本只读指定文件、只向stdout输出，不写入任何会话文件，不恢复备份、不生成派生历史、不启动应用、不调用模型。easysave读取的是同一次 `read_bytes()` 得到的JSON快照，指纹对应相同字节；调用正式 `raw_load()` 还原真实模型而不是维护第二套解码器。已有文件损坏、类型不支持、引用缺失或模型结构错误直接失败，不忽略未知字段，不返回空历史掩盖错误。它不调用 `SessionStore.read_history()`，因该业务接口会清理未配对工具调用。
+脚本只读指定文件、只向stdout输出，不写入任何会话文件，不恢复备份、不生成派生历史、不启动应用、不调用模型。easysave读取的是同一次 `read_bytes()` 得到的JSON快照，指纹对应相同字节；调用正式 `raw_load()` 还原真实模型，而不是在辅助脚本中维护第二套对象图解码器。文件损坏、无法由 easysave 还原或 History 归一化失败时直接失败，不返回空历史掩盖错误。它不调用 `SessionStore.read_history()`，因该业务接口会清理未配对工具调用。
 
 **只读取受信任的本地项目历史。** 官方easysave会按存储类型导入模块并重建实例，因此该工具不是处理任意外来 `.es` 的安全沙盒。预期History类型的导入不创建Application或启动服务；不要把文件扩展名和加载后的根类型检查误当作反序列化安全隔离。
 
