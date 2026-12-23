@@ -44,7 +44,9 @@ filesystem 包入口为空，下划线共享模块不声明 TOOLSET。WebFetch �
 
 Write 区分覆盖、追加和目录创建；PatchEdit 使用 strict UTF-8、exact/regex/range 匹配及原换行。Delete 是永久删除，编辑器垃圾桶不是工具语义。Copy 要求源可读、目标可写；目录目的必须不存在。Move 要求源和目标可写，在创建目标父目录前拒绝只读源。返回实际目的路径，不猜请求 destination。
 
-明确 `ws:` 文件接触经 ToolContext.agentspace_access 登记回复轮次锁：Read/单文件 Grep 锁精确文件，目录读/搜索不锁整树；Write/PatchEdit 锁目标，Copy/Move 锁两端，目录 Move/Delete 递归锁。StartShell 可登记递归 cwd，但不覆盖后续后台阶段。登记失败 fail-closed，真实回复收尾才释放。外部进程、MCP、自定义工具不宣称事前预锁。
+明确 `ws:` 文件接触经 ToolContext.agentspace_access 登记回复轮次锁：Read/单文件 Grep 锁精确文件，目录读/搜索不锁整树；Write/PatchEdit 锁目标，Copy/Move 锁两端，目录 Move/Delete 递归锁。`RunScript` 与 `StartShell` 的工作目录可登记递归锁，但该登记只用于加锁，不计入梦境记忆接触，也不覆盖后续后台阶段。登记失败 fail-closed，真实回复收尾才释放。外部进程、MCP、自定义工具不宣称事前预锁。
+
+自动记忆审查处于 `reviewing_memory` 状态时，文件系统工具目录临时收窄为 Read、Write、PatchEdit、Delete；这些工具的每个目标必须是 `ws:dream-memory/` 下的普通 `.md` 文件，Delete 的每个目标同样受限，不能操作目录。该白名单下的创建、修改和删除跳过普通审批，但仍执行工具参数校验、Sandbox 权限、回复轮次锁和真实文件错误处理。审查结束后工具目录和审批策略恢复为该会话原有状态。
 
 逻辑路径只用 `/`，禁止绝对路径、反斜杠、尾斜杠、空段和 `.`/`..`，不自动修复。标准 Sandbox 权限不是 OS ACL，不能借 Shell 绕过。普通 custom_mods 读取只返回原文，不渲染/递归/登记 mod 来源。
 

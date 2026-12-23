@@ -151,7 +151,7 @@ classDiagram
 | ToolExecutor/Registry/ShowTool | is_toolset_loaded、get_effective_visible_tool_names、loaded_toolsets_locked | Loop统一加载/可见性/锁定，可见性由已加载工具集与通用角色/危险等级规则决定 |
 | ToolExecutor | collect_tool_result_reminders | 工具结果准备时由Loop监听器生成上下文占用内嵌提醒；触发状态归Loop，不写独立存储 |
 | LoadToolset与prompt | load_toolsets、get_loaded_toolsets | Loop持久化会话级加载集合并动态计算目录 |
-| 文件工具 | ToolContext.agentspace_access、Sandbox文件接口（含write_bytes_atomic） | 明确路径round锁与逻辑授权；二进制默认不覆盖、完整写入后发布，实际FS由业务层查询 |
+| 文件工具、RunScript、StartShell | ToolContext.agentspace_access、Sandbox文件接口（含write_bytes_atomic） | 明确目标参与梦境记忆接触判定；`lock_only_paths` 只登记回复轮次锁，同次提交给 AgentspaceService。二进制默认不覆盖、完整写入后发布，实际FS由业务层查询 |
 | 参与者执行/ToolExecutor | IMainSessionLoop.loop的history/cancel_event/publish_output/persist_history等 | 使用公开Loop视图，不缓存History |
 | LoopSessionManager | session_store、history/load_history/save_history、last_prompt_tokens、handoff_token_usage等 | 主会话公开生命周期/存储接口，不读旧_llm |
 | 子会话输出订阅/ParentAgentInteraction/编排器 | 子Loop公开输出终端订阅、独立交互接口、反馈与history/load_history接口 | 子Loop拥有记录及一次性交接，编排器不清裸outbox；订阅随停止/清理/回滚解除 |
@@ -178,7 +178,7 @@ classDiagram
 | 主Loop/设置API | ISessionManager.get_context_limit_state/set_context_limit_mode | Runtime循环同步读写独立会话设置，比较revision后保存；`fixed_builtin` 不可修改，不恢复Loop |
 | 自动压缩共享函数 | AgentLoop.commit_prefix_compression、history/session_store/get_session_export_guard/publish_output/get_usage_snapshot | 候选局部准备，立即刷盘候选、原容器发布、计时重映射与用量失效；无外部protected访问 |
 | 主会话Loop/会话编排/压缩与进化工具/子Agent编排 | IHistoryPersistenceSystem 的登记、换绑、注销、脏登记、立即刷盘、候选刷盘、显式写入与暂停等待接口 | 唯一全局脏登记与计时器、I/O 暂停/重试门禁；调用方只持 History 引用并使用公开接口 |
-| 活动轮次/工具执行 | observe_dream_memory_round、observe_tool_call、observe_agentspace_access、observe_user_replacement、observe_incomplete_round、is_dream_memory_response_complete、review_dream_memory | 统一主会话仅绑定实际前端输入的轮次局部观察器，核对角色和正式输入身份，以短同步锁封闭写入资格；审查复用已选 Profile、持久化暂停门禁及工作空间版本检查，回顾通过 append_system_status 内存提交并登记脏、publish_output 发布正式事件；不新增 System 或后台任务 |
+| 活动轮次/工具执行 | observe_dream_memory_round、observe_tool_call、observe_agentspace_access、observe_user_replacement、observe_incomplete_round、is_dream_memory_response_complete、review_dream_memory | 统一主会话仅绑定实际前端输入的轮次局部观察器，核对角色和正式输入身份，以短同步锁封闭写入资格；审查作为当前主 Agent 的后续请求，复用已选 Profile、主系统提示和完整 History 的隔离视图，审查状态只暴露 Read/Write/PatchEdit/Delete，并由文件工具白名单限制到 `ws:dream-memory/` 下的 `.md` 文件、跳过普通审批；持久化暂停门禁与工作空间版本检查继续生效，回顾通过 append_system_status 内存提交并登记脏、publish_output 发布正式事件；不新增 System 或后台任务 |
 | 标题/标签/摘要 | ISessionMetadataService | 专属Profile选择、Scope、真实请求及持久提交 |
 | 目标工具/API/队列 | ISessionManager.goals | 唯一目标缓存、严格Store与自动续行准入 |
 | 视觉/变量/文件记录 | IAgentspaceService所属叶服务 | 共享业务预算/事件/版本，非新全局System |

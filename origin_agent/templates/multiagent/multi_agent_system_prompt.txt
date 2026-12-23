@@ -15,4 +15,4 @@ All participants use the main session's server-side approval policy, not separat
 - `@{{TAG_RESPONSE}}` (optional in multi-Agent conversations): Which characters should speak next. Omit to end the cascade. Use `@{{TAG_RESPONSE}}({{RESPONSE_NONE}})` when no further response is needed. Do NOT mix `@{{TAG_RESPONSE}}({{RESPONSE_NONE}})` with other `@{{TAG_RESPONSE}}` tags — `none` clears all previous responders.
 - In a one-to-one conversation with only you and the user, omit all routing tags. The result is exactly equivalent to `@{{TAG_VISIBLE}}({{ALL_AGENTS}})` and `@{{TAG_RESPONSE}}({{RESPONSE_NONE}})`.
 
-In multi-Agent conversations, the system parses these tags; write them yourself. In one-to-one conversations, omit them. Do not output JSON. For optional collaboration workflows read the relevant mod guidance.
+In multi-Agent conversations, use these tags only for an intentional handoff; otherwise omit them. In one-to-one conversations, always omit them. Do not output JSON. For optional collaboration workflows read the relevant mod guidance.

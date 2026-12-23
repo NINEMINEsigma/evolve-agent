@@ -199,7 +199,8 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 | RunScript | 一次调用里保存、局部修改或重跑脚本的工具；执行 ID 区分同一路径的多次运行 | RunScript / execution_id |
 | Shell 命令状态 | 当前命令的准入及执行阶段，区别于 Shell 进程存活与输出静默 | command_state |
 | 脚本后台结果 | 由 RunScript 定向发给发起角色的后台执行终态，按输入消费时机嵌入或作为顶层消息 | script_result |
-| 自动记忆审查 | 统一主会话中仅由前端用户消息启动、有工具调用、未明确接触梦境记忆且完整结束的级联收尾；排除混入其他投递、身份变化等，以共享可见素材及局部模型请求决定是否新增、更新或合并工作空间记忆 | Dream Memory review / reviewing_memory |
+| 自动记忆审查 | 统一主会话中仅由前端用户消息启动、有工具调用、未明确接触梦境记忆且完整结束的级联收尾；排除混入其他投递、身份变化等，作为当前主 Agent 的后续请求复用完整会话上下文，并以共享可见素材决定是否新增、更新或合并工作空间记忆 | Dream Memory review / reviewing_memory |
+| 记忆审查工具 | 自动记忆审查状态下复用的 `Read`、`Write`、`PatchEdit` 与 `Delete` 文件系统工具，只允许操作 `ws:dream-memory/` 下的 `.md` 文件，创建、修改和删除不经过普通审批 | memory review filesystem tools / Read / Write / PatchEdit / Delete |
 | 记忆回顾 | 自动审查结算后的正式系统状态，提交到原主会话内存 History，随懒持久化周期或退出刷盘；报告本次记忆更新结果，不进入模型上下文 | Dream Memory recap |
 | 钩子 | custom_hooks 声明 message/fixator 回调，可选独立 system 说明 | hook |
 | 上下文扩展块 | 带标签与正文的正式钩子结果；指定输入及新建摘要收集，请求与展示按边界渲染 | ContextExtensionBlock |

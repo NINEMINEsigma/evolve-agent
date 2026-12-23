@@ -55,13 +55,17 @@ def render_multi_agent_prompt(
 
     if routing_enabled:
         routing_instructions = (
-            "Your final response must start with routing tags to control visibility "
-            "and handoff, followed by your natural language reply.\n\n"
-            "## Routing Tags (place at the start of every reply)\n"
+            "Use routing tags only when you intentionally hand off the conversation to "
+            "another participating Agent. For an ordinary direct conversation between "
+            "you and the user, omit all routing tags. Omitting them is exactly "
+            f"equivalent to `@{MULTI_AGENT_ROUTING_TAG_VISIBLE}({ALL_AGENTS_CHARACTER_REF_NAME})` "
+            f"and `@{MULTI_AGENT_ROUTING_TAG_RESPONSE}({MULTI_AGENT_ROUTING_RESPONSE_NONE})`: "
+            "make the reply visible to all participants and end the cascade.\n\n"
+            "## Routing Tags (only when handing off to another Agent)\n"
             "```text\n"
             f"@{MULTI_AGENT_ROUTING_TAG_VISIBLE}(Noire, 杏)      -- who can see this message (default: all current participants)\n"
             f"@{MULTI_AGENT_ROUTING_TAG_VISIBLE}({ALL_AGENTS_CHARACTER_REF_NAME})     -- shorthand for visible to all current participants\n"
-            f"@{MULTI_AGENT_ROUTING_TAG_RESPONSE}(Noire)         -- who should speak next (default: no one, ending the cascade)\n"
+            f"@{MULTI_AGENT_ROUTING_TAG_RESPONSE}(Noire)         -- who should speak next\n"
             f"@{MULTI_AGENT_ROUTING_TAG_RESPONSE}({MULTI_AGENT_ROUTING_RESPONSE_NONE})          -- explicitly end the current cascade\n"
             "```"
         )

@@ -36,6 +36,7 @@ from entity.constant import (
     INPUT_TARGETS_EMPTY_STATUS,
     INPUT_TARGETS_UNAVAILABLE_STATUS,
     LOG_PREVIEW_CHARS,
+    DREAM_MEMORY_REVIEW_TOOL_NAMES,
     MULTI_AGENT_MAX_CASCADE_DEPTH,
     USER_CHARACTER_NAME,
 )
@@ -833,10 +834,17 @@ class AgentLoop(IMainSessionLoop):
             return False
         return True
 
+    def is_dream_memory_reviewing(self) -> bool:
+        activity = self.get_main_session_activity()
+        return activity is not None and activity.phase is MainSessionActivityPhase.reviewing_memory
+
     def _get_effective_tool_definitions(self, character_name: str | None = None) -> list[dict]:
         actor = character_name or self.current_character_agent
         registry = self.app.get_system(IToolRegistry)
-        definitions = registry.get_definitions_for_loaded_toolsets(self._loaded_toolsets, character_name=actor)
+        if self.is_dream_memory_reviewing():
+            definitions = registry.get_definitions(DREAM_MEMORY_REVIEW_TOOL_NAMES, character_name=actor)
+        else:
+            definitions = registry.get_definitions_for_loaded_toolsets(self._loaded_toolsets, character_name=actor)
         result: list[dict] = []
         for definition in definitions:
             name = (definition.get("function") or {}).get("name", "")
@@ -845,6 +853,9 @@ class AgentLoop(IMainSessionLoop):
                 continue
             result.append(definition)
         return result
+
+    def get_effective_tool_definitions(self, character_name: str | None = None) -> list[dict]:
+        return self._get_effective_tool_definitions(character_name)
 
     # Backward-compatible name used by external helpers.
     def _get_tool_definitions(self) -> list[dict]:

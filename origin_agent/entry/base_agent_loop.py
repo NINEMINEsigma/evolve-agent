@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Awaitable, Callable, ContextManager, TYPE_CHECKING
 
@@ -241,9 +241,11 @@ class ToolContext(BaseModel):
 
     def agentspace_access(
         self,
-        paths: list[tuple[str, bool]],
+        paths: Sequence[tuple[str, bool]] = (),
+        *,
+        lock_only_paths: Sequence[tuple[str, bool]] = (),
     ) -> ContextManager[None]:
-        """登记本轮明确接触的 ws: 路径；失败时由工具 fail-closed。"""
+        """Lock explicit access targets and any additional lock-only paths for this reply."""
         from entity.puretype import AgentspaceLockOwner
         from interface.agentspace_service import IAgentspaceService
 
@@ -256,7 +258,7 @@ class ToolContext(BaseModel):
             character_name=self.character_name,
             round_id=self.round_id,
         )
-        return self.app.get_system(IAgentspaceService).agent_access(owner, paths)
+        return self.app.get_system(IAgentspaceService).agent_access(owner, [*paths, *lock_only_paths])
 
 
 # ---------------------------------------------------------------------------

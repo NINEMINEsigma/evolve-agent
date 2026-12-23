@@ -74,7 +74,7 @@ function chooseOpt(msg){
   if(fb) fb.textContent='⏳ 发送中...';
   var ep='{endpoint_url}';
   if(!ep || ep==='{endpoint_url}'){
-    if(fb) fb.textContent='Endpoint missing. Call RegisterDynamicEndpoint first.';
+    if(fb) fb.textContent='❌ 端点未注册，请先 register_dynamic_endpoint';
     return;
   }
   fetch(ep,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})})

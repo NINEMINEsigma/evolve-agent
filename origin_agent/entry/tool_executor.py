@@ -19,13 +19,17 @@ from typing import Any, Awaitable
 
 from entity.puretype import (
     JSONObject,
+    ApprovalOutcome,
     ToolCallOutput,
     ToolCallRequest,
     LLMProfile,
     MainSessionActivityPhase,
 )
 from entity.gentype import RefWrapper
-from entity.constant import RUN_SCRIPT_NAME, TOOL_INTERNAL_ARG_KEYS, TOOL_TASK_CANCEL_CLEANUP_TIMEOUT, ApplicationState
+from entity.constant import (
+    RUN_SCRIPT_NAME, TOOL_INTERNAL_ARG_KEYS, TOOL_TASK_CANCEL_CLEANUP_TIMEOUT,
+    DREAM_MEMORY_REVIEW_TOOL_NAMES, ApplicationState,
+)
 from entity.puretype import PreparedScript, ScriptRequest, ToolDangerLevel
 from entity.puretype_after import ToolOutput
 from entity.history_type import EmbeddedUserMessage
@@ -50,13 +54,13 @@ logger = logging.getLogger(__name__)
 async def _prepare_script_for_review(ctx: ToolContext, request: ScriptRequest) -> PreparedScript:
     from uuid import uuid4
     from buildin_tools.tools._script_files import prepare_script, script_path
-    from buildin_tools.tools.filesystem._access import _track_agentspace_access
 
     execution_id = uuid4().hex
     paths = [(script_path(request, execution_id), False)]
-    if request.cwd is not None:
-        paths.append((request.cwd, True))
-    _track_agentspace_access(ctx, paths)
+    with ctx.agentspace_access(
+        paths, lock_only_paths=() if request.cwd is None else ((request.cwd, True),),
+    ):
+        pass
     sandbox = ctx.app.get_system(ISandbox)
     # 保留真实读取任务直到线程返回，取消等待不让读取越过调用的资源交接。
     worker = asyncio.create_task(asyncio.to_thread(
@@ -249,6 +253,7 @@ class ToolExecutor:
         """
         from entity.constant import LOG_PREVIEW_CHARS, TOOL_RESULT_LOG_ARGUMENT_CHARS
         from entry.dream_memory import observe_agentspace_access, observe_tool_call
+        from buildin_tools.tools.filesystem._access import validate_dream_memory_review_call
         from system.approval import execute_with_approval
         from system.application import Application
 
@@ -347,10 +352,11 @@ class ToolExecutor:
         self._tool_stats[tc.name]["calls"] += 1
 
         # 通知前端 tool_call 事件
-        await self._loop.loop.publish_output(ToolCallOutput(
-            session_id=session_id, tool_name=tc.name, tool_call_id=tc.id,
-            args=args, character_name=char_name,
-        ))
+        if not self._loop.loop.is_dream_memory_reviewing():
+            await self._loop.loop.publish_output(ToolCallOutput(
+                session_id=session_id, tool_name=tc.name, tool_call_id=tc.id,
+                args=args, character_name=char_name,
+            ))
 
         # 工具集加载检查：未加载工具在审批前拦截
         declared_tool = tool_registry.get_tool_for_actor(tc.name, char_name)
@@ -358,7 +364,7 @@ class ToolExecutor:
             self._tool_stats[tc.name]["errors"] += 1
             return prepare_early({"error": f"Unknown tool: {tc.name}"})
         toolset = declared_tool.public_toolset
-        if not self._loop.loop.is_toolset_loaded(declared_tool.toolset):
+        if not self._loop.loop.is_toolset_loaded(declared_tool.toolset) and not self._loop.loop.is_dream_memory_reviewing():
             logger.info("Tool %s blocked (toolset '%s' not loaded)", tc.name, toolset)
             self._tool_stats[tc.name]["errors"] += 1
             return prepare_early({
@@ -392,6 +398,14 @@ class ToolExecutor:
         except (ValueError, TypeError) as exc:
             return prepare_early({"error": str(exc)})
 
+        if self._loop.loop.is_dream_memory_reviewing():
+            if tc.name not in DREAM_MEMORY_REVIEW_TOOL_NAMES:
+                return prepare_early({"error": "Memory review only permits Read, Write, PatchEdit, and Delete"})
+            try:
+                validate_dream_memory_review_call(tc.name, normalized_args)
+            except ValueError as exc:
+                return prepare_early({"error": str(exc)})
+
         if toolset == "filesystem":
             paths = [
                 (value, False) for key in ("path", "source", "destination")
@@ -424,7 +438,7 @@ class ToolExecutor:
             review_args = _script_review_args(prepared)
 
         # 审批流程
-        if activity_id is not None:
+        if activity_id is not None and not self._loop.loop.is_dream_memory_reviewing():
             self._loop.loop.set_main_session_activity_phase(
                 activity_id,
                 MainSessionActivityPhase.waiting_approval,
@@ -434,22 +448,25 @@ class ToolExecutor:
 
         approval_start: float = time.monotonic()
         try:
-            outcome = await self._await_or_cancel(
-                execute_with_approval(
-                    tool_name=declared_tool.name,
-                    args=args,
-                    session_id=session_id,
-                    interaction=self._loop.loop.interaction,
-                    review_args=review_args,
-                ),
-                "approval",
-            )
+            if self._loop.loop.is_dream_memory_reviewing():
+                outcome = ApprovalOutcome(denied=False, approved_args=args)
+            else:
+                outcome = await self._await_or_cancel(
+                    execute_with_approval(
+                        tool_name=declared_tool.name,
+                        args=args,
+                        session_id=session_id,
+                        interaction=self._loop.loop.interaction,
+                        review_args=review_args,
+                    ),
+                    "approval",
+                )
         except ApplicationStoppingError:
             return PreparedToolResult(message=_interrupted_result(tc, char_name, "approval"))
         except ToolInterrupted as ti:
             return PreparedToolResult(message=_interrupted_result(tc, char_name, ti.phase))
         approval_duration_ms: int = int((time.monotonic() - approval_start) * 1000)
-        if activity_id is not None:
+        if activity_id is not None and not self._loop.loop.is_dream_memory_reviewing():
             self._loop.loop.set_main_session_activity_phase(
                 activity_id,
                 MainSessionActivityPhase.waiting_tool,

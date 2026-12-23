@@ -54,7 +54,7 @@ async def _handle_start_shell(
     try:
         owner_session_id, character_name = _context_identity(context)
         if context is not None and cwd.startswith("ws:"):
-            with context.agentspace_access([(cwd, True)]):
+            with context.agentspace_access(lock_only_paths=((cwd, True),)):
                 pass
         info, output, namespace_env = await context.app.get_system(IShellManager).start_shell(
             owner_session_id,

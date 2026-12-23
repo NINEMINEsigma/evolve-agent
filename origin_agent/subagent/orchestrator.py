@@ -822,7 +822,7 @@ class _OrchestratorContext:
         for session_id, sub in tuple(self._active.items()):
             await sub.flush_inbox(
                 history_path=(
-                    self._history_path(session_id) if sub.persist_history_on_stop else None
+                    self._history_path(session_id) if sub.persists_history_on_stop else None
                 ),
             )
 
