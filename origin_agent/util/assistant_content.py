@@ -55,7 +55,16 @@ def reply_display_parts(parts: Sequence[ReplyPart] | None) -> list[ReplyDisplayP
             if text:
                 result.append(ReplyTextPart(index=index, kind="answer", text=text))
         elif isinstance(part, ReasoningPart):
-            text = _reasoning_text(part)
-            if text:
-                result.append(ReplyTextPart(index=index, kind="reasoning", text=text))
+            # A provider summary is the public reasoning view. Keep each summary
+            # block separate so the frontend can render the chain in order.
+            if part.summary:
+                for part_index, block in enumerate(part.summary):
+                    if block.text:
+                        result.append(ReplyTextPart(
+                            index=index, kind="summary", text=block.text, part_index=part_index,
+                        ))
+            else:
+                text = "".join(block.text for block in part.text)
+                if text:
+                    result.append(ReplyTextPart(index=index, kind="reasoning", text=text))
     return result

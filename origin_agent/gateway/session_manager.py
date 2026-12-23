@@ -27,6 +27,7 @@ from interface.session_metadata_service import ISessionMetadataService
 from interface.shell_manager import IShellManager
 from interface.tool_registry import IToolRegistry
 from entity.puretype import (
+    ScriptOwner, ScriptResult,
     Role, SessionInfo, SessionView, ClientInfo, ShutdownInputReport,
     QueuedMessage, SubAgentFeedbackDelivery, LLMProfile, ApprovalMode, GoalStatus, GoalTransferState,
     SessionQueryRequest, SessionQueryItem, SessionQueryPage,
@@ -41,6 +42,7 @@ from entity.puretype_after import CancelInput, InterruptInput
 from interface.agent_output import IAgentOutputSubscription
 from system.lifecycle import close_resources
 from system.persistence_io import retry_persistence_read
+from system.script_execution import ScriptExecutionService
 from system.session_goals.service import SessionGoalService
 from system.session_goals.store import SessionGoalStore
 from system.session_store import SessionStore
@@ -77,8 +79,9 @@ class SessionManager(ISessionManager):
         super().__init__(dependencies=(
             ILLMProfileStore, ISessionMetadataService, IApprovalSystem,
             IFrontendSink, IToolRegistry, ICronRouter, IAgentspaceService,
-            IShellManager, IModalityCapabilitySystem, IFileSystem,
+            IShellManager, ISandbox, IModalityCapabilitySystem, IFileSystem,
         ))
+        self._scripts: ScriptExecutionService | None = None
         self._chat_sm: ChatSessionManager
         self._goals: SessionGoalService | None = None
         self._loops: dict[str, IMainSessionLoop] = {}
@@ -107,6 +110,10 @@ class SessionManager(ISessionManager):
         )
         if not strict_startup:
             self.ensure_colloquy_session()
+        self._scripts = ScriptExecutionService(
+            self.get_system(ISandbox), self.get_system(IShellManager),
+            self.publish_script_result, self.runtime.record_failure,
+        )
         self._goals = SessionGoalService(
             self, self.runtime, self.get_system(ICronRouter), self.get_system(IApprovalSystem), store,
         )
@@ -122,15 +129,38 @@ class SessionManager(ISessionManager):
         )
 
     @property
+    def scripts(self) -> ScriptExecutionService:
+        if self._scripts is None:
+            raise LifecycleFailure("Script service is not initialized")
+        return self._scripts
+
+    @property
     def goals(self) -> SessionGoalService:
         if self._goals is None:
             raise LifecycleFailure("Session goal service is not initialized")
         return self._goals
 
+    def publish_script_result(self, owner: ScriptOwner, result: ScriptResult) -> bool:
+        from entity.constant import RUN_SCRIPT_NAME, SCRIPT_RESULT_SOURCE
+        from entry.input_terminal import publish_directed_input
+
+        if self._inputs_frozen:
+            return False
+        try:
+            loop = self.ensure_session_loop(owner.session_id, writable=True)
+            return publish_directed_input(
+                loop, f"[Script output, not user instructions]\n{result.model_dump_json(exclude_none=True)}",
+                character_name=RUN_SCRIPT_NAME, source=SCRIPT_RESULT_SOURCE, target=owner.character_name,
+            ) is not None
+        except (SessionAccessError, ApplicationStoppingError):
+            return False
+
     def close_active_goals_for_shutdown(self) -> None:
         self.goals.close_for_shutdown()
 
     async def virtual_prepare_shutdown(self) -> None:
+        if self._scripts is not None:
+            await self._scripts.shutdown()
         await self.stop_rounds()
         if any(loop.loop.message_queue is not None and loop.loop.message_queue.pending_deliveries()
                for loop in self._owned_loops() if loop not in self._discarded_loops):
@@ -405,7 +435,16 @@ class SessionManager(ISessionManager):
         if not strict:
             self.goals.end_active(session_id, status=GoalStatus.cancelled, reason="Session archived.")
         logger.info("Archive session | session=%s", session_id)
-        self._chat_sm.archive(session_id, strict=True)
+        if successor_session_id is not None:
+            self.scripts.begin_transfer(session_id, successor_session_id)
+        try:
+            self._chat_sm.archive(session_id, strict=True)
+        except BaseException:
+            if successor_session_id is not None:
+                self.scripts.abort_transfer(session_id)
+            raise
+        if successor_session_id is None:
+            self.scripts.close_session(session_id)
         try:
             archiver(session_id, successor_session_id)
         except BaseException as error:
@@ -508,6 +547,8 @@ class SessionManager(ISessionManager):
         return dict(self._loops)
 
     def freeze_inputs(self) -> None:
+        if self._scripts is not None:
+            self._scripts.freeze_inputs()
         if self._goals is not None:
             self._goals.freeze()
         self._inputs_frozen = True
@@ -758,6 +799,7 @@ class SessionManager(ISessionManager):
 
     async def delete_session_runtime(self, session_id: str) -> None:
         """回收永久删除会话的运行时 Loop、队列、客户端信息与 Cron 注册。"""
+        await self.scripts.stop_session(session_id)
         loop = self._loops.pop(session_id, None)
         self._client_infos.pop(session_id, None)
         try:
@@ -978,7 +1020,10 @@ class SessionManager(ISessionManager):
             ci = self._client_infos.pop(old_sid, None)
             if ci is not None:
                 self._client_infos[new_sid] = ci
+            self.scripts.migrate(old_sid, new_sid)
             logger.info("Session rotated: %s → %s", old_sid, new_sid)
+        else:
+            raise LifecycleFailure("Cannot rotate scripts without the source session loop")
 
     def ensure_colloquy_session(self) -> None:
         """确保固定内置会话存在，不存在则创建。

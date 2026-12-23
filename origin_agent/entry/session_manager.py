@@ -221,7 +221,7 @@ class LoopSessionManager:
         assert_termination_target(self._loop, session_id, expected_guard=guard)
         sm.archive(session_id)
         try:
-            await self._loop.app.get_system(IShellManager).stop_session(session_id)
+            await sm.scripts.stop_session(session_id)
         except Exception as exc:
             if requires_lifecycle_propagation(exc):
                 raise
@@ -247,6 +247,16 @@ class LoopSessionManager:
         session_id: str,
         move_last_user_message: bool = False
         ) -> str:
+        """Transfer pending script notifications only after the successor loop is ready."""
+        try:
+            return await self._rotate_with_scripts(session_id, move_last_user_message)
+        except BaseException:
+            manager = self._loop.session_manager
+            if manager is not None:
+                manager.scripts.fail_transfer(session_id)
+            raise
+
+    async def _rotate_with_scripts(self, session_id: str, move_last_user_message: bool) -> str:
         """确保摘要后旋转会话；失败时完整恢复临时分离的用户消息。"""
         sm = self._loop.session_manager
         if sm is None:
@@ -603,12 +613,7 @@ async def terminate_and_rotate_session(
         if transfer is not None:
             goals.finish_continuation_record(transfer)
         Application.current().get_system(ICronRouter).migrate_session_cron_jobs(old_sid, new_sid)
-        try:
-            Application.current().get_system(IShellManager).migrate_session(old_sid, new_sid)
-        except Exception:
-            if transfer is not None:
-                raise
-            logger.exception("Failed to migrate Shell sessions from %s to %s", old_sid, new_sid)
+        Application.current().get_system(IShellManager).migrate_session(old_sid, new_sid)
     except BaseException as failure:
         if transfer is not None:
             try:

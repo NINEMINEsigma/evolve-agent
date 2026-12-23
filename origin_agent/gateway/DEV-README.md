@@ -150,7 +150,11 @@ History REST是整体History的读取投影。完整骨架和追加后缀都带l
 
 变量REST复用AgentspaceService.session_variables，值/meta/issues与工具一致；无需Loop，归档/固定内置会话可读。tab-capabilities因媒体依赖已加载Loop，未就绪/旋转409，仅返回数量和可展示内容标志。变量有界线程读取，scan_complete=false明确不完整，错误保留path，不伪空。变量在ws:sessions资源目录，聊天永久删除不自动清理这些文件。
 
-文件修改统计在聊天存储目录file_changes.es，非ws资源目录；缺文件空，损坏/缺key/残留备份失败。新增后删除隐藏、原有删除红色、删除重建modified，operation_count包含隐藏操作；前端合成父目录不计摘要。分页默认100、最多200，返回前再查存在性，归档/无Loop可读。
+## 脚本执行与会话交接
+
+SessionManager 通过 ISandbox 和 IShellManager 装配脚本服务，后台结果按可写主会话和原角色定向入队。源会话归档提交前暂停投递，提交前失败恢复原归属，成功后待 Shell 和新 Loop 就绪再按完成顺序排送。提交后交接失败封闭相关执行并上报。普通归档取消任务，终结和删除协调停止 Shell 与脚本；冻结后不再恢复会话或投递。任务仅在进程内持有，不提供崩溃重投。
+
+文件修改统计在聊天存储目录file_changes.es（v2 接受 RunScript 的 create/modify，兼容 v1），非ws资源目录；缺文件空，损坏/缺key/残留备份失败。新增后删除隐藏、原有删除红色、删除重建modified，operation_count包含隐藏操作；前端合成父目录不计摘要。分页默认100、最多200，返回前再查存在性，归档/无Loop可读。
 
 ## Profile、审批与目标
 

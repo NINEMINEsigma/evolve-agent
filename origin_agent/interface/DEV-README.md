@@ -2,6 +2,10 @@
 
 本包定义公开接口和公共能力基类，不实现业务服务，不创建 Application、连接或后台任务。System 查询、依赖与装配使用 `I...` 槽位，具体资源仍归业务实现；当前装配为 22 个 System，APIComponent 和能力基类不另占槽位。
 
+## 脚本执行接口
+
+`ISessionManager.scripts` 是会话脚本服务的唯一入口。工具写前 reserve，提交时 submit，未交接的预留由 abandon 释放。`IShellManager.reserve_command/release_command/execute_reserved` 以单次命令租约协调独占提交；write_shell 用 input_mode 区分命令和 stdin。`ISandbox.run_bounded` 接受逻辑脚本与目录及审批绑定，校验后把绝对目录交给 `ISubprocessRunner.run_bounded`。BoundedProcessResult 只表达已创建进程的退出或超时；绑定变化由 ScriptBindingChangedError 表达。
+
 ## 继承与生命周期
 
 `IAgentInteraction` 是审批与提问的独立异步请求-响应边界（`ask_question`、`request_approval`）：主会话由 FrontendSink 提供，子会话由父 Agent 代理提供；等待结果不经过输入事件队列或输出订阅回调。`IAgentInputTerminal` 是 Loop 的公开输入边界：消息类事件（`QueuedMessageInput`、`InboxMessageInput`，定义在 `entity.puretype_after.input_events`）进入输入投递缓冲并保留原 payload 与 sequence，控制事件（`ResumeInput`、`RegenerateInput`、`ContinuationInput`、`InterruptInput`、`CancelInput`、`DisgustInput`）由终端派发；回执与准入由接受请求的 Gateway/输入链路直接返回。`IAgentOutputTerminal` 提供每 Loop 有序、逐个 await 的正式输出事件订阅，`IAgentOutputSubscriber`/`IAgentOutputSubscription` 分别表示订阅者和可取消订阅句柄；`AgentOutputEvent` 模型位于 `entity.puretype.output_events`（不依赖正式消息类），覆盖工具调用/结果/丢弃、History 失效、用户/助手消息、流式增量/完成、用量快照、进度、子会话更新、系统消息、主身份、审批模式及子会话审批/等待状态。

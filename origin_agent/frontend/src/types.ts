@@ -344,6 +344,7 @@ export interface ReplyDisplayPart {
   index: number;
   kind: "answer" | "reasoning" | "summary";
   text: string;
+  part_index?: number | null;
 }
 
 export interface StreamDeltaEvent {
@@ -620,6 +621,7 @@ export interface ChatMessage {
   imageMarkdown?: string;
   downloadInfo?: DownloadInfo;
   reasoningContent?: string;
+  reasoningSummaryParts?: string[];
   reasoningDuration?: number;       // 推理耗时（毫秒，后端推送或前端粗算兜底）
   contentDuration?: number;          // 正文耗时（毫秒）
   completionTokens?: number;          // 本轮 completion_tokens

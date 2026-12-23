@@ -24,6 +24,10 @@ class SandboxError(PermissionError):
     """当工具操作违反沙盒约束时抛出。"""
 
 
+class ScriptBindingChangedError(SandboxError):
+    """Approved script or working directory no longer matches its authorized target."""
+
+
 class DynamicEndpointInputError(ValueError):
     """An endpoint identity or address cannot be used as requested."""
 

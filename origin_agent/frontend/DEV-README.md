@@ -171,7 +171,7 @@ MarkdownRenderer复用Markdown、GFM、代码、Mermaid、HTML与KaTeX；公式�
 
 ## 会话列表、终结与Profile
 
-`stream_delta.reply_part` 按位置追加文字，`reply_parts` 交付完整终态。History、子会话和离线阅读器用同一展示组件按顺序排列正文与思考。
+`stream_delta.reply_part` 按 `(index, kind, part_index)` 追加文字，`reply_parts` 交付完整终态；同一回复中思考在前、正文在后的片段归入同一消息气泡，正文之后再次出现的思考片段另起分段。摘要段落按输出项内的 `part_index` 组成摘要思考链，普通 reasoning 仅作为无摘要时的回退展示。History、子会话和离线阅读器用同一展示组件按顺序排列正文与思考。
 
 命令菜单提供“超限处理：旋转/原地压缩”，fixed_builtin 会话显示固定原地压缩且禁用，归档只读；显示与禁用状态以 GET 返回的 mode/editable 为权威，前端不按会话 ID 推断保护。活动回复期间可切换。useSessionContextLimit只在Layout持有一份，首次ready、重连ready上升沿和菜单打开读取GET /api/sessions/{id}/context-limit；不轮询、不落浏览器存储、不依赖聊天高频store。切sid当次render隐藏旧状态，异步成功/失败/finally按sid/generation/token复核；StrictMode清理成对，菜单关闭不取消在途保存，写入中重开在结算后补一次读取。
 
@@ -204,6 +204,8 @@ force_read_media_as_user为必需bool，新建false/复制保留，复选框保�
 目标由useTabSystem唯一useSessionGoals，以实际ws.sessionId归属；summary单在途、结算后2秒、隐藏暂停。todos/history/detail/goalTodos/journal五通道各有epoch/controller/loading/error/stale，summary成功不抹页错误。分页保持同revision连续前缀，409只补summary和0页一次；历史首屏headIds与遍历游标分开，变化后不跳缺口。日志固定summary上界，coveredThrough/after/through/before独立，空筛选也推进覆盖，每动作最多五页。
 
 目标页所有宽度紧凑单列：当前目标及关联TODO、全量四状态概览、默认收起历史条目、收起全部会话日志。无独立会话TODO卡；当前目标按in_active_goal和revision筛选，保留未过滤分页前沿，旧关联不能当新事实。关闭/来源快照在历史条目，运行目标不重复清单。同一时刻只展开一目标或全部日志，展开状态与Hook选择分离，不因刷新自动展开。独立TODO仍在全量计数及goal_id=null日志。状态紫/青蓝/绿/黄/红配文字数量，不只靠色；报告安全Markdown。取消先在项目确认窗口固定当前目标 ID，提交前复核仍为当前可取消的目标；切换会话、离开目标 Tab 或目标变化时丢弃未确认的操作。目标终态与真实interrupt分开，POST不重发。查询15秒、取消30秒；data-goals-load-state标必要首载，后台保旧页。
+
+文件修改协议允许 RunScript 的 create/modify，表示工具直接保存的脚本及实际新建的父目录，不代表 Python 进程产生的其他文件。仅重跑不计修改。`features/sessionFileChanges/types.ts` 和 `api.ts` 同步维护工具名及操作校验，不增加独立控件。
 
 文件修改Hook串行3秒摘要，激活时顺序取得同revision全部可见分页才替换树，隐藏暂停/取消；404清空，其他错误保过期快照。目录优先自然排序，真实目录有徽章，合成父目录不计数；新增绿、修改黄、原有删除红、新增后删除隐藏。Copy/Move长源目标路径在操作信息独占行折行，名称单行省略。只读，不提供打开/diff/撤销，预览仅用摘要。
 

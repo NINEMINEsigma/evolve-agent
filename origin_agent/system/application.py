@@ -249,6 +249,7 @@ class Application(AsyncArchitecture):
             await close_resources((
                 registry.cancel_pending_calls,
                 mcp.stop_calls,
+                sessions.scripts.shutdown,
                 subprocesses.terminate_all,
                 metadata.cancel_pending,
                 approval.cancel_pending,

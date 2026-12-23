@@ -62,6 +62,8 @@ class ReplyTextPart(BaseModel):
     index: int
     kind: Literal["answer", "reasoning", "summary"]
     text: str
+    # Summary entries within one reasoning output item remain separate for the UI chain.
+    part_index: int | None = None
 
 
 ReplyDisplayPart = ReplyTextPart

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from entity.puretype import ShellReservation
 from entity.puretype.shell import ShellInfo, ShellOutputSlice, ShellStopResult
 from .runtime_system import IDPRuntimeSystem
 from .sandbox import ISandbox
@@ -53,12 +54,25 @@ class IShellManager(IDPRuntimeSystem, ABC):
         ...
 
     @abstractmethod
+    def reserve_command(self, owner_session_id: str, character_name: str, shell_id: str) -> ShellReservation:
+        ...
+
+    @abstractmethod
+    def release_command(self, lease: ShellReservation) -> None:
+        ...
+
+    @abstractmethod
+    async def execute_reserved(self, lease: ShellReservation, line: str) -> ShellOutputSlice:
+        ...
+
+    @abstractmethod
     async def write_shell(
         self,
         owner_session_id: str,
         character_name: str,
         shell_id: str,
-        text: str
+        text: str,
+        input_mode: str = "command",
         ) -> ShellOutputSlice:
         """Write one logical line and return its resulting output slice."""
         ...

@@ -23,11 +23,18 @@ from .runtime_system import IDPRuntimeSystem
 if TYPE_CHECKING:
     from entry.base_agent_loop import IMainSessionLoop
     from gateway.chat import SessionManager as ChatSessionManager
+    from system.script_execution import ScriptExecutionService
     from system.session_goals.service import SessionGoalService
 
 
 class ISessionManager(IDPRuntimeSystem, ABC):
     """Declare session index, Loop ownership and shutdown coordination."""
+
+    @property
+    @abstractmethod
+    def scripts(self) -> ScriptExecutionService:
+        """Return the session-owned script execution service."""
+        ...
 
     @property
     @abstractmethod

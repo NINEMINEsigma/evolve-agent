@@ -44,6 +44,8 @@ Store 在实际文件操作通过私有只读属性查询 FileSystem，不传递
 | 脱手 | 直接执行 | 白名单或模型审批 | 白名单或模型审批 | 用户确认，不使用白名单 |
 | YOLO | 直接执行 | 直接执行 | 直接执行 | 直接执行 |
 
+RunScript 在执行器中传入服务端生成的 `review_args`。手动和脱手审批查看相同的操作、逻辑路径、完整最终源码、编辑、解释器策略、工作目录或 Shell、参数和等待限制；白名单也匹配这些材料，不能仅凭路径放行。批准标记只写回原调用参数，准备版本保留在本次 ToolContext。YOLO 仍需完成准备、权限及版本复核。
+
 免审批不绕过 scope、工具加载、参数、沙盒或业务准入。允许后设置 `_pre_approved/_approval_action`；仅非脱手、非 critical 的 allow_always 写白名单。白名单按工具名和规范化参数精确匹配，排除内部参数 `_session_id/_pre_approved/_approval_action` 及 reason，不代表该工具全部参数组合获准。
 
 普通子Agent用 SUB_SESSION_POLICY：手动/脱手时 write、dangerous、critical 都需审批，手动交父Agent，脱手交审批模型，YOLO免审批；子会话保留自身白名单策略。临时Agent以显式 `max_tool_danger_level=safe` 限制授权且不进审批。

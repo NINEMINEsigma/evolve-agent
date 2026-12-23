@@ -1,5 +1,11 @@
 # entry/ — Agent 主循环
 
+## RunScript 审批与后台结果
+
+ToolExecutor 在已加载、角色和危险等级检查后，先登记目标与独立工作目录的轮次接触，再在线程中准备完整版本。`ToolContext.prepared_script` 仅属于本次调用，不进入 History。手动与脱手审批共用最终源码，拒绝不建目录；YOLO 仍执行准备和复核。分发沿用原上下文，禁止从模型参数注入准备材料或批准标记。
+
+`script_result` 复用 `publish_directed_input` 和 `directed_input_target`，只允许发起角色查看和响应。消费时有可嵌入的工具结果则形成 EmbeddedUserMessage，否则走顶层输入；不改写原工具卡片。按 execution_id 区分同一路径的多次调用。旋转交接失败封闭结果，终结通过会话脚本服务协调停止 Shell。
+
 本包协调输入、History、逻辑模型请求、工具审批/执行、反馈和回复收尾。长期服务由 Application 的接口槽位提供；Loop、工具执行器及 Sink 分别拥有自己的调用状态，不建立第二份全局服务。
 
 ## 模块与统一 Loop
@@ -41,7 +47,7 @@ AgentLoop._commit_input_deliveries_to_history 在回复锁内按 sequence 将整
 
 普通输入可合批，批次最后非 None 的 Profile 字段与最后一条消息的路由字段/正文标签按各自规则使用。require_tool_call=true、goal ticket、动态定向回调有独立批次/屏障，不能被普通工具注入越过。reserve_pending 先无副作用选择全部候选再统一改状态，谓词异常不留部分预订；未 ready 停止，硬屏障在跳过 RESERVED 前检查。
 
-路由：用户输入与 Agent 回复（正文或显式字段）统一经 `entry.input_routing.parse_routing_tags` 旁路解析 `@visible(...)` / `@response(...)`，支持 `all`/`all-agents`/`none`/`null`，正文保留原标签。显式 `visible_characters`/`response_characters` 优先于正文标签，`all-agents` 展开为当前已加载 Agent 集合，空数组表示该维度无人；未提供且无标签时用户输入默认全体已加载 Agent 可见、仅主 Agent 响应，Agent 回复默认全体可见、无响应者（级联结束）。Agent 的 `@response` 调整后续级联队列，`@response(none)` 清空；`@visible(none)` 清空可见。保留原发起者回调：A 点名 B 后，在 pending 清空且 A 尚未回调过时将 A 放回队首回调一次。子 Agent 可用名单排除主 Agent 名（同名角色档案不得混入）并去重，级联有效参与者名单再去重，主 Agent 仅在名单包含时追加一次，避免同一回复被重复执行。
+路由：用户输入与 Agent 回复（正文或显式字段）统一经 `entry.input_routing.parse_routing_tags` 旁路解析 `@visible(...)` / `@response(...)`，支持 `all`/`all-agents`/`none`/`null`，正文保留原标签。显式 `visible_characters`/`response_characters` 优先于正文标签，`all-agents` 展开为当前已加载 Agent 集合，空数组表示该维度无人；未提供且无标签时用户输入默认全体已加载 Agent 可见、仅主 Agent 响应，Agent 回复默认全体可见、无响应者（级联结束）。当主会话只有主 Agent、没有其他参与 Agent 时，系统提示词要求省略路由标签；省略的语义明确等同于 `@visible(all-agents)` 与 `@response(none)`。Agent 的 `@response` 调整后续级联队列，`@response(none)` 清空；`@visible(none)` 清空可见。保留原发起者回调：A 点名 B 后，在 pending 清空且 A 尚未回调过时将 A 放回队首回调一次。子 Agent 可用名单排除主 Agent 名（同名角色档案不得混入）并去重，级联有效参与者名单再去重，主 Agent 仅在名单包含时追加一次，避免同一回复被重复执行。
 
 动态端点和同实例通信共用 `directed_input_target` 定向判定及 `publish_directed_input` 输入登记，显式可见与响应名单均为单一目标，不受正文路由标签覆盖；两类来源有三条接收路径：目标角色工具结果、既有级联中该角色执行前、空闲新轮次。预订捕获真实 character_name，不匹配的 ready 回调保留且可继续找本角色消息；同目标 sequence 顺序保持。级联先把回调输入提交到内存 History 再运行参与者，await 后复查取消/Runtime/目标，不重排角色、不新增步骤。入队后失效保存原消息并写正式状态，不自动改投。
 

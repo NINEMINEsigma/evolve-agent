@@ -31,10 +31,11 @@ const UTC_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:0
 
 const OPERATIONS: readonly SessionFileChangeAction[] = ["create", "modify", "delete", "copy", "move"];
 const KINDS: readonly SessionFileChangeKind[] = ["file", "directory"];
-const TOOL_NAMES: readonly SessionFileChangeToolName[] = ["Write", "PatchEdit", "Delete", "Copy", "Move"];
+const TOOL_NAMES: readonly SessionFileChangeToolName[] = ["Write", "PatchEdit", "Delete", "Copy", "Move", "RunScript"];
 const DISPLAY_STATES: readonly SessionFileChangeDisplayState[] = ["created", "modified", "deleted"];
 const TOOL_OPERATIONS: Record<SessionFileChangeToolName, readonly SessionFileChangeAction[]> = {
   Write: ["create", "modify"],
+  RunScript: ["create", "modify"],
   PatchEdit: ["modify"],
   Delete: ["delete"],
   // Copy/Move also record each parent directory they actually created.

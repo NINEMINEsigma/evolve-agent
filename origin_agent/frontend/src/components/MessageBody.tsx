@@ -152,25 +152,37 @@ export default function MessageBody({ message, streaming, rawToolJson = false, o
     ? (environment.labels?.resourceUnavailable ?? "resource unavailable offline")
     : undefined;
 
+  const hasReasoning = Boolean(m.reasoningContent || m.reasoningSummaryParts?.some((part) => part.trim()));
   const reasoningLabel = useMemo(() => {
     if (m.reasoningDuration != null) {
       return formatReasoningDuration(m.reasoningDuration);
     }
-    if (streaming && m.reasoningContent) {
+    if (streaming && hasReasoning) {
       return "Thinking...";
     }
     return "Thought process";
-  }, [m.reasoningDuration, streaming, m.reasoningContent]);
+  }, [m.reasoningDuration, streaming, hasReasoning]);
 
   if (m.role === "assistant") {
     // streaming 且有 tool_call 参数增量缓冲：打字机渲染（多 tool_call 场景下已定型的 toolArgs 不阻止后续增量显示）
     const hasToolCallDelta = streaming && m.toolName && m.activeToolCallKey && m.toolArgsRawMap?.[m.activeToolCallKey] !== undefined;
     return (
       <>
-        {m.reasoningContent && (
+        {hasReasoning && (
           <details className="reasoning-block" data-chat-scope="reasoning" onToggle={onUserHeightMutation}>
             <summary className="reasoning-summary">{reasoningLabel}</summary>
-            <div className="reasoning-content">{m.reasoningContent}</div>
+            <div className="reasoning-content">
+              {m.reasoningSummaryParts?.map((part, index) => (
+                <div className="reasoning-summary-step" key={`${m.id}:summary:${index}`} data-chat-scope="reasoning-summary">
+                  <MarkdownRenderer
+                    content={part}
+                    streaming={streaming}
+                    onImageClick={onImageClick}
+                  />
+                </div>
+              ))}
+              {m.reasoningContent && <div className="reasoning-detail">{m.reasoningContent}</div>}
+            </div>
           </details>
         )}
         {typeof m.content === "string" ? (

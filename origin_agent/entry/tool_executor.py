@@ -25,7 +25,8 @@ from entity.puretype import (
     MainSessionActivityPhase,
 )
 from entity.gentype import RefWrapper
-from entity.constant import TOOL_TASK_CANCEL_CLEANUP_TIMEOUT, ApplicationState
+from entity.constant import RUN_SCRIPT_NAME, TOOL_INTERNAL_ARG_KEYS, TOOL_TASK_CANCEL_CLEANUP_TIMEOUT, ApplicationState
+from entity.puretype import PreparedScript, ScriptRequest, ToolDangerLevel
 from entity.puretype_after import ToolOutput
 from entity.history_type import EmbeddedUserMessage
 from entry.base_agent_loop import ToolContext, IMainSessionLoop
@@ -44,6 +45,57 @@ from collections.abc import Callable
 from util.time_format import format_unix_milliseconds
 
 logger = logging.getLogger(__name__)
+
+
+async def _prepare_script_for_review(ctx: ToolContext, request: ScriptRequest) -> PreparedScript:
+    from uuid import uuid4
+    from buildin_tools.tools._script_files import prepare_script, script_path
+    from buildin_tools.tools.filesystem._access import _track_agentspace_access
+
+    execution_id = uuid4().hex
+    paths = [(script_path(request, execution_id), False)]
+    if request.cwd is not None:
+        paths.append((request.cwd, True))
+    _track_agentspace_access(ctx, paths)
+    sandbox = ctx.app.get_system(ISandbox)
+    # 保留真实读取任务直到线程返回，取消等待不让读取越过调用的资源交接。
+    worker = asyncio.create_task(asyncio.to_thread(
+        prepare_script, request, sandbox, execution_id=execution_id,
+    ), name=f"script-prepare-{execution_id}")
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        while not worker.done():
+            try:
+                await asyncio.wait({worker})
+            except asyncio.CancelledError:
+                continue
+        if not worker.cancelled():
+            error = worker.exception()
+            if error is not None and requires_lifecycle_propagation(error):
+                raise error
+        raise
+
+
+def _script_review_args(prepared: PreparedScript) -> dict[str, Any]:
+    request = prepared.request
+    if request.code is not None:
+        operation = "create" if prepared.original is None else "overwrite"
+    else:
+        operation = "modify" if request.edits else "rerun"
+    return {
+        "operation": operation,
+        "path": prepared.script_path,
+        "language": request.language,
+        "interpreter": "Shell PATH python" if request.shell_id else "Instance Python",
+        "shell_id": request.shell_id,
+        "cwd": request.cwd,
+        "args": list(request.args),
+        "wait_ms": request.wait_ms,
+        "timeout_ms": request.timeout_ms,
+        "edits": [edit.model_dump(mode="json") for edit in request.edits],
+        "final_source": prepared.content.decode("utf-8"),
+    }
 
 
 async def cancel_tool_wait(
@@ -315,11 +367,31 @@ class ToolExecutor:
                 "_toolset": toolset,
             })
 
-        # 参数规范化为纯操作；审批仍查看原始模型参数。
+        # 参数规范化为纯操作；RunScript 另需在审批前准备最终源码。
+        normalized_args = dict(args)
+        ctx: ToolContext | None = None
+        review_args: dict[str, Any] | None = None
+
+        def make_context() -> ToolContext:
+            return ToolContext(
+                loop=self._loop.loop, session_id=session_id, round_id=round_id,
+                stream_id=stream_id, character_name=char_name, llm_profile=llm_profile,
+                goal_guard=goal_guard,
+            )
+
         try:
-            normalized_args = declared_tool.ensure_arguments(args)
+            if tc.name == RUN_SCRIPT_NAME:
+                if TOOL_INTERNAL_ARG_KEYS.intersection(tc.arguments):
+                    return prepare_early({"error": "Reserved script arguments are forbidden"})
+                if (declared_tool.danger_level != ToolDangerLevel.dangerous
+                        or tc.name not in self._loop.loop.get_effective_visible_tool_names(char_name)):
+                    return prepare_early({"error": "RunScript is not available to this actor"})
+                normalized_args = declared_tool.ensure_arguments(dict(tc.arguments))
+            else:
+                normalized_args = declared_tool.ensure_arguments(args)
         except (ValueError, TypeError) as exc:
             return prepare_early({"error": str(exc)})
+
         if toolset == "filesystem":
             paths = [
                 (value, False) for key in ("path", "source", "destination")
@@ -329,6 +401,27 @@ class ToolExecutor:
             if isinstance(multiple, list):
                 paths.extend((value, False) for value in multiple if isinstance(value, str))
             observe_agentspace_access(session_id, paths)
+
+        if tc.name == RUN_SCRIPT_NAME:
+            from buildin_tools.tools._script_files import normalize_script
+            if declared_tool is None:
+                return prepare_early({"error": "RunScript is not registered"})
+            ctx = make_context()
+            try:
+                request = normalize_script(normalized_args)
+                prepared = await self._await_or_cancel(_prepare_script_for_review(ctx, request), "approval")
+            except (ApplicationStoppingError, ToolInterrupted):
+                return PreparedToolResult(message=_interrupted_result(tc, char_name, "approval"))
+            except (TypeError, ValueError) as exc:
+                return prepare_early({"error": str(exc)})
+            if isinstance(prepared, dict):
+                return prepare_early(prepared)
+            if not isinstance(prepared, PreparedScript):
+                raise LifecycleFailure("Invalid script preparation result")
+            if self._loop.loop.is_interrupted() or self._runtime.state is not ApplicationState.RUNNING:
+                return PreparedToolResult(message=_interrupted_result(tc, char_name, "approval"))
+            ctx.prepared_script = prepared
+            review_args = _script_review_args(prepared)
 
         # 审批流程
         if activity_id is not None:
@@ -347,6 +440,7 @@ class ToolExecutor:
                     args=args,
                     session_id=session_id,
                     interaction=self._loop.loop.interaction,
+                    review_args=review_args,
                 ),
                 "approval",
             )
@@ -364,7 +458,6 @@ class ToolExecutor:
             )
 
         _skip_dispatch = False
-        ctx: ToolContext | None = None
         execution: ToolExecution | None = None
         result: ToolOutput | None = None
         invocation_start: float = time.monotonic()
@@ -391,17 +484,9 @@ class ToolExecutor:
                 end_time_offset_ms = int((time.monotonic() - start_mono) * 1000)
             else:
                 try:
-                    ctx = ToolContext(
-                        loop=self._loop.loop,
-                        session_id=session_id,
-                        round_id=round_id,
-                        stream_id=stream_id,
-                        character_name=char_name,
-                        llm_profile=llm_profile,
-                        goal_guard=goal_guard,
-                    )
+                    if ctx is None:
+                        ctx = make_context()
                     try:
-                        from entity.constant import TOOL_INTERNAL_ARG_KEYS
                         normalized_args.update({
                             key: value for key, value in args.items() if key in TOOL_INTERNAL_ARG_KEYS
                         })

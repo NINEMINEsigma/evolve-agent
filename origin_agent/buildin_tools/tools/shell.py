@@ -129,6 +129,7 @@ async def _handle_write_shell(
             character_name,
             shell_id,
             text,
+            input_mode=args.get("input_mode", "command"),
         )
         return tool_result(**output.model_dump(mode="json"))
     except (ShellError, ShellAccessError) as exc:
@@ -193,6 +194,8 @@ async def _handle_stop_shell(
 _COMMON_USAGE = """Shell sessions are persistent Windows ConPTY command interpreters owned by the current main session and Agent character.
 
 Output rules:
+- PowerShell and pwsh accept new commands only when command_state is idle. A quiet interval or timeout does not prove completion. Check command_id and command_success, not the Shell process exit_code. command_exit_code is only available for managed script processes.
+- If command_state is unknown, recreate the Shell. cmd reports unsupported and retains raw interactive input without command tracking.
 - Calls wait at most 30 seconds. Timeout only ends the current wait; it never stops the Shell.
 - After output starts, the call returns after a short quiet window, or at the 30-second hard deadline.
 - Output is normalized text addressed by absolute character offsets. Preserve `next_offset` for later ReadShell calls.
@@ -271,6 +274,10 @@ The text must not contain CR/LF. An empty string sends Enter. Text can answer an
         "type": "object",
         "properties": {
             "shell_id": {"type": "string", "description": "Shell ID returned by StartShell."},
+            "input_mode": {
+                "type": "string", "enum": ["command", "stdin"], "default": "command",
+                "description": "Use command for a new command. Use stdin only to answer a running ordinary command, never RunScript. Both modes are raw input for cmd.",
+            },
             "text": {"type": "string", "description": "Single input line; empty sends Enter."},
             "reason": {"type": "string", "description": "Accurate reason for submitting this input."},
         },

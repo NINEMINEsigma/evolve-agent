@@ -10,6 +10,8 @@
 - 异常继承适合语义的 Exception 家族，不强行改 BaseModel，不放 puretype，不加入 easysave/typeref。
 - 修改定义须同步所有抛出/捕获方，保持需要保留的构造、字段、错误文本和异常链；不能因集中类型而扩大捕获、重试或降级范围。
 
+`system.py` 中的 `ScriptBindingChangedError` 继承 `SandboxError`，表示启动前脚本或工作目录的授权目标已变化或消失。调用方须先于一般沙盒错误捕获该类型，映射为 `binding_changed`，不得当作已创建进程的退出结果。
+
 ## 模块地图
 
 | 模块 | 职责与代表类型 |

@@ -22,10 +22,13 @@ def build_agent_profiles(
     *,
     session_id: str = "",
     skip_missing_subagent: bool = False,
+    routing_enabled: bool = True,
 ) -> dict[str, AgentProfile]:
     result: dict[str, AgentProfile] = {}
     for name in agents:
-        common = render_multi_agent_prompt(system_prompt_template, name)
+        common = render_multi_agent_prompt(
+            system_prompt_template, name, routing_enabled=routing_enabled,
+        )
         if name == main_agent_name:
             result[name] = AgentProfile(character_name=name, system_prompts=[common])
             continue

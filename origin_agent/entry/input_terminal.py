@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, overload
 
-from entity.constant import DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE
+from entity.constant import DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE, SCRIPT_RESULT_SOURCE
 from entity.error import LifecycleFailure
 from entity.history_type import FormalBlock
 from entity.puretype import GoalExecutionTicket, MainSessionInterruptResult, MessageContent, QueuedMessage
@@ -71,7 +71,7 @@ def publish_directed_input(
     target: str,
 ) -> int | None:
     """Publish one targeted input, or return None if its target is unavailable."""
-    if source not in (DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE):
+    if source not in (DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE, SCRIPT_RESULT_SOURCE):
         raise LifecycleFailure("Directed input requires a directed message source")
     if not loop.can_respond_as(target):
         return None

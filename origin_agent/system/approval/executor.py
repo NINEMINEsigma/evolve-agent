@@ -53,6 +53,7 @@ async def execute_with_approval(
     session_id: str,
     *,
     interaction: "IAgentInteraction",
+    review_args: dict | None = None,
     ) -> ApprovalOutcome:
     """统一的工具审批流程。
 
@@ -63,6 +64,7 @@ async def execute_with_approval(
         tool_name: 工具名称。
         args: 工具参数 dict（审批通过后会原地修改，加入 _pre_approved / _approval_action）。
         session_id: 会话 ID。
+        review_args: 服务端准备的完整审批材料，仅用于展示与白名单匹配。
         interaction: IAgentInteraction 实例，用于手动模式通过前端请求审批。
 
     Returns:
@@ -81,7 +83,8 @@ async def execute_with_approval(
         return ApprovalOutcome(denied=False, approved_args=args)
 
     # 构建审批用参数（去除内部 _session_id）
-    approval_args = {k: v for k, v in args.items() if k != "_session_id"}
+    material = args if review_args is None else review_args
+    approval_args = {k: v for k, v in material.items() if k != "_session_id"}
 
     # 获取 danger_level 用于 critical 级别特殊处理
     from system.application import Application

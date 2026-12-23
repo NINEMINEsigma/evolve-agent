@@ -8,6 +8,7 @@ from entity.constant import (
     ALL_AGENTS_CHARACTER_REF_NAME,
     DYNAMIC_ENDPOINT_SOURCE,
     INTERAGENT_MESSAGE_SOURCE,
+    SCRIPT_RESULT_SOURCE,
     MULTI_AGENT_ROUTING_RESPONSE_NONE,
     MULTI_AGENT_ROUTING_RESPONSE_NULL,
     MULTI_AGENT_ROUTING_TAG_RESPONSE,
@@ -98,7 +99,7 @@ def routing_text_from_content(content: MessageContent) -> str:
 
 
 def directed_input_target(item: QueuedMessage) -> str | None:
-    if item.source not in (DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE):
+    if item.source not in (DYNAMIC_ENDPOINT_SOURCE, INTERAGENT_MESSAGE_SOURCE, SCRIPT_RESULT_SOURCE):
         return None
     visible = item.visible_characters
     response = item.response_characters

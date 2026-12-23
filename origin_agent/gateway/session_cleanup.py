@@ -11,7 +11,7 @@ import logging
 
 from interface.cron_router import ICronRouter
 from interface.dynamic_endpoint_system import IDynamicEndpointSystem
-from interface.shell_manager import IShellManager
+from interface.session_manager import ISessionManager
 from system.lifecycle import requires_lifecycle_propagation
 
 logger = logging.getLogger(__name__)
@@ -22,14 +22,10 @@ async def cleanup_session_resources(session_id: str) -> None:
     try:
         from system.application import Application
 
-        stopped = await Application.current().get_system(IShellManager).stop_session(session_id)
-        if stopped:
-            logger.info(
-                "Session cleanup: stopped %d Shell session(s) | session=%s",
-                stopped,
-                session_id,
-            )
-    except Exception:
+        await Application.current().get_system(ISessionManager).scripts.stop_session(session_id)
+    except Exception as error:
+        if requires_lifecycle_propagation(error):
+            raise
         logger.warning(
             "Session cleanup: failed to stop Shell sessions | session=%s",
             session_id,

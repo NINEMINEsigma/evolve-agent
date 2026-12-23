@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import BinaryIO, TYPE_CHECKING
 
 from entity.constant import FILESYSTEM_READ_DEFAULT_LINES, SEARCH_PROCESS_STDERR_MAX_BYTES, Namespace
-from entity.puretype import DynamicSandboxSpace, ProcessLineStreamResult
+from entity.puretype import BoundedProcessResult, DynamicSandboxSpace, ProcessLineStreamResult
 from .runtime_system import IDPRuntimeSystem
 
 if TYPE_CHECKING:
@@ -239,6 +239,15 @@ class ISandbox(IDPRuntimeSystem, ABC):
         session_id: str = ""
         ) -> subprocess.CompletedProcess:
         """Run a subprocess asynchronously inside the logical sandbox."""
+        ...
+
+    @abstractmethod
+    async def run_bounded(
+        self, args: list[str], *, cwd_ns: str, expected_cwd: Path,
+        script_ns: str, expected_script: Path, timeout: float,
+        extra_env: dict[str, str], session_id: str, limit: int,
+    ) -> BoundedProcessResult:
+        """Recheck approved paths before starting a non-interactive bounded process."""
         ...
 
     @abstractmethod

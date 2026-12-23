@@ -39,7 +39,7 @@ def _wire_item(item: ResponseOutputItem | dict[str, Any]) -> dict[str, Any]:
 def _merge_summary(
     item: dict[str, Any], index: int, candidates: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    summary = list(item.get("summary") or ())
+    summary: list[dict[str, Any]] = list(item.get("summary") or ())
     for position, fragment in enumerate(candidates):
         if position == len(summary):
             summary.append(fragment)
@@ -86,7 +86,7 @@ class _StreamSummary:
             if index >= len(output) or output[index]["type"] != "reasoning" or output[index].get("id") != reference:
                 raise ValueError(f"Missing Responses reasoning item {reference!r} at output {index}")
             item = output[index]
-            summary = list(item.get("summary") or ())
+            summary: list[dict[str, Any]] = list(item.get("summary") or ())
             delta = "".join(self.deltas.get(key, ()))
             completed = self.completed.get(key)
             if position > len(summary):
@@ -288,6 +288,7 @@ class ResponsesClient(BaseLLMClient):
                         summary.deltas.setdefault(key, []).append(event.delta)
                         yield StreamChunk(reasoning_delta=event.delta, reply_part=ReplyTextPart(
                             index=event.output_index, kind="summary", text=event.delta,
+                            part_index=event.summary_index,
                         ))
                     elif event.type in ("response.reasoning_summary_text.done", "response.reasoning_summary_part.done"):
                         key = (event.output_index, event.item_id, event.summary_index)

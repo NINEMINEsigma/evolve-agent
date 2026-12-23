@@ -33,6 +33,7 @@ from entity.history_type import (
 )
 from entity.error import LifecycleFailure
 from entity.puretype import (
+    PreparedScript,
     AgentContextLimit,
     AgentOutputEvent,
     GoalMutationGuard,
@@ -193,6 +194,7 @@ class ToolContext(BaseModel):
     # 当前请求或固定实例的完整配置；None明确表示无配置，不隐式读取全局。
     llm_profile: LLMProfile | None = None
     goal_guard: GoalMutationGuard | None = None
+    prepared_script: PreparedScript | None = Field(default=None, exclude=True, repr=False)
 
     _evolution_requested: bool = False
 

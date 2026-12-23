@@ -266,6 +266,10 @@ Gateway父System持全部APIComponent，组件字段仅配置/framework绑定，
 
 Gateway另持InteragentMCPService叶对象：专用工具目录在启动时发现，Streamable HTTP manager归FastAPI lifespan，工具请求归Gateway TaskOwner。SessionManager通过公开ensure入口在所属循环恢复主会话。SessionManager依赖CronRouter并向其绑定主会话判定与加载回调；DynamicEndpointSystem依赖SessionManager并向其绑定归档效果回调。两组均不添加反向System依赖。
 
+## RunScript 的所有权
+
+ToolExecutor 在本次 ToolContext 上保留 PreparedScript，RunScriptTool 在写入前向 ISessionManager.scripts 预留资源。SessionManager 持有唯一 ScriptExecutionService，通过 ISandbox → ISubprocessRunner 或 IShellManager 执行；不新增 System 槽位。ShellManager 持有命令协议及输出，TaskOwner 跟踪真实任务。后台结果通过 SessionManager.publish_script_result 进入当前主会话的定向输入队列，不持有旧 Loop、History 或 ToolContext。会话旋转迁移执行归属，关闭时先冻结投递再清理。
+
 TaskOwner要求任务结束和结果交接同时完成。Registry持真实同步Future，SubprocessRunner持进程/消费者，Shell持PTY/reader，LSP持完整操作锁/句柄，Browser/MCP持自有连接和子进程；取消包装不解除这些Owner。资源清理登记器允许已知纯释放pending，必要业务失败仍传播。TaskOwner可按Owner注入expected_error，默认仅准入停止拒绝；请求仍交回原异常，后台与取消后结果按逐叶分类隔离，未知与LifecycleFailure不能通过预期标记豁免。ManagedTaskRecord.terminal_observed只控制非持久化终局结算，不改存储key。MCP连接重试耗尽保留该服务的失败状态，由refresh清理真实旧资源后恢复，不再把外部服务不可用本身上报全应用失败。CPython Proactor私有Handle/transport/server访问仅system.asyncio_connections标准库兼容边界使用，核对真实回调与栈帧后完成释放，不扩展项目protected访问权限。LSP状态锁不跨阻塞等待，Shell同原生对象不得并发close。
 
 ## 前端状态所有权
