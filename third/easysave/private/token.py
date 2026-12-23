@@ -1,0 +1,5 @@
+type_token = "__type"
+value_token = "__value"
+ref_token = "__ref"
+root_token = "__root"
+compress_token = "easysave"

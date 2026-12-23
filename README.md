@@ -36,9 +36,8 @@ Windows x64 的 `SearchFiles` / `Grep` 高性能路径已内置 ripgrep，无需
 ### 安装
 
 ```bash
-git clone --recurse-submodules <repo-url> evolve-agent
+git clone <repo-url> evolve-agent
 cd evolve-agent
-git submodule update --init --recursive
 python -m pip install -r requirements.txt
 ```
 
@@ -136,7 +135,7 @@ python run.py --load my-config --force_init
 | `custom_hooks/` | 上下文钩子扩展 |
 | `custom_mods/` | 按需加载的功能指导 |
 | `pre-skills/` → `skills/` | 预置技能源与首次启动生成的运行技能目录 |
-| `third/` | 只读 Git 子模块 |
+| `third/` | 只读第三方源码（easysave、framework） |
 | `desktop/` | Electron 桌面启动器 |
 
 `workspace/` 中的代码是生成或进化得到的运行副本。常规源码开发应修改 `origin_agent/`，不要直接编辑 fast、slow 或 fallback 仓库。

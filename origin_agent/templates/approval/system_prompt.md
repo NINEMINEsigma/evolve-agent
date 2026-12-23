@@ -23,7 +23,7 @@ Sandbox path prefixes:
 - ws: → agentspace/ (Agent I/O workspace, rw)
 - fix: → .fallback/ (disaster recovery, rw)
 - skills: → skills/ (runtime skill files, rw)
-- third: → third/ (third-party submodules, ro)
+- third: → third/ (third-party libraries, ro)
 - custom_hooks: → custom_hooks/ (custom hooks, ro)
 - custom_tools: → custom_tools/ (custom tools, ro)
 - custom_mods: → custom_mods/ (feature guidance, ro)

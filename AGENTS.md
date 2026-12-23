@@ -79,7 +79,7 @@
 dev_helpers/          ← 开发者与开发助手AI辅助脚本（先读该目录 README.md）
 origin_agent/          ← origin仓库（源码真相源，编辑这里）
 workspace/             ← 整个目录被 gitignore
-third/                 ← git 子模块（easysave、framework），只读
+third/                 ← 只读第三方源码（easysave、framework），直接随本仓库跟踪
 custom_hooks/          ← 上下文钩子扩展点（见「记忆与上下文钩子」）
 origin_agent/llm_clients/ ← 内置 LLM 客户端与请求上下文构建
 custom_models/         ← 保留目录（*.gguf 被 gitignore）；当前无运行时接入
@@ -128,7 +128,7 @@ desktop/               ← Electron 桌面壳（独立 package.json；node_modul
 | `fix:` | `workspace/.fallback/` | — | rw | 修复目标 |
 | `ws:` | `workspace/agentspace/` | rw | rw | 通用 I/O |
 | `skills:` | 仓库根 `skills/` | rw | rw | 技能读写 |
-| `third:` | 仓库根 `third/` | ro | ro | 第三方子模块 |
+| `third:` | 仓库根 `third/` | ro | ro | 第三方源码 |
 | `custom_hooks:` | 仓库根 `custom_hooks/` | ro | ro | 自定义钩子 |
 | `custom_tools:` | 仓库根 `custom_tools/` | ro | ro | 自定义工具 |
 | `custom_mods:` | 仓库根 `custom_mods/` | ro | ro | 功能指导原文件 |
@@ -151,7 +151,7 @@ desktop/               ← Electron 桌面壳（独立 package.json；node_modul
 
 消息钩子通过 `hook_message()`（非固着器）或 `hook_fixator()`（固着器）返回一个 `ContextExtensionBlock` 或 `None`，无需独立标签回调。动态块和固定块分别随正式用户消息保存；投影为后缀文本，动态块仅在适用的最后用户消息路径发给模型。通用契约见 [custom_hooks/README.md](custom_hooks/README.md)。
 
-## easysave 序列化（`third/easysave/`，只读子模块）
+## easysave 序列化（`third/easysave/`，只读第三方源码）
 
 easysave 是**类型保留**序列化库，原生支持 pydantic BaseModel。
 
