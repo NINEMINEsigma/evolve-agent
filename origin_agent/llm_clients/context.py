@@ -18,6 +18,12 @@ if TYPE_CHECKING:
     from entry.base_agent_loop import ToolContext
 
 
+def _stream_options(
+    tools: list[dict[str, Any]] | None, response_format: dict[str, str] | None, require_tool_call: bool,
+) -> dict[str, Any]:
+    return {"tools": tools, "response_format": response_format, "require_tool_call": require_tool_call}
+
+
 class AgentHistoryContext:
     """Own the isolated model view for one logical request, including its retries."""
 
@@ -130,7 +136,7 @@ class AgentHistoryContext:
     ) -> dict[str, Any] | None:
         if self._stream_body is not None and (
             self._stream_owner is not owner or self._stream_options is None or not same_json_value(
-                self._stream_options, dict(tools=tools, response_format=response_format, require_tool_call=require_tool_call),
+                self._stream_options, _stream_options(tools, response_format, require_tool_call),
             )
         ):
             raise ValueError("Initial stream request changed during a logical request")
@@ -142,6 +148,6 @@ class AgentHistoryContext:
     ) -> None:
         if self._plan is None or self._stream_body is not None:
             raise RuntimeError("Invalid initial stream body registration")
-        self._stream_options = deepcopy(dict(tools=tools, response_format=response_format, require_tool_call=require_tool_call))
+        self._stream_options = deepcopy(_stream_options(tools, response_format, require_tool_call))
         self._stream_owner = owner
         self._stream_body = body

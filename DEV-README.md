@@ -126,7 +126,7 @@ flowchart LR
 
 ## 会话、配置、身份与协作
 
-统一 `AgentLoop` 承载全部会话：主会话运行时加载主 Agent 与全部有效角色档案，共享主 History 按 response_characters/路由标签串行级联，每个参与者完成独立工具循环；用户与 Agent 的路由标签旁路解析并保留正文，默认规则由已加载 Agent 集合决定。普通子Agent是单 Agent 实例，有独立History/Inbox、实例Profile和父反馈；TaskAgent是一次任务、无system/持久化的单 Agent 配置，危险等级上限为safe。角色目录动态解析profile.md/meta，无效列表条目保错误并拒绝启动。
+统一 `AgentLoop` 承载全部会话：主会话运行时加载主 Agent 与全部有效角色档案，共享主 History 按 response_characters/路由标签串行级联，每个参与者完成独立工具循环；用户与 Agent 的路由标签旁路解析并保留正文，默认规则由已加载 Agent 集合决定。主会话只有主 Agent 时，提示词要求省略路由标签，省略语义等同于 `@visible(all-agents)` 与 `@response(none)`。普通子Agent是单 Agent 实例，有独立History/Inbox、实例Profile和父反馈；TaskAgent是一次任务、无system/持久化的单 Agent 配置，危险等级上限为safe。角色目录动态解析profile.md/meta，无效列表条目保错误并拒绝启动。
 
 主会话在命令菜单独立选择超限旋转或原地压缩，默认旋转；`fixed_builtin` 固定内置会话保持固定ID、固定原地压缩与锁定设置，不旋转、不归档。选择按会话持久化，刷新/重启保留；新建、人工继续/合并、MCP创建与自动后继不继承。回复期间可修改，下一次超限检查采用新选择；已经选定并开始的处理不撤销，终结期间修改来源不会改变后继默认值。
 

@@ -88,6 +88,8 @@ def _check_storage_graph(graph: dict[str, object], names: dict[str, type], expec
     while stack:
         exit_ref, node = stack.pop()
         if exit_ref:
+            if not isinstance(node, str):
+                raise TypeError("Invalid History reference state")
             active.remove(node)
             visited.add(node)
         elif isinstance(node, str):

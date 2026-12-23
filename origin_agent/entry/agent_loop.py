@@ -497,6 +497,7 @@ class AgentLoop(IMainSessionLoop):
             profile_store=profile_store,
             session_id=session_id,
             skip_missing_subagent=True,
+            routing_enabled=bool(profile_names),
         )
         if main_name not in agent_profiles:
             raise LifecycleFailure("Main-session roster construction lost the main Agent")
@@ -553,7 +554,9 @@ class AgentLoop(IMainSessionLoop):
             get_templates_dir() / "multiagent" / "multi_agent_system_prompt.txt",
             "r", encoding="utf-8",
         ) as source:
-            common = render_multi_agent_prompt(source.read(), name)
+            common = render_multi_agent_prompt(
+                source.read(), name, routing_enabled=len(self._participants) > 1,
+            )
         old_name = self._main_agent_name
         updated: dict[str, AgentProfile] = {}
         for key, profile in self._participants.items():

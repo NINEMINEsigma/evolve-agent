@@ -39,7 +39,7 @@ def _wire_item(item: ResponseOutputItem | dict[str, Any]) -> dict[str, Any]:
 def _merge_summary(
     item: dict[str, Any], index: int, candidates: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    summary = list(item.get("summary") or ())
+    summary: list[dict[str, Any]] = list(item.get("summary") or ())
     for position, fragment in enumerate(candidates):
         if position == len(summary):
             summary.append(fragment)
@@ -86,7 +86,7 @@ class _StreamSummary:
             if index >= len(output) or output[index]["type"] != "reasoning" or output[index].get("id") != reference:
                 raise ValueError(f"Missing Responses reasoning item {reference!r} at output {index}")
             item = output[index]
-            summary = list(item.get("summary") or ())
+            summary: list[dict[str, Any]] = list(item.get("summary") or ())
             delta = "".join(self.deltas.get(key, ()))
             completed = self.completed.get(key)
             if position > len(summary):

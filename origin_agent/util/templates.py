@@ -32,15 +32,19 @@ def read_template(name: str) -> str:
         return ""
 
 
-def render_multi_agent_prompt(template: str, character_name: str) -> str:
-    """渲染多 Agent 系统提示词模板，注入角色名与路由常量。
+def render_multi_agent_prompt(
+    template: str, character_name: str, *, routing_enabled: bool = True,
+) -> str:
+    """Render the main-session Agent prompt with the applicable routing contract.
 
-    模板中可用占位符：
-    - {{CHARACTER_NAME}}: 当前 Agent 角色名
-    - {{TAG_VISIBLE}}: MULTI_AGENT_ROUTING_TAG_VISIBLE
-    - {{TAG_RESPONSE}}: MULTI_AGENT_ROUTING_TAG_RESPONSE
-    - {{ALL_AGENTS}}: ALL_AGENTS_CHARACTER_REF_NAME
-    - {{RESPONSE_NONE}}: MULTI_AGENT_ROUTING_RESPONSE_NONE
+    ``routing_enabled`` is false for a main session containing only its main
+    Agent. In that one-to-one case, omitting routing tags has the same meaning
+    as visible-to-all plus no next responder.
+
+    Template placeholders:
+    - ``{{CHARACTER_NAME}}``: current Agent role name
+    - ``{{ROUTING_INSTRUCTIONS}}``: multi-Agent or one-to-one routing contract
+    - the routing placeholders used by the multi-Agent contract
     """
     from entity.constant import (
         ALL_AGENTS_CHARACTER_REF_NAME,
@@ -49,8 +53,30 @@ def render_multi_agent_prompt(template: str, character_name: str) -> str:
         MULTI_AGENT_ROUTING_TAG_VISIBLE,
     )
 
+    if routing_enabled:
+        routing_instructions = (
+            "Your final response must start with routing tags to control visibility "
+            "and handoff, followed by your natural language reply.\n\n"
+            "## Routing Tags (place at the start of every reply)\n"
+            "```text\n"
+            f"@{MULTI_AGENT_ROUTING_TAG_VISIBLE}(Noire, 杏)      -- who can see this message (default: all current participants)\n"
+            f"@{MULTI_AGENT_ROUTING_TAG_VISIBLE}({ALL_AGENTS_CHARACTER_REF_NAME})     -- shorthand for visible to all current participants\n"
+            f"@{MULTI_AGENT_ROUTING_TAG_RESPONSE}(Noire)         -- who should speak next (default: no one, ending the cascade)\n"
+            f"@{MULTI_AGENT_ROUTING_TAG_RESPONSE}({MULTI_AGENT_ROUTING_RESPONSE_NONE})          -- explicitly end the current cascade\n"
+            "```"
+        )
+    else:
+        routing_instructions = (
+            "This is a one-to-one conversation: only you and the user are participating. "
+            "Do not output routing tags. The default behavior is exactly equivalent to "
+            f"`@{MULTI_AGENT_ROUTING_TAG_VISIBLE}({ALL_AGENTS_CHARACTER_REF_NAME})` and "
+            f"`@{MULTI_AGENT_ROUTING_TAG_RESPONSE}({MULTI_AGENT_ROUTING_RESPONSE_NONE})`: "
+            "make the reply visible to all participants and end the cascade."
+        )
+
     return (
         template.replace("{{CHARACTER_NAME}}", character_name)
+        .replace("{{ROUTING_INSTRUCTIONS}}", routing_instructions)
         .replace("{{TAG_VISIBLE}}", MULTI_AGENT_ROUTING_TAG_VISIBLE)
         .replace("{{TAG_RESPONSE}}", MULTI_AGENT_ROUTING_TAG_RESPONSE)
         .replace("{{ALL_AGENTS}}", ALL_AGENTS_CHARACTER_REF_NAME)

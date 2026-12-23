@@ -158,7 +158,7 @@ def messages_to_anthropic_list(
         if not message.is_visible_to(current_character_agent):
             continue
         own_reply = isinstance(message, AssistantReplyMessage) and message.character_name == current_character_agent
-        if own_reply and source and message.source == source:
+        if isinstance(message, AssistantReplyMessage) and own_reply and source and message.source == source:
             flush_tool_results()
             native = encode_blocks(message.parts)
             if native:
@@ -188,7 +188,7 @@ def messages_to_anthropic_list(
         else:
             flush_tool_results()
             blocks = _content_to_anthropic_blocks(content, observe_media=observe_media)
-            if own_reply:
+            if isinstance(message, AssistantReplyMessage) and own_reply:
                 blocks.extend(encode_blocks(message.get_tool_calls()))
             if blocks:
                 result.append({"role": "assistant" if own_reply else "user", "content": blocks})
