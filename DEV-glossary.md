@@ -196,6 +196,9 @@ CompressHistory排除当前链，CompressToolChains可在自身结果提交后�
 
 | 规范称谓 | 定义 | 英文/代码锚点 |
 |---|---|---|
+| RunScript | 一次调用里保存、局部修改或重跑脚本的工具；执行 ID 区分同一路径的多次运行 | RunScript / execution_id |
+| Shell 命令状态 | 当前命令的准入及执行阶段，区别于 Shell 进程存活与输出静默 | command_state |
+| 脚本后台结果 | 由 RunScript 定向发给发起角色的后台执行终态，按输入消费时机嵌入或作为顶层消息 | script_result |
 | 自动记忆审查 | 统一主会话中仅由前端用户消息启动、有工具调用、未明确接触梦境记忆且完整结束的级联收尾；排除混入其他投递、身份变化等，以共享可见素材及局部模型请求决定是否新增、更新或合并工作空间记忆 | Dream Memory review / reviewing_memory |
 | 记忆回顾 | 自动审查结算后的正式系统状态，提交到原主会话内存 History，随懒持久化周期或退出刷盘；报告本次记忆更新结果，不进入模型上下文 | Dream Memory recap |
 | 钩子 | custom_hooks 声明 message/fixator 回调，可选独立 system 说明 | hook |

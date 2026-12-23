@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 FileChangeKind = Literal["file", "directory"]
 FileChangeDisplayState = Literal["created", "modified", "deleted"]
 FileChangeAction = Literal["create", "modify", "delete", "copy", "move"]
-FileChangeToolName = Literal["Write", "PatchEdit", "Delete", "Copy", "Move"]
+FileChangeToolName = Literal["Write", "PatchEdit", "Delete", "Copy", "Move", "RunScript"]
 NonnegativeCount = Annotated[int, Field(strict=True, ge=0)]
 PositiveCount = Annotated[int, Field(strict=True, ge=1)]
 NonemptyText = Annotated[str, Field(strict=True, min_length=1)]

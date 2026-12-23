@@ -31,7 +31,10 @@ from entity.constant import (
     SHELL_WAIT_TIMEOUT_SECONDS,
     SYSTEM_QUIESCE_TIMEOUT_SECONDS,
 )
-from entity.puretype import ShellInfo, ShellOutputSlice
+from entity.constant import SCRIPT_OUTPUT_LIMIT, SHELL_HANDSHAKE_SECONDS, SHELL_TOKEN_BYTES, SHELL_PROTOCOL_VERSION
+from entity.puretype import ShellInfo, ShellOutputSlice, ShellReservation
+from system.shell_protocol import ShellCommandProtocol, build_startup
+import secrets
 from entity.puretype.resource_cleanup import CleanupReport
 from entity.puretype.shell import ShellStopResult
 from framework import AsyncSystem
@@ -65,6 +68,7 @@ class _ShellSession:
         character_name: str,
         shell_type: str,
         cwd: str,
+        token: str,
         event_loop: asyncio.AbstractEventLoop
         ) -> None:
         now = time.time()
@@ -102,6 +106,66 @@ class _ShellSession:
         self.version = 0
         self.process_identity: OwnedProcessIdentity | None = None
         self.cleanup_handle: ResourceCleanupHandle | None = None
+        self.protocol = None if shell_type == "cmd" else ShellCommandProtocol(token, self.emit_text, self.boundary)
+        self.command_start = 0
+        self.command_text = ""
+        self.command_result: asyncio.Future[ShellOutputSlice] | None = None
+        self.handshake_generation = 0
+
+    def emit_text(self, text: str) -> None:
+        # START 前的终端回显是编码后的请求，不是该命令的输出。
+        if self.protocol is not None and self.protocol.snapshot.command_state == "submitted":
+            return
+        normalized = self.normalizer.feed(text)
+        if normalized:
+            self._append_text_locked(normalized)
+
+    def boundary(self, phase: str) -> None:
+        protocol = self.protocol
+        if protocol is None:
+            return
+        self.version += 1
+        self.handshake_generation += 1
+        if phase in ("SUBMIT", "END"):
+            generation = self.handshake_generation
+            self.event_loop.call_soon_threadsafe(
+                self.event_loop.call_later, SHELL_HANDSHAKE_SECONDS, self.check_handshake, generation,
+            )
+        if phase == "SUBMIT":
+            self.command_text = ""
+            self.command_start = self.total_chars
+        elif phase == "START":
+            self.flush_pending()
+            self.command_start = self.total_chars
+            self.command_text = ""
+        elif phase in ("END", "UNKNOWN", "CLOSED"):
+            self.flush_pending()
+            waiter = self.command_result
+            self.command_result = None
+            if waiter is not None:
+                snapshot = protocol.snapshot
+                result = ShellOutputSlice(
+                    shell_id=self.shell_id, content=self.command_text, offset=self.command_start,
+                    next_offset=self.command_start + len(self.command_text), base_offset=self.base_offset,
+                    total_chars=self.total_chars, remaining_chars=0,
+                    truncated=self.total_chars - self.command_start > len(self.command_text),
+                    running=self.running, exit_code=self.exit_code,
+                    wait_reason=protocol.reason if phase == "END" else "protocol_lost",
+                    command_state=snapshot.command_state, command_id=snapshot.command_id,
+                    command_success=snapshot.command_success, command_exit_code=snapshot.command_exit_code,
+                )
+                self.event_loop.call_soon_threadsafe(self.deliver_result, waiter, result)
+        self.signal_output()
+
+    @staticmethod
+    def deliver_result(waiter: asyncio.Future[ShellOutputSlice], result: ShellOutputSlice) -> None:
+        if not waiter.done():
+            waiter.set_result(result)
+
+    def check_handshake(self, generation: int) -> None:
+        with self.lock:
+            if self.protocol is not None and generation == self.handshake_generation:
+                self.protocol.fail()
 
     def signal_output(self) -> None:
         try:
@@ -123,14 +187,15 @@ class _ShellSession:
             return
         with self.lock:
             self.raw_text = (self.raw_text + raw)[-SHELL_RAW_BUFFER_MAX_CHARS:]
-            normalized = self.normalizer.feed(raw)
+            if self.protocol is None:
+                self.emit_text(raw)
+            else:
+                self.protocol.feed(raw)
             # 每个原始输出块都代表终端活动；即使可见逻辑行尚未提交，
             # 也必须唤醒等待协程并重新计算静默窗口。
             self.last_output_monotonic = time.monotonic()
             self.last_activity_at = time.time()
             self.version += 1
-            if normalized:
-                self._append_text_locked(normalized)
         self.signal_output()
 
     def flush_pending(self) -> bool:
@@ -144,12 +209,27 @@ class _ShellSession:
 
     def finish_output(self) -> None:
         with self.lock:
+            if self.protocol is not None:
+                if not self.protocol.pending.startswith(self.protocol.prefix):
+                    self.emit_text(self.protocol.pending)
+                self.protocol.pending = ""
             normalized = self.normalizer.finish()
             if normalized:
                 self._append_text_locked(normalized)
+            if self.protocol is not None:
+                self.protocol.fail(closed=True)
+        self.signal_output()
+
+    def begin_close(self) -> None:
+        with self.lock:
+            self.closing.set()
+            if self.protocol is not None:
+                self.protocol.fail(closed=True)
         self.signal_output()
 
     def _append_text_locked(self, text: str) -> None:
+        if self.command_result is not None:
+            self.command_text += text[:SCRIPT_OUTPUT_LIMIT - len(self.command_text)]
         self.text += text
         self.total_chars += len(text)
         if len(self.text) > SHELL_TEXT_BUFFER_MAX_CHARS:
@@ -184,6 +264,7 @@ class _ShellSession:
     def info(self) -> ShellInfo:
         with self.lock:
             return ShellInfo(
+                **(self.protocol.snapshot.model_dump() if self.protocol else {}),
                 shell_id=self.shell_id,
                 pid=self.pid,
                 session_id=self.session_id,
@@ -215,6 +296,7 @@ class _ShellSession:
             content = self.text[start:start + limit]
             next_offset = effective_offset + len(content)
             return ShellOutputSlice(
+                **(self.protocol.snapshot.model_dump() if self.protocol else {}),
                 shell_id=self.shell_id,
                 content=content,
                 offset=effective_offset,
@@ -385,7 +467,8 @@ class ShellManager(IShellManager):
         if not self.get_system(IFileSystem).is_dir(resolved.real):
             raise ShellError(f"cwd does not exist or is not a directory: {cwd}")
 
-        executable, arguments = self._resolve_shell(shell_type)
+        token = secrets.token_hex(SHELL_TOKEN_BYTES)
+        executable, arguments = self._resolve_shell(shell_type, token)
         environment, references = self._build_environment(shell_type)
         owner_session_id = self._canonical_owner_session(owner_session_id)
         shell_id = uuid.uuid4().hex[:SHELL_ID_LENGTH]
@@ -426,6 +509,7 @@ class ShellManager(IShellManager):
                 character_name=character_name,
                 shell_type=shell_type,
                 cwd=cwd,
+                token=token,
                 event_loop=event_loop,
             )
             with self._registry_lock:
@@ -462,12 +546,25 @@ class ShellManager(IShellManager):
                 startup.add_done_callback(partial(self._native_finished, on_failure=on_failure))
 
         try:
-            await self._wait_for_startup_quiet(state)
+            if state.protocol is None:
+                await self._wait_for_startup_quiet(state)
+            else:
+                try:
+                    async with asyncio.timeout(SHELL_HANDSHAKE_SECONDS):
+                        while True:
+                            state.output_event.clear()
+                            with state.lock:
+                                if state.protocol.snapshot.command_state == "idle":
+                                    break
+                                if state.protocol.snapshot.command_state != "starting" or not state.running:
+                                    raise ShellError("PowerShell startup protocol failed")
+                            await state.output_event.wait()
+                except TimeoutError as exc:
+                    raise ShellError("PowerShell startup handshake timed out") from exc
             async with state.operation_lock:
-                # 初始化提示符属于 Shell 建立阶段，不混入首条命令结果。
                 state.flush_pending()
                 start_offset = self._total_chars(state)
-                await self._write_line(state, command)
+                await self._submit_command(state, command)
                 output = await self._wait_for_output(
                     state,
                     start_offset,
@@ -516,20 +613,91 @@ class ShellManager(IShellManager):
                 wait_for_quiet=True,
             )
 
+    def reserve_command(self, owner_session_id: str, character_name: str, shell_id: str) -> ShellReservation:
+        with self.runtime.admission(), self._registry_lock:
+            if self._admission_closed:
+                raise ShellError("Shell admission has been closed")
+            state = self._get_owned(owner_session_id, character_name, shell_id)
+            with state.lock:
+                self._require_running(state)
+                if state.protocol is None:
+                    raise ShellError("This Shell does not support command reservations")
+                if state.operation_lock.locked():
+                    raise ShellError("Shell is busy")
+                return state.protocol.reserve(shell_id)
+
+    def release_command(self, lease: ShellReservation) -> None:
+        with self._registry_lock:
+            state = self._shells.get(lease.shell_id)
+            if state is not None and state.protocol is not None:
+                with state.lock:
+                    state.protocol.release(lease)
+
+    @_tracked_operation
+    async def execute_reserved(self, lease: ShellReservation, line: str) -> ShellOutputSlice:
+        with self._registry_lock:
+            state = self._shells.get(lease.shell_id)
+        if state is None or state.protocol is None:
+            raise ShellError("Reserved Shell is no longer available")
+        with state.lock:
+            self._require_running(state)
+            request = state.protocol.submit(lease, line, script=True)
+            waiter = state.event_loop.create_future()
+            state.command_result = waiter
+        await self._send_request(state, request, lease)
+        return await asyncio.shield(waiter)
+
+    async def _submit_command(self, state: _ShellSession, text: str) -> None:
+        if state.protocol is None:
+            await self._write_line(state, text)
+            return
+        with state.lock:
+            self._require_running(state)
+            lease = state.protocol.reserve(state.shell_id)
+            try:
+                request = state.protocol.submit(lease, text, script=False)
+            finally:
+                state.protocol.release(lease)
+        await self._send_request(state, request, lease)
+
+    async def _send_request(self, state: _ShellSession, request: str, lease: ShellReservation) -> None:
+        try:
+            await self._write_line(state, request)
+        except BaseException:
+            with state.lock:
+                if state.protocol is not None and state.protocol.lease == lease:
+                    state.protocol.fail()
+            raise
+
     @_tracked_operation
     async def write_shell(
         self,
         owner_session_id: str,
         character_name: str,
         shell_id: str,
-        text: str
+        text: str,
+        input_mode: str = "command",
         ) -> ShellOutputSlice:
         self._validate_line(text, allow_empty=True, field="text")
+        if input_mode not in ("command", "stdin"):
+            raise ShellError("Expected input_mode command or stdin")
         state = self._get_owned(owner_session_id, character_name, shell_id)
+        if state.protocol is not None and state.operation_lock.locked():
+            raise ShellError("Shell operation in progress")
         async with state.operation_lock:
             self._require_running(state)
             start_offset = self._total_chars(state)
-            await self._write_line(state, text)
+            if input_mode == "stdin" and state.protocol is not None:
+                if f"{SHELL_PROTOCOL_VERSION}:" in text or any(ord(ch) < 32 for ch in text):
+                    raise ShellError("Invalid terminal input")
+                with state.lock:
+                    protocol = state.protocol
+                    if (protocol.snapshot.command_state != "running" or protocol.script or protocol.ended):
+                        raise ShellError("stdin requires a running ordinary command")
+                    sequence = protocol.sequence
+                await self._native_call(self._write_line_blocking, state, text, sequence)
+            else:
+                await self._submit_command(state, text)
             return await self._wait_for_output(
                 state,
                 start_offset,
@@ -546,21 +714,22 @@ class ShellManager(IShellManager):
         shell_id: str
         ) -> ShellOutputSlice:
         state = self._get_owned(owner_session_id, character_name, shell_id)
-        async with state.operation_lock:
+        with state.lock:
             self._require_running(state)
-            start_offset = self._total_chars(state)
-            try:
-                await self._native_call(self._send_interrupt_blocking, state)
-            except EOFError as exc:
-                raise ShellError(f"Shell is closed: {state.shell_id}") from exc
-            state.touch()
-            return await self._wait_for_output(
-                state,
-                start_offset,
-                SHELL_READ_MAX_CHARS,
-                SHELL_WAIT_TIMEOUT_SECONDS,
-                wait_for_quiet=True,
-            )
+            sequence = None
+            if state.protocol is not None:
+                if state.protocol.snapshot.command_state != "running" or state.protocol.ended:
+                    raise ShellError("No confirmed running command to interrupt")
+                sequence = state.protocol.sequence
+            start_offset = state.total_chars
+        try:
+            await self._native_call(self._send_interrupt_blocking, state, sequence)
+        except EOFError as exc:
+            raise ShellError(f"Shell is closed: {state.shell_id}") from exc
+        state.touch()
+        return await self._wait_for_output(
+            state, start_offset, SHELL_READ_MAX_CHARS, SHELL_WAIT_TIMEOUT_SECONDS, wait_for_quiet=True,
+        )
 
     @_tracked_operation
     async def stop_shell(
@@ -654,8 +823,7 @@ class ShellManager(IShellManager):
             states = tuple(self._shells.values())
             self._session_aliases.clear()
         for state in states:
-            state.closing.set()
-            state.signal_output()
+            state.begin_close()
         current = asyncio.current_task()
         operations = tuple(self._operations)
         if current in operations:
@@ -800,6 +968,12 @@ class ShellManager(IShellManager):
                 closing = state.closing.is_set()
                 last_output = state.last_output_monotonic
                 version = state.version
+                if state.protocol is not None:
+                    status = state.protocol.snapshot.command_state
+                    if status == "unknown":
+                        return state.output_slice(offset, limit, "protocol_lost")
+                    if status == "idle" and state.protocol.ended:
+                        return state.output_slice(offset, limit, "command_finished")
 
             if closing:
                 return state.output_slice(offset, limit, "stopped")
@@ -850,22 +1024,36 @@ class ShellManager(IShellManager):
         state.touch()
 
     @staticmethod
-    def _write_line_blocking(state: _ShellSession, text: str) -> None:
+    def _write_line_blocking(state: _ShellSession, text: str, stdin_sequence: int | None = None) -> None:
         with state.native_lock:
             if state.closing.is_set() or state.native_closed.is_set():
                 raise EOFError
+            with state.lock:
+                protocol = state.protocol
+                if protocol is not None:
+                    if stdin_sequence is None:
+                        if protocol.snapshot.command_state != "submitted":
+                            raise ShellError("Shell submission is no longer active")
+                    elif (protocol.snapshot.command_state != "running" or protocol.sequence != stdin_sequence
+                          or protocol.ended or protocol.script):
+                        raise ShellError("The command is no longer accepting input")
             state.pty.write(text + "\r")
 
     @staticmethod
-    def _send_interrupt_blocking(state: _ShellSession) -> None:
+    def _send_interrupt_blocking(state: _ShellSession, sequence: int | None) -> None:
         with state.native_lock:
             if state.closing.is_set() or state.native_closed.is_set():
                 raise EOFError
+            with state.lock:
+                if state.protocol is not None and (
+                    state.protocol.sequence != sequence or state.protocol.ended
+                    or state.protocol.snapshot.command_state != "running"
+                ):
+                    raise ShellError("Command already finished")
             state.pty.sendintr()
 
     async def _remove_and_stop(self, state: _ShellSession) -> CleanupReport:
-        state.closing.set()
-        state.signal_output()
+        state.begin_close()
         if state.cleanup_handle is not None:
             state.cleanup_handle.refresh_completion()
             return await state.cleanup_handle.wait(timeout=SHELL_STOP_WAIT_SECONDS)
@@ -1017,8 +1205,13 @@ class ShellManager(IShellManager):
         self,
         shell_type: str,
     ) -> tuple[dict[str, str], dict[str, str]]:
+        from system.script_runtime import default_python_environment
+
         environment = dict(os.environ)
-        environment["EVOLVE_PYTHON"] = sys.executable
+        overrides = default_python_environment()
+        if "EVOLVE_PYTHON_FALLBACK" in overrides:
+            raise ShellError("Shell python.exe does not match the instance Python executable")
+        environment.update(overrides)
         references: dict[str, str] = {}
         used_names: set[str] = {key.upper() for key in environment}
         fixed_names = {
@@ -1052,24 +1245,9 @@ class ShellManager(IShellManager):
     def _environment_reference(shell_type: str, env_name: str) -> str:
         return f"%{env_name}%" if shell_type == "cmd" else f"$env:{env_name}"
 
-    def _resolve_shell(self, shell_type: str) -> tuple[str, list[str]]:
-        ps_init = (
-            "try { Remove-Module PSReadLine -ErrorAction Stop } "
-            "catch { try { Set-PSReadLineOption -PredictionSource None "
-            "-ErrorAction Stop } catch { $null = $_ } }"
-        )
-        programs = {
-            "powershell": (
-                "powershell.exe",
-                ["-NoLogo", "-NoExit", "-NoProfile", "-Command", ps_init],
-            ),
-            "pwsh": (
-                "pwsh.exe",
-                ["-NoLogo", "-NoExit", "-NoProfile", "-Command", ps_init],
-            ),
-            "cmd": ("cmd.exe", ["/Q"]),
-        }
-        program, arguments = programs[shell_type]
+    def _resolve_shell(self, shell_type: str, token: str) -> tuple[str, list[str]]:
+        program = f"{shell_type}.exe"
+        arguments = build_startup(shell_type, token)
         executable = self.get_system(IFileSystem).which(program)
         if executable is None:
             raise ShellError(f"Shell executable not found: {program}")

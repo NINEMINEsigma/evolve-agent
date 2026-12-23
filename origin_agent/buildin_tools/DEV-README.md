@@ -21,6 +21,7 @@ accepts_following_calls 在审批/执行前决定批次前缀；after 不能回�
 | `tools/filesystem/` | Read、Write、Delete、PatchEdit、Copy、Move、SearchFiles、Grep、ReadForward、ReadSessionVariables、ListUploads，11 个独立声明模块 |
 | `tools/code.py` / `frontend.py` | ValidateCode、EvolveCode、ValidateFrontend |
 | `tools/shell.py` | StartShell、ReadShell、WriteShell、InterruptShell、StopShell |
+| `tools/run_script.py` | RunScript：主 Agent 使用 shell 工具集保存、编辑或重跑 Python 脚本，dangerous |
 | `tools/load_toolset.py` / `show_tool.py` | 渐进加载与按会话 `loaded_toolsets` 及角色约束查看定义 |
 | `tools/skills.py` / `mods.py` | RecallSkill/CreateSkill、RecallMod；core 工具集 |
 | `tools/ask_question.py` / `progress_tools.py` | Ask 多问题表单、进度更新与清空 |
@@ -133,7 +134,11 @@ RunSubAgent 配置来自角色完整 Profile，不接受 temperature 覆盖；Ru
 
 ## Shell、动态空间与时间
 
-Shell 跨命令/回复复用，不因单条完成、等待超时或回复结束 StopShell。PowerShell 使用 -NoProfile，启动尝试移除 PSReadLine/关闭预测，单行以 CR 提交；使用 EVOLVE_PYTHON/命名空间环境变量。ConPTY 由 ShellManager 的高层 PtyProcess 管理，输出规范化 CR/退格/CSI，静默提示符可 quiet 返回。termination 区分 natural/forced/error，非零 exit_code 不等于 StopShell 清理失败，stopped 只表示实际确认释放。
+Shell 跨命令/回复复用。PowerShell 和 pwsh 以 `-NoProfile` 启动，按命令序号报告开始、结束及再次就绪；`command_state=idle` 才可提交，quiet 只是输出等待结束。WriteShell 默认 `input_mode=command`，交互回答须显式用 `stdin`，仅限运行中的普通命令。cmd 保留原始输入，状态为 unsupported。`running/exit_code` 属于 Shell 进程；`command_success` 属于命令，`command_exit_code` 只报告可确认的脚本进程退出码。状态 unknown 时重建 Shell；StopShell 的 stopped 只表示确认释放。
+
+RunScript 支持 `code` 自动保存在 `ws:.temp/scripts/python/`、`path+code` 指定路径、`path` 重跑、`path+edits` 顺序修改后运行。临时脚本保留至显式删除。`filesystem/_patch.py` 共享 PatchEdit 的 exact/regex/range；1–32 项编辑先在内存完成，任一失败报 0 基索引，不落盘。入口限可读写的 UTF-8 .py 文件，每版至多 64 KiB。参数至多 64 个、共 2048 字节。
+
+独立执行用实例解释器，cwd 默认 `ws:`，timeout_ms 默认 300000。指定 `shell_id` 时仅支持空闲 PowerShell/pwsh，继承目录和当前 PATH 的 Python，不接受 cwd 和 timeout_ms。等待预算 wait_ms 默认 5000，0 立即交接，null 等待终态；submitted 只表示接管，后台结果按 execution_id 投递。saved 为真时即使执行失败也不撤销文件修改。
 
 动态空间 sandbox 工具集 fast-only、按需加载，Add/Remove 为 critical，仅主角色管理。Add 同名同配置幂等、不同配置拒绝，Remove 缺名幂等；用户通过动态沙盒空间 Tab 的 REST 管理。非主角色不提供管理工具，随意聊聊固定工具集不包含 sandbox，可使用已有空间。
 
@@ -147,7 +152,7 @@ automation/_win32.py 使用独立 WinDLL 包装和标准 wintypes.RECT，枚举�
 
 ## 成功文件目标记录
 
-FileChangeRecorder 在调用开始固定资源主会话、实际会话和角色，取唯一 file_changes Store。五种写工具的每个显式目标成功后立即保存元数据，必要保存在普通工具错误转换之外，失败为 LifecycleFailure；不是 after 才统计。Write/PatchEdit 先记成功再可选诊断，Copy 记实际目的，Move 一次 revision 更新两端，Delete 逐目标。
+FileChangeRecorder 在调用开始固定资源主会话、实际会话和角色，取唯一 file_changes Store。六种写工具（含 RunScript 对脚本及新建父目录的直接写入，不含脚本运行副作用）的每个显式目标成功后立即保存元数据，必要保存在普通工具错误转换之外，失败为 LifecycleFailure；不是 after 才统计。Write/PatchEdit 先记成功再可选诊断，Copy 记实际目的，Move 一次 revision 更新两端，Delete 逐目标。
 
 必要保存前采样调用取消与轮次中断，已保存成功不回滚，取消后的迟到目标不提交。成功同内容覆盖/已有目录创建/删除不存在文件仍可计次数。目标成功后逐条记录本次新建父目录，既有父目录不重复；目录内部不展开，Shell/脚本/自定义工具不属于此来源。created/deleted/重建 modified 的可见投影见 system 文档。
 

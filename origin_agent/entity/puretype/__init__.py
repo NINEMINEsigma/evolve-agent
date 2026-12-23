@@ -320,7 +320,12 @@ from .runtime import (
 )
 from .resource_cleanup import CleanupReport, CleanupWarning
 from .browser import HeadlessCleanupResult
+from .run_script import (
+    BoundedProcessResult,
+    ScriptEdit, ScriptRequest, PreparedScript, ScriptOwner, ShellReservation, ScriptResult,
+)
 from .shell import (
+    ShellCommandSnapshot,
     ShellInfo,
     ShellOutputSlice,
     ShellStopResult,
@@ -591,6 +596,9 @@ __all__ = [
     "ClientInfo",
     "ProcessLineStreamResult",
     # shell
+    "BoundedProcessResult",
+    "ScriptEdit", "ScriptRequest", "PreparedScript", "ScriptOwner", "ShellReservation", "ScriptResult",
+    "ShellCommandSnapshot",
     "ShellInfo",
     "ShellOutputSlice",
     "ShellStopResult",

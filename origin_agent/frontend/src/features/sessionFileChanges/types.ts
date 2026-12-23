@@ -9,7 +9,7 @@ export type SessionFileChangeDisplayState = "created" | "modified" | "deleted";
 
 export type SessionFileChangeAction = "create" | "modify" | "delete" | "copy" | "move";
 
-export type SessionFileChangeToolName = "Write" | "PatchEdit" | "Delete" | "Copy" | "Move";
+export type SessionFileChangeToolName = "Write" | "PatchEdit" | "Delete" | "Copy" | "Move" | "RunScript";
 
 export interface SessionFileChangeActorDto {
   session_id: string;

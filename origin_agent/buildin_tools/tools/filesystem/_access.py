@@ -11,6 +11,7 @@ from interface.sandbox import ISandbox
 from .._file_changes import FileChangeRecorder
 
 if TYPE_CHECKING:
+    from entity.puretype.session_file_changes import FileChangeToolName
     from entry.base_agent_loop import ToolContext
 
 
@@ -34,7 +35,7 @@ def _track_agentspace_access(
 
 
 def _record_created_directories(
-    recorder: FileChangeRecorder, tool_name: str, paths: list[str],
+    recorder: FileChangeRecorder, tool_name: FileChangeToolName, paths: list[str],
 ) -> None:
     for path in paths:
         recorder.record(SessionFileChangeOperation(

@@ -404,7 +404,7 @@ Generates a unified diff with origin_agent as the baseline and fast_agent_space 
 ## Side Effects / Notes
 - Read-only query; does not modify any files.
 - Only text files are compared; binaries and build artifacts are skipped.""",
-            **_COMMON_SCHEMA,
+            "parameters": _COMMON_SCHEMA,
 }
 
 
@@ -452,7 +452,7 @@ Generates a unified diff between fast_agent_space and fork. After writing evolve
 ## Side Effects / Notes
 - Read-only query; does not modify any files.
 - Only text files are compared; binaries and build artifacts are skipped.""",
-            **_COMMON_SCHEMA,
+            "parameters": _COMMON_SCHEMA,
 }
 
 

@@ -37,3 +37,11 @@ SHELL_ID_LENGTH: int = 12
 
 # 强制停止后等待输出线程收尾的上限（秒）
 SHELL_STOP_WAIT_SECONDS: float = 5.0
+
+# 受管理命令协议版本、响应标识随机字节数、控制帧与请求行字符上限。
+SHELL_PROTOCOL_VERSION = "EV1"
+SHELL_TOKEN_BYTES = 16
+SHELL_FRAME_MAX_CHARS = 512
+SHELL_REQUEST_MAX_CHARS = 8000
+# 启动、提交至 START、END 至 READY 的各自握手时限（秒），不限制命令运行时长。
+SHELL_HANDSHAKE_SECONDS = 5.0

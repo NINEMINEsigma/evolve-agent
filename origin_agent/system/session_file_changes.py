@@ -13,6 +13,7 @@ from entity.constant import (
     SESSION_FILE_CHANGES_DEFAULT_LIMIT, SESSION_FILE_CHANGES_MAX_LIMIT,
     SESSION_FILE_CHANGES_DELETE_LOCK_TIMEOUT_SECONDS,
     SESSION_FILE_CHANGES_ES_FILENAME, SESSION_FILE_CHANGES_ES_KEY,
+    SESSION_FILE_CHANGES_LEGACY_KEY, SESSION_FILE_CHANGE_LEGACY_TOOLS,
 )
 from entity.puretype import (
     SessionFileChangeActor, SessionFileChangeOperation, SessionFileChangeEntry,
@@ -168,8 +169,20 @@ class SessionFileChangeStore:
         if not self._filesystem.exists(path):
             data = SessionFileChangesData(session_id=session_id)
         else:
-            data = self._filesystem.load(SESSION_FILE_CHANGES_ES_KEY, make_config(path), SessionFileChangesData)
+            config = make_config(path)
+            if self._filesystem.contains(SESSION_FILE_CHANGES_ES_KEY, config):
+                key = SESSION_FILE_CHANGES_ES_KEY
+            elif self._filesystem.contains(SESSION_FILE_CHANGES_LEGACY_KEY, config):
+                key = SESSION_FILE_CHANGES_LEGACY_KEY
+            else:
+                raise ValueError("Unsupported file changes storage version")
+            data = self._filesystem.load(key, config, SessionFileChangesData)
             self._validate_data(data, session_id)
+            if key == SESSION_FILE_CHANGES_LEGACY_KEY and any(
+                entry.last_tool_name not in SESSION_FILE_CHANGE_LEGACY_TOOLS
+                for entry in data.entries.values()
+            ):
+                raise ValueError("Invalid tool in legacy file changes")
         self._cache[session_id] = data
         return data
 

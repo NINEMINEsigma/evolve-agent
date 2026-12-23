@@ -16,12 +16,12 @@ import time
 from typing import Any, AsyncIterator, Callable, Coroutine, Iterator, Mapping, Sequence, TypeVar
 
 from entity.constant import (
-    ApplicationState, SEARCH_PROCESS_STDERR_MAX_BYTES,
+    ApplicationState, SEARCH_PROCESS_STDERR_MAX_BYTES, SCRIPT_READ_CHUNK_BYTES,
     SUBPROCESS_SOFT_CLEANUP_WAIT_TIME, SYSTEM_QUIESCE_TIMEOUT_SECONDS,
     SubprocessCreationState,
 )
 from entity.constant.timeouts import RESOURCE_CLEANUP_POLL_SECONDS
-from entity.puretype import ProcessLineStreamResult
+from entity.puretype import BoundedProcessResult, ProcessLineStreamResult
 from entity.puretype.resource_cleanup import CleanupReport, CleanupWarning
 from interface.subprocess_runner import ISubprocessRunner
 from entity.error import ApplicationStoppingError, LifecycleFailure
@@ -580,6 +580,53 @@ class SubprocessRunner(ISubprocessRunner):
                 raise subprocess.TimeoutExpired(cmd=args[0], timeout=timeout if timeout is not None else 0,
                                                 output="", stderr="") from error
             return completed_process_from_bytes(args=args, returncode=proc.returncode, stdout=stdout, stderr=stderr)
+
+    async def run_bounded(
+        self, args: list[str], *, cwd: str, timeout: float,
+        extra_env: dict[str, str], session_id: str, limit: int,
+    ) -> BoundedProcessResult:
+        self._require_owner_loop()
+        if not args or limit < 0 or timeout <= 0:
+            raise ValueError("Invalid bounded subprocess arguments")
+        kwargs = self._popen_kwargs(cwd, extra_env)
+        kwargs["stdin"] = subprocess.DEVNULL
+        async with self._async_process(args, kwargs, session_id) as operation:
+            proc = operation.process
+            if not isinstance(proc, asyncio.subprocess.Process) or proc.stdout is None or proc.stderr is None:
+                raise LifecycleFailure("Bounded subprocess output pipes were not created")
+            stdout, stderr = bytearray(), bytearray()
+            truncated = False
+
+            async def drain(reader: asyncio.StreamReader, buffer: bytearray) -> None:
+                nonlocal truncated
+                while chunk := await reader.read(SCRIPT_READ_CHUNK_BYTES):
+                    remaining = limit - len(buffer)
+                    if len(chunk) > remaining:
+                        truncated = True
+                    buffer.extend(chunk[:remaining])
+
+            readers = (
+                self._create_io_task(operation, drain(proc.stdout, stdout), name="bounded-stdout"),
+                self._create_io_task(operation, drain(proc.stderr, stderr), name="bounded-stderr"),
+            )
+            exit_task = self._create_io_task(operation, proc.wait(), name="bounded-exit")
+            done, pending = await asyncio.wait(
+                (*readers, exit_task), timeout=timeout, return_when=asyncio.FIRST_EXCEPTION,
+            )
+            for task in done:
+                task.result()
+            if pending:
+                # 返回值先冻结；交由原进程所有者停止进程树并接管两条管道。
+                snapshot = BoundedProcessResult(
+                    exit_code=None, stdout=bytes(stdout), stderr=bytes(stderr),
+                    truncated=True, timed_out=True,
+                )
+                self._start_io_handoff(operation, cancel_readers=True)
+                return snapshot
+            return BoundedProcessResult(
+                exit_code=exit_task.result(), stdout=bytes(stdout), stderr=bytes(stderr),
+                truncated=truncated, timed_out=False,
+            )
 
     async def run_async_line_processor(
         self, args: list[str], *, cwd: str, on_stdout_line: Callable[[bytes], bool],

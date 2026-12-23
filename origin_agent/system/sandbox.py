@@ -44,6 +44,7 @@ from entity.constant import (
     SEARCH_PROCESS_STDERR_MAX_BYTES,
 )
 from entity.puretype import (
+    BoundedProcessResult,
     DynamicSandboxSpace,
     DynamicSandboxSpaceData,
     ProcessLineStreamResult,
@@ -54,6 +55,7 @@ from entity.error import (
     DynamicSandboxInputError,
     DynamicSandboxNotFoundError,
     SandboxError,
+    ScriptBindingChangedError,
 )
 from system.paths import find_repo_root
 from interface.filesystem import IFileSystem
@@ -743,6 +745,31 @@ class Sandbox(ISandbox):
         return await self._runner.run_async(
             args, cwd=str(cwd_r.real), timeout=timeout,
             extra_env=extra_env, session_id=session_id,
+        )
+
+    async def run_bounded(
+        self, args: list[str], *, cwd_ns: str, expected_cwd: Path,
+        script_ns: str, expected_script: Path, timeout: float,
+        extra_env: dict[str, str], session_id: str, limit: int,
+    ) -> BoundedProcessResult:
+        if not args or any(":" in arg and self.is_namespaced_path(arg) for arg in args):
+            raise SandboxError("Expected resolved subprocess arguments")
+        try:
+            cwd = self.resolve_write(cwd_ns).real
+            script = self.resolve_write(script_ns).real
+            source = self.bind_read(script_ns)
+            directory = self.bind_read(cwd_ns)
+            matches = (
+                cwd == expected_cwd == directory.real and directory.is_dir()
+                and script == expected_script == source.real and source.is_file()
+            )
+        except (SandboxError, FileNotFoundError, NotADirectoryError) as exc:
+            raise ScriptBindingChangedError("Approved script or directory is unavailable") from exc
+        if not matches:
+            raise ScriptBindingChangedError("Approved script or directory changed")
+        return await self._runner.run_bounded(
+            args, cwd=str(cwd), timeout=timeout, extra_env=extra_env,
+            session_id=session_id, limit=limit,
         )
 
     async def run_async_line_processor(

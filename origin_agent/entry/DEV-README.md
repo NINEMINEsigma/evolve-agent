@@ -1,5 +1,11 @@
 # entry/ — Agent 主循环
 
+## RunScript 审批与后台结果
+
+ToolExecutor 在已加载、角色和危险等级检查后，先登记目标与独立工作目录的轮次接触，再在线程中准备完整版本。`ToolContext.prepared_script` 仅属于本次调用，不进入 History。手动与脱手审批共用最终源码，拒绝不建目录；YOLO 仍执行准备和复核。分发沿用原上下文，禁止从模型参数注入准备材料或批准标记。
+
+`script_result` 复用 `publish_directed_input` 和 `directed_input_target`，只允许发起角色查看和响应。消费时有可嵌入的工具结果则形成 EmbeddedUserMessage，否则走顶层输入；不改写原工具卡片。按 execution_id 区分同一路径的多次调用。旋转交接失败封闭结果，终结通过会话脚本服务协调停止 Shell。
+
 本包协调输入、History、逻辑模型请求、工具审批/执行、反馈和回复收尾。长期服务由 Application 的接口槽位提供；Loop、工具执行器及 Sink 分别拥有自己的调用状态，不建立第二份全局服务。
 
 ## 模块与统一 Loop

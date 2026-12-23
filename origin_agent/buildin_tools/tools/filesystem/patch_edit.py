@@ -2,152 +2,55 @@
 
 from __future__ import annotations
 
-import re
-
 from abstract.tools.tool import (
     BaseToolSet, ToolExecution, TypedTool, TypedToolExecution, ToolHandlerResult, tool_error, tool_result,
 )
 from entity.constant import EDIT_FILE_MAX_CHARS
 from entity.error import SandboxError
-from entity.puretype import SessionFileChangeOperation, ToolDangerLevel
+from entity.puretype import ScriptEdit, SessionFileChangeOperation, ToolDangerLevel
 from util.tool_results import output_from_data
 
 from .._file_changes import FileChangeRecorder
 from ._access import _s, _track_agentspace_access
 from ._lsp import _try_attach_lsp_diagnostics
-
-
-def _find_ranges(content: str, start_marker: str, end_marker: str) -> list[tuple[int, int]]:
-    ranges: list[tuple[int, int]] = []
-    search_from = 0
-    while True:
-        s_idx = content.find(start_marker, search_from)
-        if s_idx == -1:
-            break
-        e_start = s_idx + len(start_marker)
-        e_idx = content.find(end_marker, e_start)
-        if e_idx == -1:
-            break
-        e_end = e_idx + len(end_marker)
-        ranges.append((s_idx, e_end))
-        search_from = e_end
-    return ranges
+from ._patch import apply_text_edit, validate_edit
 
 
 def _handle_edit(execution: ToolExecution) -> dict:
     args = execution.arguments
     context = execution.context
     recorder = FileChangeRecorder(execution)
-    path: str = str(args.get("path", "")).strip()
-    old_string: str = str(args.get("old_string", ""))
-    new_string: str = str(args.get("new_string", ""))
-    replace_all: bool = bool(args.get("replace_all", False))
-    match_mode: str = str(args.get("match_mode", "exact")).strip()
-    start_marker: str = str(args.get("start_marker", ""))
-    end_marker: str = str(args.get("end_marker", ""))
+    path = str(args.get("path", "")).strip()
     if not path:
         return tool_error("path is required")
-    if len(new_string) > EDIT_FILE_MAX_CHARS:
-        return tool_error(
-            f"new_string exceeds {EDIT_FILE_MAX_CHARS} characters (got {len(new_string)}). "
-            "Split the change into multiple sequential PatchEdit calls.", path=path,
-        )
-    if match_mode == "range":
-        if not start_marker:
-            return tool_error("start_marker is required when match_mode='range'", path=path)
-        if not end_marker:
-            return tool_error("end_marker is required when match_mode='range'", path=path)
-        if len(start_marker) > EDIT_FILE_MAX_CHARS:
-            return tool_error(
-                f"start_marker exceeds {EDIT_FILE_MAX_CHARS} characters (got {len(start_marker)}).", path=path,
-            )
-        if len(end_marker) > EDIT_FILE_MAX_CHARS:
-            return tool_error(
-                f"end_marker exceeds {EDIT_FILE_MAX_CHARS} characters (got {len(end_marker)}).", path=path,
-            )
-    else:
-        if not old_string:
-            return tool_error("old_string is required")
-        if len(old_string) > EDIT_FILE_MAX_CHARS:
-            return tool_error(
-                f"old_string exceeds {EDIT_FILE_MAX_CHARS} characters (got {len(old_string)}). "
-                "Use a smaller, unique snippet with surrounding context instead.", path=path,
-            )
+    mode = str(args.get("match_mode", "exact")).strip()
+    if mode not in ("exact", "regex", "range"):
+        return tool_error(f"Invalid match_mode '{mode}'. Valid values: exact, regex, range.", path=path)
+    edit = ScriptEdit(
+        match_mode=mode, old_string=str(args.get("old_string", "")),
+        new_string=str(args.get("new_string", "")), replace_all=bool(args.get("replace_all", False)),
+        start_marker=str(args.get("start_marker", "")), end_marker=str(args.get("end_marker", "")),
+    )
+    try:
+        validate_edit(edit)
+    except ValueError as exc:
+        if not edit.old_string and str(exc) == "old_string is required":
+            return tool_error(str(exc))
+        return tool_error(str(exc), path=path)
     if not _s().exists(path):
         return tool_error("File not found — use Write to create it first", path=path)
     try:
         _track_agentspace_access(context, [(path, False)])
-        content: str = _s().read(path, limit=0, strict_utf8=True)
+        content = _s().read(path, limit=0, strict_utf8=True)
     except Exception as exc:
         return tool_error(str(exc), path=path)
-
-    if match_mode == "exact":
-        if old_string == new_string:
-            return tool_error("old_string and new_string are identical — nothing to change", path=path)
-        if old_string not in content:
-            return tool_error("old_string not found in file", path=path)
-        if replace_all:
-            new_content = content.replace(old_string, new_string)
-            diffs = []
-            search_from = 0
-            while True:
-                pos = content.find(old_string, search_from)
-                if pos == -1:
-                    break
-                start_line = content[:pos].count("\n") + 1
-                diffs.append([old_string, new_string, start_line])
-                search_from = pos + len(old_string)
-        else:
-            count = content.count(old_string)
-            if count > 1:
-                return tool_error(
-                    f"old_string matches {count} locations. Use more surrounding "
-                    "context to make it unique, or set replace_all=true.", path=path, matches=count,
-                )
-            new_content = content.replace(old_string, new_string, 1)
-            start_pos = content.find(old_string)
-            start_line = content[:start_pos].count("\n") + 1
-            diffs = [[old_string, new_string, start_line]]
-    elif match_mode == "regex":
-        if old_string == new_string:
-            return tool_error("old_string and new_string are identical — nothing to change", path=path)
-        try:
-            pattern = re.compile(old_string)
-        except re.error as exc:
-            return tool_error(f"Invalid regex pattern: {exc}", path=path)
-        iter_matches = list(pattern.finditer(content))
-        if not iter_matches:
-            return tool_error("regex pattern did not match anything in file", path=path)
-        if replace_all:
-            new_content = pattern.sub(new_string, content)
-            diffs = [[m.group(0), m.expand(new_string), content[:m.start()].count("\n") + 1] for m in iter_matches]
-        else:
-            if len(iter_matches) > 1:
-                return tool_error(
-                    f"regex matches {len(iter_matches)} locations. "
-                    "Use replace_all=true or make the pattern more specific.", path=path, matches=len(iter_matches),
-                )
-            new_content = pattern.sub(new_string, content, count=1)
-            m = iter_matches[0]
-            diffs = [[m.group(0), m.expand(new_string), content[:m.start()].count("\n") + 1]]
-    elif match_mode == "range":
-        ranges = _find_ranges(content, start_marker, end_marker)
-        if not ranges:
-            if start_marker not in content:
-                return tool_error("start_marker not found in file", path=path)
-            return tool_error("end_marker not found after start_marker", path=path)
-        if not replace_all and len(ranges) > 1:
-            return tool_error(
-                f"range matches {len(ranges)} locations. "
-                "Use replace_all=true or use more specific markers.", path=path, matches=len(ranges),
-            )
-        target_ranges = ranges if replace_all else ranges[:1]
-        diffs = [[content[s:e], new_string, content[:s].count("\n") + 1] for s, e in target_ranges]
-        new_content = content
-        for start, end in reversed(target_ranges):
-            new_content = new_content[:start] + new_string + new_content[end:]
-    else:
-        return tool_error(f"Invalid match_mode '{match_mode}'. Valid values: exact, regex, range.", path=path)
+    try:
+        new_content, changes = apply_text_edit(content, edit)
+    except ValueError as exc:
+        if len(exc.args) == 2:
+            return tool_error(exc.args[0], path=path, matches=exc.args[1])
+        return tool_error(str(exc), path=path)
+    diffs = [[item["old"], item["new"], item["line"]] for item in changes]
     try:
         _s().write(path, new_content)
     except SandboxError as exc:

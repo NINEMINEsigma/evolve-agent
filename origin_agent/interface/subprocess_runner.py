@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 from typing import Callable
 
 from entity.constant import SEARCH_PROCESS_STDERR_MAX_BYTES
+from entity.puretype import BoundedProcessResult
 from entity.puretype.runtime import ProcessLineStreamResult
 from .runtime_system import IDPRuntimeSystem
 
@@ -55,6 +56,14 @@ class ISubprocessRunner(IDPRuntimeSystem, ABC):
         session_id: str = ""
         ) -> subprocess.CompletedProcess[str]:
         """Run a subprocess asynchronously without blocking the event loop."""
+        ...
+
+    @abstractmethod
+    async def run_bounded(
+        self, args: list[str], *, cwd: str, timeout: float,
+        extra_env: dict[str, str], session_id: str, limit: int,
+    ) -> BoundedProcessResult:
+        """Drain both pipes, retaining at most limit bytes per stream."""
         ...
 
     @abstractmethod

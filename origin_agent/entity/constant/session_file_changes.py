@@ -2,7 +2,10 @@
 
 # 独立于 History 的每主会话聚合文件及 easysave 根键。
 SESSION_FILE_CHANGES_ES_FILENAME = "file_changes.es"
-SESSION_FILE_CHANGES_ES_KEY = "v1"
+# v1 仅含原有五种工具；v2 支持 RunScript，旧数据在下次成功记录时升级。
+SESSION_FILE_CHANGES_LEGACY_KEY = "v1"
+SESSION_FILE_CHANGES_ES_KEY = "v2"
+SESSION_FILE_CHANGE_LEGACY_TOOLS = frozenset({"Write", "PatchEdit", "Delete", "Copy", "Move"})
 # 分页行数：默认 100，单次最多 200。
 SESSION_FILE_CHANGES_DEFAULT_LIMIT = 100
 SESSION_FILE_CHANGES_MAX_LIMIT = 200
@@ -13,6 +16,7 @@ SESSION_FILE_CHANGE_KINDS = frozenset({"file", "directory"})
 SESSION_FILE_CHANGE_TOOL_OPERATIONS = {
     "Write": frozenset({"create", "modify"}),
     "PatchEdit": frozenset({"modify"}),
+    "RunScript": frozenset({"create", "modify"}),
     "Delete": frozenset({"delete"}),
     "Copy": frozenset({"create", "copy"}),
     "Move": frozenset({"create", "move"}),

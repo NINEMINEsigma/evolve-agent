@@ -173,6 +173,8 @@ Sandbox负责逻辑授权，FileSystem负责同步物理I/O；工具不得借rea
 
 Sandbox的write_bytes_atomic提供二进制完整发布，默认拒绝覆盖；写权限检查、临时文件、flush/fsync和关闭后发布均由公开接口完成。调用方负责中断、预算与工作空间接触登记，不直接操作物理路径。详见[System文件边界](origin_agent/system/DEV-README.md)。
 
+RunScript 属于 shell 工具集，主 Agent 可在一次危险工具调用内保存、局部编辑或重跑 Python 脚本。审批覆盖最终源码；独立进程复核目录和入口版本，指定 PowerShell/pwsh 时预留空闲 Shell 并继承环境。临时脚本不自动删除。等待预算用尽后执行继续，SessionManager 按执行 ID 将结果定向投给原角色。详见 [工具契约](origin_agent/buildin_tools/DEV-README.md) 和 [执行生命周期](origin_agent/system/DEV-README.md)。
+
 Agentspace提供版本化编辑、垃圾桶、回复轮次文件锁、事件、变量与文件修改记录；工具Delete仍永久删除。Shell由父主会话ID+角色持有，回复/断线不自动停止，旋转迁移、终结/删除/退出停止。LSP按需启动并串行化完整替换操作；Browser只回收自有进程；Cron冻结保留任务，动态端点以会话+Agent+名称归属，202只入队。
 
 ## 上下文、媒体与目标
